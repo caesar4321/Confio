@@ -13,6 +13,7 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from datetime import timedelta
 
 from django.core.cache import cache
@@ -54,6 +55,81 @@ EVENTS = {'shown', 'accepted', 'dismissed', 'replied', 'opened', 'pointer_shown'
 TOP_UP_DECLINE_REASONS = ('no_money', 'trust', 'no_use', 'fees', 'pay_method', 'looking', 'loan', 'other',
                           'skipped')
 LATER = 'Ahora no'
+
+# The guide in Portuguese, for people who write in it (or, before they write, live
+# in Brazil): a Spanish chip tapped is a Spanish message, answered in Spanish
+# (Brazil, 2026-11-28). Keyed by the Spanish text; a text not here stays Spanish.
+# The walks' screen sentences stay Spanish: they name the app's own (Spanish) buttons.
+PORTUGUESE = {
+    'Soy tu asistente en Confío. Puedes ponerme un nombre y elegir cómo me veo.':
+        'Sou seu assistente no Confío. Você pode me dar um nome e escolher como eu apareço.',
+    'Elegir cómo te ves': 'Escolher sua aparência',
+    'Seguir así': 'Continuar assim',
+    'Cuéntame con tus palabras: ¿para qué te gustaría usar Confío?':
+        'Me conta com suas palavras: para que você gostaria de usar o Confío?',
+    '¿Qué es Confío?': 'O que é o Confío?',
+    '¿Qué puedo hacer aquí?': 'O que posso fazer aqui?',
+    '¿Mi dinero está seguro?': 'Meu dinheiro está seguro?',
+    'No sé todavía': 'Ainda não sei',
+    '¿Para qué te gustaría usar Confío?': 'Para que você gostaria de usar o Confío?',
+    'Ahorrar en dólares': 'Poupar em dólares',
+    'Enviar o recibir dinero de mi familia': 'Enviar ou receber dinheiro da minha família',
+    'Invertir': 'Investir',
+    'Comprar': 'Comprar',
+    'Ya tengo dólares (Binance u otra)': 'Já tenho dólares (Binance ou outra)',
+    'Ahora no': 'Agora não',
+    'Para recargar, primero necesitas verificar tu identidad.':
+        'Para recarregar, primeiro você precisa verificar sua identidade.',
+    'Sí, empezar': 'Sim, começar',
+    'Tu verificación sigue en revisión.': 'Sua verificação continua em análise.',
+    'Ya puedes recargar.': 'Você já pode recarregar.',
+    'Sí, ir a Recargar': 'Sim, ir para Recargar',
+    # The country entries' chips (assistant/rails.py TopupEntry.chip).
+    'Sí, ir a Pago Móvil': 'Sim, ir para Pago Móvil',
+    'Sí, ir a QR Bolivia': 'Sim, ir para QR Bolivia',
+    'Sí, ir a Bre-B': 'Sim, ir para Bre-B',
+    'Actualiza Confío para poder recargar con Pago Móvil.': 'Atualize o Confío para poder recarregar com Pago Móvil.',
+    'Tu orden de recarga sigue esperando el pago.': 'Sua ordem de recarga continua esperando o pagamento.',
+    'Sí, muéstrame': 'Sim, me mostra',
+    ('La recarga internacional todavía no está disponible en tu país y no tenemos fecha. Mientras tanto, puedes '
+     'recibir USDT desde Binance u otra billetera.'):
+        ('A recarga internacional ainda não está disponível no seu país e não temos data. Enquanto isso, você pode '
+         'receber USDT da Binance ou de outra carteira.'),
+    'Ver cómo recibir USDT': 'Ver como receber USDT',
+    'Ya puedes recargar desde tu país.': 'Você já pode recarregar do seu país.',
+    'Puedes recibir USDT desde Binance u otra billetera.': 'Você pode receber USDT da Binance ou de outra carteira.',
+    '¿Te muestro cómo enviarle a alguien?': 'Quer que eu mostre como enviar para alguém?',
+    'Sí, enviar': 'Sim, enviar',
+    '¿Qué te gustaría comprar? Tú eliges, y el precio puede subir o bajar.':
+        'O que você gostaria de comprar? Você escolhe, e o preço pode subir ou cair.',
+    '¿Quieres conocer Comprar?': 'Quer conhecer o Comprar?',
+    'Sí, ver Comprar': 'Sim, ver Comprar',
+    'Acciones': 'Ações',
+    'Oro y Bitcoin': 'Ouro e Bitcoin',
+    'Futuros': 'Futuros',
+    'Quiero recargar': 'Quero recarregar',
+    '¿Cómo pago mi recarga pendiente?': 'Como pago minha recarga pendente?',
+    '¿Cómo recibo USDT?': 'Como recebo USDT?',
+    'Quiero enviarle dinero a alguien': 'Quero enviar dinheiro para alguém',
+    '¿Qué hay en Comprar?': 'O que tem no Comprar?',
+    'Quiero comprar acciones': 'Quero comprar ações',
+    'Quiero comprar oro o Bitcoin': 'Quero comprar ouro ou Bitcoin',
+    'Quiero ver los futuros': 'Quero ver os futuros',
+    'Ahorrar': 'Poupar',
+    'Enviar': 'Enviar',
+    'Ya tengo USDT': 'Já tenho USDT',
+}
+
+
+@lru_cache(maxsize=1)
+def guide_chip_texts():
+    """Every guide chip, in both languages, normalized: what a tap sends is never the person's own words."""
+    return frozenset(' '.join(text.lower().split()) for pair in PORTUGUESE.items() for text in pair)
+
+
+def _in_portuguese(step):
+    return replace(step, text=PORTUGUESE.get(step.text, step.text),
+                   chips=tuple(replace(c, label=PORTUGUESE.get(c.label, c.label)) for c in step.chips))
 
 
 @dataclass(frozen=True)
@@ -239,7 +315,10 @@ DEFAULT_LADDER = ('invest', 'send', 'comprar')
 _PROMISE = re.compile(r'\b(un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|veinte|treinta|cincuenta|cien|'
                       r'quinientos|mil|mill[oó]n)\s+(d[oó]lar|boliviano|peso|sol\b|soles|real|reales|bol[ií]var)'
                       r'|\bgratis\b|\bsin (costo|comisi[oó]n)|\bgarantiz|\bm[ií]nimo\b|\bdesde\s+(un|una|solo)\b'
-                      r'|\bganar\b|\bganancia|\brendimiento', re.I)
+                      r'|\bganar\b|\bganancia|\brendimiento'
+                      # The same in Portuguese, for a line written in it.
+                      r'|\b(um|uma|dois|duas|tr[eê]s|dez|vinte|cem|mil)\s+(d[oó]lar|reais|real\b)'
+                      r'|\bganh|\bgr[aá]tis\b|\bgratuit|\bsem (custo|taxa)|\bgarant|\blucr|\brende\b|\brendiment', re.I)
 
 
 @dataclass(frozen=True)
@@ -601,8 +680,21 @@ def current(viewer, request_meta, **context):
         step = replace(step, chips=(*(INVEST_OPTIONS[o] for o in options), Chip(LATER, 'dismiss')))
     if conversation:
         step = replace(step, chips=in_chat_chips(key, step.chips))
+    if _language(viewer, context.get('country')) == 'pt':
+        step = _in_portuguese(step)
+        if step.brief:  # the model writes the line; told the language, it has its own cache key
+            step = replace(step, brief=step.brief + ' Escríbelo en portugués de Brasil.')
     return Guide(key=key, stage=step.stage, text=_text(viewer, key, step, **context), chips=step.chips,
                  presentation=presentation)
+
+
+def _language(viewer, country):
+    try:
+        from .suggestions import person_language
+        return person_language(viewer, country)
+    except Exception:  # noqa: BLE001 - Spanish, as before
+        logger.warning('assistant guide: language unknown', exc_info=True)
+        return 'es'
 
 
 def steering_note(key, country=None, viewer=None, request_meta=None):

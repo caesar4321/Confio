@@ -2596,7 +2596,8 @@ class ConversationReviewFixTests(TestCase):
 
     def test_faq_answers_the_questions_it_got_wrong(self):
         self.assertIn('ya descuenta esa parte', FAQ)
-        self.assertIn('se paga con cUSD o con Confío Dollar+', FAQ)
+        self.assertIn('se paga en cUSD', FAQ)
+        self.assertIn('la preventa no cobra el 0,9%', FAQ)  # 2026-11-28: no conversion fee
         self.assertIn('En Bolivia el mínimo para recargar es de 350 Bs', FAQ)
         self.assertIn('Es solo el mínimo de recarga', FAQ)
         # 2026-11-14: a near-miss Confío Face was handed to the team with no tips while a pay-in waited.

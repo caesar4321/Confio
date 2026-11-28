@@ -191,13 +191,21 @@ def _spanish_of(text):
 
 
 def _is_chip(text):
-    """A normalized message that is one of our chips, in either language: never the person's own words."""
+    """A normalized message that is one of our chips (or the guide's), in either language: never the
+    person's own words."""
     if text in _CHIP_TEXTS or _spanish_of(text):
+        return True
+    from .guide import guide_chip_texts  # guide imports this module: read lazily
+    if text in guide_chip_texts():
         return True
     return bool(re.fullmatch(r'¿cómo va [a-z0-9.-]{1,10} hoy(?: y por qué se movió)?\?', text))
 
 
 def _chip_language(viewer, state):
+    return person_language(viewer, state.country)
+
+
+def person_language(viewer, country):
     """'pt' or 'es': the language of this person's own recent messages (never a
     chip they tapped); before they wrote, Portuguese for people in Brazil."""
     own = [text for text in _own_messages(viewer, since=timezone.now() - timedelta(days=HISTORY_DAYS), limit=20)
@@ -211,7 +219,7 @@ def _chip_language(viewer, state):
                 return 'pt' if language(own[:5]) == 'pt' else 'es'
         except Exception:  # noqa: BLE001 - chips are a nicety
             logger.warning('suggestions: language unknown', exc_info=True)
-    return 'pt' if state.country == 'BR' else 'es'
+    return 'pt' if (country or '').upper() == 'BR' else 'es'
 
 
 def _translated(items, lang):
