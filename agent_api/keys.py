@@ -1,29 +1,35 @@
-"""Issue, show again, rotate, revoke and check agent API keys.
+"""Register, replace, revoke and check agent API keys.
 
-Founder decisions (2026-11-27, docs/designs/futuros-agent-account.md §9):
-- Cuenta inteligente subscribers only, obtained by a person who passed KYC,
-  in the Android app only (never iOS, no website login).
-- Shown again in Perfil, so the token is sealed, not only hashed; showing it
-  again, creating and rotating it ask for Confío Face. Revoking asks for
+A key is the PUBLIC half of a key pair the member's bot generated and keeps
+(founder, 2026-11-28): an Ethereum-style address. Confío never generates,
+stores or shows anything that can sign. Every API request carries an
+EIP-712 signature by that key over the method, path, query, a timestamp and
+the body (verify_request), so a leaked log, database or URL lets nobody in,
+and every order is an instruction signed by a key the owner controls
+(docs/designs/futuros-agent-account.md §1).
+
+Founder decisions (2026-11-27, §9):
+- Cuenta inteligente subscribers only, registered by a person who passed
+  KYC, in the Android app only (never iOS, no website login).
+- Registering and replacing a key ask for Confío Face. Revoking asks for
   nothing: it only takes access away.
-- Rotating kills the old key at once (same transaction).
-- The key moves no money. A request it lets in reads the owner's own data;
-  calls are recorded, floods bounded (views.py::_worth_recording).
+- Replacing kills the old key at once (same transaction).
+- Calls are recorded, floods bounded (views.py::_worth_recording).
 
 Identity always comes from the app's JWT (the person) or from the key (its
-owner): never from an id or address a client sends.
+owner): never from an id or account a client sends.
 """
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import logging
+import re
 import secrets
 import threading
+import time
 from dataclasses import dataclass
 
-from cryptography.fernet import Fernet, InvalidToken
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -50,15 +56,14 @@ def _recheck(user_id) -> None:
         raise KeyRefused(code)
 
 
-MARKER = 'cfa'
 FACE_NAMESPACE = 'agent_api_key'
 FACE_PURPOSE = 'agent_api_key'  # security.models.FaceCheck.PURPOSE_CHOICES
 LAST_USED_RESOLUTION_SECONDS = 60
-# Failed key checks per address per minute; past it a bad key is answered
-# 429 and not recorded, except a revoked key's use or a guess at a real
-# prefix (still recorded once a minute each, views._worth_recording). A good
-# key from that address still works (shared NATs are common). The key is
-# still looked up.
+# Failed key checks per IP per minute; past it a bad signature is answered
+# 429 and not recorded, except a revoked key's use or a forgery against a
+# real key's address (still recorded once a minute each,
+# views._worth_recording). A good signature from that IP still works (shared
+# NATs are common).
 FAILED_AUTH_PER_IP_PER_MINUTE = 30
 
 MESSAGES = {
@@ -70,16 +75,22 @@ MESSAGES = {
     'kyc_required': 'Verifica tu identidad para obtener una clave de API.',
     'subscription_required': 'Las claves de API son un beneficio de la Cuenta inteligente.',
     'account_restricted': 'Tu cuenta no puede usar la API por ahora.',
-    'key_exists': 'Ya tienes una clave de API. Puedes verla o cambiarla.',
-    'key_unreadable': 'Ya no podemos mostrarte esta clave. Cámbiala para obtener una nueva.',
+    'key_exists': 'Ya tienes una clave de API. Puedes cambiarla o revocarla.',
     'no_key': 'Todavía no tienes una clave de API.',
+    'bad_address': 'Esa no es una dirección válida. Copia la dirección pública de tu bot (0x seguida de 40 '
+                   'caracteres).',
+    'own_wallet_address': 'Esa es la dirección de tu billetera de Confío. Usa una clave nueva, solo para tu bot.',
+    'address_in_use': 'Esa dirección ya es la clave de API de otra cuenta. Usa una clave nueva para tu bot.',
+    'same_address': 'Esa ya es tu clave de API.',
+    'bad_registration': 'La firma de registro no es válida. Fírmala con la clave de tu bot, para la dirección de '
+                        'tu billetera de Confío, hace menos de 10 minutos.',
     'face_required': 'Confirma que eres tú con tu rostro para continuar.',
     'face_unavailable': 'La verificación con tu rostro no está disponible por ahora.',
     'unavailable': 'Las claves de API no están disponibles por ahora. Intenta de nuevo más tarde.',
 }
 
 # Operations whose refusals are recorded (AgentApiKeyEvent 'refused').
-RECORDED_OPERATIONS = ('create', 'reveal', 'rotate', 'revoke')
+RECORDED_OPERATIONS = ('register', 'replace', 'revoke')
 REFUSALS_PER_DAY = 200
 # With the cache down (no de-duplication possible): per process, per minute.
 NO_CACHE_REFUSALS_PER_MINUTE = 30
@@ -94,74 +105,86 @@ class KeyRefused(Exception):
         super().__init__(code)
 
 
-class KeysUnavailable(RuntimeError):
-    """AGENT_API_SECRET_KEY is missing or not a Fernet key: fail closed."""
+# ── The key: an address ─────────────────────────────────────────────────
+
+_ADDRESS = re.compile(r'^0x[0-9a-fA-F]{40}$')
+ZERO_ADDRESS = '0x' + '0' * 40
 
 
-# ── Secrets ──────────────────────────────────────────────────────────────
+def normalize_address(value) -> str | None:
+    """The lowercase address, or None. Mixed case must be a correct EIP-55
+    checksum (a mistyped character is caught, never registered)."""
+    from eth_utils import to_checksum_address
 
-def _secret_key() -> bytes:
-    """AGENT_API_SECRET_KEY both seals the keys and (derived) checks them:
-    changing it ends every key at once (calls answer invalid_api_key; Perfil
-    says the key can no longer be shown, key_unreadable, before any Face is
-    spent; the owner rotates it). Change it only to end every key on purpose."""
-    from security.face_step_up import _setting
-
-    value = str(_setting('AGENT_API_SECRET_KEY', '') or '').strip()
-    if not value:
-        raise KeysUnavailable('AGENT_API_SECRET_KEY is not configured')
-    try:
-        Fernet(value.encode())
-    except (ValueError, TypeError) as exc:
-        raise KeysUnavailable('AGENT_API_SECRET_KEY is not a Fernet key') from exc
-    return value.encode()
-
-
-def configured() -> bool:
-    try:
-        _secret_key()
-        return True
-    except KeysUnavailable:
-        return False
-
-
-def _fernet() -> Fernet:
-    return Fernet(_secret_key())
-
-
-def _digest(token: str) -> str:
-    # Its own derivation of the sealing key: the HMAC key is never the
-    # Fernet key itself.
-    mac_key = hashlib.sha256(b'confio-agent-api-hmac:' + _secret_key()).digest()
-    return hmac.new(mac_key, token.encode('utf-8'), hashlib.sha256).hexdigest()
-
-
-def _mint() -> tuple[str, str]:
-    prefix = secrets.token_hex(8)
-    return prefix, f'{MARKER}_{prefix}_{secrets.token_urlsafe(32)}'
-
-
-def _seal(token: str) -> str:
-    return _fernet().encrypt(token.encode('utf-8')).decode('ascii')
-
-
-def _unseal(blob: str) -> str:
-    try:
-        return _fernet().decrypt(blob.encode('ascii')).decode('utf-8')
-    except (InvalidToken, ValueError) as exc:
-        raise KeysUnavailable('sealed token unreadable') from exc
-
-
-def parse(token: str) -> tuple[str, str] | None:
-    """(prefix, token) of a well-formed key, else None."""
-    if not isinstance(token, str) or len(token) > 200:
+    text = str(value or '').strip()
+    if not _ADDRESS.match(text):
         return None
-    parts = token.split('_', 2)
-    if len(parts) != 3 or parts[0] != MARKER or len(parts[1]) != 16 or not parts[2]:
+    body = text[2:]
+    if body != body.lower() and body != body.upper() and to_checksum_address(text) != text:
         return None
-    if any(c not in '0123456789abcdef' for c in parts[1]):
-        return None
-    return parts[1], token
+    text = text.lower()
+    return None if text == ZERO_ADDRESS else text
+
+
+def _own_addresses(user) -> set[str]:
+    """The person's Confío wallets (personal and Cuenta inteligente): never a
+    bot's key (a wallet's own key in a bot is a wallet key on a server)."""
+    from smart_account.context import own_account, personal_account
+
+    found = set()
+    personal = personal_account(user)
+    if personal is not None and personal.bsc_address:
+        found.add(personal.bsc_address.lower())
+    smart = own_account(user)
+    if smart is not None and smart.contract_address:
+        found.add(smart.contract_address.lower())
+    return found
+
+
+def _checked_address(user, value) -> str:
+    address = normalize_address(value)
+    if address is None:
+        raise KeyRefused('bad_address')
+    if address in _own_addresses(user):
+        raise KeyRefused('own_wallet_address')
+    return address
+
+
+# Proof that the person registering an address holds its key: the bot signs
+# RegisterAgentKey{owner: the person's personal Confío wallet, signedAt} and
+# the member pastes that signature with the address. Nobody can register an
+# address whose key they do not hold (a bot's address is public), and a
+# signature made for one person's wallet registers it for nobody else.
+REGISTRATION_WINDOW_SECONDS = 600
+REGISTER_TYPES = {
+    'RegisterAgentKey': [{'name': 'owner', 'type': 'address'}, {'name': 'signedAt', 'type': 'uint64'}],
+}
+
+
+def registration_typed(owner: str, signed_at: int) -> dict:
+    return {'types': {'EIP712Domain': EIP712_TYPES['EIP712Domain'], **REGISTER_TYPES},
+            'primaryType': 'RegisterAgentKey', 'domain': eip712_domain(),
+            'message': {'owner': owner, 'signedAt': int(signed_at)}}
+
+
+def _proved(user, address: str, signature, signed_at) -> None:
+    """Raises KeyRefused unless `signature` is the bot's (address) for this
+    person's personal wallet, signed within the window."""
+    from smart_account.context import personal_account
+
+    personal = personal_account(user)
+    owner = (getattr(personal, 'bsc_address', '') or '').lower()
+    if not owner:
+        raise KeyRefused('no_account')
+    stamp = str(signed_at or '').strip()
+    text = str(signature or '').strip()
+    if not stamp.isascii() or not stamp.isdigit() or len(stamp) > 12 or not _SIGNATURE.match(text):
+        raise KeyRefused('bad_registration')
+    if abs(time.time() - int(stamp)) > REGISTRATION_WINDOW_SECONDS:
+        raise KeyRefused('bad_registration')
+    signer, _digest = _recover(registration_typed(owner, int(stamp)), text)
+    if signer != address:
+        raise KeyRefused('bad_registration')
 
 
 # ── Who may hold a key ───────────────────────────────────────────────────
@@ -241,8 +264,6 @@ def client_refusal(client: ClientInfo) -> str:
 
 
 def _gate(user, client: ClientInfo) -> None:
-    if not configured():
-        raise KeyRefused('unavailable')
     code = client_refusal(client) or holder_refusal(user)
     if code:
         raise KeyRefused(code)
@@ -275,11 +296,11 @@ def _face(user, op: str, identifier, face_session_id: str) -> str:
     full, passed, purpose 'agent_api_key'. Returns the action key it was
     spent under; raises KeyRefused when that check is not usable.
 
-    Named, never "any check the person has": the answer to these
-    operations is the key itself, so a stolen session racing the owner's
-    own Face check must not be able to spend it. Its own purpose: a check
-    given to see a key never approves a send, and a check given for a send
-    never shows a key. Each operation spends its own check."""
+    Named, never "any check the person has": these operations decide who
+    may trade for the account, so a stolen session racing the owner's own
+    Face check must not be able to spend it. Its own purpose: a check given
+    for a key never approves a send, and a check given for a send never
+    registers a key. Each operation spends its own check."""
     from security.face_step_up import CHALLENGE_FULL, WITHDRAWAL_WINDOW
     from security.models import FaceCheck
 
@@ -320,7 +341,7 @@ def _event(key, user, action, client: ClientInfo | None, face_action_key='', *, 
 
 
 def record_refusal(user, operation: str, code: str, client: ClientInfo | None) -> None:
-    """A refused create/reveal/rotate/revoke of an identified person
+    """A refused register/replace/revoke of an identified person
     (probing with a stolen session shows up here), at most once per person,
     operation and reason per minute. Never raises. A Cuenta inteligente
     context never gets this far: SmartContextGateMiddleware refuses these
@@ -379,75 +400,70 @@ def live_key(user):
 # is consumed only by an operation that happened. Locks: the user row first,
 # then the key row, on every path; the holder checks run again under it.
 
-def create(user, client: ClientInfo, face_session_id: str) -> tuple[AgentApiKey, str]:
+def _cancel_unsent_orders(key) -> int:
+    """A key that stops stops its orders too: the ones not yet sent are
+    cancelled in the same transaction ('key_revoked'). One already sent or
+    being sent is left to its receipt (the executor's claim only takes a
+    'pending' row, and checks the key again right before sending)."""
+    from smart_account.models import SmartRelayTrade
+
+    return SmartRelayTrade.objects.filter(agent_order__key=key, source='api', status='pending').update(
+        status='cancelled', error_code='key_revoked', updated_at=timezone.now())
+
+
+def _new_key(user, address, replaces=None) -> AgentApiKey:
+    try:
+        with transaction.atomic():
+            return AgentApiKey.objects.create(user=user, address=address, replaces=replaces)
+    except IntegrityError as exc:
+        # Two registrations at once (one live key per person), or the
+        # address is another account's live key (one live key per address).
+        if AgentApiKey.objects.filter(address=address, revoked_at__isnull=True).exclude(user=user).exists():
+            raise KeyRefused('address_in_use') from exc
+        raise KeyRefused('key_exists') from exc
+
+
+def register(user, client: ClientInfo, address, signature, signed_at, face_session_id: str) -> AgentApiKey:
+    """The bot's address becomes the person's key (they had none)."""
     _gate(user, client)
+    address = _checked_address(user, address)
+    _proved(user, address, signature, signed_at)
     if live_key(user) is not None:
         raise KeyRefused('key_exists')
-    prefix, token = _mint()
+    if AgentApiKey.objects.filter(address=address, revoked_at__isnull=True).exists():
+        raise KeyRefused('address_in_use')
     with transaction.atomic():
         _recheck(user.pk)
-        face_key = _face(user, 'create', 'new', face_session_id)
-        try:
-            with transaction.atomic():
-                key = AgentApiKey.objects.create(user=user, prefix=prefix, secret_hmac=_digest(token),
-                                                 sealed_token=_seal(token))
-        except IntegrityError as exc:
-            # Two creates at once: the unique live-key constraint kept one
-            # (and this refusal rolls this one's Face spend back).
-            raise KeyRefused('key_exists') from exc
+        face_key = _face(user, 'register', address, face_session_id)
+        # Any refusal below rolls the Face spend back with it.
+        key = _new_key(user, address)
         _event(key, user, 'issued', client, face_key)
-    return key, token
+    return key
 
 
-def readable(key) -> bool:
-    """The key can be shown again (its seal opens with today's secret)."""
-    if key is None or not key.sealed_token:
-        return False
-    try:
-        _unseal(key.sealed_token)
-        return True
-    except KeysUnavailable:
-        return False
-
-
-def reveal(user, client: ClientInfo, face_session_id: str) -> tuple[AgentApiKey, str]:
+def replace(user, client: ClientInfo, address, signature, signed_at, face_session_id: str) -> AgentApiKey:
+    """A new address replaces the live key; the old one stops at once."""
     _gate(user, client)
-    with transaction.atomic():
-        _recheck(user.pk)
-        key = AgentApiKey.objects.select_for_update().filter(user=user, revoked_at__isnull=True).first()
-        if key is None:
-            raise KeyRefused('no_key')
-        # Opened before Face is spent: a key sealed under an earlier secret
-        # can only be rotated, and nobody pays a check to learn that.
-        try:
-            token = _unseal(key.sealed_token) if key.sealed_token else None
-        except KeysUnavailable:
-            token = None
-        if token is None:
-            raise KeyRefused('key_unreadable')
-        face_key = _face(user, 'reveal', key.pk, face_session_id)
-        _event(key, user, 'revealed', client, face_key)
-    return key, token
-
-
-def rotate(user, client: ClientInfo, face_session_id: str) -> tuple[AgentApiKey, str]:
-    _gate(user, client)
-    prefix, token = _mint()
+    address = _checked_address(user, address)
+    _proved(user, address, signature, signed_at)
     with transaction.atomic():
         _recheck(user.pk)
         old = AgentApiKey.objects.select_for_update().filter(user=user, revoked_at__isnull=True).first()
         if old is None:
             raise KeyRefused('no_key')
-        face_key = _face(user, 'rotate', old.pk, face_session_id)
+        if old.address == address:
+            raise KeyRefused('same_address')
+        if AgentApiKey.objects.filter(address=address, revoked_at__isnull=True).exists():
+            raise KeyRefused('address_in_use')
+        face_key = _face(user, 'replace', old.pk, face_session_id)
         old.revoked_at = timezone.now()
         old.revoked_reason = 'rotated'
-        old.sealed_token = ''
-        old.save(update_fields=['revoked_at', 'revoked_reason', 'sealed_token'])
-        key = AgentApiKey.objects.create(user=user, prefix=prefix, secret_hmac=_digest(token),
-                                         sealed_token=_seal(token), replaces=old)
+        old.save(update_fields=['revoked_at', 'revoked_reason'])
+        _cancel_unsent_orders(old)
+        key = _new_key(user, address, replaces=old)
         _event(old, user, 'rotated', client, face_key)
         _event(key, user, 'issued', client, face_key)
-    return key, token
+    return key
 
 
 def revoke(user, client: ClientInfo | None, reason: str = 'revoked', actor=None,
@@ -466,8 +482,8 @@ def revoke(user, client: ClientInfo | None, reason: str = 'revoked', actor=None,
             return None
         key.revoked_at = timezone.now()
         key.revoked_reason = reason
-        key.sealed_token = ''
-        key.save(update_fields=['revoked_at', 'revoked_reason', 'sealed_token'])
+        key.save(update_fields=['revoked_at', 'revoked_reason'])
+        _cancel_unsent_orders(key)
         _event(key, user, 'revoked', client, actor=actor)
     return key
 
@@ -475,12 +491,12 @@ def revoke(user, client: ClientInfo | None, reason: str = 'revoked', actor=None,
 # ── Checking a key (the API) ─────────────────────────────────────────────
 
 class ApiAuthError(Exception):
-    def __init__(self, code: str, status: int, key=None, prefix_known: bool = False):
+    def __init__(self, code: str, status: int, key=None, address_known: bool = False):
         self.code = code
         self.status = status
         self.key = key
-        # A wrong secret on a real key's prefix (a guess at someone's key).
-        self.prefix_known = prefix_known
+        # A bad signature naming a real key's address (a forgery attempt).
+        self.address_known = address_known
         super().__init__(code)
 
 
@@ -588,48 +604,142 @@ def rate_limit() -> int:
     return int(getattr(settings, 'AGENT_API_RATE_LIMIT_PER_MINUTE', 60))
 
 
-def authenticate(token: str, ip: str | None = None) -> AgentApiKey:
-    """The live key behind `token`, its owner still entitled. Raises
-    ApiAuthError: 401 for a bad key; 429 'rate_limited' past the live key's
-    per-minute limit (counted right after the key matches, before any other
-    work, so calls refused for the owner count too); 403 for an owner no
-    longer entitled; 429 'auth_rate_limited' for a bad or revoked key from
-    an address that keeps failing (a good key from that address still
-    works); 503 when keys cannot be checked."""
+SCHEME = 'Confio-Agent'
+# A signed request is good this long either side of its timestamp.
+TIMESTAMP_WINDOW_SECONDS = 30
+MAX_BODY_BYTES = 8192
+EIP712_TYPES = {
+    'EIP712Domain': [{'name': 'name', 'type': 'string'}, {'name': 'version', 'type': 'string'},
+                     {'name': 'chainId', 'type': 'uint256'}],
+    'AgentRequest': [{'name': 'method', 'type': 'string'}, {'name': 'path', 'type': 'string'},
+                     {'name': 'query', 'type': 'string'}, {'name': 'timestamp', 'type': 'uint64'},
+                     {'name': 'bodyHash', 'type': 'bytes32'}],
+}
+_HEADER_FIELDS = ('address', 'timestamp', 'signature')
+
+
+def eip712_domain() -> dict:
+    """Per network (BSC_CHAIN_ID: 56 mainnet, 97 testnet): a request signed
+    for testnet is never good on mainnet, even from the same bot key."""
+    from django.conf import settings
+
+    return {'name': 'Confio Agent API', 'version': '1', 'chainId': int(getattr(settings, 'BSC_CHAIN_ID', 56))}
+_SIGNATURE = re.compile(r'^0x[0-9a-fA-F]{130}$')
+
+
+@dataclass
+class SignedRequest:
+    address: str
+    timestamp: int
+    signature: str
+
+
+def parse_authorization(value) -> SignedRequest | None:
+    """`Confio-Agent address=0x…,timestamp=<unix seconds>,signature=0x…`
+    (fields in any order, each once), else None."""
+    if isinstance(value, bytes):
+        try:
+            value = value.decode('ascii')
+        except UnicodeDecodeError:
+            return None
+    text = str(value or '').strip()
+    if len(text) > 400:
+        return None
+    scheme, _, rest = text.partition(' ')
+    if scheme.lower() != SCHEME.lower():
+        return None
+    fields = {}
+    for part in rest.split(','):
+        name, sep, item = part.strip().partition('=')
+        name = name.strip().lower()
+        if not sep or name not in _HEADER_FIELDS or name in fields:
+            return None
+        fields[name] = item.strip()
+    if set(fields) != set(_HEADER_FIELDS):
+        return None
+    address = normalize_address(fields['address'])
+    stamp = fields['timestamp']
+    if address is None or not stamp.isascii() or not stamp.isdigit() or len(stamp) > 12:
+        return None
+    if not _SIGNATURE.match(fields['signature']):
+        return None
+    return SignedRequest(address, int(stamp), fields['signature'])
+
+
+def typed_request(method: str, path: str, query: str, timestamp: int, body: bytes) -> dict:
+    """The EIP-712 message a request's signature covers (docs: DOCS['auth'])."""
+    from eth_utils import keccak
+
+    return {'types': EIP712_TYPES, 'primaryType': 'AgentRequest', 'domain': eip712_domain(),
+            'message': {'method': method.upper(), 'path': path, 'query': query, 'timestamp': int(timestamp),
+                        'bodyHash': keccak(body or b'')}}
+
+
+def _recover(typed: dict, signature: str) -> tuple[str | None, bytes]:
+    """(signer, the signed digest), signer None when it does not recover."""
+    from eth_account import Account
+    from eth_account.messages import _hash_eip191_message, encode_typed_data
+
+    signable = encode_typed_data(full_message=typed)
+    digest = _hash_eip191_message(signable)
+    try:
+        return Account._recover_hash(digest, signature=bytes.fromhex(signature[2:])).lower(), digest
+    except Exception:  # noqa: BLE001 — a malformed or non-canonical signature recovers nobody
+        return None, digest
+
+
+def authenticate(signed: SignedRequest | None, *, method: str, path: str, query: str, body: bytes,
+                 ip: str | None = None) -> AgentApiKey:
+    """The live key that signed this request, its owner still entitled.
+    Raises ApiAuthError: 401 for a bad or stale signature, an unknown or
+    revoked key; 429 'rate_limited' past the live key's
+    per-minute limit (counted right after the signature checks, before any
+    other work, so calls refused for the owner count too); 403 for an owner
+    no longer entitled; 429 'auth_rate_limited' for bad signatures from an
+    IP that keeps failing (a good one from that IP still works)."""
     from django.core.cache import cache
 
     flooded = int(cache.get(ip_bucket_name('authfail', ip)) or 0) >= FAILED_AUTH_PER_IP_PER_MINUTE
     try:
-        return _authenticate(token, ip)
+        return _authenticate(signed, method=method, path=path, query=query, body=body, ip=ip)
     except ApiAuthError as exc:
         if exc.status == 401:
             if flooded:
                 # Keeps what was learnt: the trail still records a revoked
-                # key's use or a guess at a real key from this address.
-                raise ApiAuthError('auth_rate_limited', 429, exc.key, prefix_known=exc.prefix_known) from exc
+                # key's use or a forgery against a real key from this IP.
+                raise ApiAuthError('auth_rate_limited', 429, exc.key, address_known=exc.address_known) from exc
             _bump(ip_bucket_name('authfail', ip))
         raise
 
 
-def _authenticate(token: str, ip: str | None) -> AgentApiKey:
-    parsed = parse(token)
-    if parsed is None:
+def _authenticate(signed, *, method, path, query, body, ip) -> AgentApiKey:
+    # No replay cache: a signature is good for TIMESTAMP_WINDOW_SECONDS, and
+    # every write is idempotent by a signed id (orders: client_order_id), so
+    # a copy of a signed request repeats it, never adds to it; a copy of a
+    # refused one is refused again (orders.place). A bot may send the same
+    # GET twice in a second. A new write endpoint must keep that rule.
+    if signed is None:
         raise ApiAuthError('invalid_api_key', 401)
-    prefix, token = parsed
-    try:
-        digest = _digest(token)
-    except KeysUnavailable as exc:
-        raise ApiAuthError('unavailable', 503) from exc
-    key = AgentApiKey.objects.select_related('user').filter(prefix=prefix).first()
+    if abs(time.time() - signed.timestamp) > TIMESTAMP_WINDOW_SECONDS:
+        raise ApiAuthError('stale_timestamp', 401)
+    if len(body or b'') > MAX_BODY_BYTES:
+        raise ApiAuthError('bad_request', 400)
+    signer, digest = _recover(typed_request(method, path, query, signed.timestamp, body), signed.signature)
+    key = (AgentApiKey.objects.select_related('user').filter(address=signed.address, revoked_at__isnull=True)
+           .first())
+    if signer != signed.address:
+        # Never put on the address's owner: an address is public.
+        known = key is not None or AgentApiKey.objects.filter(address=signed.address).exists()
+        raise ApiAuthError('invalid_api_key', 401, address_known=known)
     if key is None:
-        raise ApiAuthError('invalid_api_key', 401)
-    if not hmac.compare_digest(key.secret_hmac, digest):
-        # A wrong secret is never put on the prefix's owner: the prefix is
-        # not secret (it is the hint shown in Perfil and admin).
-        raise ApiAuthError('invalid_api_key', 401, prefix_known=True)
-    if key.revoked_at is not None:
-        # The owner's own old key: theirs to see in the trail.
-        raise ApiAuthError('invalid_api_key', 401, key)
+        # A real signature by a key that is no longer live: the owner's own
+        # old key, theirs to see in the trail.
+        old = (AgentApiKey.objects.select_related('user').filter(address=signed.address)
+               .order_by('-revoked_at').first())
+        raise ApiAuthError('invalid_api_key', 401, old)
+    # Which signed request this is (orders.place: a copy of a refused order
+    # gets the same refusal).
+    key.request_digest = digest.hex()
     if count_key_call(key) > rate_limit():
         raise ApiAuthError('rate_limited', 429, key)
     user = key.user

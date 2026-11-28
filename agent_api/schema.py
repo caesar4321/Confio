@@ -1,11 +1,16 @@
 """The app's side of agent API keys (Perfil, Android only).
 
+The member's bot makes its own key pair and keeps the private half; the
+member registers its public address here (registerAgentApiKey) and can
+replace it (replaceAgentApiKey) or revoke it. Confío never generates or
+shows anything that can sign.
+
 Identity is the JWT person in their personal context; a business, employee
-or Cuenta inteligente context is refused. Creating, showing again and
-rotating each spend one fresh full Confío Face check of its own purpose:
-the app runs startFaceCheck(purpose: "agent_api_key") + completeFaceCheck
-first and passes that check's sessionId as faceSessionId (only that check
-is spent; a 'withdrawal' check is never accepted here); the answer says
+or Cuenta inteligente context is refused. Registering and replacing each
+spend one fresh full Confío Face check of its own purpose: the app runs
+startFaceCheck(purpose: "agent_api_key") + completeFaceCheck first and
+passes that check's sessionId as faceSessionId (only that check is spent; a
+'withdrawal' check is never accepted here); the answer says
 next_step='face_check' when it is not usable. Revoking asks for nothing.
 """
 import logging
@@ -22,13 +27,12 @@ DOCS_PATH = '/api/agent/v1/'
 
 class AgentApiKeyStatusType(graphene.ObjectType):
     has_key = graphene.Boolean(required=True)
-    key_hint = graphene.String(description='cfa_<prefix>_… of the live key; never the key itself')
+    address = graphene.String(description="The live key: the bot's public address (0x…, lowercase)")
+    key_hint = graphene.String(description='The address shortened (0x1234…abcd)')
     created_at = graphene.DateTime()
     last_used_at = graphene.DateTime()
-    can_get_key = graphene.Boolean(required=True, description='Creating a key would pass every check but Face')
-    can_reveal = graphene.Boolean(required=True, description='Showing the key again would pass every check but '
-                                                              'Face (false with a refusal_code: that comes first; '
-                                                              'else, with has_key true, the key must be rotated)')
+    can_register = graphene.Boolean(required=True, description='Registering (or replacing) a key would pass '
+                                                               'every check but Face')
     refusal_code = graphene.String(description='android_only | update_required | kyc_required | '
                                                'subscription_required | account_restricted | face_unavailable | '
                                                'unavailable')
@@ -38,17 +42,19 @@ class AgentApiKeyStatusType(graphene.ObjectType):
 
 class AgentApiKeyResultType(graphene.ObjectType):
     success = graphene.Boolean(required=True)
-    error = graphene.String()
+    error = graphene.String(description='bad_address | bad_registration | own_wallet_address | address_in_use | '
+                                        'same_address | '
+                                        'key_exists | no_key | face_required | … (refusal codes)')
     message = graphene.String(description='Spanish, for the member')
     next_step = graphene.String(description="'face_check' when a Confío Face check is needed first")
-    api_key = graphene.String(description='The whole key (create, reveal, rotate only)')
+    address = graphene.String()
     key_hint = graphene.String()
     created_at = graphene.DateTime()
 
 
 def _docs_url(request) -> str:
-    """Always https (a bot copying this base URL must never send its key in
-    clear), on the host that answered (validated by ALLOWED_HOSTS)."""
+    """Always https (a bot copying this base URL must never send its orders
+    in clear), on the host that answered (validated by ALLOWED_HOSTS)."""
     try:
         return f'https://{request.get_host()}{DOCS_PATH}'
     except Exception:  # noqa: BLE001 — no request host (tests, scripts)
@@ -79,64 +85,59 @@ def _jwt_user(info):
     return user if user is not None and getattr(user, 'is_authenticated', False) else None
 
 
-def _run(info, name, operation, with_token=True):
+def _run(info, name, operation):
     client = None
     try:
         client = keys.ClientInfo.from_request(info.context)
         user = _person(info)
-        result = operation(user, client)
+        key = operation(user, client)
     except keys.KeyRefused as exc:
         # Against the JWT person even when the context was refused (a stolen
         # session probing from a business context shows up too; a smart
         # context is stopped earlier, by SmartContextGateMiddleware).
         keys.record_refusal(_jwt_user(info), name, exc.code, client)
         return _refused(exc)
-    except keys.KeysUnavailable:
-        logger.error('agent api keys unavailable (AGENT_API_SECRET_KEY)')
-        keys.record_refusal(_jwt_user(info), name, 'unavailable', client)
-        return _refused(keys.KeyRefused('unavailable'))
     except Exception:  # noqa: BLE001
         logger.exception('agent api key operation failed')
         keys.record_refusal(_jwt_user(info), name, 'unavailable', client)
         return _refused(keys.KeyRefused('unavailable'))
-    if with_token:
-        key, token = result
-        return AgentApiKeyResultType(success=True, api_key=token, key_hint=key.hint, created_at=key.created_at)
-    return AgentApiKeyResultType(success=True, key_hint=result.hint if result else None)
+    return AgentApiKeyResultType(success=True, address=key.address, key_hint=key.hint, created_at=key.created_at)
 
 
 FACE_SESSION_HELP = ('The sessionId startFaceCheck(purpose: "agent_api_key") returned, once completeFaceCheck '
                      'passed: only that check is spent')
+ADDRESS_HELP = "The bot's public address (0x + 40 hex; mixed case must be a correct EIP-55 checksum)"
+SIGNATURE_HELP = ("The bot's EIP-712 signature of RegisterAgentKey{owner: the person's personal Confío wallet, "
+                  "signedAt}: proof the person holds the address's key")
+SIGNED_AT_HELP = 'signedAt of that signature, unix seconds (within 10 minutes)'
 
 
-class CreateAgentApiKey(graphene.Mutation):
+class RegisterAgentApiKey(graphene.Mutation):
     class Arguments:
+        address = graphene.String(required=True, description=ADDRESS_HELP)
+        signature = graphene.String(required=True, description=SIGNATURE_HELP)
+        signed_at = graphene.String(required=True, description=SIGNED_AT_HELP)
         face_session_id = graphene.String(required=True, description=FACE_SESSION_HELP)
 
     Output = AgentApiKeyResultType
 
-    def mutate(self, info, face_session_id):
-        return _run(info, 'create', lambda user, client: keys.create(user, client, face_session_id))
+    def mutate(self, info, address, signature, signed_at, face_session_id):
+        return _run(info, 'register', lambda user, client: keys.register(
+            user, client, address, signature, signed_at, face_session_id))
 
 
-class RevealAgentApiKey(graphene.Mutation):
+class ReplaceAgentApiKey(graphene.Mutation):
     class Arguments:
+        address = graphene.String(required=True, description=ADDRESS_HELP)
+        signature = graphene.String(required=True, description=SIGNATURE_HELP)
+        signed_at = graphene.String(required=True, description=SIGNED_AT_HELP)
         face_session_id = graphene.String(required=True, description=FACE_SESSION_HELP)
 
     Output = AgentApiKeyResultType
 
-    def mutate(self, info, face_session_id):
-        return _run(info, 'reveal', lambda user, client: keys.reveal(user, client, face_session_id))
-
-
-class RotateAgentApiKey(graphene.Mutation):
-    class Arguments:
-        face_session_id = graphene.String(required=True, description=FACE_SESSION_HELP)
-
-    Output = AgentApiKeyResultType
-
-    def mutate(self, info, face_session_id):
-        return _run(info, 'rotate', lambda user, client: keys.rotate(user, client, face_session_id))
+    def mutate(self, info, address, signature, signed_at, face_session_id):
+        return _run(info, 'replace', lambda user, client: keys.replace(
+            user, client, address, signature, signed_at, face_session_id))
 
 
 class RevokeAgentApiKey(graphene.Mutation):
@@ -148,7 +149,7 @@ class RevokeAgentApiKey(graphene.Mutation):
             if key is None:
                 raise keys.KeyRefused('no_key')
             return key
-        return _run(info, 'revoke', revoke, with_token=False)
+        return _run(info, 'revoke', revoke)
 
 
 class Query(graphene.ObjectType):
@@ -163,7 +164,7 @@ class Query(graphene.ObjectType):
             return _status(info, user)
         except Exception:  # noqa: BLE001 — never fail the shared Perfil query
             logger.exception('agent api key status failed')
-            return AgentApiKeyStatusType(has_key=False, can_get_key=False, can_reveal=False,
+            return AgentApiKeyStatusType(has_key=False, can_register=False,
                                          refusal_code='unavailable', refusal_message=keys.MESSAGES['unavailable'],
                                          docs_url=_docs_url(info.context))
 
@@ -172,26 +173,20 @@ def _status(info, user):
     """The status fields (resolve_agent_api_key guards it)."""
     key = keys.live_key(user)
     client = keys.ClientInfo.from_request(info.context)
-    code = ('' if keys.configured() else 'unavailable') or keys.client_refusal(client) or keys.holder_refusal(user)
+    code = keys.client_refusal(client) or keys.holder_refusal(user)
     message = keys.MESSAGES.get(code)
     if not code:
         # What _face would refuse after the person paid for a check.
         code, face_message = keys.face_refusal(user)
         message = face_message or keys.MESSAGES.get(code)
-    if key is not None and not code:
-        code = 'key_exists'
     return AgentApiKeyStatusType(
-        has_key=key is not None, key_hint=key.hint if key else None,
+        has_key=key is not None, address=key.address if key else None, key_hint=key.hint if key else None,
         created_at=key.created_at if key else None, last_used_at=key.last_used_at if key else None,
-        # Only when a reveal would pass every check but Face.
-        can_get_key=not code, can_reveal=code in ('', 'key_exists') and keys.readable(key),
-        refusal_code=None if code in ('', 'key_exists') else code,
-        refusal_message=None if code in ('', 'key_exists') else message,
+        can_register=not code, refusal_code=code or None, refusal_message=message if code else None,
         docs_url=_docs_url(info.context))
 
 
 class Mutation(graphene.ObjectType):
-    create_agent_api_key = CreateAgentApiKey.Field()
-    reveal_agent_api_key = RevealAgentApiKey.Field()
-    rotate_agent_api_key = RotateAgentApiKey.Field()
+    register_agent_api_key = RegisterAgentApiKey.Field()
+    replace_agent_api_key = ReplaceAgentApiKey.Field()
     revoke_agent_api_key = RevokeAgentApiKey.Field()

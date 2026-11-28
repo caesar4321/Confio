@@ -632,3 +632,228 @@ class ServedCardTests(SmartAccountTestCase):
                                        created_at=now - timedelta(minutes=1)),
                        SimpleNamespace(sender_type='USER', body='gracias', metadata={}, created_at=now)]
             self.assertEqual(payment_texts(history), ['gracias'], kind)
+
+
+def stock_call(selector='buy', fee=90):
+    """A router call shaped like quotes.stock_buy_call / stock_sell_call, with `fee` as its fee cap."""
+    from eth_abi import encode
+
+    from cusd_plus import sponsor_7702
+    quote = (56, 1, b'\x01' * 32, TOKEN, WAD, WAD, 2_000_000_000, 0 if selector == 'buy' else 1, b'\x00' * 32)
+    if selector == 'buy':
+        sel, types, args = sponsor_7702.SEL_STOCK_BUY, [sponsor_7702.GM_QUOTE_ABI, 'bytes', 'uint256', 'uint256',
+                                                       'uint256', 'uint256'], [quote, b'\x00' * 65, 1, 2, 2, fee]
+    else:
+        sel, types, args = sponsor_7702.SEL_STOCK_SELL, [sponsor_7702.GM_QUOTE_ABI, 'bytes', 'uint256', 'uint256',
+                                                        'uint256'], [quote, b'\x00' * 65, 2, 1, fee]
+    return {'to': '0x' + '51' * 20, 'value': '0', 'data': '0x' + sel + encode(types, args).hex()}
+
+
+def crypto_call(side='buy', fee=90):
+    from eth_abi import encode
+
+    from cusd_plus import crypto_policy
+    if side == 'buy':
+        data = crypto_policy.SEL_CRYPTO_BUY + encode(crypto_policy.BUY_TYPES, [1, WAD, 1, b'\x01', TOKEN, 1, fee]).hex()
+    else:
+        data = crypto_policy.SEL_CRYPTO_SELL + encode(crypto_policy.SELL_TYPES, [1, TOKEN, WAD, b'\x01', 1, 1, fee]).hex()
+    return {'to': '0x' + '52' * 20, 'value': '0', 'data': '0x' + data}
+
+
+class FullFeeTests(unittest.TestCase):
+    """Every API order pays cUSD's full 0.9%, each way (founder, 2026-11-28)."""
+
+    def check(self, kind, call, policy=(90, 'perimeter'), live=90):
+        with mock.patch('cusd_plus.stock_fees.client_fee_policy', return_value=policy), \
+                mock.patch('cusd_plus.crypto_policy.live_fee_bps', return_value=live):
+            return relay_trades.full_fee_refusal(kind, call)
+
+    def test_the_full_fee_both_ways_passes(self):
+        for kind, call in (('stock', stock_call('buy')), ('stock', stock_call('sell')),
+                           ('crypto', crypto_call('buy')), ('crypto', crypto_call('sell'))):
+            self.assertEqual(self.check(kind, call), '', (kind, call['data'][:10]))
+
+    def test_any_lower_fee_is_refused(self):
+        for kind, call in (('stock', stock_call('buy', fee=30)), ('stock', stock_call('sell', fee=89)),
+                           ('crypto', crypto_call('buy', fee=0)), ('crypto', crypto_call('sell', fee=60))):
+            self.assertEqual(self.check(kind, call), 'fee_not_full', (kind, call['data'][:10]))
+        # The call says 90 but cUSD charges less now: refused too.
+        self.assertEqual(self.check('stock', stock_call('buy'), live=60), 'fee_not_full')
+        self.assertEqual(self.check('crypto', crypto_call('sell'), live=0), 'fee_not_full')
+        # The legacy router's 0.30% math, or no fee policy at all.
+        self.assertEqual(self.check('stock', stock_call('buy'), policy=(30, 'router')), 'fee_not_full')
+        self.assertEqual(self.check('stock', stock_call('buy'), policy=None), 'fee_not_full')
+
+    def test_anything_unreadable_is_refused(self):
+        self.assertEqual(self.check('stock', {'data': '0xdeadbeef'}), 'fee_not_full')
+        self.assertEqual(self.check('crypto', {'data': '0x' + 'zz' * 8}), 'fee_unreadable')
+        self.assertEqual(self.check('stock', {'data': stock_call('buy')['data'][:80]}), 'fee_unreadable')
+        with mock.patch('cusd_plus.crypto_policy.live_fee_bps', side_effect=RuntimeError('rpc')), \
+                mock.patch('cusd_plus.stock_fees.client_fee_policy', return_value=(90, 'perimeter')):
+            self.assertEqual(relay_trades.full_fee_refusal('stock', stock_call('buy')), 'fee_unreadable')
+        # A crypto call where a stock one belongs (and back): never read as a fee.
+        self.assertEqual(self.check('stock', crypto_call('buy')), 'fee_not_full')
+        self.assertEqual(self.check('crypto', stock_call('buy')), 'fee_not_full')
+
+
+@override_settings(**V2)
+class ApiOrderExecutionTests(HandsOffBase):
+    """An order a bot signed (agent_api/orders.py): the same path, no chat."""
+
+    def setUp(self):
+        super().setUp()
+        self.rule = self.add_rule(cap=250)
+        self.row = SmartRelayTrade.objects.create(user=self.user, smart_account=self.own, nonce='api:a1',
+                                                  source='api', side='buy', asset_kind='stock', ticker='TSLA',
+                                                  amount_usd=Decimal('20'))
+        from agent_api.models import AgentApiKey, AgentApiOrder
+        self.api_key = AgentApiKey.objects.create(user=self.user, address='0x' + 'ad' * 20)
+        AgentApiOrder.objects.create(key=self.api_key, user=self.user, client_order_id='a1', request_id='req_x',
+                                     trade=self.row)
+        self.params = {'kind': 'stock_buy', 'venue': '0x' + '51' * 20, 'token_in': VAULT, 'token_out': TOKEN,
+                       'max_in': 20 * WAD, 'min_out': 1}
+        self.notes, self.venue = [], stock_call('buy')
+        self.route_code = 'go'
+        for target, kwargs in (
+                ('smart_account.hands_off.route', {'side_effect': lambda *a, **k: hands_off.Route(
+                    self.route_code, own=self.own, rule=self.rule)}),
+                ('smart_account.hands_off.gap_wait_seconds', {'return_value': 0}),
+                ('smart_account.relay_trades.asset_token', {'return_value': TOKEN}),
+                ('smart_account.relay_trades.build', {'side_effect': lambda *a: self.venue}),
+                ('smart_account.services.trade_parameters', {'side_effect': lambda c: dict(self.params)}),
+                ('smart_account.relay_policy.check_relay_trade', {'side_effect': lambda *a: dict(self.params)}),
+                ('smart_account.relay_trades.schedule_finish', {}),
+                ('cusd_plus.stock_fees.client_fee_policy', {'return_value': (90, 'perimeter')}),
+                ('cusd_plus.crypto_policy.live_fee_bps', {'side_effect': lambda: self.live_fee}),
+                ('assistant.service.post_system_note', {'side_effect': lambda u, body, tag, **k: (
+                    self.notes.append((body, tag)), (None, True))[1]})):
+            patcher = mock.patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.live_fee = 90
+
+    def test_the_full_fee_order_is_sent_and_nothing_is_said_in_the_chat(self):
+        sent = []
+
+        def send(own, calldata, kind, source_id, gas, claim):
+            sent.append(calldata)
+            claim(TX)
+            return SmartAccountRelayTx.objects.create(smart_account=self.own, kind=abi.RELAY_TRADE_KIND,
+                                                      source_id=source_id, calldata='0x', signed_tx_hash=TX,
+                                                      status='sent'), True
+        with mock.patch('smart_account.relayer.send_relayer_call', side_effect=send):
+            relay_trades.run(self.row.pk)
+        self.row.refresh_from_db()
+        self.assertEqual((self.row.status, len(sent)), ('sent', 1))
+        SmartAccountRelayTx.objects.filter(signed_tx_hash=TX).update(status='confirmed')
+        with mock.patch('smart_account.chain.receipt', return_value={'logs': []}):
+            relay_trades.finish(self.row.pk)
+        self.row.refresh_from_db()
+        self.assertEqual(self.row.status, 'done')
+        self.assertEqual(self.notes, [])
+
+    def test_less_than_the_full_fee_is_never_sent(self):
+        for venue, live in ((stock_call('buy', fee=30), 90), (stock_call('buy'), 60)):
+            self.row.status, self.row.error_code = 'pending', ''
+            self.row.save()
+            self.venue, self.live_fee = venue, live
+            with mock.patch('smart_account.relayer.send_relayer_call') as send:
+                relay_trades.run(self.row.pk)
+            send.assert_not_called()
+            self.row.refresh_from_db()
+            self.assertEqual((self.row.status, self.row.error_code), ('failed', 'fee_not_full'))
+        self.assertEqual(self.notes, [])
+
+    def test_a_chat_trade_is_not_held_to_the_api_check(self):
+        self.row.source = 'chat'
+        self.row.save()
+        self.venue = stock_call('buy', fee=30)
+        with mock.patch('smart_account.relay_trades._reply_state', return_value='shown'), \
+                mock.patch('smart_account.relayer.send_relayer_call',
+                           side_effect=lambda *a, **k: (k['claim'](TX), (None, True))[1]) as send:
+            relay_trades.run(self.row.pk)
+        send.assert_called_once()
+
+    def test_over_the_cap_ends_with_the_reason_and_no_card(self):
+        self.used = 240 * WAD
+        with mock.patch('smart_account.relayer.send_relayer_call') as send:
+            relay_trades.run(self.row.pk)
+        send.assert_not_called()
+        self.row.refresh_from_db()
+        self.assertEqual((self.row.status, self.row.error_code), ('failed', 'cap'))
+        self.assertEqual(self.notes, [])
+
+    def test_nothing_to_wait_for_ends_at_once(self):
+        for code, expected in (('no_rule', 'trade_rule_required'), ('move', 'insufficient_dollars'),
+                               ('topup', 'insufficient_dollars'), ('off', 'orders_unavailable')):
+            self.row.status, self.row.error_code = 'pending', ''
+            self.row.save()
+            self.route_code = code
+            relay_trades.run(self.row.pk)
+            self.row.refresh_from_db()
+            self.assertEqual((self.row.status, self.row.error_code), ('failed', expected), code)
+        self.assertEqual(self.notes, [])
+
+    def test_a_revoked_keys_order_is_never_sent(self):
+        from agent_api.models import AgentApiKey
+        from django.utils import timezone
+        AgentApiKey.objects.filter(pk=self.api_key.pk).update(revoked_at=timezone.now(), revoked_reason='revoked')
+        with mock.patch('smart_account.relayer.send_relayer_call') as send:
+            relay_trades.run(self.row.pk)
+        send.assert_not_called()
+        self.row.refresh_from_db()
+        self.assertEqual((self.row.status, self.row.error_code), ('cancelled', 'key_revoked'))
+        # A row with no order behind it (never made by the API) is never sent either.
+        orphan = SmartRelayTrade.objects.create(user=self.user, smart_account=self.own, nonce='api:zz', source='api',
+                                                side='buy', asset_kind='stock', ticker='TSLA', amount_usd=Decimal('5'))
+        with mock.patch('smart_account.relayer.send_relayer_call') as send:
+            relay_trades.run(orphan.pk)
+        send.assert_not_called()
+
+    def test_a_banned_owners_queued_order_is_never_sent(self):
+        from security.models import UserBan
+        UserBan.objects.create(user=self.user, ban_type='permanent', reason='fraud', reason_details='x')
+        with mock.patch('smart_account.relayer.send_relayer_call') as send:
+            relay_trades.run(self.row.pk)
+        send.assert_not_called()
+        self.row.refresh_from_db()
+        self.assertEqual((self.row.status, self.row.error_code), ('cancelled', 'account_restricted'))
+
+    def test_errors_and_the_sweep_never_post_in_the_chat(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+        for _ in range(relay_trades.MAX_ERRORS):
+            relay_trades.on_error(self.row.pk)
+        self.row.refresh_from_db()
+        self.assertEqual((self.row.status, self.row.error_code), ('failed', 'error'))
+        stale = SmartRelayTrade.objects.create(user=self.user, smart_account=self.own, nonce='api:a2', source='api',
+                                               side='buy', asset_kind='stock', ticker='TSLA', amount_usd=Decimal('5'))
+        SmartRelayTrade.objects.filter(pk=stale.pk).update(created_at=timezone.now() - timedelta(hours=7),
+                                                           updated_at=timezone.now() - timedelta(hours=7))
+        relay_trades.sweep()
+        stale.refresh_from_db()
+        self.assertEqual((stale.status, stale.error_code), ('failed', 'stale'))
+        self.assertEqual(self.notes, [])
+
+    def test_the_fee_is_read_fresh_not_from_the_cache(self):
+        from django.core.cache import cache
+        cache.set('crypto_cusd_fee_bps', 90, 60)
+        with mock.patch('cusd_plus.crypto_policy.live_fee_bps',
+                        side_effect=lambda: 50 if cache.get('crypto_cusd_fee_bps') is None else 90):
+            self.assertEqual(relay_trades.full_fee_refusal('stock', stock_call('buy')), 'fee_not_full')
+
+    def test_the_owner_hears_of_it_as_their_bots(self):
+        self.row.tx_hash = TX
+        self.row.save()
+        event = SimpleNamespace(tx_hash=TX, log_index=3, args={
+            'id': '7', 'tokenIn': VAULT, 'tokenOut': TOKEN, 'amountIn': str(20 * WAD), 'amountOut': str(WAD)})
+        with mock.patch('smart_account.notifications._send') as push, \
+                mock.patch('config.ops_alerts.send_ops_alert') as ops, \
+                mock.patch('smart_account.relay_trades._asset_name', return_value='TSLA'):
+            relay_trades.on_relay_traded(self.own, event)
+        push.assert_called_once()
+        self.assertIn('Lo pidió tu bot con tu clave de API.', push.call_args.args[2])
+        self.assertFalse(push.call_args.kwargs['security'])
+        ops.assert_not_called()
+        self.assertEqual(self.notes, [])

@@ -114,13 +114,13 @@ def said(texts: dict, lang: str) -> str:
 
 
 def create(user, *, nonce: str, side: str, asset_kind: str, ticker: str, amount, sell_all: bool, meta,
-           conversation_id=None, status: str = 'pending', lang: str = ''):
-    """The row for one "sí". The same question's second "sí" gets the first row back."""
+           conversation_id=None, status: str = 'pending', lang: str = '', source: str = 'chat'):
+    """The row for one "sí" (or one API order). The same question's second "sí" gets the first row back."""
     from .context import own_account
     from .models import SmartRelayTrade
     defaults = dict(smart_account=own_account(user), side=side, asset_kind=asset_kind, ticker=ticker,
                     amount_usd=None if sell_all or amount is None else Decimal(amount), sell_all=bool(sell_all),
-                    meta=kept_meta(meta, lang), status=status, conversation_id=conversation_id)
+                    meta=kept_meta(meta, lang), status=status, conversation_id=conversation_id, source=source)
     try:
         with transaction.atomic():
             row, created = SmartRelayTrade.objects.get_or_create(user=user, nonce=nonce, defaults=defaults)
@@ -231,6 +231,11 @@ GOLD = {'es': 'oro digital (XAUt)', 'pt': 'ouro digital (XAUt)', 'en': 'digital 
 
 def _post(row, key: str, **values) -> None:
     from assistant.service import post_system_note
+    if getattr(row, 'source', 'chat') == 'api':
+        # The bot reads its order's status from the API; the owner hears of
+        # every executed trade from on_relay_traded (push), never a chat note
+        # about a trade the chat never proposed.
+        return
     try:
         body = said(MESSAGES[key], lang_of(row)).format(**values)
         post_system_note(row.user, body, f'relay_trade:{row.internal_id}:{row.status}',
@@ -248,9 +253,13 @@ def _offer_mark(row) -> int:
 
 def _offer_raise(row) -> None:
     """Beyond the weekly cap (buys and sells count): never a bare refusal. The
-    trade waits for a higher cap, offered in the chat as the cap card."""
+    trade waits for a higher cap, offered in the chat as the cap card.
+    An API order ends instead ('cap'): no card to sign in a chat that never
+    asked, and the bot reads the reason."""
     from assistant.service import post_system_note
     from .models import SmartRelayTrade
+    if getattr(row, 'source', 'chat') == 'api':
+        return _end(row, 'failed', 'cap', note=None)
     SmartRelayTrade.objects.filter(pk=row.pk).update(status='waiting_rule', error_code='cap',
                                                      updated_at=timezone.now())
     try:
@@ -344,6 +353,70 @@ def build(row, own, rule) -> dict:
     return quotes.crypto_sell_call(crypto, dollar, units)['call']
 
 
+def _api_key_live(row) -> bool:
+    """The API order's key is still live (agent_api.keys.revoke cancels the
+    unsent rows too; this covers one already in a worker's hands)."""
+    from agent_api.models import AgentApiOrder
+
+    return AgentApiOrder.objects.filter(trade_id=row.pk, key__revoked_at__isnull=True).exists()
+
+
+# What an API order that cannot go says (agent_api/orders.py uses the same codes before it makes a row).
+API_ROUTE_CODES = {'no_rule': 'trade_rule_required', 'move': 'insufficient_dollars',
+                   'topup': 'insufficient_dollars', 'migrate': 'account_upgrade_required',
+                   'paywall': 'subscription_required', 'personal': 'not_held', 'off': 'orders_unavailable'}
+
+
+# ── the full fee on every API order (founder, 2026-11-28) ──────────────
+
+# cUSD's conversion fee: a buy pays it leaving the dollar (exit), a sell
+# entering it (entry). Every API order pays it in full, each way.
+FULL_FEE_BPS = 90
+
+
+def full_fee_refusal(asset_kind: str, venue_call: dict) -> str:
+    """'' when this venue call commits to the full fee AND cUSD charges it
+    now, else the code it is refused with. Both routers bind the call's fee
+    cap to cUSD's live feeBps on-chain, the one rate cUSD charges anyone:
+    the cap at FULL_FEE_BPS and the live rate at FULL_FEE_BPS mean the trade
+    pays exactly that. The routers check only rate <= cap: a rate the Safe
+    lowered in the seconds between this read and inclusion would be charged
+    (only the Safe changes cUSD's rate). Fails closed."""
+    from eth_abi import decode as abi_decode
+
+    try:
+        data = str(venue_call.get('data') or '')
+        selector, raw = data[2:10].lower(), bytes.fromhex(data[10:])
+        if asset_kind == 'stock':
+            from cusd_plus import sponsor_7702, stock_fees
+            types = {sponsor_7702.SEL_STOCK_BUY: [sponsor_7702.GM_QUOTE_ABI, 'bytes', 'uint256', 'uint256',
+                                                  'uint256', 'uint256'],
+                     sponsor_7702.SEL_STOCK_SELL: [sponsor_7702.GM_QUOTE_ABI, 'bytes', 'uint256', 'uint256',
+                                                   'uint256']}.get(selector)
+            # The perimeter math (cUSD's fee), never the legacy router's 0.30%.
+            if types is None or stock_fees.client_fee_policy() != (FULL_FEE_BPS, stock_fees.MODE_PERIMETER):
+                return 'fee_not_full'
+        else:
+            from cusd_plus import crypto_policy
+            types = {crypto_policy.SEL_CRYPTO_BUY: crypto_policy.BUY_TYPES,
+                     crypto_policy.SEL_CRYPTO_SELL: crypto_policy.SELL_TYPES}.get(selector)
+            if types is None:
+                return 'fee_not_full'
+        if int(abi_decode(types, raw)[-1]) != FULL_FEE_BPS:
+            return 'fee_not_full'
+        # Read now, never the 60 s cached copy: the rate the trade meets.
+        from django.core.cache import cache
+
+        from cusd_plus.crypto_policy import live_fee_bps
+        cache.delete('crypto_cusd_fee_bps')
+        if int(live_fee_bps()) != FULL_FEE_BPS:
+            return 'fee_not_full'
+    except Exception:  # noqa: BLE001 — an unread fee is never "full"
+        logger.warning('relay trade: fee unreadable', exc_info=True)
+        return 'fee_unreadable'
+    return ''
+
+
 # A sell's proceeds can beat its floor (minOut); the bucket counts what arrives.
 SELL_COUNT_MARGIN = Decimal('1.03')
 
@@ -379,6 +452,9 @@ def run(row_id: int) -> None:
     token = asset_token(row.asset_kind, row.ticker)
     route = hands_off.route(user, side=row.side, asset_kind=row.asset_kind, token=token, amount=row.amount_usd,
                             sell_all=row.sell_all)
+    if row.source == 'api' and route.code not in ('go', 'cap'):
+        # Nothing for an API order to wait on (no cap card, no move card): it ends with the reason.
+        return _end(row, 'failed', API_ROUTE_CODES.get(route.code, f'route_{route.code}'))
     # From the resume (updated_at): the rule signed on the cap card turns live once reconcile sees it.
     if route.code in ('no_rule', 'move') and timezone.now() - row.updated_at < RULE_WAIT:
         raise Later(15, 'rule or moved dollars not live yet')
@@ -404,6 +480,16 @@ def run(row_id: int) -> None:
             SmartRelayTrade.objects.filter(pk=row.pk).update(attempts=row.attempts + 1)
             raise Later(10, exc.code)
         return _end(row, 'failed', exc.code)
+    if row.source == 'api':
+        refused = full_fee_refusal(row.asset_kind, venue_call)
+        if refused:
+            return _end(row, 'failed', refused)
+        if not _api_key_live(row):
+            return _end(row, 'cancelled', 'key_revoked')
+        from agent_api.keys import account_restriction
+        if account_restriction(row.user):
+            # Banned, inactive or deleted since the order was placed: the key would refuse it now.
+            return _end(row, 'cancelled', 'account_restricted')
 
     from cusd_plus.sponsor_7702 import PolicyError
     from . import relay_policy
@@ -655,6 +741,8 @@ TRADED_TITLE = {
              'en': 'Your Cuenta inteligente sold {asset}'},
 }
 FOR_VALUE = {'es': ' por {value}', 'pt': ' por {value}', 'en': ' for {value}'}
+BY_API = {'es': ' Lo pidió tu bot con tu clave de API.', 'pt': ' Seu bot pediu com sua chave de API.',
+          'en': ' Your bot asked for it with your API key.'}
 NOT_ASKED = {'es': ' No lo pediste en el chat: si no reconoces esta operación, escríbenos aquí ahora.',
              'pt': ' Você não pediu isso no chat: se não reconhece esta operação, escreva aqui agora.',
              'en': " You didn't ask for it in the chat: if you don't recognize this trade, write to us here now."}
@@ -686,6 +774,8 @@ def on_relay_traded(account, event) -> None:
     body = title + (said(FOR_VALUE, lang).format(value=value) if value else '') + '.'
     if row is None:
         body += said(NOT_ASKED, lang)
+    elif row.source == 'api':
+        body += said(BY_API, lang)
     safe(_send, user, title, body, kind='relay_traded', account=account,
          security=row is None, data={'tx_hash': tx})
     if row is None:

@@ -1,18 +1,24 @@
-"""Agent API keys (issue / show again / rotate / revoke) and the read API."""
+"""Agent API keys (register / replace / revoke the bot's public address),
+signed requests, the read API and spot orders."""
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
-from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
+from eth_account import Account as EthAccount
+from eth_account.messages import encode_typed_data
+
 from agent_api import keys
 from agent_api.models import AgentApiKey, AgentApiKeyEvent, AgentApiRequest
 
-SECRET = Fernet.generate_key().decode()
+# The bots' own keys (in a real bot, never anywhere near Confío).
+BOT = EthAccount.from_key('0x' + '11' * 32)
+BOT2 = EthAccount.from_key('0x' + '22' * 32)
+OTHER_BOT = EthAccount.from_key('0x' + '33' * 32)
 WALLET = '0x' + '44' * 20
 CONTRACT = '0x' + 'b2' * 20
 ANDROID = {'HTTP_X_CONFIO_PLATFORM': 'android', 'HTTP_X_CONFIO_VERSION': '9.0.0', 'HTTP_X_CONFIO_BUILD': '9999',
@@ -20,12 +26,36 @@ ANDROID = {'HTTP_X_CONFIO_PLATFORM': 'android', 'HTTP_X_CONFIO_VERSION': '9.0.0'
 IOS = {**ANDROID, 'HTTP_X_CONFIO_PLATFORM': 'ios'}
 
 ALL = '''
-query { agentApiKey { hasKey keyHint canGetKey canReveal refusalCode refusalMessage docsUrl } }
+query { agentApiKey { hasKey address keyHint canRegister refusalCode refusalMessage docsUrl } }
 '''
-MUTATION = 'mutation { %s { success error message nextStep apiKey keyHint } }'
+MUTATION = 'mutation { %s { success error message nextStep address keyHint } }'
 
 
-@override_settings(AGENT_API_SECRET_KEY=SECRET, FACE_STEP_UP_ENABLED=True, AGENT_API_RATE_LIMIT_PER_MINUTE=60)
+def sign(bot, method, path, query='', body=b'', timestamp=None):
+    """The Authorization header a bot sends (docs: DOCS['auth'])."""
+    import time
+
+    stamp = int(time.time()) if timestamp is None else timestamp
+    typed = keys.typed_request(method, path, query, stamp, body)
+    signature = bot.sign_message(encode_typed_data(full_message=typed)).signature.hex()
+    signature = signature if signature.startswith('0x') else '0x' + signature
+    return f'Confio-Agent address={bot.address},timestamp={stamp},signature={signature}'
+
+
+BOTS = {bot.address.lower(): bot for bot in (BOT, BOT2, OTHER_BOT)}
+
+
+def proof(bot, owner, signed_at=None):
+    """(signature, signedAt) of RegisterAgentKey: the bot proves it holds its key, for `owner`'s wallet."""
+    import time
+
+    stamp = int(time.time()) if signed_at is None else signed_at
+    typed = keys.registration_typed(owner.lower(), stamp)
+    signature = bot.sign_message(encode_typed_data(full_message=typed)).signature.hex()
+    return (signature if signature.startswith('0x') else '0x' + signature), str(stamp)
+
+
+@override_settings(FACE_STEP_UP_ENABLED=True, AGENT_API_RATE_LIMIT_PER_MINUTE=60)
 class Base(TestCase):
     def setUp(self):
         from users.models import Account
@@ -102,9 +132,14 @@ class Base(TestCase):
         self.assertIsNone(result.errors, result.errors)
         return result.data
 
-    def mutate(self, name, session='latest', **kw):
+    def wallet_of(self, user):
+        from users.models import Account
+        return Account.objects.get(user=user, account_type='personal', account_index=0).bsc_address
+
+    def mutate(self, name, session='latest', address=None, signature=None, signed_at=None, **kw):
         """`session`: 'latest' = the newest unspent check of the caller (what
-        the app passes after completeFaceCheck), None = no argument."""
+        the app passes after completeFaceCheck). `address`: the bot's (BOT's
+        for a register, BOT2's for a replace, by default)."""
         from security.models import FaceCheck
 
         call = name
@@ -113,79 +148,140 @@ class Base(TestCase):
                 check = (FaceCheck.objects.filter(user=kw.get('user') or self.user, consumed_at__isnull=True)
                          .order_by('-pk').first())
                 session = check.liveness_session_id if check else 'none'
-            call = f'{name}(faceSessionId: "{session}")'
+            if address is None:
+                address = BOT.address if name == 'registerAgentApiKey' else BOT2.address
+            if signature is None:
+                bot = BOTS.get(str(address).lower(), BOT)
+                signature, made_at = proof(bot, self.wallet_of(kw.get('user') or self.user))
+                signed_at = made_at if signed_at is None else signed_at
+            call = (f'{name}(address: "{address}", signature: "{signature}", signedAt: "{signed_at}", '
+                    f'faceSessionId: "{session}")')
         return self.gql(MUTATION % call, **kw)[name]
+
+    def signed_in(self, bot, user=None):
+        """The key a bot's signed request authenticates as (raises ApiAuthError)."""
+        path = '/api/agent/v1/account'
+        cache.clear()  # each check is a new request, never a replay of the last one
+        return keys.authenticate(keys.parse_authorization(sign(bot, 'GET', path)), method='GET', path=path,
+                                 query='', body=b'')
+
+    def register(self, user, bot):
+        check = self.face(user)
+        signature, signed_at = proof(bot, self.wallet_of(user))
+        return keys.register(user, keys.ClientInfo('10.0.0.1', 'okhttp', 'android', '9', True), bot.address,
+                             signature, signed_at, check.liveness_session_id)
 
 
 class KeyLifecycleTests(Base):
-    def test_create_needs_face_then_shows_the_key_once_sealed(self):
-        out = self.mutate('createAgentApiKey')
+    def test_register_needs_face_and_stores_only_the_address(self):
+        out = self.mutate('registerAgentApiKey')
         self.assertFalse(out['success'])
         self.assertEqual((out['error'], out['nextStep']), ('face_required', 'face_check'))
         self.assertFalse(AgentApiKey.objects.exists())
 
         self.face()
-        out = self.mutate('createAgentApiKey')
+        out = self.mutate('registerAgentApiKey')
         self.assertTrue(out['success'], out)
-        token = out['apiKey']
-        self.assertTrue(token.startswith('cfa_'))
         key = AgentApiKey.objects.get()
-        self.assertNotIn(token, key.sealed_token)
-        self.assertNotEqual(key.secret_hmac, token)
-        self.assertEqual(keys._unseal(key.sealed_token), token)
+        self.assertEqual((out['address'], key.address), (BOT.address.lower(), BOT.address.lower()))
         self.assertEqual(out['keyHint'], key.hint)
+        self.assertTrue(key.hint.startswith('0x') and '…' in key.hint)
+        # Nothing that can sign is stored anywhere on the row.
+        self.assertEqual({f.name for f in AgentApiKey._meta.fields} & {'secret_hmac', 'sealed_token', 'prefix'},
+                         set())
         event = AgentApiKeyEvent.objects.get(action='issued')
         self.assertEqual((event.action, event.platform, event.ip), ('issued', 'android', '10.0.0.1'))
         self.assertTrue(event.face_action_key.startswith('key:'))
         self.assertEqual(len(event.face_action_key), 68)
+        self.assertEqual(self.signed_in(BOT), key)
 
-        again = self.mutate('createAgentApiKey')
-        self.assertEqual(again['error'], 'key_exists')
-
-    def test_status_never_carries_the_key(self):
         self.face()
-        token = self.mutate('createAgentApiKey')['apiKey']
-        status = self.gql(ALL)['agentApiKey']
-        self.assertTrue(status['hasKey'])
-        self.assertNotIn(token, str(status))
-        self.assertIsNone(status['refusalCode'])
+        self.assertEqual(self.mutate('registerAgentApiKey', address=BOT2.address)['error'], 'key_exists')
 
-    def test_reveal_spends_a_fresh_face_check(self):
-        self.face()
-        token = self.mutate('createAgentApiKey')['apiKey']
-        out = self.mutate('revealAgentApiKey')
-        # The check spent on the create does not cover showing it again.
-        self.assertEqual(out['error'], 'face_required')
-        self.face()
-        out = self.mutate('revealAgentApiKey')
-        self.assertTrue(out['success'])
-        self.assertEqual(out['apiKey'], token)
-        self.assertEqual(AgentApiKeyEvent.objects.filter(action='revealed').count(), 1)
-
-    def test_every_reveal_spends_its_own_face_check(self):
+    def test_bad_addresses_are_refused_before_face(self):
         from security.models import FaceCheck
 
+        check = self.face()
+        bad_checksum = BOT.address[:-1] + ('A' if BOT.address[-1] != 'A' else 'B')
+        for address, code in (('nope', 'bad_address'), ('0x' + '0' * 40, 'bad_address'),
+                              ('0x' + '1' * 39, 'bad_address'), (bad_checksum, 'bad_address'),
+                              (WALLET, 'own_wallet_address'), (CONTRACT, 'own_wallet_address'),
+                              (CONTRACT.upper().replace('0X', '0x'), 'own_wallet_address')):
+            self.assertEqual(self.mutate('registerAgentApiKey', address=address)['error'], code, address)
+        check.refresh_from_db()
+        self.assertIsNone(check.consumed_at)
+        # Lowercase and all-caps carry no checksum: accepted as typed.
+        self.assertTrue(self.mutate('registerAgentApiKey', address=BOT.address.lower())['success'])
+        self.assertEqual(FaceCheck.objects.filter(consumed_at__isnull=False).count(), 1)
+
+    def test_only_the_holder_of_the_key_can_register_its_address(self):
+        import time
+
+        from security.models import FaceCheck
+
+        check = self.face()
+        # The bot's address is public; its proof is not: someone else's signature, or one the bot made for
+        # another person's wallet, registers nothing, and no Face check is spent on it.
+        wrong = (proof(OTHER_BOT, WALLET), proof(BOT, '0x' + '5f' * 20), proof(BOT, WALLET, int(time.time()) - 700),
+                 proof(BOT, WALLET, int(time.time()) + 700), ('0x' + '1b' * 65, str(int(time.time()))),
+                 ('nope', '1'), (proof(BOT, WALLET)[0], 'soon'))
+        for signature, signed_at in wrong:
+            out = self.mutate('registerAgentApiKey', signature=signature, signed_at=signed_at)
+            self.assertEqual(out['error'], 'bad_registration', (signature[:12], signed_at))
+        check.refresh_from_db()
+        self.assertIsNone(check.consumed_at)
+        self.assertTrue(self.mutate('registerAgentApiKey')['success'])
+        self.assertEqual(FaceCheck.objects.filter(consumed_at__isnull=False).count(), 1)
+        # Replacing needs the new bot's own proof too.
         self.face()
-        self.mutate('createAgentApiKey')
+        self.assertEqual(self.mutate('replaceAgentApiKey', signature=proof(BOT, WALLET)[0])['error'],
+                         'bad_registration')
+
+    @override_settings(BSC_CHAIN_ID=97)
+    def test_a_testnet_signature_is_no_mainnet_signature(self):
         self.face()
-        self.assertTrue(self.mutate('revealAgentApiKey')['success'])
-        # Right away, inside the same Face window: a new check is needed.
-        self.assertEqual(self.mutate('revealAgentApiKey')['error'], 'face_required')
+        signature, signed_at = proof(BOT, WALLET)  # signed for chain 97
+        with override_settings(BSC_CHAIN_ID=56):
+            out = self.mutate('registerAgentApiKey', signature=signature, signed_at=signed_at)
+        self.assertEqual(out['error'], 'bad_registration')
+        self.assertTrue(self.mutate('registerAgentApiKey')['success'])
+        header = sign(BOT, 'GET', '/api/agent/v1/account')
+        path = '/api/agent/v1/account'
+        with override_settings(BSC_CHAIN_ID=56), self.assertRaises(keys.ApiAuthError):
+            keys.authenticate(keys.parse_authorization(header), method='GET', path=path, query='', body=b'')
+
+    def test_an_address_is_one_persons_key(self):
+        other = self.make_user('other_reg', wallet='0x' + '5c' * 20)
+        self.verify(other)
+        self.subscribe(other, contract='0x' + 'c7' * 20)
+        self.register(other, BOT)
         self.face()
-        self.assertTrue(self.mutate('revealAgentApiKey')['success'])
-        spent = FaceCheck.objects.filter(consumed_at__isnull=False)
-        self.assertEqual(spent.count(), 3)
-        self.assertEqual(len(set(spent.values_list('consumed_by', flat=True))), 3)
-        self.assertEqual(set(spent.values_list('purpose', flat=True)), {'agent_api_key'})
+        self.assertEqual(self.mutate('registerAgentApiKey')['error'], 'address_in_use')
+        self.face()
+        self.assertTrue(self.mutate('registerAgentApiKey', address=BOT2.address)['success'])
+        self.face()
+        self.assertEqual(self.mutate('replaceAgentApiKey', address=BOT.address)['error'], 'address_in_use')
+        # Once revoked there, it may be registered here.
+        keys.revoke(other, None)
+        self.face()
+        self.assertTrue(self.mutate('replaceAgentApiKey', address=BOT.address)['success'])
+
+    def test_status_shows_the_address(self):
+        self.face()
+        self.mutate('registerAgentApiKey')
+        status = self.gql(ALL)['agentApiKey']
+        self.assertEqual((status['hasKey'], status['address'], status['canRegister']),
+                         (True, BOT.address.lower(), True))
+        self.assertIsNone(status['refusalCode'])
 
     def test_key_and_withdrawal_face_checks_never_stand_in_for_each_other(self):
         from security.face_step_up import require_face_step_up, withdrawal_action_key
 
         self.face(purpose='withdrawal')
-        # A check given for a send does not create (or show) a key…
-        self.assertEqual(self.mutate('createAgentApiKey')['error'], 'face_required')
+        # A check given for a send does not register a key…
+        self.assertEqual(self.mutate('registerAgentApiKey')['error'], 'face_required')
         self.face()
-        self.assertTrue(self.mutate('createAgentApiKey')['success'])
+        self.assertTrue(self.mutate('registerAgentApiKey')['success'])
         # …and a check given for a key never approves a send.
         self.face()
         send = withdrawal_action_key('send', 1, {'amount': '500'})
@@ -195,13 +291,13 @@ class KeyLifecycleTests(Base):
             self.assertNotEqual(require_face_step_up(self.user, 'withdrawal', action_key=send, consume=True), '')
 
     def test_refusals_are_recorded(self):
-        self.mutate('createAgentApiKey')
-        self.mutate('createAgentApiKey', meta=IOS)
+        self.mutate('registerAgentApiKey')
+        self.mutate('registerAgentApiKey', meta=IOS)
         events = list(AgentApiKeyEvent.objects.order_by('pk').values_list('action', 'operation', 'code', 'key'))
-        self.assertEqual(events, [('refused', 'create', 'face_required', None),
-                                  ('refused', 'create', 'android_only', None)])
+        self.assertEqual(events, [('refused', 'register', 'face_required', None),
+                                  ('refused', 'register', 'android_only', None)])
         for _ in range(5):
-            self.mutate('createAgentApiKey', meta=IOS)
+            self.mutate('registerAgentApiKey', meta=IOS)
         # One per person, operation and reason per minute.
         self.assertEqual(AgentApiKeyEvent.objects.count(), 2)
 
@@ -210,13 +306,13 @@ class KeyLifecycleTests(Base):
                 mock.patch('agent_api.keys.NO_CACHE_REFUSALS_PER_MINUTE', 3), \
                 mock.patch.dict('agent_api.keys._NO_CACHE_REFUSALS', {'minute': None, 'count': 0}):
             for _ in range(10):
-                keys.record_refusal(self.user, 'create', 'no_key', None)
+                keys.record_refusal(self.user, 'register', 'no_key', None)
         self.assertEqual(AgentApiKeyEvent.objects.filter(action='refused').count(), 3)
 
     def test_refusal_rows_are_capped_per_day(self):
         with mock.patch('agent_api.keys.REFUSALS_PER_DAY', 2):
             for code in ('a', 'b', 'c', 'd'):
-                keys.record_refusal(self.user, 'create', code, None)
+                keys.record_refusal(self.user, 'register', code, None)
         self.assertEqual(AgentApiKeyEvent.objects.filter(action='refused').count(), 2)
 
     def test_the_docs_url_is_always_https(self):
@@ -227,17 +323,17 @@ class KeyLifecycleTests(Base):
 
     def test_deleting_the_account_revokes_its_key(self):
         self.face()
-        token = self.mutate('createAgentApiKey')['apiKey']
+        self.mutate('registerAgentApiKey')
         self.user.soft_delete()
         key = AgentApiKey.objects.get()
-        self.assertEqual((key.revoked_reason, key.sealed_token), ('deleted', ''))
+        self.assertEqual(key.revoked_reason, 'deleted')
         self.user.deleted_at = None
         self.user.is_active = True
         self.user.save()
         with self.assertRaises(keys.ApiAuthError):
-            keys.authenticate(token)
+            self.signed_in(BOT)
 
-    def test_admin_cannot_filter_on_the_hidden_columns(self):
+    def test_admin_cannot_filter_on_free_columns(self):
         from django.contrib.admin.sites import AdminSite
         from django.test import RequestFactory
 
@@ -245,46 +341,48 @@ class KeyLifecycleTests(Base):
 
         admin = AgentApiKeyAdmin(AgentApiKey, AdminSite())
         request = RequestFactory().get('/')
-        for lookup in ('sealed_token__startswith', 'secret_hmac', 'secret_hmac__exact', 'prefix__regex'):
+        for lookup in ('address__startswith', 'address__regex', 'last_used_ip'):
             self.assertFalse(admin.lookup_allowed(lookup, 'g', request))
         self.assertTrue(admin.lookup_allowed('revoked_reason', 'admin', request))
-        from agent_api.admin import AgentApiKeyEventAdmin, AgentApiRequestAdmin
-        for cls, model in ((AgentApiRequestAdmin, AgentApiRequest), (AgentApiKeyEventAdmin, AgentApiKeyEvent)):
-            for lookup in ('user_agent__icontains', 'query__regex', 'path__regex', 'ip'):
+        from agent_api.admin import AgentApiKeyEventAdmin, AgentApiOrderAdmin, AgentApiRequestAdmin
+        from agent_api.models import AgentApiOrder
+        for cls, model in ((AgentApiRequestAdmin, AgentApiRequest), (AgentApiKeyEventAdmin, AgentApiKeyEvent),
+                           (AgentApiOrderAdmin, AgentApiOrder)):
+            for lookup in ('user_agent__icontains', 'query__regex', 'path__regex', 'ip', 'client_order_id'):
                 self.assertFalse(cls(model, AdminSite()).lookup_allowed(lookup, 'x', request), lookup)
             self.assertTrue(cls(model, AdminSite()).lookup_allowed('user__id__exact', '1', request))
 
-    def test_rotate_kills_the_old_key_at_once(self):
+    def test_replace_kills_the_old_key_at_once(self):
         self.face()
-        old = self.mutate('createAgentApiKey')['apiKey']
-        self.assertEqual(self.mutate('rotateAgentApiKey')['error'], 'face_required')
+        self.mutate('registerAgentApiKey')
+        self.assertEqual(self.mutate('replaceAgentApiKey')['error'], 'face_required')
         self.face()
-        new = self.mutate('rotateAgentApiKey')['apiKey']
-        self.assertNotEqual(old, new)
+        self.assertEqual(self.mutate('replaceAgentApiKey', address=BOT.address)['error'], 'same_address')
+        out = self.mutate('replaceAgentApiKey')
+        self.assertTrue(out['success'], out)
         with self.assertRaises(keys.ApiAuthError):
-            keys.authenticate(old)
-        self.assertEqual(keys.authenticate(new).user, self.user)
+            self.signed_in(BOT)
+        self.assertEqual(self.signed_in(BOT2).user, self.user)
         dead = AgentApiKey.objects.get(revoked_at__isnull=False)
-        self.assertEqual((dead.revoked_reason, dead.sealed_token), ('rotated', ''))
+        self.assertEqual((dead.revoked_reason, dead.address), ('rotated', BOT.address.lower()))
         self.assertEqual(AgentApiKey.objects.get(revoked_at__isnull=True).replaces, dead)
 
     def test_revoke_asks_nothing_and_works_from_ios(self):
         self.face()
-        token = self.mutate('createAgentApiKey')['apiKey']
+        self.mutate('registerAgentApiKey')
         out = self.mutate('revokeAgentApiKey', meta=IOS)
         self.assertTrue(out['success'])
         with self.assertRaises(keys.ApiAuthError):
-            keys.authenticate(token)
-        self.assertEqual(AgentApiKey.objects.get().sealed_token, '')
+            self.signed_in(BOT)
         self.assertEqual(self.mutate('revokeAgentApiKey')['error'], 'no_key')
         # A new key after a revoke needs its own Face check.
-        self.assertEqual(self.mutate('createAgentApiKey')['error'], 'face_required')
+        self.assertEqual(self.mutate('registerAgentApiKey')['error'], 'face_required')
 
     def test_ios_and_unknown_clients_are_refused(self):
         self.face()
         for meta, code in ((IOS, 'android_only'), ({}, 'android_only'),
                            ({**ANDROID, 'HTTP_X_CONFIO_FACE_CAPABLE': '0'}, 'update_required')):
-            out = self.mutate('createAgentApiKey', meta=meta)
+            out = self.mutate('registerAgentApiKey', meta=meta)
             self.assertEqual(out['error'], code)
             self.assertEqual(self.gql(ALL, meta=meta)['agentApiKey']['refusalCode'], code)
         self.assertFalse(AgentApiKey.objects.exists())
@@ -293,41 +391,44 @@ class KeyLifecycleTests(Base):
         stranger = self.make_user('no_sub', wallet='0x' + '55' * 20)
         self.verify(stranger)
         self.face(stranger)
-        self.assertEqual(self.mutate('createAgentApiKey', user=stranger)['error'], 'subscription_required')
+        self.assertEqual(self.mutate('registerAgentApiKey', user=stranger)['error'], 'subscription_required')
         unverified = self.make_user('no_kyc', wallet='0x' + '56' * 20)
         self.subscribe(unverified, contract='0x' + 'c3' * 20)
-        self.assertEqual(self.mutate('createAgentApiKey', user=unverified)['error'], 'kyc_required')
+        self.assertEqual(self.mutate('registerAgentApiKey', user=unverified)['error'], 'kyc_required')
         lapsed = self.make_user('lapsed', wallet='0x' + '57' * 20)
         self.verify(lapsed)
         self.subscribe(lapsed, contract='0x' + 'c4' * 20, paid_days=-1)
-        self.assertEqual(self.mutate('createAgentApiKey', user=lapsed)['error'], 'subscription_required')
+        self.assertEqual(self.mutate('registerAgentApiKey', user=lapsed)['error'], 'subscription_required')
 
     def test_face_that_cannot_apply_refuses(self):
         self.face()
         with mock.patch('security.face_step_up.step_up_applies', return_value=False):
-            self.assertEqual(self.mutate('createAgentApiKey')['error'], 'face_unavailable')
+            self.assertEqual(self.mutate('registerAgentApiKey')['error'], 'face_unavailable')
 
     def test_a_light_face_check_is_not_enough(self):
         from security.models import FaceCheck
 
         FaceCheck.objects.create(user=self.user, purpose='agent_api_key', liveness_session_id='light-1',
                                  status='passed', challenge='light', completed_at=timezone.now())
-        self.assertEqual(self.mutate('createAgentApiKey')['error'], 'face_required')
+        self.assertEqual(self.mutate('registerAgentApiKey')['error'], 'face_required')
 
     def test_an_identity_review_hold_does_not_gate_keys(self):
-        # It guards money leaving and needs staff to clear; a key moves none.
+        # It guards money leaving the account and needs staff to clear.
         # Through the project's real GraphQL middleware stack.
         from django.conf import settings
         from django.utils.module_loading import import_string
 
+        from security.models import FaceCheck
+
         middleware = [import_string(path)() for path in settings.GRAPHENE['MIDDLEWARE']]
         self.face()
+        session = FaceCheck.objects.filter(consumed_at__isnull=True).latest('pk').liveness_session_id
         with mock.patch('security.identity_reuse.outgoing_identity_restriction',
                         return_value='Restringida.') as hold:
-            out = self.gql(MUTATION % 'createAgentApiKey(faceSessionId: "%s")'
-                           % __import__('security.models', fromlist=['FaceCheck']).FaceCheck.objects
-                           .filter(consumed_at__isnull=True).latest('pk').liveness_session_id,
-                           middleware=middleware)['createAgentApiKey']
+            signature, signed_at = proof(BOT, WALLET)
+            out = self.gql(MUTATION % (f'registerAgentApiKey(address: "{BOT.address}", signature: "{signature}", '
+                                       f'signedAt: "{signed_at}", faceSessionId: "{session}")'),
+                           middleware=middleware)['registerAgentApiKey']
         self.assertTrue(out['success'], out)
         self.assertTrue(hold.called, 'the hold must have been asked, and not gate the key')
 
@@ -336,67 +437,43 @@ class KeyLifecycleTests(Base):
 
         check = self.face()
         with mock.patch('agent_api.keys._event', side_effect=RuntimeError('db')):
-            self.assertEqual(self.mutate('createAgentApiKey')['error'], 'unavailable')
+            self.assertEqual(self.mutate('registerAgentApiKey')['error'], 'unavailable')
         check.refresh_from_db()
         self.assertIsNone(check.consumed_at)
         self.assertFalse(AgentApiKey.objects.exists())
-        self.assertTrue(self.mutate('createAgentApiKey')['success'])
-        for name in ('revealAgentApiKey', 'rotateAgentApiKey'):
-            check = self.face()
-            with mock.patch('agent_api.keys._event', side_effect=RuntimeError('db')):
-                self.assertEqual(self.mutate(name)['error'], 'unavailable')
-            check.refresh_from_db()
-            self.assertIsNone(check.consumed_at, name)
-            FaceCheck.objects.filter(pk=check.pk).delete()
-        self.assertEqual(AgentApiKey.objects.filter(revoked_at__isnull=True).count(), 1)
+        self.assertTrue(self.mutate('registerAgentApiKey')['success'])
+        check = self.face()
+        with mock.patch('agent_api.keys._event', side_effect=RuntimeError('db')):
+            self.assertEqual(self.mutate('replaceAgentApiKey')['error'], 'unavailable')
+        check.refresh_from_db()
+        self.assertIsNone(check.consumed_at)
+        FaceCheck.objects.filter(pk=check.pk).delete()
+        self.assertEqual(list(AgentApiKey.objects.filter(revoked_at__isnull=True).values_list('address', flat=True)),
+                         [BOT.address.lower()])
 
-    def test_a_create_that_loses_the_race_gives_the_check_back(self):
-        # The other create committed first; this one passed the early check
+    def test_a_register_that_loses_the_race_gives_the_check_back(self):
+        # The other register committed first; this one passed the early check
         # (live_key saw nothing) and meets the real unique constraint.
-        AgentApiKey.objects.create(user=self.user, prefix='f' * 16, secret_hmac='x')
+        AgentApiKey.objects.create(user=self.user, address='0x' + 'f' * 40)
         check = self.face()
         with mock.patch('agent_api.keys.live_key', return_value=None):
-            self.assertEqual(self.mutate('createAgentApiKey')['error'], 'key_exists')
+            self.assertEqual(self.mutate('registerAgentApiKey')['error'], 'key_exists')
         check.refresh_from_db()
         self.assertIsNone(check.consumed_at)
         # The transaction is still usable after the constraint error.
         self.assertEqual(AgentApiKey.objects.count(), 1)
 
-    def test_a_key_sealed_under_an_old_secret_says_so_before_face(self):
-        from security.models import FaceCheck
-
-        self.face()
-        self.mutate('createAgentApiKey')
-        check = self.face()
-        with override_settings(AGENT_API_SECRET_KEY=Fernet.generate_key().decode()):
-            self.assertFalse(self.gql(ALL)['agentApiKey']['canReveal'])
-            self.assertEqual(self.mutate('revealAgentApiKey')['error'], 'key_unreadable')
-            check.refresh_from_db()
-            self.assertIsNone(check.consumed_at)
-            # The way out: rotate.
-            out = self.mutate('rotateAgentApiKey')
-            self.assertTrue(out['success'], out)
-            self.face()
-            self.assertEqual(self.mutate('revealAgentApiKey')['apiKey'], out['apiKey'])
-        self.assertEqual(FaceCheck.objects.filter(consumed_at__isnull=True).count(), 0)
-
-    def test_status_never_promises_a_reveal_the_gate_refuses(self):
-        self.face()
-        self.mutate('createAgentApiKey')
-        self.assertTrue(self.gql(ALL)['agentApiKey']['canReveal'])
+    def test_status_never_promises_a_register_the_gate_refuses(self):
+        self.assertTrue(self.gql(ALL)['agentApiKey']['canRegister'])
         self.smart.paid_until = timezone.now() - timedelta(minutes=1)
         self.smart.save()
         status = self.gql(ALL)['agentApiKey']
-        self.assertEqual((status['canReveal'], status['refusalCode']), (False, 'subscription_required'))
-        self.assertFalse(self.gql(ALL, meta=IOS)['agentApiKey']['canReveal'])
-        keys.revoke(self.user, None)
-        status = self.gql(ALL)['agentApiKey']
-        self.assertEqual((status['hasKey'], status['canReveal']), (False, False))
+        self.assertEqual((status['canRegister'], status['refusalCode']), (False, 'subscription_required'))
+        self.assertFalse(self.gql(ALL, meta=IOS)['agentApiKey']['canRegister'])
 
     def test_holder_checks_run_again_under_the_lock(self):
         from security.models import UserBan
 
-        self.face()
         real_gate = keys._gate
 
         def gate_then_ban(user, client):
@@ -405,7 +482,7 @@ class KeyLifecycleTests(Base):
 
         check = self.face()
         with mock.patch('agent_api.keys._gate', side_effect=gate_then_ban):
-            self.assertEqual(self.mutate('createAgentApiKey', session=check.liveness_session_id)['error'],
+            self.assertEqual(self.mutate('registerAgentApiKey', session=check.liveness_session_id)['error'],
                              'account_restricted')
         self.assertFalse(AgentApiKey.objects.exists())
 
@@ -416,7 +493,7 @@ class KeyLifecycleTests(Base):
     def test_status_never_breaks_the_perfil_query(self):
         with mock.patch('agent_api.keys.live_key', side_effect=RuntimeError('db')):
             status = self.gql(ALL)['agentApiKey']
-        self.assertEqual((status['refusalCode'], status['canGetKey']), ('unavailable', False))
+        self.assertEqual((status['refusalCode'], status['canRegister']), ('unavailable', False))
         with mock.patch('smart_account.context.personal_account', side_effect=RuntimeError('db')):
             status = self.gql(ALL)['agentApiKey']
         self.assertEqual(status['refusalCode'], 'unavailable')
@@ -426,24 +503,24 @@ class KeyLifecycleTests(Base):
 
         with mock.patch('security.face_step_up._active_reference', return_value=None):
             status = self.gql(ALL)['agentApiKey']
-        self.assertEqual((status['canGetKey'], status['refusalMessage']), (False, NO_REFERENCE_MESSAGE))
+        self.assertEqual((status['canRegister'], status['refusalMessage']), (False, NO_REFERENCE_MESSAGE))
 
     def test_a_failed_refusal_write_does_not_use_the_day_cap(self):
         with mock.patch('agent_api.keys.REFUSALS_PER_DAY', 1), \
                 mock.patch('agent_api.keys._event', side_effect=RuntimeError('db')):
-            keys.record_refusal(self.user, 'create', 'a', None)
-        keys.record_refusal(self.user, 'create', 'b', None)
+            keys.record_refusal(self.user, 'register', 'a', None)
+        keys.record_refusal(self.user, 'register', 'b', None)
         self.assertEqual(AgentApiKeyEvent.objects.filter(action='refused').count(), 1)
 
-    def test_a_revoke_of_a_key_since_rotated_leaves_the_new_one(self):
+    def test_a_revoke_of_a_key_since_replaced_leaves_the_new_one(self):
         self.face()
-        self.mutate('createAgentApiKey')
+        self.mutate('registerAgentApiKey')
         old = AgentApiKey.objects.get()
         self.face()
-        new_token = self.mutate('rotateAgentApiKey')['apiKey']
+        self.mutate('replaceAgentApiKey')
         # The admin's stale row: its key_id is no longer the live one.
         self.assertIsNone(keys.revoke(self.user, None, reason='admin', key_id=old.pk))
-        self.assertEqual(keys.authenticate(new_token).user, self.user)
+        self.assertEqual(self.signed_in(BOT2).user, self.user)
 
     def test_admin_lists_only_live_keys(self):
         from django.contrib.admin.sites import AdminSite
@@ -452,21 +529,14 @@ class KeyLifecycleTests(Base):
         from agent_api.admin import AgentApiKeyAdmin
 
         self.face()
-        self.mutate('createAgentApiKey')
+        self.mutate('registerAgentApiKey')
         self.face()
-        self.mutate('rotateAgentApiKey')
+        self.mutate('replaceAgentApiKey')
         boss = get_user_model().objects.create_superuser(username='boss7', password='x', firebase_uid='boss7')
         request = RequestFactory().get('/', {'state': 'live'})
         request.user = boss
         live = AgentApiKeyAdmin(AgentApiKey, AdminSite()).get_changelist_instance(request).get_queryset(request)
         self.assertEqual([k.revoked_at for k in live], [None])
-
-    def test_admin_search_by_a_pasted_key_uses_only_its_prefix(self):
-        from agent_api.admin import _search_term
-
-        self.assertEqual(_search_term('cfa_ABCDEF0123456789_secretpart'), 'abcdef0123456789')
-        self.assertEqual(_search_term('cfa_abcdef0123456789_…'), 'abcdef0123456789')
-        self.assertEqual(_search_term('req_1'), 'req_1')
 
     def test_a_raw_fixture_load_has_no_side_effects(self):
         from agent_api.signals import revoke_on_account_deletion
@@ -478,7 +548,7 @@ class KeyLifecycleTests(Base):
     def test_status_tells_before_face_what_face_would_refuse(self):
         with mock.patch('security.face_step_up.step_up_applies', return_value=False):
             self.assertEqual(self.gql(ALL)['agentApiKey']['refusalCode'], 'face_unavailable')
-        self.assertTrue(self.gql(ALL)['agentApiKey']['canGetKey'])
+        self.assertTrue(self.gql(ALL)['agentApiKey']['canRegister'])
 
     def test_only_the_check_the_request_names_is_spent(self):
         from security.models import FaceCheck
@@ -487,19 +557,19 @@ class KeyLifecycleTests(Base):
         # A stolen session racing the owner's own Face: it does not know the
         # sessionId, so it cannot spend that check.
         for session in ('', 'guess', 'session-999'):
-            self.assertEqual(self.mutate('createAgentApiKey', session=session)['error'], 'face_required')
+            self.assertEqual(self.mutate('registerAgentApiKey', session=session)['error'], 'face_required')
         other = self.make_user('someone', wallet='0x' + '59' * 20)
         theirs = self.face(other)
-        self.assertEqual(self.mutate('createAgentApiKey', session=theirs.liveness_session_id)['error'],
+        self.assertEqual(self.mutate('registerAgentApiKey', session=theirs.liveness_session_id)['error'],
                          'face_required')
         owners.refresh_from_db()
         self.assertIsNone(owners.consumed_at)
-        out = self.mutate('createAgentApiKey', session=owners.liveness_session_id)
+        out = self.mutate('registerAgentApiKey', session=owners.liveness_session_id)
         self.assertTrue(out['success'])
         owners.refresh_from_db()
         self.assertTrue(owners.consumed_by.startswith('key:'))
-        # Spent: naming it again does not show the key.
-        self.assertEqual(self.mutate('revealAgentApiKey', session=owners.liveness_session_id)['error'],
+        # Spent: naming it again does not replace the key.
+        self.assertEqual(self.mutate('replaceAgentApiKey', session=owners.liveness_session_id)['error'],
                          'face_required')
         self.assertEqual(FaceCheck.objects.filter(user=other, consumed_at__isnull=False).count(), 0)
 
@@ -509,10 +579,10 @@ class KeyLifecycleTests(Base):
         business = Business.objects.create(name='Otra')
         Account.objects.create(user=self.user, account_type='business', account_index=0, business=business,
                                bsc_address='0x' + '67' * 20)
-        self.mutate('createAgentApiKey', account_type='business', business_id=business.id)
+        self.mutate('registerAgentApiKey', account_type='business', business_id=business.id)
         self.mutate('revokeAgentApiKey')
         events = set(AgentApiKeyEvent.objects.values_list('operation', 'code'))
-        self.assertEqual(events, {('create', 'personal_only'), ('revoke', 'no_key')})
+        self.assertEqual(events, {('register', 'personal_only'), ('revoke', 'no_key')})
 
     def test_the_smart_context_gate_stops_the_mutations_first(self):
         from graphql_jwt.utils import jwt_encode
@@ -526,7 +596,8 @@ class KeyLifecycleTests(Base):
                    'account_index': 0, 'business_id': None,
                    'exp': int(timezone.now().timestamp()) + 3600, 'origIat': int(timezone.now().timestamp())}
         context = SimpleNamespace(user=self.user, META={'HTTP_AUTHORIZATION': 'JWT ' + jwt_encode(payload), **ANDROID})
-        for name in ('createAgentApiKey(faceSessionId: "x")', 'revokeAgentApiKey'):
+        for name in (f'registerAgentApiKey(address: "{BOT.address}", signature: "0x", signedAt: "1", '
+                     'faceSessionId: "x")', 'revokeAgentApiKey'):
             result = schema.execute(MUTATION % name, context_value=context,
                                     middleware=[SmartContextGateMiddleware()])
             self.assertEqual(result.errors[0].extensions['code'], REFUSAL_CODE)
@@ -536,12 +607,12 @@ class KeyLifecycleTests(Base):
         from users.models import Account, Business
 
         self.face()
-        self.assertEqual(self.mutate('createAgentApiKey', account_type='smart')['error'], 'personal_only')
+        self.assertEqual(self.mutate('registerAgentApiKey', account_type='smart')['error'], 'personal_only')
         business = Business.objects.create(name='Tienda')
         Account.objects.create(user=self.user, account_type='business', account_index=0, business=business,
                                bsc_address='0x' + '66' * 20)
         # Even the business's own owner.
-        out = self.mutate('createAgentApiKey', account_type='business', business_id=business.id)
+        out = self.mutate('registerAgentApiKey', account_type='business', business_id=business.id)
         self.assertEqual(out['error'], 'personal_only')
         self.assertIsNone(self.gql(ALL, account_type='business', business_id=business.id)['agentApiKey'])
         self.assertFalse(AgentApiKey.objects.exists())
@@ -549,7 +620,7 @@ class KeyLifecycleTests(Base):
     def test_smart_context_gate_refuses_the_mutations(self):
         from smart_account.context import ALLOWED_MUTATIONS
 
-        for name in ('createAgentApiKey', 'revealAgentApiKey', 'rotateAgentApiKey', 'revokeAgentApiKey'):
+        for name in ('registerAgentApiKey', 'replaceAgentApiKey', 'revokeAgentApiKey'):
             self.assertNotIn(name, ALLOWED_MUTATIONS)
 
     def test_admin_revoke_is_superuser_only_and_names_the_actor(self):
@@ -559,7 +630,7 @@ class KeyLifecycleTests(Base):
         from agent_api.admin import AgentApiKeyAdmin
 
         self.face()
-        token = self.mutate('createAgentApiKey')['apiKey']
+        self.mutate('registerAgentApiKey')
         admin = AgentApiKeyAdmin(AgentApiKey, AdminSite())
         staff = get_user_model().objects.create_user(username='ops', password='x', firebase_uid='ops',
                                                      is_staff=True)
@@ -569,21 +640,20 @@ class KeyLifecycleTests(Base):
         boss = get_user_model().objects.create_superuser(username='boss', password='x', firebase_uid='boss')
         request.user = boss
         self.assertIn('revoke_selected', admin.get_actions(request))
-        # A rotation that landed after the page loaded: the new key stays.
+        # A replacement that landed after the page loaded: the new key stays.
         selected = AgentApiKey.objects.filter(pk=AgentApiKey.objects.get().pk)
         list(selected)
         self.face()
-        new_token = self.mutate('rotateAgentApiKey')['apiKey']
+        self.mutate('replaceAgentApiKey')
         with mock.patch.object(admin, 'message_user') as told:
             admin.revoke_selected(request, AgentApiKey.objects.filter(pk__in=[k.pk for k in selected]))
         self.assertIn('0 key(s)', told.call_args.args[1])
-        self.assertEqual(keys.authenticate(new_token).user, self.user)
+        self.assertEqual(self.signed_in(BOT2).user, self.user)
         # Now the live one is selected and revoked.
         with mock.patch.object(admin, 'message_user'):
             admin.revoke_selected(request, AgentApiKey.objects.filter(revoked_at__isnull=True))
-        token = new_token
         with self.assertRaises(keys.ApiAuthError):
-            keys.authenticate(token)
+            self.signed_in(BOT2)
         event = AgentApiKeyEvent.objects.get(action='revoked')
         self.assertEqual((event.actor, event.user), (boss, self.user))
         self.assertIsNone(event.ip)  # the staff member is the actor, not the owner's device
@@ -591,39 +661,49 @@ class KeyLifecycleTests(Base):
         # The change form stays read-only even for a superuser.
         self.assertFalse(admin.has_change_permission(request, AgentApiKey.objects.first()))
 
-    def test_unconfigured_secret_fails_closed(self):
-        self.face()
-        with override_settings(AGENT_API_SECRET_KEY=''):
-            self.assertEqual(self.mutate('createAgentApiKey')['error'], 'unavailable')
-        with override_settings(AGENT_API_SECRET_KEY='not-a-fernet-key'):
-            self.assertEqual(self.mutate('createAgentApiKey')['error'], 'unavailable')
-        self.assertFalse(AgentApiKey.objects.exists())
-
-    def test_one_live_key_per_person_in_the_database(self):
+    def test_one_live_key_per_person_and_per_address_in_the_database(self):
         from django.db import IntegrityError, transaction
 
-        AgentApiKey.objects.create(user=self.user, prefix='a' * 16, secret_hmac='x')
+        AgentApiKey.objects.create(user=self.user, address='0x' + 'a' * 40)
         with self.assertRaises(IntegrityError), transaction.atomic():
-            AgentApiKey.objects.create(user=self.user, prefix='b' * 16, secret_hmac='y')
+            AgentApiKey.objects.create(user=self.user, address='0x' + 'b' * 40)
+        other = self.make_user('db_other', wallet='0x' + '5d' * 20)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            AgentApiKey.objects.create(user=other, address='0x' + 'a' * 40)
 
 
-class ApiTests(Base):
+class ApiCalls(Base):
+    """Signed calls through the URLconf (no tests of its own)."""
+
     def setUp(self):
         super().setUp()
-        check = self.face()
-        self.key, self.token = keys.create(self.user, keys.ClientInfo('10.0.0.1', 'okhttp', 'android', '9', True),
-                                           check.liveness_session_id)
+        self.key = self.register(self.user, BOT)
+        self.bot = BOT
 
-    def call(self, method, path, token=None, **meta):
+    def call(self, method, path, token=None, body=None, timestamp=None, **meta):
         """Through the URLconf and the view, without the project middleware
-        (its close_old_connections drops a TestCase's connection)."""
+        (its close_old_connections drops a TestCase's connection). `token`:
+        None = signed by self.bot, a bot = signed by it, '' = no header, a
+        string = that header as it is."""
         from django.test import RequestFactory
         from django.urls import resolve
 
-        auth = {} if token == '' else {'HTTP_AUTHORIZATION': f'Bearer {token or self.token}'}
         url = '/api/agent/v1/' + path
-        request = getattr(RequestFactory(), method)(url, **auth, **meta)
-        response = resolve(url.split('?')[0]).func(request)
+        route, _, query = url.partition('?')
+        raw = b'' if body is None else (body if isinstance(body, bytes) else __import__('json').dumps(body).encode())
+        if token == '':
+            auth = {}
+        elif isinstance(token, str):
+            auth = {'HTTP_AUTHORIZATION': token}
+        else:
+            auth = {'HTTP_AUTHORIZATION': sign(token or self.bot, method.upper(), route, query, raw, timestamp)}
+        factory = getattr(RequestFactory(), method)
+        if method in ('post', 'put', 'patch'):
+            request = factory(url, data=raw, content_type='application/json', **auth, **meta)
+        else:
+            request = factory(url, **auth, **meta)
+        match = resolve(route)
+        response = match.func(request, *match.args, **match.kwargs)
         if hasattr(response, 'render'):
             response.render()
         response.json = lambda: __import__('json').loads(response.content)
@@ -632,16 +712,58 @@ class ApiTests(Base):
     def get(self, path, token=None, **meta):
         return self.call('get', path, token, **meta)
 
-    def test_bad_keys_are_401_and_recorded(self):
-        for token in ('', 'nope', 'cfa_zzzzzzzzzzzzzzzz_x', 'cfa_' + self.key.prefix + '_wrong'):
-            response = self.get('account', token=token)
-            self.assertEqual(response.status_code, 401, token)
-            self.assertEqual(response.json()['error']['code'], 'invalid_api_key')
-        # A wrong secret on a real prefix is findable, never put on its owner.
+    def post(self, path, body, token=None, **meta):
+        return self.call('post', path, token, body=body, **meta)
+
+
+class ApiTests(ApiCalls):
+    def test_bad_signatures_are_401_and_recorded(self):
+        import time
+
+        good = sign(BOT, 'GET', '/api/agent/v1/account')
+        forged = good.replace(f'address={BOT.address}', f'address={BOT.address}').rsplit('signature=', 1)[0] + \
+            'signature=' + sign(OTHER_BOT, 'GET', '/api/agent/v1/account').rsplit('signature=', 1)[1]
+        cases = ('', 'nope', 'Bearer cfa_x', good.replace('Confio-Agent', 'Other'),
+                 sign(OTHER_BOT, 'GET', '/api/agent/v1/account'),  # a key nobody registered
+                 forged,  # BOT's address, another key's signature
+                 sign(BOT, 'GET', '/api/agent/v1/positions'),  # signed for another path
+                 sign(BOT, 'POST', '/api/agent/v1/account'))  # signed for another method
+        for header in cases:
+            response = self.get('account', token=header)
+            self.assertEqual(response.status_code, 401, header)
+            self.assertEqual(response.json()['error']['code'], 'invalid_api_key', header)
+            self.assertEqual(response['WWW-Authenticate'], 'Confio-Agent')
+        # A forgery against a real key is findable, never put on its owner.
         self.assertFalse(AgentApiRequest.objects.filter(key=self.key).exists())
         self.assertFalse(AgentApiRequest.objects.filter(user=self.user).exists())
-        self.assertEqual(AgentApiRequest.objects.filter(claimed_prefix=self.key.prefix).count(), 1)
-        self.assertEqual(AgentApiRequest.objects.count(), 4)
+        self.assertEqual(AgentApiRequest.objects.filter(claimed_address=self.key.address).count(), 1)
+        # Too old or too far ahead: its own code, before anything is looked up.
+        for stamp in (int(time.time()) - 31, int(time.time()) + 31):
+            response = self.get('account', timestamp=stamp)
+            self.assertEqual(response.json()['error']['code'], 'stale_timestamp')
+
+    def test_the_same_signed_read_twice_is_fine(self):
+        header = sign(BOT, 'GET', '/api/agent/v1/account')
+        with mock.patch('agent_api.products.all_access', return_value={}):
+            self.assertEqual(self.get('account', token=header).status_code, 200)
+            self.assertEqual(self.get('account', token=header).status_code, 200)
+
+    def test_the_path_and_query_are_signed_as_sent(self):
+        # Signed for one form, sent as another: never the same request.
+        for signed_path, signed_query, sent in (('/api/agent/v1/account', '', 'account/'),
+                                                ('/api/agent/v1/account', '', 'account?x=1'),
+                                                ('/api/agent/v1/prices', 'product=stocks&symbols=A',
+                                                 'prices?symbols=A&product=stocks'),
+                                                ('/api/agent/v1/account', '', '../v1/account')):
+            header = sign(BOT, 'GET', signed_path, signed_query)
+            response = self.get(sent, token=header)
+            self.assertIn(response.status_code, (401, 404), sent)  # never the signed request's answer
+
+    def test_the_body_is_signed_too(self):
+        body = b'{"client_order_id":"a1","product":"stocks","side":"buy","symbol":"TSLA","amount_usd":"5.00"}'
+        header = sign(BOT, 'POST', '/api/agent/v1/orders', '', body)
+        response = self.call('post', 'orders', token=header, body=body.replace(b'5.00', b'500.00'))
+        self.assertEqual(response.json()['error']['code'], 'invalid_api_key')
 
     def test_a_revoked_key_is_the_owners_to_see(self):
         keys.revoke(self.user, None)
@@ -724,23 +846,6 @@ class ApiTests(Base):
         self.assertEqual((access.available, access.can_open, access.message),
                          (True, False, products.NO_OPEN_MESSAGES['stocks']))
 
-    def test_keys_in_urls_never_reach_the_trail(self):
-        secret = self.token.split('_', 2)[2]
-        prefix = self.key.prefix
-        hidden = ('%' + format(ord(prefix[0]), 'x') + prefix[1:], '%25' + format(ord(prefix[0]), 'x') + prefix[1:])
-        urls = ['account?api_key=' + self.token, 'account?api_key=' + self.token.replace('_', '%5F')]
-        urls += ['account?api_key=' + self.token.replace(prefix, h) for h in hidden]
-        for url in urls:
-            cache.clear()  # each one recorded (a leak of the same key is once a minute)
-            with mock.patch('agent_api.products.all_access', return_value={}):
-                response = self.get(url)
-            self.assertEqual((url, response.status_code), (url, 400))
-        self.assertEqual(AgentApiRequest.objects.filter(error_code='key_in_url').count(), 4)
-        for record in AgentApiRequest.objects.all():
-            self.assertNotIn(secret.replace('_', '%5F')[:20], record.query)
-            self.assertNotIn(secret[:20], record.query)
-            self.assertEqual(record.query, '[redacted: key]')
-
     @override_settings(PERPS_ENABLED=True, PERPS_IOS_ENABLED=False, PERPS_BLOCKED_COUNTRIES='US,CA,GB,BE')
     def test_the_callers_ip_country_still_refuses_a_product(self):
         with mock.patch('security.geo.country_of', return_value='AR'), \
@@ -776,34 +881,18 @@ class ApiTests(Base):
         for exc, status in ((ParseError(), 400), (PermissionDenied(), 403), (Http404(), 404)):
             self.assertEqual(exception_handler(exc, context).status_code, status, exc)
 
-    def test_a_key_in_the_path_is_logged_redacted(self):
-        with self.assertLogs('agent_api.views', level='INFO') as logs:
-            response = self.get('v1/' + self.token, token='')
-        self.assertEqual((response.status_code, response.json()['error']['code']), (400, 'key_in_url'))
-        self.assertTrue(response._has_been_logged)
-        joined = '\n'.join(logs.output)
-        self.assertNotIn(self.token.split('_', 2)[2][:20], joined)
-        self.assertIn('[redacted: key]', joined)
-
-    def test_a_key_in_the_url_is_refused_even_with_a_good_header(self):
-        response = self.get('account?api_key=' + self.token)
-        self.assertEqual((response.status_code, response.json()['error']['code']), (400, 'key_in_url'))
-        self.assertIn('Perfil', response.json()['error']['message'])
-        # Which key leaked is findable, without putting the call on its owner.
-        record = AgentApiRequest.objects.get()
-        self.assertEqual((record.claimed_prefix, record.key, record.error_code), (self.key.prefix, None, 'key_in_url'))
-
-    def test_guesses_at_a_real_key_survive_a_keyless_flood(self):
+    def test_forgeries_against_a_real_key_survive_a_keyless_flood(self):
         from agent_api import views
 
+        forged = sign(BOT, 'GET', '/api/agent/v1/account').rsplit('signature=', 1)[0] + 'signature=0x' + '1b' * 65
         with mock.patch('agent_api.views.KEYLESS_RECORDS_PER_MINUTE', 1):
             self.get('', token='')
             self.get('', token='', REMOTE_ADDR='10.3.0.1')  # pool used up
-            self.get('account', token=f'cfa_{self.key.prefix}_wrong', REMOTE_ADDR='10.3.0.2')
-            self.get('account', token=f'cfa_{self.key.prefix}_wrong2', REMOTE_ADDR='10.3.0.3')
-        guesses = AgentApiRequest.objects.filter(claimed_prefix=self.key.prefix)
-        self.assertEqual(guesses.count(), 1)  # recorded, once a minute
-        self.assertIsNone(guesses.get().key)
+            self.get('account', token=forged, REMOTE_ADDR='10.3.0.2')
+            self.get('account', token=forged, REMOTE_ADDR='10.3.0.3')
+        forgeries = AgentApiRequest.objects.filter(claimed_address=self.key.address)
+        self.assertEqual(forgeries.count(), 1)  # recorded, once a minute
+        self.assertIsNone(forgeries.get().key)
         self.assertEqual(views.KEYLESS_RECORDS_PER_MINUTE, 120)
 
     def test_admin_request_list_has_fixed_filters_and_exact_search(self):
@@ -848,13 +937,13 @@ class ApiTests(Base):
         from agent_api.admin import AgentApiKeyAdmin
         self.assertIs(AgentApiKeyAdmin.paginator, _EstimatedCountPaginator)
 
-    def test_a_url_that_never_settles_is_refused_and_not_stored(self):
+    def test_a_url_that_never_settles_is_not_stored(self):
         deep = 'a'
         for _ in range(12):
             deep = deep.replace('%', '%25') if '%' in deep else '%61'
         with mock.patch('agent_api.products.all_access', return_value={}):
-            response = self.get('account?api_key=cfa_' + deep + 'bcdef0123456789_secret')
-        self.assertEqual((response.status_code, response.json()['error']['code']), (400, 'bad_request'))
+            response = self.get('account?x=' + deep)
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(AgentApiRequest.objects.get().query, '[redacted: undecodable]')
 
     def test_a_document_found_borrowed_stops_the_key(self):
@@ -901,15 +990,16 @@ class ApiTests(Base):
             self.assertTrue(keys.spend_budget('t-budget-3', 2, 30))
         self.assertEqual(cache.get(f't-budget-3:{keys._minute()}'), 9)
 
-    def test_a_failing_address_never_hides_a_guess_or_a_revoked_key(self):
+    def test_a_failing_ip_never_hides_a_forgery_or_a_revoked_key(self):
         for _ in range(keys.FAILED_AUTH_PER_IP_PER_MINUTE):
-            self.get('account', token='cfa_' + '0' * 16 + '_x')
+            self.get('account', token=sign(OTHER_BOT, 'GET', '/api/agent/v1/account'))
         before = AgentApiRequest.objects.count()
-        response = self.get('account', token=f'cfa_{self.key.prefix}_guess')
+        forged = sign(BOT, 'GET', '/api/agent/v1/account').rsplit('signature=', 1)[0] + 'signature=0x' + '1b' * 65
+        response = self.get('account', token=forged)
         self.assertEqual(response.json()['error']['code'], 'auth_rate_limited')
-        self.assertEqual(AgentApiRequest.objects.filter(claimed_prefix=self.key.prefix).count(), 1)
+        self.assertEqual(AgentApiRequest.objects.filter(claimed_address=self.key.address).count(), 1)
         keys.revoke(self.user, None)
-        self.get('account')  # the revoked key, from the failing address
+        self.get('account')  # the revoked key, from the failing IP
         self.assertEqual(AgentApiRequest.objects.filter(key=self.key).count(), 1)
         self.assertEqual(AgentApiRequest.objects.count(), before + 2)
 
@@ -935,25 +1025,14 @@ class ApiTests(Base):
         self.assertNotIn(b'accounts', response.content)
 
     def test_a_nul_in_the_url_never_takes_a_call_out_of_the_trail(self):
-        self.get('account?z=%00', token=f'cfa_{self.key.prefix}_guess', HTTP_USER_AGENT='bot\x00')
-        cache.clear()  # same prefix: its once-a-minute bucket
-        self.get('account?k=' + self.token + '&z=%00', REMOTE_ADDR='10.4.0.1')
-        cache.clear()
+        self.get('account?z=%00', token=sign(OTHER_BOT, 'GET', '/api/agent/v1/account', 'z=%00'),
+                 HTTP_USER_AGENT='bot\x00')
         keys.revoke(self.user, None)
         self.get('account?z=%00')
         rows = AgentApiRequest.objects.order_by('pk')
-        self.assertEqual([r.error_code for r in rows], ['invalid_api_key', 'key_in_url', 'invalid_api_key'])
+        self.assertEqual([r.error_code for r in rows], ['invalid_api_key', 'invalid_api_key'])
         self.assertTrue(all('\x00' not in r.query and '\x00' not in r.user_agent for r in rows))
-        self.assertEqual(rows[2].key, self.key)
-
-    def test_a_plain_key_next_to_a_never_settling_value_still_says_key_in_url(self):
-        deep = '%61'
-        for _ in range(12):
-            deep = deep.replace('%', '%25')
-        response = self.get(f'account?k={self.token}&z={deep}')
-        self.assertEqual((response.status_code, response.json()['error']['code']), (400, 'key_in_url'))
-        record = AgentApiRequest.objects.get()
-        self.assertEqual((record.claimed_prefix, record.query), (self.key.prefix, '[redacted: key]'))
+        self.assertEqual(rows[1].key, self.key)
 
     def test_the_event_admin_has_fixed_filters_and_exact_search(self):
         from django.contrib.admin.sites import AdminSite
@@ -961,69 +1040,33 @@ class ApiTests(Base):
 
         from agent_api.admin import AgentApiKeyEventAdmin
 
-        AgentApiKeyEvent.objects.create(user=self.user, action='refused', operation='create', code='face_required')
+        AgentApiKeyEvent.objects.create(user=self.user, action='refused', operation='register', code='face_required')
         admin = AgentApiKeyEventAdmin(AgentApiKeyEvent, AdminSite())
         boss = get_user_model().objects.create_superuser(username='boss3', password='x', firebase_uid='boss3')
         request = RequestFactory().get('/', {'code': 'face_required'})
         request.user = boss
         self.assertEqual(admin.get_changelist_instance(request).get_queryset(request).count(), 1)
-        found, _ = admin.get_search_results(request, AgentApiKeyEvent.objects.all(), self.key.prefix.upper())
+        found, _ = admin.get_search_results(request, AgentApiKeyEvent.objects.all(), self.key.address)
         self.assertEqual({e.key_id for e in found}, {self.key.pk})
         self.assertNotIn('UPPER', str(found.query))
         self.assertNotIn('JOIN', str(found.query))
-
-    def test_a_decoding_that_eats_the_marker_never_stores_the_secret(self):
-        from agent_api.views import _redact
-
-        secret = self.token.split('_', 2)[2]
-        for query in (f'x=%{self.token}', f'x=%A{self.token}', f'x=%C{self.token.upper()}'):
-            self.assertEqual(_redact(query), '[redacted: key]', query)
-        response = self.get(f'v1/%25{self.token}', token='')
-        self.assertEqual(response.json()['error']['code'], 'key_in_url')
-        record = AgentApiRequest.objects.get()
-        self.assertNotIn(secret[:20], record.path + record.query)
 
     def test_a_newline_in_the_path_still_gets_the_api_answer(self):
         from django.test import RequestFactory
         from django.urls import resolve
 
-        for url in ('/api/agent/v1/account\n', f'/api/agent/v1/\n{self.token}', '/api/agent\n', '/api/agent\r',
-                    '/api/agent\t/v1/account', f'/api/agent\r?k={self.token}'):
+        for url in ('/api/agent/v1/account\n', '/api/agent/v1/\nx', '/api/agent\n', '/api/agent\r',
+                    '/api/agent\t/v1/account', '/api/agent\r?k=x'):
             response = resolve(url).func(RequestFactory().get(url))
             response.render()
-            self.assertIn(response.status_code, (400, 404), url)
+            self.assertIn(response.status_code, (400, 401, 404), url)
             self.assertIn(b'"error"', response.content)
-        self.assertNotIn(self.token.split('_', 2)[2][:20],
-                         ' '.join(AgentApiRequest.objects.values_list('path', flat=True)))
 
     def test_header_text_that_is_not_an_address_never_breaks_the_trail(self):
         with mock.patch('agent_api.products.all_access', return_value={}):
             response = self.get('account', REMOTE_ADDR='not-an-ip', HTTP_X_REAL_IP='nope')
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(AgentApiRequest.objects.get().ip)
-
-    def test_a_never_settling_path_never_hides_a_key_in_the_query(self):
-        deep = '%61'
-        for _ in range(12):
-            deep = deep.replace('%', '%25')
-        response = self.get(f'{deep}?k={self.token}')
-        self.assertEqual(response.json()['error']['code'], 'key_in_url')
-        self.assertEqual(AgentApiRequest.objects.get().claimed_prefix, self.key.prefix)
-
-    def test_a_key_in_the_user_agent_is_never_stored(self):
-        with mock.patch('agent_api.products.all_access', return_value={}):
-            self.get('account', HTTP_USER_AGENT=f'MyBot {self.token}')
-        self.assertEqual(AgentApiRequest.objects.get().user_agent, '[redacted: key]')
-        self.assertEqual(keys.ClientInfo.from_request(SimpleNamespace(
-            META={'HTTP_USER_AGENT': f'x {self.token}'}, headers={})).user_agent, '[redacted: key]')
-
-    def test_a_deeply_encoded_key_in_the_user_agent_is_never_stored(self):
-        from agent_api.views import redact_value
-
-        hidden = self.token.replace('c', '%63', 1)
-        for _ in range(11):
-            hidden = hidden.replace('%', '%25')
-        self.assertEqual(redact_value(hidden), '[redacted: undecodable]')
 
     def test_admin_search_for_a_huge_number_is_no_500(self):
         from django.contrib.admin.sites import AdminSite
@@ -1063,17 +1106,6 @@ class ApiTests(Base):
     def test_a_plus_in_a_path_is_kept(self):
         self.get('a+b', token='')
         self.assertEqual(AgentApiRequest.objects.get().path, '/api/agent/v1/a+b')
-
-    def test_a_guess_never_hides_a_url_leak_of_the_same_key(self):
-        self.get('account', token=f'cfa_{self.key.prefix}_guess')
-        self.get('account?k=' + self.token, REMOTE_ADDR='10.5.0.1')
-        self.assertEqual(set(AgentApiRequest.objects.filter(claimed_prefix=self.key.prefix)
-                             .values_list('error_code', flat=True)), {'invalid_api_key', 'key_in_url'})
-
-    def test_the_hint_in_a_url_is_no_leak(self):
-        with mock.patch('agent_api.products.all_access', return_value={}):
-            response = self.get('account?k=' + self.key.hint)
-        self.assertEqual(response.status_code, 200)
 
     def test_a_revoked_key_is_recorded_once_a_minute(self):
         keys.revoke(self.user, None)
@@ -1231,20 +1263,17 @@ class ApiTests(Base):
         other = self.make_user('other_owner', wallet='0x' + '58' * 20)
         self.verify(other)
         self.subscribe(other, contract='0x' + 'c5' * 20)
-        check = self.face(other)
-        _, other_token = keys.create(other, keys.ClientInfo('10.0.0.2', 'okhttp', 'android', '9', True),
-                                     check.liveness_session_id)
+        self.register(other, OTHER_BOT)
         with mock.patch('agent_api.products.all_access', return_value={}):
             self.assertEqual(self.get('account').status_code, 200)
             self.assertEqual(self.get('account').status_code, 429)
-            self.assertEqual(self.get('account', token=other_token).status_code, 200)
+            self.assertEqual(self.get('account', token=OTHER_BOT).status_code, 200)
 
     def test_failing_ip_is_cut_off_and_not_recorded(self):
-        bad = 'cfa_' + '0' * 16 + '_x'
         for _ in range(keys.FAILED_AUTH_PER_IP_PER_MINUTE):
-            self.assertEqual(self.get('account', token=bad).status_code, 401)
+            self.assertEqual(self.get('account', token=OTHER_BOT).status_code, 401)
         before = AgentApiRequest.objects.count()
-        response = self.get('account', token=bad)
+        response = self.get('account', token=OTHER_BOT)
         self.assertEqual((response.status_code, response.json()['error']['code']), (429, 'auth_rate_limited'))
         self.assertEqual(AgentApiRequest.objects.count(), before)
         # A good key behind the same shared address (NAT) still works.
@@ -1289,14 +1318,14 @@ class ApiTests(Base):
         from django.test import RequestFactory
         from django.urls import resolve
 
-        for path in ('/v1/orders', '/v1/account/extra', '/v2/account', ''):
+        for path in ('/v1/orderz', '/v1/account/extra', '/v2/account', ''):
             url = '/api/agent' + path
             request = RequestFactory().get(url)
             response = resolve(url).func(request)
             response.render()
             self.assertEqual(response.status_code, 404, path)
             self.assertIn(b'"not_found"', response.content)
-        self.assertTrue(AgentApiRequest.objects.filter(path='/api/agent/v1/orders', status_code=404).exists())
+        self.assertTrue(AgentApiRequest.objects.filter(path='/api/agent/v1/orderz', status_code=404).exists())
         docs = self.get('', token='')
         self.assertEqual(docs.status_code, 200)
         self.assertEqual(docs.json()['version'], 'v1')
@@ -1309,7 +1338,7 @@ class ApiTests(Base):
         old = AgentApiRequest.objects.create(request_id='req_old', method='GET', path='/x', status_code=200)
         AgentApiRequest.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=400))
         AgentApiRequest.objects.create(request_id='req_new', method='GET', path='/x', status_code=200)
-        refused = AgentApiKeyEvent.objects.create(user=self.user, action='refused', operation='create', code='x')
+        refused = AgentApiKeyEvent.objects.create(user=self.user, action='refused', operation='register', code='x')
         issued = AgentApiKeyEvent.objects.filter(action='issued').first()
         AgentApiKeyEvent.objects.filter(pk__in=[refused.pk, issued.pk]).update(
             created_at=timezone.now() - timedelta(days=400))
@@ -1317,12 +1346,12 @@ class ApiTests(Base):
         AgentApiRequest.objects.filter(pk=keyless.pk).update(created_at=timezone.now() - timedelta(days=40))
         AgentApiKeyEvent.objects.filter(pk=issued.pk).update(ip='10.0.0.9', user_agent='okhttp')
         guess = AgentApiRequest.objects.create(request_id='req_guess', method='GET', path='/x', status_code=401,
-                                               claimed_prefix=self.key.prefix)
+                                               claimed_address=self.key.address)
         AgentApiRequest.objects.filter(pk=guess.pk).update(created_at=timezone.now() - timedelta(days=40))
         AgentApiKey.objects.filter(pk=self.key.pk).update(last_used_at=timezone.now() - timedelta(days=400),
                                                           last_used_ip='10.0.0.1')
         self.assertEqual(purge_requests(), 3)
-        # A guess at a real key stays the full time; an old last-used address goes.
+        # A forgery against a real key stays the full time; an old last-used address goes.
         self.assertTrue(AgentApiRequest.objects.filter(pk=guess.pk).exists())
         self.assertIsNone(AgentApiKey.objects.get(pk=self.key.pk).last_used_ip)
         # The key's own history stays, without its address.
@@ -1394,9 +1423,9 @@ class ApiTests(Base):
 
         admin = AgentApiKeyAdmin(AgentApiKey, AdminSite())
         request = RequestFactory().get('/')
-        found, _ = admin.get_search_results(request, AgentApiKey.objects.all(), self.key.prefix[:4])
+        found, _ = admin.get_search_results(request, AgentApiKey.objects.all(), self.key.address[:6])
         self.assertEqual(list(found), [])
-        found, _ = admin.get_search_results(request, AgentApiKey.objects.all(), self.key.prefix.upper())
+        found, _ = admin.get_search_results(request, AgentApiKey.objects.all(), BOT.address)  # checksummed
         self.assertEqual(list(found), [self.key])
         self.assertNotIn('JOIN', str(found.query))
         self.assertEqual(AgentApiKeyAdmin.sortable_by, ('id',))
@@ -1419,9 +1448,8 @@ class ApiTests(Base):
         other = self.make_user('owner_b', wallet='0x' + '5b' * 20)
         self.verify(other)
         self.subscribe(other, contract='0x' + 'c6' * 20)
-        check = self.face(other)
-        _, other_token = keys.create(other, keys.ClientInfo('10.0.0.3', 'okhttp', 'android', '9', True),
-                                     check.liveness_session_id)
+        self.register(other, OTHER_BOT)
+        other_token = OTHER_BOT
         with mock.patch('smart_account.assets.assets_of', return_value=[]), \
                 mock.patch('cusd_plus.perps_schema.position_rows', return_value=[]), \
                 mock.patch('cusd_plus.trade_export.stock_rows',
@@ -1498,6 +1526,263 @@ class ApiTests(Base):
     def test_write_methods_are_refused(self):
         response = self.call('post', 'account')
         self.assertEqual(response.status_code, 405)
+        self.assertEqual(self.call('delete', 'orders').status_code, 405)
+
+
+ORDER = {'client_order_id': 'bot-1', 'product': 'stocks', 'side': 'buy', 'symbol': 'tsla', 'amount_usd': '20.00'}
+
+
+class OrderTests(ApiCalls):
+    """POST /api/agent/v1/orders: a signed body, the hands-off path, the full fee."""
+
+    def setUp(self):
+        super().setUp()
+        from smart_account import hands_off
+
+        from agent_api.products import ProductAccess
+
+        self.access = ProductAccess('stocks', True, True, None)
+        self.route = hands_off.Route('go')
+        self.scheduled = []
+        for target, kwargs in (
+                ('agent_api.products.access', {'side_effect': lambda user, meta, product: self.access}),
+                ('smart_account.hands_off.enabled', {'return_value': True}),
+                ('smart_account.hands_off.route', {'side_effect': lambda *a, **k: self.route}),
+                ('smart_account.relay_trades.asset_token', {'return_value': '0x' + '7a' * 20}),
+                ('smart_account.assets.stock_registry', {'return_value': {
+                    'TSLAon': {'address': '0x' + '7a' * 20}, 'ONon': {'address': '0x' + '7b' * 20}}}),
+                ('assistant.trades.buy_floor', {'return_value': __import__('decimal').Decimal('1.01')}),
+                ('smart_account.relay_trades.schedule', {'side_effect': lambda pk, countdown=2: self.scheduled.append(pk)})):
+            patcher = mock.patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def order(self, **changes):
+        return self.post('orders', {**ORDER, **changes})
+
+    def test_an_order_runs_the_hands_off_path_as_the_api(self):
+        from smart_account.models import SmartRelayTrade
+
+        from agent_api.models import AgentApiOrder
+
+        response = self.order()
+        self.assertEqual(response.status_code, 202, response.content)
+        data = response.json()
+        self.assertEqual((data['status'], data['symbol'], data['side'], data['amount_usd'], data['fee_bps']),
+                         ('pending', 'TSLA', 'buy', '20.00', 90))
+        trade = SmartRelayTrade.objects.get()
+        self.assertEqual((trade.source, trade.nonce, trade.ticker, trade.conversation_id, trade.user),
+                         ('api', 'api:bot-1', 'TSLA', None, self.user))
+        self.assertEqual(self.scheduled, [trade.pk])
+        placed = AgentApiOrder.objects.get()
+        record = AgentApiRequest.objects.get(path='/api/agent/v1/orders')
+        # Which key and which signed request made it.
+        self.assertEqual((placed.key, placed.trade, placed.request_id), (self.key, trade, record.request_id))
+        self.assertEqual((record.status_code, record.method), (202, 'POST'))
+        self.assertEqual(data['id'], str(trade.internal_id))
+
+    def test_a_copy_of_a_refused_order_stays_refused(self):
+        from smart_account import hands_off
+
+        body = {**ORDER, 'client_order_id': 'later'}
+        raw = __import__('json').dumps(body).encode()
+        header = sign(BOT, 'POST', '/api/agent/v1/orders', '', raw)
+        self.route = hands_off.Route('cap')
+        first = self.call('post', 'orders', token=header, body=raw)
+        self.assertEqual(first.json()['error']['code'], 'over_weekly_limit')
+        # The reason clears; someone resends the very same signed request: refused again, nothing placed.
+        self.route = hands_off.Route('go')
+        copy = self.call('post', 'orders', token=header, body=raw)
+        self.assertEqual((copy.status_code, copy.json()['error']['code']), (409, 'over_weekly_limit'))
+        from smart_account.models import SmartRelayTrade
+        self.assertFalse(SmartRelayTrade.objects.exists())
+        # The bot itself, signing anew (a later timestamp) with the same id, places it.
+        import time
+        self.assertEqual(self.call('post', 'orders', body=raw, timestamp=int(time.time()) + 1).status_code, 202)
+
+    def test_the_open_order_bound_is_counted_again_under_the_lock(self):
+        # Free before the lock; full once counted under it (a parallel order got in between).
+        with mock.patch('agent_api.orders._too_many', side_effect=[False, True]), \
+                mock.patch('agent_api.keys._lock_user') as lock:
+            response = self.order(client_order_id='raced')
+        self.assertEqual((response.status_code, response.json()['error']['code']), (429, 'too_many_open_orders'))
+        lock.assert_called_once_with(self.user.pk)
+        from smart_account.models import SmartRelayTrade
+        self.assertFalse(SmartRelayTrade.objects.exists())
+
+    def test_revoking_the_key_stops_its_unsent_orders(self):
+        from smart_account.models import SmartRelayTrade
+
+        placed = self.order().json()
+        sent = self.order(client_order_id='sent-one').json()
+        SmartRelayTrade.objects.filter(internal_id=sent['id']).update(status='sent')
+        keys.revoke(self.user, None)
+        self.assertEqual(SmartRelayTrade.objects.get(internal_id=placed['id']).status, 'cancelled')
+        # One already broadcast is left to its receipt.
+        self.assertEqual(SmartRelayTrade.objects.get(internal_id=sent['id']).status, 'sent')
+        self.key = self.register(self.user, BOT2)
+        self.bot = BOT2
+        # The orders stay the owner's to read, with the reason.
+        from agent_api.models import AgentApiOrder
+        cancelled = __import__('agent_api.orders', fromlist=['as_dict']).as_dict(
+            AgentApiOrder.objects.get(client_order_id='bot-1'))
+        self.assertEqual((cancelled['status'], cancelled['error_code']), ('cancelled', 'key_revoked'))
+        self.assertIn('revocó', cancelled['message'])
+
+    def test_a_key_revoked_mid_request_places_nothing(self):
+        real_route = self.route
+
+        def route_then_revoke(*a, **k):
+            keys.revoke(self.user, None)
+            return real_route
+
+        with mock.patch('smart_account.hands_off.route', side_effect=route_then_revoke):
+            response = self.order()
+        self.assertEqual((response.status_code, response.json()['error']['code']), (401, 'invalid_api_key'))
+        from smart_account.models import SmartRelayTrade
+        self.assertFalse(SmartRelayTrade.objects.exists())
+
+    def test_a_copy_in_flight_is_refused(self):
+        from django.core.cache import cache as real_cache
+
+        raw = __import__('json').dumps(ORDER).encode()
+        header = sign(BOT, 'POST', '/api/agent/v1/orders', '', raw)
+        with mock.patch.object(real_cache, 'add', return_value=False), \
+                mock.patch.object(real_cache, 'get', side_effect=lambda name, *a: (
+                    ('in_progress',) if name.startswith('agent-api-refused-order:') else None)):
+            response = self.call('post', 'orders', token=header, body=raw)
+        self.assertEqual((response.status_code, response.json()['error']['code']), (409, 'order_in_progress'))
+
+    def test_the_same_client_order_id_is_the_same_order(self):
+        first = self.order().json()
+        again = self.order()
+        self.assertEqual((again.status_code, again.json()['id']), (200, first['id']))
+        other = self.order(amount_usd='21.00')
+        self.assertEqual((other.status_code, other.json()['error']['code']), (409, 'client_order_id_reused'))
+        from smart_account.models import SmartRelayTrade
+        self.assertEqual(SmartRelayTrade.objects.count(), 1)
+
+    def test_bad_orders_are_refused_before_anything_is_read(self):
+        cases = (({'product': 'futuros'}, 'futuros_orders_not_available'), ({'product': 'gold'}, 'bad_order'),
+                 ({'side': 'hold'}, 'bad_order'), ({'symbol': 'NOPE'}, 'bad_symbol'), ({'symbol': 7}, 'bad_symbol'),
+                 ({'amount_usd': '1.005'}, 'bad_amount'), ({'amount_usd': '-5'}, 'bad_amount'),
+                 ({'amount_usd': 'NaN'}, 'bad_amount'), ({'amount_usd': True}, 'bad_amount'),
+                 ({'amount_usd': '0.50'}, 'below_minimum'), ({'amount_usd': '1000000.00'}, 'above_maximum'),
+                 ({'sell_all': True}, 'bad_order'), ({'side': 'sell', 'sell_all': True}, 'bad_order'),
+                 ({'client_order_id': ''}, 'bad_client_order_id'),
+                 ({'client_order_id': 'x' * 37}, 'bad_client_order_id'),
+                 ({'client_order_id': 'a b'}, 'bad_client_order_id'), ({'extra': 1}, 'bad_order'))
+        for change, code in cases:
+            response = self.order(**change)
+            self.assertEqual((response.status_code, response.json()['error']['code']), (400, code), change)
+        for raw in (b'not json', b'[]', b'\xff'):
+            self.assertEqual(self.post('orders', raw).json()['error']['code'], 'bad_order')
+        from smart_account.models import SmartRelayTrade
+        self.assertFalse(SmartRelayTrade.objects.exists())
+
+    def test_a_sell_and_a_sell_all(self):
+        sell = self.order(client_order_id='s1', side='sell', amount_usd='5.00').json()
+        self.assertEqual((sell['side'], sell['amount_usd']), ('sell', '5.00'))
+        everything = self.order(client_order_id='s2', side='sell', amount_usd=None, sell_all=True)
+        self.assertEqual((everything.status_code, everything.json()['sell_all']), (202, True))
+        body = {k: v for k, v in ORDER.items() if k != 'amount_usd'}
+        everything = self.post('orders', {**body, 'client_order_id': 's3', 'side': 'sell', 'sell_all': True})
+        self.assertEqual((everything.status_code, everything.json()['amount_usd']), (202, None))
+        # A buy always names its amount.
+        self.assertEqual(self.post('orders', {**body, 'client_order_id': 's4'}).json()['error']['code'], 'bad_amount')
+
+    def test_the_route_says_why_it_cannot_go(self):
+        from smart_account import hands_off
+
+        for code, status, error in (('cap', 409, 'over_weekly_limit'), ('no_rule', 409, 'trade_rule_required'),
+                                    ('topup', 409, 'insufficient_dollars'), ('move', 409, 'insufficient_dollars'),
+                                    ('migrate', 409, 'account_upgrade_required'),
+                                    ('personal', 409, 'not_held'), ('off', 503, 'orders_unavailable')):
+            self.route = hands_off.Route(code)
+            response = self.order(client_order_id=f'r-{code}')
+            self.assertEqual((response.status_code, response.json()['error']['code']), (status, error), code)
+
+    def test_the_products_own_rules_apply(self):
+        from agent_api.products import ProductAccess
+
+        self.access = ProductAccess('stocks', True, False, 'No puedes comprar acciones desde tu país.')
+        response = self.order()
+        self.assertEqual((response.status_code, response.json()['error']['code']), (403, 'product_not_available'))
+        self.assertIn('país', response.json()['error']['message'])
+        # Selling what you hold stays possible while the market is readable.
+        self.assertEqual(self.order(client_order_id='s1', side='sell', amount_usd='5.00').status_code, 202)
+        self.access = ProductAccess('stocks', False, False, 'No disponible.')
+        self.assertEqual(self.order(client_order_id='s2', side='sell', amount_usd='5.00').status_code, 403)
+
+    def test_dormant_hands_off_takes_no_orders(self):
+        with mock.patch('smart_account.hands_off.enabled', return_value=False):
+            response = self.order()
+        self.assertEqual((response.status_code, response.json()['error']['code']), (503, 'orders_unavailable'))
+
+    def test_open_orders_are_bounded(self):
+        from agent_api import orders
+
+        for n in range(orders.MAX_OPEN_ORDERS):
+            self.assertEqual(self.order(client_order_id=f'o{n}').status_code, 202)
+        response = self.order(client_order_id='one-more')
+        self.assertEqual((response.status_code, response.json()['error']['code']), (429, 'too_many_open_orders'))
+        # Asking about one already placed is no new order.
+        self.assertEqual(self.order(client_order_id='o0').status_code, 200)
+
+    def test_crypto_orders_are_the_hands_off_pair(self):
+        from agent_api.products import ProductAccess
+
+        self.access = ProductAccess('crypto', True, True, None)
+        ok = self.order(product='crypto', symbol='btcb', client_order_id='c1')
+        self.assertEqual((ok.status_code, ok.json()['symbol'], ok.json()['product']), (202, 'BTCB', 'crypto'))
+        self.assertEqual(self.order(product='crypto', symbol='ETH', client_order_id='c2').json()['error']['code'],
+                         'bad_symbol')
+
+    def test_orders_are_read_back_by_their_owner_only(self):
+        from smart_account.models import SmartRelayTrade
+
+        placed = self.order().json()
+        self.assertEqual(self.get(f"orders/{placed['id']}").json()['client_order_id'], 'bot-1')
+        self.assertEqual(self.get('orders?client_order_id=bot-1').json()['id'], placed['id'])
+        self.assertEqual([o['id'] for o in self.get('orders').json()['orders']], [placed['id']])
+        SmartRelayTrade.objects.update(status='failed', error_code='fee_not_full')
+        failed = self.get(f"orders/{placed['id']}").json()
+        self.assertEqual((failed['status'], failed['error_code']), ('failed', 'fee_not_full'))
+        self.assertIn('0,9%', failed['message'])
+        other = self.make_user('order_other', wallet='0x' + '5e' * 20)
+        self.verify(other)
+        self.subscribe(other, contract='0x' + 'c8' * 20)
+        self.register(other, OTHER_BOT)
+        self.assertEqual(self.get(f"orders/{placed['id']}", token=OTHER_BOT).status_code, 404)
+        self.assertEqual(self.get('orders', token=OTHER_BOT).json()['orders'], [])
+        self.assertEqual(self.get('orders/not-a-uuid').status_code, 404)
+
+    def test_a_filled_order_says_what_it_cost(self):
+        from smart_account.models import SmartRelayTrade
+
+        placed = self.order().json()
+        SmartRelayTrade.objects.update(status='done', amount_in=str(20 * 10 ** 18), amount_out='1', tx_hash='0xab')
+        with mock.patch('smart_account.chain.cusd_plus_address', return_value='0x' + 'a1' * 20), \
+                mock.patch('smart_account.hands_off.dollar_usd', return_value=__import__('decimal').Decimal('20.1234')):
+            filled = self.get(f"orders/{placed['id']}").json()
+        self.assertEqual((filled['status'], filled['dollars_usd'], filled['tx_hash'], filled['fee_bps']),
+                         ('filled', '20.12', '0xab', 90))
+
+    def test_the_order_admin_renders(self):
+        from django.contrib.admin.sites import AdminSite
+        from django.test import RequestFactory
+
+        from agent_api.admin import AgentApiOrderAdmin
+        from agent_api.models import AgentApiOrder
+
+        self.order()
+        boss = get_user_model().objects.create_superuser(username='boss_o', password='x', firebase_uid='boss_o')
+        admin = AgentApiOrderAdmin(AgentApiOrder, AdminSite())
+        request = RequestFactory().get('/')
+        request.user = boss
+        found, _ = admin.get_search_results(request, AgentApiOrder.objects.all(), AgentApiOrder.objects.get().request_id)
+        self.assertEqual(found.count(), 1)
+        self.assertFalse(admin.has_change_permission(request))
 
 
 class MiddlewareStackTests(TransactionTestCase):
@@ -1514,6 +1799,15 @@ class MiddlewareStackTests(TransactionTestCase):
         response = self.client.get('/api/agent')
         self.assertEqual((response.status_code, response.json()['error']['code']), (404, 'not_found'))
         self.assertEqual(AgentApiRequest.objects.count(), 3)
+
+    def test_a_signed_post_reaches_the_view_through_the_stack(self):
+        # No CSRF token, no session: the signature is the only credential, and
+        # an unknown key's order is the API's own JSON 401 (never a CSRF 403).
+        body = b'{"client_order_id":"x1","product":"stocks","side":"buy","symbol":"TSLA","amount_usd":"5.00"}'
+        header = sign(OTHER_BOT, 'POST', '/api/agent/v1/orders', '', body)
+        response = self.client.post('/api/agent/v1/orders', data=body, content_type='application/json',
+                                    HTTP_AUTHORIZATION=header)
+        self.assertEqual((response.status_code, response.json()['error']['code']), (401, 'invalid_api_key'))
 
 
 class AdminPagesTests(TestCase):
@@ -1535,13 +1829,12 @@ class AdminPagesTests(TestCase):
         from config.admin_dashboard import confio_admin_site
 
         boss = get_user_model().objects.create_superuser(username='boss9', password='x', firebase_uid='boss9')
-        key = AgentApiKey.objects.create(user=boss, prefix='e' * 16, secret_hmac='hidden-hmac',
-                                         sealed_token='hidden-seal')
-        AgentApiKeyEvent.objects.create(key=key, user=boss, action='refused', operation='create', code='no_key')
+        key = AgentApiKey.objects.create(user=boss, address='0x' + 'e' * 40)
+        AgentApiKeyEvent.objects.create(key=key, user=boss, action='refused', operation='register', code='no_key')
         AgentApiRequest.objects.create(request_id='req_page', method='GET', path='/x', status_code=401,
                                        error_code='invalid_api_key')
         queries = ({}, {'status': '401', 'error': 'invalid_api_key'}, {'code': 'no_key', 'action__exact': 'refused'},
-                   {'q': 'e' * 16}, {'o': '3'}, {'revoked_reason__exact': 'admin'}, {'state': 'live'})
+                   {'q': '0x' + 'e' * 40}, {'o': '3'}, {'revoked_reason__exact': 'admin'}, {'state': 'live'})
         from django.contrib.messages.middleware import MessageMiddleware
         from django.contrib.sessions.middleware import SessionMiddleware
 
@@ -1566,8 +1859,6 @@ class AdminPagesTests(TestCase):
             response = model_admin.change_view(admin_request({}), str(obj.pk))
             response.render()
             self.assertEqual(response.status_code, 200, model.__name__)
-            self.assertNotIn(b'hidden-seal', response.content)
-            self.assertNotIn(b'hidden-hmac', response.content)
         self.assertTrue(settings.ADMIN_PATH)
         self.assertTrue(reverse(f'{confio_admin_site.name}:agent_api_agentapirequest_changelist'))
 

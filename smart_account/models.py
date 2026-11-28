@@ -672,6 +672,9 @@ class SmartRelayTrade(models.Model):
     rule = models.ForeignKey(SmartAccountRule, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
     nonce = models.CharField(max_length=40)
     conversation_id = models.BigIntegerField(null=True, blank=True)
+    # 'chat' (a "sí" in Confío IA) or 'api' (an order the owner's bot signed,
+    # agent_api/orders.py: nonce 'api:<client_order_id>', no chat notes).
+    source = models.CharField(max_length=4, default='chat')
     side = models.CharField(max_length=4)            # buy | sell
     asset_kind = models.CharField(max_length=6)      # stock | crypto
     ticker = models.CharField(max_length=24)         # TSLA, BTCB, XAUT

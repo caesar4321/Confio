@@ -11,6 +11,9 @@ urlpatterns = [
     re_path(r'^/+[vV]1/+[pP][rR][iI][cC][eE][sS]/*$', views.PricesView.as_view(), name='agent_api_prices'),
     re_path(r'^/+[vV]1/+[pP][oO][sS][iI][tT][iI][oO][nN][sS]/*$', views.PositionsView.as_view(), name='agent_api_positions'),
     re_path(r'^/+[vV]1/+[hH][iI][sS][tT][oO][rR][yY]/*$', views.HistoryView.as_view(), name='agent_api_history'),
+    re_path(r'^/+[vV]1/+[oO][rR][dD][eE][rR][sS]/*$', views.OrdersView.as_view(), name='agent_api_orders'),
+    re_path(r'^/+[vV]1/+[oO][rR][dD][eE][rR][sS]/+(?P<order_id>[0-9a-fA-F-]{32,36})/*$', views.OrderView.as_view(),
+            name='agent_api_order'),
     # Last: nothing under /api/agent (with or without the slash) falls through to the website.
     re_path(r'^[\s\S]*$', views.NotFoundView.as_view(), name='agent_api_not_found'),
 ]

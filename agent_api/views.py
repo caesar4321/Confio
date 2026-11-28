@@ -1,7 +1,9 @@
-"""The agent API, read-only (v1): account, markets, prices, positions, history.
+"""The agent API (v1): account, markets, prices, positions, history, and
+spot orders (stocks, Oro y Bitcoin) from the Cuenta inteligente.
 
-    Authorization: Bearer cfa_<prefix>_<secret>
+    Authorization: Confio-Agent address=0x…,timestamp=<unix s>,signature=0x…
 
+Every request is signed by the bot's own key (keys.authenticate, EIP-712).
 The key names its owner; nothing a client sends names an account, a wallet
 or a user. Calls are recorded (AgentApiRequest) with their key, owner,
 time, IP and outcome; floods are bounded (_worth_recording). Errors: {"error": {"code", "message", "request_id"}},
@@ -21,7 +23,7 @@ from django.core.exceptions import BadRequest, SuspiciousOperation
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.http import Http404, HttpResponse
 from django.utils.cache import patch_vary_headers
-from rest_framework.authentication import BaseAuthentication, get_authorization_header
+from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import APIException, AuthenticationFailed, NotAuthenticated
 from rest_framework.exceptions import PermissionDenied as DrfPermissionDenied
 from rest_framework.negotiation import BaseContentNegotiation
@@ -30,22 +32,22 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import keys, products
-from .text import _key_in, _redact, clean_text, redact_value, valid_ip
+from . import keys, orders, products
+from .text import _redact, clean_text, redact_value, valid_ip
 from .models import AgentApiRequest
 
 logger = logging.getLogger(__name__)
 
 API_MESSAGES = {
-    'invalid_api_key': 'La clave de API no es válida.',
+    'invalid_api_key': 'La firma o la clave de API no es válida.',
+    'stale_timestamp': 'La hora de la firma no coincide con la nuestra (más de 30 segundos). Revisa el reloj '
+                       'de tu bot y firma de nuevo.',
     'subscription_required': keys.MESSAGES['subscription_required'],
     'kyc_required': keys.MESSAGES['kyc_required'],
     'account_restricted': keys.MESSAGES['account_restricted'],
     'rate_limited': 'Demasiadas solicitudes. Intenta de nuevo en un minuto.',
     'auth_rate_limited': 'Demasiados intentos con una clave no válida. Intenta de nuevo en un minuto.',
     'bad_request': 'Solicitud no válida.',
-    'key_in_url': 'No envíes la clave de API en la dirección: va solo en el encabezado Authorization. '
-                  'Cámbiala en Perfil, porque pudo quedar registrada.',
     'bad_product': 'Producto no válido: usa stocks, crypto o futuros.',
     'product_not_available': 'Este producto no está disponible para tu cuenta.',
     'upstream_unavailable': 'No pudimos leer el mercado ahora. Intenta de nuevo en unos segundos.',
@@ -56,6 +58,8 @@ API_MESSAGES = {
     'method_not_allowed': 'Método no permitido.',
     'unavailable': 'La API no está disponible por ahora. Intenta de nuevo más tarde.',
 }
+# The order codes, without overriding a key or API message of the same code.
+API_MESSAGES = {**orders.MESSAGES, **API_MESSAGES}
 
 
 class ApiError(APIException):
@@ -105,7 +109,7 @@ def exception_handler(exc, context):
     rid = _request_id(request) if request is not None else 'req_' + uuid.uuid4().hex
     response = Response({'error': {'code': code, 'message': message, 'request_id': rid}}, status=status)
     if status == 401:
-        response['WWW-Authenticate'] = 'Bearer'
+        response['WWW-Authenticate'] = keys.SCHEME
     if status == 429:
         response['Retry-After'] = str(max(1, 60 - int(time.time()) % 60))
     if code in ('upstream_unavailable', 'positions_in_progress', 'history_in_progress'):
@@ -116,27 +120,40 @@ def exception_handler(exc, context):
     return response
 
 
+def _body(django_request) -> bytes:
+    """The raw body the signature covers; refused above keys.MAX_BODY_BYTES
+    before it is read."""
+    meta = getattr(django_request, 'META', {}) or {}
+    try:
+        length = int(meta.get('CONTENT_LENGTH') or 0)
+    except (TypeError, ValueError):
+        raise ApiError('bad_request', 400)
+    if length > keys.MAX_BODY_BYTES:
+        raise ApiError('bad_request', 400)
+    body = django_request.body or b''
+    if len(body) > keys.MAX_BODY_BYTES:
+        raise ApiError('bad_request', 400)
+    return body
+
+
 class AgentKeyAuthentication(BaseAuthentication):
     def authenticate_header(self, request):
-        return 'Bearer'
+        return keys.SCHEME
 
     def authenticate(self, request):
-        parts = get_authorization_header(request).split()
-        if len(parts) != 2 or parts[0].lower() != b'bearer':
-            raise ApiError('invalid_api_key', 401)
-        try:
-            token = parts[1].decode('ascii')
-        except UnicodeDecodeError as exc:
-            raise ApiError('invalid_api_key', 401) from exc
         django_request = getattr(request, '_request', request)
-        parsed = keys.parse(token)
-        django_request.agent_api_claimed_prefix = parsed[0] if parsed else ''
+        meta = getattr(django_request, 'META', {}) or {}
+        signed = keys.parse_authorization(meta.get('HTTP_AUTHORIZATION', ''))
+        django_request.agent_api_claimed_address = signed.address if signed else ''
         try:
-            key = keys.authenticate(token, _ip(request))
+            key = keys.authenticate(signed, method=str(django_request.method or ''),
+                                    path=str(django_request.path or ''),
+                                    query=str(meta.get('QUERY_STRING', '') or ''), body=_body(django_request),
+                                    ip=_ip(request))
         except keys.ApiAuthError as exc:
             if exc.key is not None:
                 django_request.agent_api_key = exc.key
-            django_request.agent_api_prefix_known = exc.prefix_known
+            django_request.agent_api_address_known = exc.address_known
             raise ApiError(exc.code, exc.status) from exc
         django_request.agent_api_key = key
         return key.user, key
@@ -164,6 +181,8 @@ class AgentApiView(APIView):
     # The per-key limit is counted in keys.authenticate, before any other work.
     throttle_classes = []
     renderer_classes = [JSONRenderer]
+    # Bodies are read raw (the signature covers the exact bytes) and parsed
+    # by the view itself.
     parser_classes = []
     content_negotiation_class = JsonOnly
     # No OPTIONS self-description (it would serve these docstrings): 405.
@@ -175,23 +194,6 @@ class AgentApiView(APIView):
     def initial(self, request, *args, **kwargs):
         django_request = getattr(request, '_request', request)
         django_request.agent_api_started = time.monotonic()
-        # A key in the URL has already reached proxy and edge logs: refused,
-        # whatever else the request carries, so no bot learns the habit.
-        # Both parts, always: a key match wins over a part that never settles.
-        parts = (_key_in(str(django_request.path or ''), query=False),
-                 _key_in(str((getattr(request, 'META', {}) or {}).get('QUERY_STRING', '') or '')))
-        found = next((p for p in parts if p not in (None, True)), None) or (True if True in parts else None)
-        if found is True:
-            raise ApiError('bad_request', 400)
-        if found:
-            # Which key leaked, findable by ops (claimed_prefix), never put
-            # on its owner: the secret part was not checked.
-            from .models import AgentApiKey
-
-            prefix = found.group('prefix').lower()
-            django_request.agent_api_claimed_prefix = prefix
-            django_request.agent_api_prefix_known = AgentApiKey.objects.filter(prefix=prefix).exists()
-            raise ApiError('key_in_url', 400)
         super().initial(request, *args, **kwargs)
 
     def finalize_response(self, request, response, *args, **kwargs):
@@ -245,23 +247,25 @@ KEYLESS_RECORDS_PER_IP_PER_MINUTE = 30
 KEYLESS_RECORDS_PER_MINUTE = 120
 
 
-def _worth_recording(key, error_code: str, ip, *, claimed_prefix: str = '', prefix_known: bool = False) -> bool:
-    """Every call is recorded, except floods: a bad key from an address that
+_KEY_ERRORS = ('invalid_api_key', 'auth_rate_limited')
+
+
+def _worth_recording(key, error_code: str, ip, *, claimed_address: str = '', address_known: bool = False) -> bool:
+    """Every call is recorded, except floods: a bad signature from an IP that
     keeps failing (answered 429 auth_rate_limited), past the first
-    'rate_limited' answer per key per minute, a revoked key, a lapsed or
-    banned owner's key, or a wrong secret on a real prefix past once per key
-    (prefix) per minute, and
-    other calls that name no key past KEYLESS_RECORDS_PER_IP_PER_MINUTE per
-    address (IPv6: per /64) or KEYLESS_RECORDS_PER_MINUTE in all, per minute
-    (those keyless rows are also kept shorter: tasks.KEYLESS_RETENTION_DAYS)."""
+    'rate_limited' answer per key per minute, a revoked key, a lapsed or banned owner's key, or a forgery against a real
+    key's address past once per key (address) per minute, and other calls
+    that name no key past KEYLESS_RECORDS_PER_IP_PER_MINUTE per IP (IPv6: per
+    /64) or KEYLESS_RECORDS_PER_MINUTE in all, per minute (those keyless rows
+    are also kept shorter: tasks.KEYLESS_RETENTION_DAYS)."""
     window = int(time.time() // 60)
-    # Before the flood drop: a failing address never hides the use of a
-    # revoked (leaked) key or a guess at a real key's prefix; each once per
-    # key (prefix) per minute, whatever addresses it comes from.
-    if error_code in ('invalid_api_key', 'auth_rate_limited') and key is not None:
-        return cache.add(f'agent-api-revoked-logged:{key.pk}:{window}', 1, timeout=70)
-    if prefix_known and claimed_prefix and error_code in ('invalid_api_key', 'auth_rate_limited'):
-        return cache.add(f'agent-api-guess-logged:{claimed_prefix}:{window}', 1, timeout=70)
+    # Before the flood drop: a failing IP never hides the use of a revoked
+    # key or a forgery against a real key; each once per key
+    # (address) per minute, whatever IPs it comes from.
+    if error_code in _KEY_ERRORS and key is not None:
+        return cache.add(f'agent-api-revoked-logged:{key.pk}:{error_code}:{window}', 1, timeout=70)
+    if address_known and claimed_address and error_code in _KEY_ERRORS:
+        return cache.add(f'agent-api-guess-logged:{claimed_address}:{window}', 1, timeout=70)
     if error_code == 'auth_rate_limited':
         return False
     if error_code == 'rate_limited':
@@ -269,10 +273,6 @@ def _worth_recording(key, error_code: str, ip, *, claimed_prefix: str = '', pref
     if error_code in ('subscription_required', 'account_restricted', 'kyc_required') and key is not None:
         # A lapsed or banned owner's bot left polling: once per key per minute.
         return cache.add(f'agent-api-refused-logged:{key.pk}:{window}', 1, timeout=70)
-    if prefix_known and claimed_prefix:
-        # A real key's prefix in a URL (a leak): its own bucket, never shared
-        # with guesses, so neither hides the other, nor a keyless flood.
-        return cache.add(f'agent-api-leak-logged:{claimed_prefix}:{window}', 1, timeout=70)
     if key is None:
         if keys._bump(keys.ip_bucket_name('keyless', ip)) > KEYLESS_RECORDS_PER_IP_PER_MINUTE:
             return False
@@ -285,16 +285,16 @@ def _record(request, response, rid) -> bool:
     django_request = getattr(request, '_request', request)
     try:
         key = getattr(django_request, 'agent_api_key', None)
-        claimed = str(getattr(django_request, 'agent_api_claimed_prefix', '') or '')
+        claimed = str(getattr(django_request, 'agent_api_claimed_address', '') or '')
         if not _worth_recording(key, str(getattr(django_request, 'agent_api_error_code', '') or ''), _ip(request),
-                                claimed_prefix=claimed,
-                                prefix_known=bool(getattr(django_request, 'agent_api_prefix_known', False))):
+                                claimed_address=claimed,
+                                address_known=bool(getattr(django_request, 'agent_api_address_known', False))):
             return True
         started = getattr(django_request, 'agent_api_started', None)
         meta = getattr(request, 'META', {}) or {}
         AgentApiRequest.objects.create(
             key=key, user=(key.user if key is not None else None), request_id=rid,
-            claimed_prefix=str(getattr(django_request, 'agent_api_claimed_prefix', '') or '')[:24],
+            claimed_address=claimed[:42],
             method=clean_text(str(request.method or ''))[:8],
             path=_redact(str(django_request.path or ''), query=False)[:200],
             query=_redact(str(meta.get('QUERY_STRING', '') or ''))[:500], status_code=int(response.status_code),
@@ -312,9 +312,30 @@ def _record(request, response, rid) -> bool:
 DOCS = {
     'name': 'API de agentes de Confío',
     'version': 'v1',
-    'auth': 'Authorization: Bearer cfa_… — la clave se obtiene en Perfil de la app de Confío para Android, '
-            'con Cuenta inteligente. Se puede ver de nuevo, cambiar o revocar allí.',
-    'money': 'La clave no mueve dinero: esta versión solo lee.',
+    'auth': {
+        'key': 'Tu bot crea su propio par de claves (secp256k1, como una billetera de Ethereum) y guarda la '
+               'privada. En Perfil de la app de Confío para Android, con Cuenta inteligente, registras su '
+               'dirección pública (0x…) con Confío Face. Confío nunca ve ni guarda la clave privada.',
+        'register': 'Para registrarla, tu bot firma (EIP-712, el mismo dominio) RegisterAgentKey{owner: la '
+                    'dirección de tu billetera de Confío que muestra Perfil, signedAt: segundos unix} y pegas en '
+                    'Perfil la dirección, la firma y signedAt (menos de 10 minutos).',
+        'header': 'Authorization: Confio-Agent address=0x…,timestamp=<segundos unix>,signature=0x…',
+        'signature': 'Firma EIP-712 de cada solicitud, con la clave privada del bot.',
+        'eip712': {'domain': 'name "Confio Agent API", version "1", chainId {chain}', 'primaryType': 'AgentRequest',
+                   'types': {'AgentRequest': keys.EIP712_TYPES['AgentRequest']},
+                   'message': {'method': 'GET, POST… en mayúsculas', 'path': 'la ruta tal como la envías, '
+                               'p. ej. /api/agent/v1/orders', 'query': 'lo que va después de ?, tal como lo '
+                               'envías ("" si no hay)', 'timestamp': 'el mismo del encabezado',
+                               'bodyHash': 'keccak256 de los bytes exactos del cuerpo (vacío si no hay)'}},
+        'window': f'La hora de la firma debe estar a menos de {keys.TIMESTAMP_WINDOW_SECONDS} segundos de la '
+                  'nuestra. Repetir una orden firmada (mismo client_order_id) devuelve la misma orden. Si una orden '
+                  'fue rechazada, fírmala de nuevo (nueva hora) para reintentarla; el mismo client_order_id sirve. '
+                  'Revocar o cambiar la clave cancela sus órdenes que aún no se enviaron.',
+    },
+    'money': 'Las órdenes las ejecuta tu Cuenta inteligente dentro del límite semanal que firmaste con Confío '
+             'Face (compras y ventas cuentan), y el dinero queda en tu Cuenta inteligente.',
+    'fees': 'Cada orden paga la comisión de conversión de cUSD, 0,9%: al comprar, cuando el dinero sale del '
+            'dólar; al vender, cuando vuelve. Sin otras comisiones y sin costo por llamada.',
     'errors': '{"error": {"code", "message", "request_id"}}; code en inglés para programas, message en español.',
     'rate_limit': 'Hasta {limit} llamadas por minuto por clave, contando las rechazadas; 429 rate_limited al '
                   'pasarlas.',
@@ -328,6 +349,16 @@ DOCS = {
                     '(abiertos o con dinero en camino: mira state; null = no se pudo leer ahora).'},
         {'get': '/api/agent/v1/history?product=…&format=csv|json',
          'returns': 'Tus operaciones confirmadas, las más nuevas primero (máximo 5000).'},
+        {'post': '/api/agent/v1/orders',
+         'body': {'client_order_id': 'tu id, 1 a 36 de A-Z a-z 0-9 - _ (repetirlo devuelve la misma orden)',
+                  'product': 'stocks | crypto', 'side': 'buy | sell',
+                  'symbol': 'p. ej. TSLA, BTCB o XAUT', 'amount_usd': '"25.00" (2 decimales)',
+                  'sell_all': 'true para vender todo (sin amount_usd)'},
+         'returns': '202 con la orden (status pending); se ejecuta en segundos. Al menos 60 s entre '
+                    'operaciones de tu Cuenta inteligente. Vende solo lo que está en tu Cuenta inteligente.'},
+        {'get': '/api/agent/v1/orders[?client_order_id=…]', 'returns': 'Tus últimas órdenes por API.'},
+        {'get': '/api/agent/v1/orders/<id>',
+         'returns': 'Una orden: pending | filled | failed | cancelled, con tx_hash, montos y fee_bps.'},
     ],
 }
 
@@ -340,7 +371,8 @@ class DocsView(AgentApiView):
     throttle_classes = []
 
     def get(self, request):
-        return Response({**DOCS, 'rate_limit': DOCS['rate_limit'].format(limit=keys.rate_limit())})
+        auth = {**DOCS['auth'], 'eip712': {**DOCS['auth']['eip712'], 'domain': keys.eip712_domain()}}
+        return Response({**DOCS, 'auth': auth, 'rate_limit': DOCS['rate_limit'].format(limit=keys.rate_limit())})
 
 
 class NotFoundView(AgentApiView):
@@ -365,7 +397,7 @@ class AccountView(AgentApiView):
         personal = personal_account(user)
         smart = own_account(user)
         return Response({
-            'key': request.auth.hint,
+            'key': request.auth.address,
             'accounts': {
                 'personal': (personal.bsc_address or '').lower() or None if personal else None,
                 'smart': (smart.contract_address or '').lower() or None if smart else None,
@@ -490,3 +522,53 @@ class HistoryView(AgentApiView):
         response['Content-Disposition'] = f'attachment; filename="confio_{product}_trades.csv"'
         response['Confio-Capped'] = 'true' if capped else 'false'
         return response
+
+
+def _order_refused(exc: orders.OrderRefused):
+    return ApiError(exc.code, exc.status, exc.message)
+
+
+class OrdersView(AgentApiView):
+    """POST /api/agent/v1/orders: one spot order (agent_api/orders.py).
+    GET: the latest API orders, or the one with ?client_order_id=…"""
+
+    def post(self, request):
+        django_request = getattr(request, '_request', request)
+        try:
+            order = orders.parse(django_request.body or b'')
+            placed, created = orders.place(request.auth, order, self.meta(), _request_id(request))
+        except orders.OrderRefused as exc:
+            raise _order_refused(exc) from exc
+        return Response(orders.as_dict(placed), status=202 if created else 200)
+
+    def get(self, request):
+        from .models import AgentApiOrder
+
+        found = AgentApiOrder.objects.select_related('trade').filter(user=self.owner)
+        client_id = request.query_params.get('client_order_id')
+        if client_id is not None:
+            placed = found.filter(client_order_id=str(client_id)[:36]).first()
+            if placed is None:
+                raise ApiError('order_not_found', 404)
+            return Response(orders.as_dict(placed))
+        return Response({'orders': [orders.as_dict(p) for p in found.order_by('-created_at', '-pk')[
+            :orders.LIST_LIMIT]]})
+
+
+class OrderView(AgentApiView):
+    """GET /api/agent/v1/orders/<id>: one order of the key's owner."""
+
+    def get(self, request, order_id):
+        import uuid as uuid_mod
+
+        from .models import AgentApiOrder
+
+        try:
+            internal = uuid_mod.UUID(str(order_id))
+        except ValueError as exc:
+            raise ApiError('order_not_found', 404) from exc
+        placed = (AgentApiOrder.objects.select_related('trade')
+                  .filter(user=self.owner, trade__internal_id=internal).first())
+        if placed is None:
+            raise ApiError('order_not_found', 404)
+        return Response(orders.as_dict(placed))

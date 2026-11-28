@@ -1,10 +1,10 @@
 """Retention. Everything holding an address or a user agent ends:
 - the request trail (AgentApiRequest): AGENT_API_REQUEST_RETENTION_DAYS
   (at least 30); rows that name no key (docs, wrong paths, unknown keys)
-  only KEYLESS_RETENTION_DAYS, except guesses at or leaks of a real key's
-  prefix (claimed_prefix), kept the full time;
+  only KEYLESS_RETENTION_DAYS, except forgeries against a real key's
+  address (claimed_address), kept the full time;
 - refusal events: deleted with the trail;
-- the other key events (issued, revealed, rotated, revoked) are the key's
+- the other key events (issued, rotated, revoked) are the key's
   history and stay, but lose their address and user agent at the same age.
 AgentApiKey.last_used_ip is the latest one only; emptied once the key has
 not been used for the retention time."""
@@ -27,9 +27,9 @@ def purge_requests() -> int:
     deleted = 0
     keyless_cutoff = timezone.now() - timedelta(days=min(days, KEYLESS_RETENTION_DAYS))
     for rows in (AgentApiRequest.objects.filter(created_at__lt=cutoff),
-                 # Guesses at (or leaks of) a real key's prefix stay the full time.
+                 # Forgeries against a real key's address stay the full time.
                  AgentApiRequest.objects.filter(key__isnull=True, created_at__lt=keyless_cutoff)
-                 .exclude(claimed_prefix__in=AgentApiKey.objects.values('prefix')),
+                 .exclude(claimed_address__in=AgentApiKey.objects.values('address')),
                  AgentApiKeyEvent.objects.filter(action='refused', created_at__lt=cutoff)):
         last = 0
         while True:

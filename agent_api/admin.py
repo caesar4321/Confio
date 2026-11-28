@@ -1,6 +1,6 @@
-"""Read-only admin on confio_admin_site (config/admin_dashboard.py). The
-sealed key is never shown; ops can revoke a key (the owner then gets a new
-one in Perfil)."""
+"""Read-only admin on confio_admin_site (config/admin_dashboard.py). A key
+is a public address (nothing secret is stored); ops can revoke a key (the
+owner then registers a new one in Perfil)."""
 from django.contrib import admin, messages
 from django.core.paginator import Paginator
 from django.utils.functional import cached_property
@@ -48,13 +48,12 @@ class AgentApiKeyAdmin(_ReadOnly):
     FIXED_ORDERING = True
     show_full_result_count = False
     show_facets = admin.ShowFacets.NEVER
-    exclude = ('sealed_token', 'secret_hmac')
     ALLOWED_LOOKUPS = frozenset({'state', 'revoked_reason', 'revoked_reason__exact', 'user__id__exact'})
-    list_display = ('id', 'user', 'prefix', 'created_at', 'last_used_at', 'last_used_ip', 'revoked_at',
+    list_display = ('id', 'user', 'address', 'created_at', 'last_used_at', 'last_used_ip', 'revoked_at',
                     'revoked_reason')
     list_filter = ('revoked_reason',)  # with _StateFilter, assigned below its definition
-    search_fields = ('prefix', 'user__id')
-    search_help_text = 'Exact key prefix or user id (never paste a whole key: search by its prefix)'
+    search_fields = ('address', 'user__id')
+    search_help_text = 'Exact key address (0x…) or user id'
     sortable_by = ('id',)
     raw_id_fields = ('user', 'replaces')
     actions = ['revoke_selected']
@@ -65,7 +64,7 @@ class AgentApiKeyAdmin(_ReadOnly):
         term = _search_term(search_term)
         if not term:
             return queryset, False
-        match = Q(prefix=term.lower())
+        match = Q(address=term.lower())
         if term.isascii() and term.isdigit() and int(term) <= _MAX_ID:
             match |= Q(user_id=int(term))
         return queryset.filter(match), False
@@ -130,13 +129,7 @@ class _ErrorFilter(_FixedFilter):
 
 
 def _search_term(search_term) -> str:
-    """A pasted key (cfa_<prefix>_…, as the list shows it, or a whole one)
-    searches by its prefix only; the secret part is never used."""
-    import re
-
-    term = (search_term or '').strip()
-    found = re.match(r'(?i)^cfa(?:_|%5f)([0-9a-f]{16})', term)
-    return found.group(1).lower() if found else term
+    return (search_term or '').strip()
 
 
 # Postgres bigint: a longer number is no user id (and would be a 500).
@@ -186,8 +179,8 @@ class AgentApiRequestAdmin(_ReadOnly):
     # on indexed columns only.
     list_filter = (_StatusFilter, _ErrorFilter)
     ALLOWED_LOOKUPS = frozenset({'status', 'error', 'user__id__exact', 'key__id__exact'})
-    search_fields = ('request_id', 'claimed_prefix', 'user__id')
-    search_help_text = 'Exact request id, key prefix or user id (never paste a whole key)'
+    search_fields = ('request_id', 'claimed_address', 'user__id')
+    search_help_text = 'Exact request id, key address (0x…) or user id'
 
     def get_search_results(self, request, queryset, search_term):
         # Exact matches on indexed columns (Django's '=' is iexact: UPPER()
@@ -197,9 +190,9 @@ class AgentApiRequestAdmin(_ReadOnly):
         term = _search_term(search_term)
         if not term:
             return queryset, False
-        # claimed_prefix is set on every row that carried a token (the key's
+        # claimed_address is set on every row that named a key (the key's
         # own rows too): no join, so each term uses this table's indexes.
-        match = Q(request_id=term) | Q(claimed_prefix=term.lower())
+        match = Q(request_id=term) | Q(claimed_address=term.lower())
         if term.isascii() and term.isdigit() and int(term) <= _MAX_ID:
             match |= Q(user_id=int(term))
         return queryset.filter(match), False
@@ -230,8 +223,8 @@ class AgentApiKeyEventAdmin(_ReadOnly):
     list_filter = ('action', _CodeFilter)
     ALLOWED_LOOKUPS = frozenset({'action', 'action__exact', 'code', 'user__id__exact', 'key__id__exact',
                                  'actor__id__exact'})
-    search_fields = ('key__prefix', 'user__id')
-    search_help_text = 'Exact key prefix or user id (never paste a whole key: search by its prefix)'
+    search_fields = ('key__address', 'user__id')
+    search_help_text = 'Exact key address (0x…) or user id'
     raw_id_fields = ('user', 'key', 'actor')
 
     def get_search_results(self, request, queryset, search_term):
@@ -243,7 +236,7 @@ class AgentApiKeyEventAdmin(_ReadOnly):
         # Key ids first: an OR across a join would read the whole table.
         from .models import AgentApiKey
 
-        match = Q(key_id__in=list(AgentApiKey.objects.filter(prefix=term.lower()).values_list('pk', flat=True)))
+        match = Q(key_id__in=list(AgentApiKey.objects.filter(address=term.lower()).values_list('pk', flat=True)))
         if term.isascii() and term.isdigit() and int(term) <= _MAX_ID:
             match |= Q(user_id=int(term))
         return queryset.filter(match), False
@@ -269,3 +262,31 @@ class _StateFilter(_FixedFilter):
 
 
 AgentApiKeyAdmin.list_filter = (_StateFilter, 'revoked_reason')
+
+
+
+class AgentApiOrderAdmin(_ReadOnly):
+    """Which key and which signed request placed each API order; the trade
+    itself is on SmartRelayTrade (source 'api')."""
+    FIXED_ORDERING = True
+    show_facets = admin.ShowFacets.NEVER
+    sortable_by = ('id',)
+    show_full_result_count = False
+    paginator = _EstimatedCountPaginator
+    list_select_related = ('user', 'key', 'trade')
+    list_display = ('id', 'created_at', 'user', 'key', 'client_order_id', 'request_id', 'trade')
+    ALLOWED_LOOKUPS = frozenset({'user__id__exact', 'key__id__exact'})
+    search_fields = ('request_id', 'user__id')
+    search_help_text = 'Exact request id or user id'
+    raw_id_fields = ('user', 'key', 'trade')
+
+    def get_search_results(self, request, queryset, search_term):
+        from django.db.models import Q
+
+        term = _search_term(search_term)
+        if not term:
+            return queryset, False
+        match = Q(request_id=term)
+        if term.isascii() and term.isdigit() and int(term) <= _MAX_ID:
+            match |= Q(user_id=int(term))
+        return queryset.filter(match), False

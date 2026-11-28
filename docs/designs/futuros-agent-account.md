@@ -1,7 +1,7 @@
 # Futuros for agents: a Cuenta inteligente trading account on Hyperliquid — draft 2026-11-27
 
-Status: DRAFT for the founder. The contracts and the Futuros order path are not built; the API keys and the
-read API are (section 9, "Built 2026-11-27"). Sections marked UNVERIFIED were checked against documents and
+Status: DRAFT for the founder. The contracts and the Futuros order path are not built; the API keys, the
+read API and spot orders are (section 9, "Built 2026-11-27" and "Changed 2026-11-28"). Sections marked UNVERIFIED were checked against documents and
 read-only quotes only, never with money.
 
 A member who trades Futuros asked for an API to run a trading bot with Confío as the account. This is the first
@@ -149,15 +149,13 @@ UNVERIFIED, needs a mainnet canary with a few dollars before any design freeze:
 
 ## 9. API surface (first cut)
 
-Authenticated by an API key bound to the owner (the person), usable while their Cuenta inteligente period is
-paid. The key lives in Perfil (founder,
-2026-11-27): the owner can see it again there, rotate it (the old key stops at once) and revoke it. Creating,
-seeing or rotating it asks for Face, every time. Because it can be shown again it is stored encrypted, not
-as a hash (plus an HMAC to check it); that is acceptable only because the API key moves no money: it lets a request in, and what moves money is the
-instruction's signature, checked on chain. A leaked API key exposes, until rotated, the owner's positions and
-history, their personal and Cuenta inteligente addresses, the subscription's end date and which products
-they may use (whose refusal messages can hint at their country); nothing more. The bot's instruction keys are listed on the same screen (address, limits, remove); their
-private halves never reach Confío.
+Authenticated by a key bound to the owner (the person), usable while their Cuenta inteligente period is
+paid. Since 2026-11-28 (founder) the key IS the bot's own signing key: the bot generates a secp256k1 key pair
+and keeps the private half; the owner registers its public address in Perfil with Face, and can replace it (the
+old one stops at once) or revoke it. Every request is signed by it (EIP-712), so the same key that reads
+positions signs every order, and later every Futuros instruction the contract checks on chain. Confío stores
+only the address: a leak of Confío's database, logs or a URL lets nobody read or trade. (The first cut, a
+bearer `cfa_…` key Confío sealed and showed again, was never deployed.)
 
 `GET` markets, prices, positions, history (also as a file); `POST` signed instructions: open, close, cancel.
 
@@ -231,9 +229,42 @@ Built 2026-11-27 (server, `agent_api/`; the Android Perfil screen ships in the n
 - Deploy: `AGENT_API_SECRET_KEY` — ONE Fernet key, generated once and set identically on every host and process
   serving GraphQL or `/api/agent` (it seals and checks every key) — must be set first, else every key operation
   answers `unavailable`. The app starts the Face check with `startFaceCheck(purpose: "agent_api_key")`.
-- Not built: orders. Spot orders over account v2's Trade rule would let a key cause trades with no signature of
-  the owner's per order (the rule is the signature): that needs the founder's word against "API keys move no
-  money" before it is built.
+- Superseded on 2026-11-28 (next item): the bearer key, `AGENT_API_SECRET_KEY`, reveal and `key_in_url`.
+
+Changed 2026-11-28 (founder: "implement that key", spot orders, "full 0.9% entry and exit every time"):
+- The key is the bot's public address. `registerAgentApiKey(address, signature, signedAt, faceSessionId)`,
+  `replaceAgentApiKey(…the same)`, `revokeAgentApiKey`; `agentApiKey` returns the address. The signature is
+  the bot's proof that it holds the key: EIP-712 `RegisterAgentKey{owner: the person's personal Confío wallet,
+  signedAt}`, within 10 minutes (an address is public; without the proof anyone could register someone else's
+  bot to their own account). Mixed case must be a correct EIP-55 checksum; the person's own Confío wallet
+  addresses are refused; one live key per person and per address. Nothing to set at deploy: `AGENT_API_SECRET_KEY` is gone.
+- Every request: `Authorization: Confio-Agent address=0x…,timestamp=<unix s>,signature=0x…`, an EIP-712
+  signature (domain `Confio Agent API` v1, chainId = the network's, 56 mainnet / 97 testnet, so a testnet
+  signature is never good on mainnet; `AgentRequest{method, path, query, timestamp, bodyHash}`,
+  bodyHash = keccak256 of the exact body). Within 30 s of the server's clock. No replay cache: every write is
+  idempotent by a signed id (an order's `client_order_id`), so a copied request repeats, never adds; a copy of
+  a refused order is refused again for 70 s (by its digest), even once the reason cleared. Any new write
+  endpoint must keep that. Bodies up to 8 KB. Bad signatures and unknown keys are 401 `invalid_api_key`;
+  a forgery naming a real key's address is recorded against the address (`claimed_address`), never against
+  its owner.
+- Spot orders, `POST /api/agent/v1/orders` (stocks, BTCB, XAUT), `GET /orders`, `GET /orders/<id>`: the
+  signed body is the order (the owner's bot's signature per order, as section 1 asks). It becomes a
+  `SmartRelayTrade` with `source='api'` (nonce `api:<client_order_id>`, idempotent) and runs the hands-off chat
+  path: the account's own Trade rule bounds it on chain (weekly cap with buys and sells, 60 s between trades,
+  swaps within the feed band), the server re-checks route and calldata. No chat cards or notes: a cap, no
+  rule, no dollars or a v1 account end the order with its code; the owner gets the push for every executed
+  trade ("Lo pidió tu bot con tu clave de API."), never the "no lo pediste" security alert. Sells only from the
+  Cuenta inteligente. At most 5 unfinished API orders per person (counted again under the person's row lock). Each order is an `AgentApiOrder` (key, the
+  signed request's id, the trade).
+- Fees: every API order pays cUSD's conversion fee in full, 0.9%: a buy as the dollars leave cUSD+ (exit), a
+  sell as they come back (entry). `relay_trades.full_fee_refusal` reads the fee cap from the exact router call
+  and cUSD's live `feeBps()` (read fresh, not the 60 s cache) and sends nothing unless both are 90 and the stock fee policy is the perimeter one
+  (never the legacy router's 0.30%); unreadable fails closed (`fee_not_full` / `fee_unreadable`). Both routers
+  bind the cap to cUSD's live rate on chain, the one rate cUSD charges anyone, so the order pays exactly 0.9%.
+  Residual: the routers check rate <= cap, so a rate the Safe lowered in the seconds between that read and
+  inclusion would be charged; only the Safe can do that. Exact equality on chain would need a router change.
+  Chat trades are not held to this check.
+- Not built: Futuros orders (section 10: contracts, canary, audit).
 
 ## 10. Order of work
 

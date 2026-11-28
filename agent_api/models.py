@@ -1,9 +1,10 @@
 """API keys of the agent API (docs/designs/futuros-agent-account.md §9).
 
-A key lets a request in; it moves no money. It is shown again in the app's
-Perfil, so the token is kept sealed (Fernet, a key of its own) next to an
-HMAC used to check it. One live key per person; rotating revokes the old
-one in the same transaction. Key operations and API calls are
+A key is the PUBLIC half of a key pair the member's bot generated and keeps
+(founder, 2026-11-28): an Ethereum-style address. Every request is signed by
+it (keys.verify_request); Confío stores nothing that can sign, so nothing
+here can trade or read if it leaks. One live key per person; replacing it
+revokes the old one in the same transaction. Key operations and API calls are
 recorded (traceability, §9), floods bounded (views._worth_recording).
 Request rows and refusal events are purged after
 AGENT_API_REQUEST_RETENTION_DAYS (never under 30 days); request rows that
@@ -19,12 +20,9 @@ class AgentApiKey(models.Model):
                        ('deleted', 'Account deleted')]
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='agent_api_keys')
-    # The public half of the token (cfa_<prefix>_<secret>): the lookup id.
-    prefix = models.CharField(max_length=24, unique=True)
-    secret_hmac = models.CharField(max_length=64)
-    # Fernet token of the whole API key, so Perfil can show it again.
-    # Emptied when the key is revoked: a dead key is never shown.
-    sealed_token = models.TextField(blank=True, default='')
+    # The bot's signing address, lowercase 0x + 40 hex: the lookup id. One
+    # live key per address (a request names its owner by it).
+    address = models.CharField(max_length=42, db_index=True)
     replaces = models.OneToOneField('self', on_delete=models.PROTECT, null=True, blank=True,
                                     related_name='replaced_by')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -37,26 +35,28 @@ class AgentApiKey(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['user'], condition=Q(revoked_at__isnull=True),
                                     name='agent_api_one_live_key_per_user'),
+            models.UniqueConstraint(fields=['address'], condition=Q(revoked_at__isnull=True),
+                                    name='agent_api_one_live_key_per_address'),
         ]
 
     def __str__(self):
-        return f'cfa_{self.prefix}_… ({"revoked" if self.revoked_at else "live"})'
+        return f'{self.hint} ({"revoked" if self.revoked_at else "live"})'
 
     @property
     def hint(self) -> str:
-        return f'cfa_{self.prefix}_…'
+        """The address, shortened as Perfil shows it (0x1234…abcd)."""
+        return f'{self.address[:6]}…{self.address[-4:]}'
 
 
 class AgentApiKeyEvent(models.Model):
-    ACTIONS = [('issued', 'Issued'), ('revealed', 'Shown again'), ('rotated', 'Rotated'),
-               ('revoked', 'Revoked'), ('refused', 'Refused')]
+    ACTIONS = [('issued', 'Registered'), ('rotated', 'Replaced'), ('revoked', 'Revoked'), ('refused', 'Refused')]
 
     # Null for a refusal of someone holding no live key.
     key = models.ForeignKey(AgentApiKey, on_delete=models.PROTECT, null=True, blank=True, related_name='events')
     # Covered by the (user, created_at) index: no index of its own.
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+', db_index=False)
     action = models.CharField(max_length=10, choices=ACTIONS)
-    # A refusal: what was asked (create | reveal | rotate | revoke) and why (keys.MESSAGES code).
+    # A refusal: what was asked (register | replace | revoke) and why (keys.MESSAGES code).
     operation = models.CharField(max_length=10, blank=True, default='')
     code = models.CharField(max_length=40, blank=True, default='')
     # The staff member who revoked a key from admin.
@@ -79,18 +79,18 @@ class AgentApiKeyEvent(models.Model):
 
 
 class AgentApiRequest(models.Model):
-    """One API call. key/user are null when the token named no key. Kept
+    """One API call. key/user are null when the request named no key. Kept
     AGENT_API_REQUEST_RETENTION_DAYS, at least 30; rows naming no key only 30
-    days unless they claim a real key's prefix (agent_api.tasks.purge_requests)."""
+    days unless they claim a real key's address (agent_api.tasks.purge_requests)."""
     # Covered by the (key, created_at) and (user, created_at) indexes.
     key = models.ForeignKey(AgentApiKey, on_delete=models.PROTECT, null=True, blank=True, related_name='requests',
                             db_index=False)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, db_index=False,
                              related_name='+')
     request_id = models.CharField(max_length=40, unique=True)
-    # The prefix the token named (cfa_<prefix>_…), whether or not its secret
-    # matched: a guess at someone's key is findable without being put on them.
-    claimed_prefix = models.CharField(max_length=24, blank=True, default='', db_index=True)
+    # The address the request named, whether or not its signature checked:
+    # a forgery against someone's key is findable without being put on them.
+    claimed_address = models.CharField(max_length=42, blank=True, default='', db_index=True)
     method = models.CharField(max_length=8)
     path = models.CharField(max_length=200)
     query = models.CharField(max_length=500, blank=True, default='')
@@ -111,3 +111,22 @@ class AgentApiRequest(models.Model):
             # The retention purge (append-only, time-ordered rows).
             BrinIndex(fields=['created_at'], name='agent_api_req_created_brin'),
         ]
+
+
+class AgentApiOrder(models.Model):
+    """One spot order a bot signed (agent_api/orders.py): which key, which
+    request (AgentApiRequest.request_id), and the hands-off trade it made.
+    `client_order_id` is the bot's own id, unique per person."""
+    key = models.ForeignKey(AgentApiKey, on_delete=models.PROTECT, related_name='orders')
+    # Covered by the (user, client_order_id) constraint and the (user, created_at) index.
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+', db_index=False)
+    client_order_id = models.CharField(max_length=36)
+    request_id = models.CharField(max_length=40, db_index=True)
+    trade = models.OneToOneField('smart_account.SmartRelayTrade', on_delete=models.PROTECT,
+                                 related_name='agent_order')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user', 'client_order_id'],
+                                               name='agent_api_order_client_id_uniq')]
+        indexes = [models.Index(fields=['user', 'created_at'], name='agent_api_order_user_idx')]
