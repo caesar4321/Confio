@@ -1522,6 +1522,10 @@ class FaceCheck(models.Model):
         # business's money. Its own purpose so it never stands in for a
         # withdrawal check (missing_face_step_up only counts 'withdrawal').
         ('payroll_authority', 'Payroll authority change'),
+        # Creating, showing again or rotating an agent API key
+        # (agent_api/keys.py). Its own purpose: it never approves a
+        # withdrawal, and a withdrawal check never shows a key.
+        ('agent_api_key', 'Agent API key'),
     ]
     STATUS_CHOICES = [
         ('created', 'Created'),

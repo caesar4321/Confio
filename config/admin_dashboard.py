@@ -1589,6 +1589,13 @@ from agent_tasks.models import AgentProfile, AgentTask
 confio_admin_site.register(AgentTask, AgentTaskAdmin)
 confio_admin_site.register(AgentProfile, AgentProfileAdmin)
 
+# Agent API keys and calls (agent_api/): read-only, the sealed key never shown.
+from agent_api.admin import AgentApiKeyAdmin, AgentApiKeyEventAdmin, AgentApiRequestAdmin
+from agent_api.models import AgentApiKey, AgentApiKeyEvent, AgentApiRequest
+confio_admin_site.register(AgentApiKey, AgentApiKeyAdmin)
+confio_admin_site.register(AgentApiKeyEvent, AgentApiKeyEventAdmin)
+confio_admin_site.register(AgentApiRequest, AgentApiRequestAdmin)
+
 # The person's linked WhatsApp (whatsapp_link/): states and times only.
 from whatsapp_link.admin import WhatsAppLinkAdmin, WhatsAppLinkRecordAdmin
 from whatsapp_link.models import WhatsAppLink, WhatsAppLinkRecord

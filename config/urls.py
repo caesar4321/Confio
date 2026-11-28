@@ -230,6 +230,9 @@ from content_ingestion.views import enqueue_ai_context_commit, enqueue_telegram_
 # Catch-all pattern should be last
 urlpatterns += [
     path('api/app-version/', app_version, name='app_version'),
+    # Extra slashes and any case too: nothing meant for the API falls through to the website.
+    # No inline (?i)/(?s) flags: reverse() of every URL in the project would raise.
+    re_path(r'^/*[aA][pP][iI]/+[aA][gG][eE][nN][tT](?![^/\s\x00-\x1f\x7f])', include('agent_api.urls')),
     path('api/didit/webhook/', didit_webhook, name='didit_webhook'),
     path('api/koywe/webhook/', koywe_webhook, name='koywe_webhook'),
     path('api/vexpay/webhook/', vexpay_webhook, name='vexpay_webhook'),
