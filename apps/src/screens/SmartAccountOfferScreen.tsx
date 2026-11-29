@@ -97,6 +97,9 @@ export const HERENCIA_STEPS: { icon: string; title: string; body: string }[] = [
 const BLOCKED_FALLBACK = 'Todavía no puedes abrir tu Cuenta inteligente.';
 
 const STOCKS_ONLY_INVESTING = 'Compra acciones automáticamente, cada día, semana, quincena o mes.';
+// The server adds this clause once a bot can trade for the owner (smart_account/offer.py BOT_CLAUSE); the
+// stocks-only line keeps it, so with or without crypto the line reads the same.
+const BOT_CLAUSE = ', o deja que tu propio bot opere por ti, dentro de los límites que tú firmas.';
 
 const CTA_LABEL = 'Abrir mi Cuenta inteligente';
 // The one thing between an unverified person and the account: the button takes them there.
@@ -119,7 +122,9 @@ export function offerPitch(
   const crypto = cryptoBuyAllowed(data?.investingCryptoEnabled, dexUi);
   const benefits = (data?.benefits ?? [])
     .filter((b) => b.key !== 'beneficiary')
-    .map((b) => (b.key === 'investing' && !crypto ? { ...b, body: STOCKS_ONLY_INVESTING } : b));
+    .map((b) => (b.key === 'investing' && !crypto
+      ? { ...b, body: b.body.endsWith(BOT_CLAUSE) ? STOCKS_ONLY_INVESTING.slice(0, -1) + BOT_CLAUSE : STOCKS_ONLY_INVESTING }
+      : b));
   const copy = HERO_COPY.automation;
   return {
     inheritance,

@@ -6,6 +6,7 @@ import {
   FACE_STEP_UP_MESSAGE,
   FaceCheckError,
   ensureFaceCheck,
+  ensureFaceCheckSession,
   isFaceCheckActive,
   isFaceCaptureRunning,
   isFaceStepUpRequired,
@@ -149,6 +150,37 @@ describe('faceStepUp', () => {
     now.mockReturnValue(t0 + 3001);
     expect(isFaceCaptureRunning()).toBe(false);
     now.mockRestore();
+  });
+
+  it('returns the id of the session that passed, for mutations that take it', async () => {
+    mockMutate.mockResolvedValueOnce(started).mockResolvedValueOnce(completed(true));
+    registerFaceCheckPresenter(async (purpose, backend) =>
+      (await runFaceCapture(purpose, undefined, backend)).outcome === 'passed');
+    await expect(ensureFaceCheckSession('agent_api_key')).resolves.toBe('sess-1');
+    expect(mockMutate.mock.calls[0][0].variables).toEqual({ purpose: 'agent_api_key' });
+  });
+
+  it('returns no session when the check does not pass', async () => {
+    mockMutate.mockResolvedValueOnce(started).mockResolvedValueOnce(completed(false, 'No coincide'));
+    registerFaceCheckPresenter(async (purpose, backend) =>
+      (await runFaceCapture(purpose, undefined, backend)).outcome === 'passed');
+    await expect(ensureFaceCheckSession('agent_api_key')).resolves.toBeNull();
+  });
+
+  it('returns the session the server passed, not the last one started', async () => {
+    const startedB = { data: { startFaceCheck: { ...started.data.startFaceCheck, sessionId: 'sess-2' } } };
+    mockMutate
+      .mockResolvedValueOnce(started).mockResolvedValueOnce(completed(false, 'No coincide'))
+      .mockResolvedValueOnce(startedB).mockResolvedValueOnce(completed(true))
+      // A late start answering after the retry passed must not replace it.
+      .mockResolvedValueOnce(started);
+    registerFaceCheckPresenter(async (purpose, backend) => {
+      await runFaceCapture(purpose, undefined, backend);
+      const second = await runFaceCapture(purpose, undefined, backend);
+      await backend!.start(purpose);
+      return second.outcome === 'passed';
+    });
+    await expect(ensureFaceCheckSession('agent_api_key')).resolves.toBe('sess-2');
   });
 
   it('never passes without a mounted presenter', async () => {

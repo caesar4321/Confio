@@ -39,6 +39,7 @@ export type MainStackParamList = {
   // Didit's browser redirect (confio://verification?verificationSessionId=…&status=…).
   Verification: { verificationSessionId?: string; status?: string } | undefined;
   Memberships: { provider?: string; token?: string; obligationId?: string } | undefined;
+  AgentApiKey: undefined;
   InfiniaPayment: { direction?: 'to_bank' | 'to_wallet' } | undefined;
   CobrePayment: { direction?: 'to_bank' | 'to_wallet' } | undefined;
   LocalAccountFunding: undefined;

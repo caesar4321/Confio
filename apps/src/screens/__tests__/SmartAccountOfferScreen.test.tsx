@@ -159,6 +159,16 @@ describe('the pitch promises only what this app can do', () => {
     expect(pitch.benefits.map((b) => b.title)).not.toContain('Siempre a tu nombre');
   });
 
+  it('without crypto buys the stocks-only line keeps the bot clause the server sent', () => {
+    const clause = ', o deja que tu propio bot opere por ti, dentro de los límites que tú firmas.';
+    const o = beneficiaryFirst();
+    o.benefits = o.benefits.map((b: any) => (b.key === 'investing'
+      ? { ...b, body: 'Compra acciones, bitcoin y oro de forma periódica' + clause } : b));
+    expect(offerPitch({ ...o, investingCryptoEnabled: false }, true).benefits[1].body)
+      .toBe('Compra acciones automáticamente, cada día, semana, quincena o mes' + clause);
+    expect(offerPitch(o, true).benefits[1].body).toBe('Compra acciones, bitcoin y oro de forma periódica' + clause);
+  });
+
   it('without crypto buys (server flag off, or a build without them): investing is stocks only', () => {
     const stocksOnly = 'Compra acciones automáticamente, cada día, semana, quincena o mes.';
     expect(offerPitch({ ...beneficiaryFirst(), investingCryptoEnabled: false }, true).benefits[1].body).toBe(stocksOnly);

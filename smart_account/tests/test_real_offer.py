@@ -227,3 +227,50 @@ class ShoppingBenefitTests(SmartAccountTestCase):
     def test_an_unreadable_switch_says_only_what_is_true_today(self):
         with mock.patch('smart_account.hands_off.enabled', side_effect=RuntimeError('db')):
             self.assertFalse(offer.hands_off_live())
+
+
+class InvestingBotClauseTests(SmartAccountTestCase):
+    """A bot trading for the owner is part of automatic investing, said only once it is true, on Android."""
+
+    ANDROID = {'HTTP_X_CONFIO_PLATFORM': 'android', 'HTTP_X_CONFIO_VERSION': '5.4.5'}
+
+    def setUp(self):
+        super().setUp()
+        self.user = self.make_user('u')
+        patcher = mock.patch('smart_account.offer.crypto_investing_enabled', return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def live(self, on=True):
+        # The agent API's orders ride the hands-off path: the clause is said exactly when it is live.
+        return mock.patch('smart_account.offer.hands_off_live', return_value=on)
+
+    def investing(self, meta=None):
+        result = schema.Query.resolve_smart_account_offer(None, self.info(self.user, meta=meta))
+        return next(b for b in result.benefits if b.key == 'investing').body
+
+    def test_not_said_before_bots_can_trade(self):
+        with self.live(False):
+            self.assertEqual(self.investing(self.ANDROID), offer.BENEFITS['investing'][1])
+
+    def test_said_on_android_once_live(self):
+        with self.live():
+            self.assertEqual(self.investing(self.ANDROID), offer.INVESTING_WITH_BOT)
+            keys = [b.key for b in schema.Query.resolve_smart_account_offer(
+                None, self.info(self.user, meta=self.ANDROID)).benefits]
+            self.assertTrue(set(keys) <= set(offer.BENEFITS), 'no benefit line of its own')
+
+    def test_same_clause_without_crypto(self):
+        with self.live(), mock.patch('smart_account.offer.crypto_investing_enabled', return_value=False):
+            self.assertEqual(self.investing(self.ANDROID), offer.STOCKS_ONLY_WITH_BOT)
+            self.assertTrue(offer.STOCKS_ONLY_WITH_BOT.endswith(offer.BOT_CLAUSE))
+
+    def test_not_on_an_android_build_without_the_key_screen(self):
+        with self.live():
+            for version in ('5.4.4', '', 'dev'):
+                self.assertEqual(self.investing({**self.ANDROID, 'HTTP_X_CONFIO_VERSION': version}),
+                                 offer.BENEFITS['investing'][1], version)
+
+    def test_never_on_ios(self):
+        with self.live():
+            self.assertEqual(self.investing({'HTTP_X_CONFIO_PLATFORM': 'ios'}), offer.BENEFITS['investing'][1])

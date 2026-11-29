@@ -44,7 +44,16 @@ const PURPOSE_COPY: Record<FaceCheckPurpose, string> = {
   withdrawal: 'Solo tú puedes mover tu dinero. Confirma con tu rostro para continuar.',
   payin_release: 'Tienes dinero por recibir. Confirma con tu rostro que eres tú para recibirlo.',
   payroll_authority: 'Vas a autorizar pagos de nómina en nombre de tu negocio. Confirma con tu rostro que eres tú.',
+  agent_api_key: 'Tu bot podrá leer tu cuenta y comprar o vender por ti. Confirma con tu rostro que eres tú.',
 };
+
+// When it is asked: most purposes move money; the API key moves none.
+const whenAsked = (purpose: FaceCheckPurpose | null) =>
+  purpose === 'agent_api_key' ? 'para proteger tu clave de API' : 'solo cuando mueves dinero';
+// The server always runs the full challenge (with the lights) except for a withdrawal's small amounts.
+const lightsTip = (purpose: FaceCheckPurpose | null) =>
+  (purpose === 'withdrawal' ? 'Según el monto, la pantalla puede mostrar' : 'La pantalla puede mostrar')
+  + ' luces de colores unos segundos. Si eres sensible a luces intermitentes, no continúes.';
 
 const FaceGlyph = ({ color, spinning }: { color: string; spinning: boolean }) => {
   const rotate = useRef(new Animated.Value(0)).current;
@@ -261,12 +270,12 @@ export const FaceCheckProvider = ({ children }: { children: React.ReactNode }) =
                           fingerprint; say plainly this is something else. */}
                       <Tip icon="info"
                         text={Platform.OS === 'ios'
-                          ? 'No es Face ID: es una verificación de Confío con tu cámara, solo cuando mueves dinero.'
-                          : 'No es el desbloqueo de tu teléfono: es una verificación de Confío con tu cámara, solo cuando mueves dinero.'} />
+                          ? `No es Face ID: es una verificación de Confío con tu cámara, ${whenAsked(purpose)}.`
+                          : `No es el desbloqueo de tu teléfono: es una verificación de Confío con tu cámara, ${whenAsked(purpose)}.`} />
                       <Tip icon="sun" text="Busca buena luz y mira de frente a la cámara." />
                       <Tip icon="eye" text="Sin gafas oscuras, gorra ni mascarilla." />
                       <Tip icon="alert-triangle"
-                        text="Según el monto, la pantalla puede mostrar luces de colores unos segundos. Si eres sensible a luces intermitentes, no continúes." />
+                        text={lightsTip(purpose)} />
                     </View>
                     {/* Consent for biometric data: continuing is the affirmative act. */}
                     <Text style={styles.consent}>

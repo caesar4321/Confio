@@ -14,6 +14,7 @@ import { BackupConsentModal } from '../components/BackupConsentModal';
 import { DriveStorageFullModal } from '../components/DriveStorageFullModal';
 import { useQuery } from '@apollo/client';
 import { GET_MY_PROFILE_PICTURE } from '../apollo/queries';
+import { AGENT_API_KEY_STATUS, showsAgentApiKeyRow, skipsAgentApiKeyStatus } from '../services/agentApiKey';
 import { biometricAuthService } from '../services/biometricAuthService';
 import authService from '../services/authService';
 import { AnalyticsService } from '../services/analyticsService';
@@ -259,6 +260,15 @@ export const ProfileScreen = () => {
     fetchPolicy: 'cache-and-network',
   });
   const profilePictureUrl: string | null = isBusinessAccount ? null : pictureData?.myProfilePicture?.url || null;
+  // Its own query: a server without the agent API fails only this and the
+  // row stays hidden. The key is Android only; the server answers null for
+  // contexts that cannot have one (business, employee).
+  const { data: agentKeyData } = useQuery(AGENT_API_KEY_STATUS, {
+    skip: skipsAgentApiKeyStatus(Platform.OS, authReady, personalAccount),
+    fetchPolicy: 'cache-and-network',
+    errorPolicy: 'all',
+  });
+  const showAgentApiKey = showsAgentApiKeyRow(Platform.OS, agentKeyData?.agentApiKey, personalAccount);
 
   return (
     <>
@@ -470,6 +480,18 @@ export const ProfileScreen = () => {
               >
                 <Icon name="award" size={18} color={colors.text.secondary} />
                 <Text style={styles.cardOptionText}>Mis instituciones</Text>
+                <Icon name="chevron-right" size={16} color={colors.text.light} />
+              </TouchableOpacity>
+            )}
+
+            {showAgentApiKey && (
+              <TouchableOpacity
+                style={styles.cardOption}
+                onPress={() => navigation.navigate('AgentApiKey')}
+                accessibilityRole="button"
+              >
+                <Icon name="key" size={18} color={colors.text.secondary} />
+                <Text style={styles.cardOptionText}>Clave de API</Text>
                 <Icon name="chevron-right" size={16} color={colors.text.light} />
               </TouchableOpacity>
             )}

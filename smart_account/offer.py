@@ -72,11 +72,37 @@ def hands_off_live() -> bool:
         return False
 
 
-def benefit(key: str, *, crypto: bool = True) -> tuple[str, str]:
+# Once a bot can trade for the owner without the app: the agent API places spot orders on the hands-off path
+# (agent_api, the account's Trade rule bounds them on chain), so it is said exactly when hands_off_live() is.
+# Part of automatic investing, never a benefit line of its own: the account automates, it does not sell an in-app
+# feature. Android only, where API keys are registered.
+BOT_CLAUSE = ', o deja que tu propio bot opere por ti, dentro de los límites que tú firmas.'
+INVESTING_WITH_BOT = 'Compra acciones, bitcoin y oro de forma periódica' + BOT_CLAUSE
+# Where crypto buys are not offered the app shows its own stocks-only line (SmartAccountOfferScreen.tsx
+# STOCKS_ONLY_INVESTING); the same words here, with the same clause, so both read alike.
+STOCKS_ONLY_WITH_BOT = 'Compra acciones automáticamente, cada día, semana, quincena o mes' + BOT_CLAUSE
+
+
+# The first Android release with Perfil → Clave de API (5.4.4 was the last without it): an older build has
+# nowhere to get the key the clause promises.
+AGENT_KEY_MIN_ANDROID_VERSION = (5, 4, 5)
+
+
+def _android(meta) -> bool:
+    """An Android build that can get an API key (_version: the module's strict parser, defined below)."""
+    meta = meta or {}
+    version = _version(str(meta.get('HTTP_X_CONFIO_VERSION', '') or ''))
+    return (str(meta.get('HTTP_X_CONFIO_PLATFORM', '') or '').strip().lower() == 'android'
+            and version is not None and version >= AGENT_KEY_MIN_ANDROID_VERSION)
+
+
+def benefit(key: str, *, crypto: bool = True, meta=None) -> tuple[str, str]:
     """(title, body) of one benefit line, as true for this build today."""
     title, body = BENEFITS[key]
     if key == 'assistant' and hands_off_live():
         body = ASSISTANT_HANDS_OFF.format(crypto=', oro y bitcoin' if crypto else '')
+    if key == 'investing' and _android(meta) and hands_off_live():
+        body = INVESTING_WITH_BOT if crypto else STOCKS_ONLY_WITH_BOT
     return title, body
 HEADLINE_ORDER = {
     'beneficiary_first': ['beneficiary', 'payments', 'investing', 'assistant'],

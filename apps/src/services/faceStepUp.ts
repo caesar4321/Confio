@@ -14,9 +14,15 @@
 import { gql } from '@apollo/client';
 import { NativeModules } from 'react-native';
 
-// Money movements only. Opening the app uses the phone's own biometric
+// Money movements, and registering the agent API key (a bot that can trade). Opening the app uses the phone's own biometric
 // ('app_unlock' remains a server purpose for older builds and history).
-export type FaceCheckPurpose = 'on_ramp' | 'withdrawal' | 'payin_release' | 'payroll_authority';
+export type FaceCheckPurpose =
+  | 'on_ramp'
+  | 'withdrawal'
+  | 'payin_release'
+  | 'payroll_authority'
+  // Registering or replacing the agent API key (Perfil → Clave de API).
+  | 'agent_api_key';
 export type FaceCaptureOutcome = 'passed' | 'failed' | 'cancelled' | 'unavailable';
 
 // Mirrors security/face_step_up.py. The server sends this exact text when a
@@ -319,6 +325,28 @@ export const ensureFaceCheck = async (
   } finally {
     activePresentations -= 1;
   }
+};
+
+/**
+ * Show Confío Face and return the id of the session that passed, or null.
+ * For mutations that take the check as an argument (faceSessionId) instead
+ * of finding it on the server. A fresh backend per call, so it never joins
+ * another request's open check. The id is the one the server graded as
+ * passed, never the last start: a start that timed out can still answer
+ * after the retry's start did.
+ */
+export const ensureFaceCheckSession = async (purpose: FaceCheckPurpose): Promise<string | null> => {
+  let sessionId: string | null = null;
+  const recording: FaceCheckBackend = {
+    start: graphqlBackend.start,
+    async complete(id) {
+      const result = await graphqlBackend.complete(id);
+      if (result?.success && result.passed) sessionId = id;
+      return result;
+    },
+  };
+  const passed = await ensureFaceCheck(purpose, recording);
+  return passed ? sessionId : null;
 };
 
 /**

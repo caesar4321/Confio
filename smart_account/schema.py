@@ -623,7 +623,7 @@ class Query(graphene.ObjectType):
             plans=[SmartAccountPlanType(**p) for p in plans],
             headline=headline,
             benefits=[SmartAccountBenefitType(key=k, **dict(zip(('title', 'body'), offer.benefit(
-                k, crypto=offer.crypto_investing_enabled(user, meta))))) for k in order],
+                k, crypto=offer.crypto_investing_enabled(user, meta), meta=meta)))) for k in order],
             disclosures=list(offer.DISCLOSURES),
             beneficiary_risk_disclosure=list(offer.BENEFICIARY_RISK_DISCLOSURE),
             beneficiary_enabled=beneficiary_on,
