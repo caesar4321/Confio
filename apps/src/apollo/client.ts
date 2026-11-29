@@ -3,6 +3,7 @@ import { createQueryTimeoutLink } from './queryTimeoutLink';
 // Register and replace carry the passed Face check they spend and the bot's proof; revoke is listed so its
 // error text is redacted alike.
 import { AGENT_API_KEY_OPERATIONS } from '../services/agentApiKey';
+import { FUTUROS_AGENT_OPERATIONS } from '../services/futurosAgent';
 import { onError, ErrorResponse } from '@apollo/client/link/error';
 import { setContext } from '@apollo/client/link/context';
 import * as Keychain from 'react-native-keychain';
@@ -268,7 +269,7 @@ const errorLink = onError(({ graphQLErrors, networkError, operation, forward }: 
     'ReportWalletRecoveryDiagnostic',
     // The passed Face check an API key operation spends (services/agentApiKey.ts), and the
     // grading call that carries the same session id (services/faceStepUp.ts).
-    ...AGENT_API_KEY_OPERATIONS, 'CompleteFaceCheck',
+    ...AGENT_API_KEY_OPERATIONS, ...FUTUROS_AGENT_OPERATIONS, 'CompleteFaceCheck',
     ...VE_PAGOMOVIL_SENSITIVE_OPERATIONS,
   ].includes(operation.operationName);
   // An error body can echo the request back: a proxy or gateway that quotes
@@ -278,7 +279,8 @@ const errorLink = onError(({ graphQLErrors, networkError, operation, forward }: 
   const redactErrorText = isMembershipClaim || shouldNeverMutateSession(operation.operationName)
     || operation.operationName === 'AnalyzeAssistantCalendar' || isAssistantMail
     || ['SignInAgentStore', 'GiveAgentCode'].includes(operation.operationName)
-    || AGENT_API_KEY_OPERATIONS.includes(operation.operationName) || operation.operationName === 'CompleteFaceCheck'
+    || AGENT_API_KEY_OPERATIONS.includes(operation.operationName) || FUTUROS_AGENT_OPERATIONS.includes(operation.operationName)
+    || operation.operationName === 'CompleteFaceCheck'
     || VE_PAGOMOVIL_SENSITIVE_OPERATIONS.includes(operation.operationName);
   if (graphQLErrors) {
     for (const err of graphQLErrors) {

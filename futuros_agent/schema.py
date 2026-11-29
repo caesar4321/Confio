@@ -120,7 +120,8 @@ def _status(info, user):
         api_key_address=key.address if key else None,
         owner_address=(getattr(personal, 'bsc_address', '') or '').lower() or None,
         hyper_account=account.address if account else None, spender_address=flow.spender_address() or None,
-        card_rule=FuturosCardRuleType(rule_id=str(rule.onchain_id), cap_usd=format(rule.amount, 'f'),
+        # rule_id: the id the app's rule mutations take (prepareSmartAccountCardRule ruleId), not the on-chain one.
+        card_rule=FuturosCardRuleType(rule_id=str(rule.internal_id), cap_usd=format(rule.amount, 'f'),
                                       frequency=rule.frequency) if rule else None,
         grant=grant, granted_keys=granted_keys(user) if account else [],
         open_round=json.dumps(flow.as_dict(live)) if (live := _live_round(account)) else None,

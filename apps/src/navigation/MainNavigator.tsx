@@ -103,6 +103,7 @@ import { TransactionSuccessScreen } from '../screens/TransactionSuccessScreen';
 import { PaymentConfirmationScreen } from '../screens/PaymentConfirmationScreen';
 import { MembershipsScreen } from '../screens/MembershipsScreen';
 import { AgentApiKeyScreen } from '../screens/AgentApiKeyScreen';
+import { FuturosAgentScreen } from '../screens/FuturosAgentScreen';
 import { PaymentProcessingScreen } from '../screens/PaymentProcessingScreen';
 import { PaymentSuccessScreen } from '../screens/PaymentSuccessScreen';
 import { BusinessPaymentSuccessScreen } from '../screens/BusinessPaymentSuccessScreen';
@@ -762,6 +763,11 @@ export const MainNavigator = () => {
         <Stack.Screen
           name="AgentApiKey"
           component={AgentApiKeyScreen}
+          options={{ headerShown: false, animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="FuturosAgent"
+          component={FuturosAgentScreen}
           options={{ headerShown: false, animation: 'slide_from_right' }}
         />
         <Stack.Screen

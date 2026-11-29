@@ -12,6 +12,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   RefreshControl,
   ScrollView,
   StatusBar,
@@ -42,6 +43,7 @@ import {
   REPLACE_AGENT_API_KEY,
   REVOKE_AGENT_API_KEY,
 } from '../services/agentApiKey';
+import { FUTUROS_AGENT_SETUP, FuturosAgentSetup } from '../services/futurosAgent';
 
 type Mode = 'register' | 'replace';
 type Busy = 'submit' | 'revoke' | null;
@@ -87,6 +89,13 @@ export const AgentApiKeyScreen = () => {
     errorPolicy: 'all',
   });
   const owner: string | null = anchors?.myWalletAnchors?.bscAddress || null;
+  // Futuros para tu bot (Android only): its own document, so a server without it fails only the entry.
+  const { data: futurosData, refetch: refetchFuturos } = useQuery(FUTUROS_AGENT_SETUP, {
+    skip: !authReady || Platform.OS !== 'android',
+    fetchPolicy: 'network-only',
+    errorPolicy: 'all',
+  });
+  const futuros: FuturosAgentSetup | null | undefined = futurosData?.futurosAgentSetup;
   // Answered, without an address: retrying will not help (the server would refuse the registration too).
   const noOwner = !owner && !anchorsLoading && !anchorsError && anchors !== undefined;
   const status: AgentApiKeyStatus | null | undefined = data?.agentApiKey;
@@ -113,6 +122,7 @@ export const AgentApiKeyScreen = () => {
     if (visited.current && authReady) {
       refetch().catch(() => undefined);
       refetchAnchors().catch(() => undefined);
+      if (Platform.OS === 'android') refetchFuturos().catch(() => undefined);
     }
     // A visit starts once auth is ready: the queries' own first request is that visit's load.
     if (authReady) visited.current = true;
@@ -122,7 +132,7 @@ export const AgentApiKeyScreen = () => {
       focused.current = false;
       unspentFace.current = null;
     };
-  }, [authReady, refetch, refetchAnchors]));
+  }, [authReady, refetch, refetchAnchors, refetchFuturos]));
 
   const closeForm = useCallback(() => {
     setFormOpen(false);
@@ -132,6 +142,19 @@ export const AgentApiKeyScreen = () => {
     // A cancelled form is no retry: the next registration asks for its own check.
     unspentFace.current = null;
   }, []);
+
+  /** The key just revoked or replaced still trades in the Futuros account until its access is taken away there. */
+  const afterKeyChange = useCallback((message: string, oldKey?: string | null) => {
+    const granted = !!oldKey && (futuros?.grantedKeys || []).some((k) => k.toLowerCase() === oldKey.toLowerCase());
+    if (!granted) {
+      Alert.alert('Clave de API', message);
+      return;
+    }
+    Alert.alert('Clave de API', `${message} Esa clave todavía puede operar en tu cuenta de Futuros.`, [
+      { text: 'Ahora no', style: 'cancel' },
+      { text: 'Quitar acceso del bot', onPress: () => navigation.navigate('FuturosAgent', { revokeKey: oldKey }) },
+    ]);
+  }, [futuros?.grantedKeys, navigation]);
 
   const submit = useCallback(async () => {
     if (!formOpen || inFlight.current) return;
@@ -154,6 +177,7 @@ export const AgentApiKeyScreen = () => {
       if (!formOpenRef.current || !focused.current) return;
       const at = kept && kept.id === faceSessionId ? kept.at : Date.now();
       const { document, field } = FACE_MUTATIONS[mode];
+      const oldKey = mode === 'replace' ? status?.address : null;
       const { data: result } = await client.mutate({
         mutation: document,
         variables: { ...registration, faceSessionId },
@@ -162,9 +186,9 @@ export const AgentApiKeyScreen = () => {
       const payload: AgentApiKeyResult | undefined = result?.[field];
       if (payload?.success) {
         closeForm();
-        Alert.alert('Clave de API', mode === 'replace'
+        afterKeyChange(mode === 'replace'
           ? 'Listo: tu bot ya puede usar su nueva clave. La anterior dejó de funcionar y sus órdenes pendientes se cancelaron.'
-          : 'Listo: tu bot ya puede usar su clave.');
+          : 'Listo: tu bot ya puede usar su clave.', oldKey);
       } else if (isFaceStepUpRequired(payload?.nextStep)) {
         Alert.alert('Confirma que eres tú', resultMessage(payload));
       } else {
@@ -180,19 +204,21 @@ export const AgentApiKeyScreen = () => {
       inFlight.current = false;
       setBusy(null);
       refetch().catch(() => undefined);
+      if (Platform.OS === 'android') refetchFuturos().catch(() => undefined);
     }
-  }, [client, closeForm, form, formOpen, mode, refetch]);
+  }, [afterKeyChange, client, closeForm, form, formOpen, mode, refetch, refetchFuturos, status?.address]);
 
   const revoke = useCallback(async () => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy('revoke');
+    const oldKey = status?.address;
     try {
       const { data: result } = await client.mutate({ mutation: REVOKE_AGENT_API_KEY, fetchPolicy: 'no-cache' });
       const payload: AgentApiKeyResult | undefined = result?.revokeAgentApiKey;
       if (payload?.success) {
         closeForm();
-        Alert.alert('Clave de API', 'Revocaste la clave: tu bot ya no puede usarla y sus órdenes pendientes se cancelaron.');
+        afterKeyChange('Revocaste la clave: tu bot ya no puede usarla y sus órdenes pendientes se cancelaron.', oldKey);
       } else {
         Alert.alert('Clave de API', resultMessage(payload));
       }
@@ -202,8 +228,9 @@ export const AgentApiKeyScreen = () => {
       inFlight.current = false;
       setBusy(null);
       refetch().catch(() => undefined);
+      if (Platform.OS === 'android') refetchFuturos().catch(() => undefined);
     }
-  }, [client, closeForm, refetch]);
+  }, [afterKeyChange, client, closeForm, refetch, refetchFuturos, status?.address]);
 
   const confirmRevoke = useCallback(() => {
     if (inFlight.current) return;
@@ -235,10 +262,17 @@ export const AgentApiKeyScreen = () => {
   const pullToRefresh = useCallback(() => {
     if (!authReady) return; // refetch ignores skip: never before auth
     setPulling(true);
-    Promise.all([refetch().catch(() => undefined), refetchAnchors().catch(() => undefined)])
-      .finally(() => setPulling(false));
-  }, [authReady, refetch, refetchAnchors]);
+    Promise.all([
+      refetch().catch(() => undefined),
+      refetchAnchors().catch(() => undefined),
+      Platform.OS === 'android' ? refetchFuturos().catch(() => undefined) : undefined,
+    ]).finally(() => setPulling(false));
+  }, [authReady, refetch, refetchAnchors, refetchFuturos]);
 
+  // The entry: set up with a live key, or (key gone) what is still the owner's to do there: a granted key to take
+  // away, a live round to close or bring home.
+  const showsFuturos = Platform.OS === 'android' && !!futuros && (
+    (!!status?.hasKey && futuros.available) || !!futuros.grantedKeys?.length || !!futuros.openRound);
   const createdAt = formatDate(status?.createdAt);
   const lastUsedAt = formatDate(status?.lastUsedAt);
   const setField = (field: keyof AgentKeyRegistration) => (value: string) =>
@@ -290,6 +324,18 @@ export const AgentApiKeyScreen = () => {
               />
             </View>
           </View>
+        )}
+
+        {showsFuturos && (
+          <TouchableOpacity style={styles.entry} onPress={() => navigation.navigate('FuturosAgent')}
+            accessibilityRole="button" testID="agent-key-futuros">
+            <Icon name="trending-up" size={20} color={colors.primaryDark} />
+            <View style={styles.entryText}>
+              <Text style={styles.entryTitle}>Futuros para tu bot</Text>
+              <Text style={styles.meta}>Tu bot opera futuros dentro de los límites que firmas.</Text>
+            </View>
+            <Icon name="chevron-right" size={18} color={colors.text.secondary} />
+          </TouchableOpacity>
         )}
 
         {!status.hasKey && status.canRegister && !formOpen && (
@@ -465,6 +511,9 @@ const styles = StyleSheet.create({
   notice: { backgroundColor: colors.white, borderRadius: 16, padding: 16, gap: 14 },
   noticeText: { fontSize: 14, lineHeight: 21, color: colors.text.primary },
   docsBox: { gap: 4, alignItems: 'center' },
+  entry: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.white, borderRadius: 16, padding: 16 },
+  entryText: { flex: 1, gap: 2 },
+  entryTitle: { fontSize: 15, fontWeight: '700', color: colors.text.primary },
   inlineAction: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'center', paddingVertical: 8 },
   inlineActionText: { fontSize: 14, fontWeight: '700', color: colors.primaryDark },
 });

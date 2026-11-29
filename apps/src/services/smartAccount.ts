@@ -946,6 +946,19 @@ export const prepareSmartAccountPayoutRule = (params: RuleParams & { payoutMetho
 export const prepareSmartAccountBuyRule = (params: RuleParams & { assetKey: string }) =>
   prepareRule('buy', params.assetKey, params);
 
+// A Card rule (decision 35): `spender` may pull up to amountUsd (gross of the 0.9% exit fee) per period.
+// Its own document: a server without it fails only this prepare. The server asks Confío Face (faceStepUp).
+const P_CARD_RULE = gql`
+  mutation PrepareSmartAccountCardRule($ruleId: ID, $spender: String!, $amountUsd: String!, $frequency: String!) {
+    prepareSmartAccountCardRule(ruleId: $ruleId, spender: $spender, amountUsd: $amountUsd, frequency: $frequency) { ${PREPARED_FIELDS} }
+  }
+`;
+export const prepareSmartAccountCardRule = (params: {
+  ruleId?: string | null; spender: string; amountUsd: string; frequency: SmartFrequency | string;
+}) => prepare(P_CARD_RULE, 'prepareSmartAccountCardRule', {
+  ruleId: params.ruleId ?? null, spender: params.spender, amountUsd: params.amountUsd, frequency: params.frequency,
+});
+
 const P_CANCEL_RULE = gql`
   mutation PrepareSmartAccountCancelRule($ruleId: ID!) {
     prepareSmartAccountCancelRule(ruleId: $ruleId) { ${PREPARED_FIELDS} }

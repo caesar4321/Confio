@@ -1,6 +1,6 @@
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
-import { Alert, Text, TextInput } from 'react-native';
+import { Alert, Platform, Text, TextInput } from 'react-native';
 
 const mockRefetch = jest.fn().mockResolvedValue({});
 const mockMutate = jest.fn();
@@ -11,13 +11,18 @@ let mockOwner: string | null = '0x' + 'a'.repeat(40);
 let mockAnchors: any = undefined; // overrides the anchors query result when set
 let mockStatusQuery: any = undefined; // overrides the status query result when set
 let mockAuthReady = true;
+let mockFuturos: any = null; // futurosAgentSetup
+const mockRefetchFuturos = jest.fn().mockResolvedValue({});
 const mockRefetchAnchors = jest.fn().mockResolvedValue({});
 let mockFocus: (() => (() => void) | void) | undefined;
 // The focus callback's cleanup, run as a blur.
 let mockBlur: (() => void) | undefined;
 jest.mock('@apollo/client', () => ({
   gql: (parts: TemplateStringsArray) => parts.join(''),
-  useQuery: (query: string, options?: { skip?: boolean }) => (options?.skip
+  useQuery: (query: string, options?: { skip?: boolean }) => (String(query).includes('futurosAgentSetup')
+    ? (options?.skip ? { data: undefined, refetch: mockRefetchFuturos }
+      : { data: { futurosAgentSetup: mockFuturos }, refetch: mockRefetchFuturos })
+    : options?.skip
     ? { data: undefined, loading: false, error: undefined, refetch: String(query) === 'anchors' ? mockRefetchAnchors : mockRefetch }
     : String(query) === 'anchors'
     ? (mockAnchors ?? { data: { myWalletAnchors: mockOwner ? { bscAddress: mockOwner } : null }, refetch: mockRefetchAnchors })
@@ -541,5 +546,94 @@ describe('AgentApiKeyScreen', () => {
     await act(async () => { button(tree, 'Registrar la clave de mi bot').props.onPress(); });
     expect(copy(tree)).toContain('Copiar mi dirección');
     await act(async () => { tree.unmount(); });
+  });
+
+  describe('Futuros para tu bot', () => {
+    const os = Platform.OS;
+    const futuros = (fields: object = {}) => ({ available: true, grantedKeys: [], openRound: null, ...fields });
+    beforeEach(() => { Platform.OS = 'android'; mockFuturos = null; });
+    afterEach(() => { Platform.OS = os; });
+    const entry = (tree: renderer.ReactTestRenderer) =>
+      tree.root.findAll((n: any) => n.props.testID === 'agent-key-futuros' && n.props.onPress)[0];
+
+    it('the entry shows on Android with a key when Futuros for the bot is available, and opens the screen', async () => {
+      mockStatus = { hasKey: true, address: BOT, keyHint: '0xbbbb…bbbb', canRegister: true, docsUrl: 'x' };
+      mockFuturos = futuros();
+      const tree = await mount();
+      expect(copy(tree)).toContain('Futuros para tu bot');
+      await act(async () => { entry(tree).props.onPress(); });
+      expect(mockNavigation.navigate).toHaveBeenCalledWith('FuturosAgent');
+      await act(async () => { tree.unmount(); });
+    });
+
+    it('no entry without a key, when not available, or on iOS', async () => {
+      mockStatus = { hasKey: false, canRegister: true, docsUrl: 'x' };
+      mockFuturos = futuros();
+      let tree = await mount();
+      expect(entry(tree)).toBeUndefined();
+      await act(async () => { tree.unmount(); });
+      mockStatus = { hasKey: true, address: BOT, canRegister: true, docsUrl: 'x' };
+      mockFuturos = futuros({ available: false });
+      tree = await mount();
+      expect(entry(tree)).toBeUndefined();
+      await act(async () => { tree.unmount(); });
+      Platform.OS = 'ios';
+      mockFuturos = futuros();
+      tree = await mount();
+      expect(entry(tree)).toBeUndefined();
+      await act(async () => { tree.unmount(); });
+    });
+
+    it('with the key gone, the entry stays while a key still has access there', async () => {
+      mockStatus = { hasKey: false, canRegister: true, docsUrl: 'x' };
+      mockFuturos = futuros({ available: false, grantedKeys: [BOT] });
+      const tree = await mount();
+      expect(entry(tree)).toBeDefined();
+      await act(async () => { tree.unmount(); });
+    });
+
+    it('revoking a key that still has access offers taking it away there', async () => {
+      mockStatus = { hasKey: true, address: BOT, keyHint: '0xbbbb…bbbb', canRegister: true, docsUrl: 'x' };
+      mockFuturos = futuros({ grantedKeys: [BOT.toUpperCase().replace('0X', '0x')] });
+      mockMutate.mockResolvedValueOnce({ data: { revokeAgentApiKey: { success: true } } });
+      const tree = await mount();
+      await act(async () => { button(tree, 'Revocar').props.onPress(); });
+      const confirm = (Alert.alert as jest.Mock).mock.calls[0][2];
+      await act(async () => { confirm.find((b: any) => b.text === 'Revocar').onPress(); });
+      const [title, message, buttons] = (Alert.alert as jest.Mock).mock.calls.slice(-1)[0];
+      expect(title).toBe('Clave de API');
+      expect(message).toContain('Esa clave todavía puede operar en tu cuenta de Futuros.');
+      await act(async () => { buttons.find((b: any) => b.text === 'Quitar acceso del bot').onPress(); });
+      expect(mockNavigation.navigate).toHaveBeenCalledWith('FuturosAgent', { revokeKey: BOT });
+      expect(mockRefetchFuturos).toHaveBeenCalled();
+      await act(async () => { tree.unmount(); });
+    });
+
+    it('replacing a key that still has access offers it too; a key without access gets the plain message', async () => {
+      mockStatus = { hasKey: true, address: BOT, keyHint: '0xbbbb…bbbb', canRegister: true, docsUrl: 'x' };
+      mockFuturos = futuros({ grantedKeys: [BOT] });
+      mockFaceSession.mockResolvedValueOnce('sess-2');
+      mockMutate.mockResolvedValueOnce({ data: { replaceAgentApiKey: { success: true } } });
+      let tree = await mount();
+      await act(async () => { button(tree, 'Cambiar clave').props.onPress(); });
+      await fill(tree);
+      let submit = tree.root.findAll((n: any) => n.type === 'Button' && n.props.title === 'Cambiar clave');
+      await act(async () => { submit[submit.length - 1].props.onPress(); });
+      expect((Alert.alert as jest.Mock).mock.calls.slice(-1)[0][2].map((b: any) => b.text)).toEqual(['Ahora no', 'Quitar acceso del bot']);
+      await act(async () => { tree.unmount(); });
+
+      (Alert.alert as jest.Mock).mockClear();
+      mockFuturos = futuros({ grantedKeys: ['0x' + 'd'.repeat(40)] });
+      mockFaceSession.mockResolvedValueOnce('sess-3');
+      mockMutate.mockResolvedValueOnce({ data: { replaceAgentApiKey: { success: true } } });
+      tree = await mount();
+      await act(async () => { button(tree, 'Cambiar clave').props.onPress(); });
+      await fill(tree);
+      submit = tree.root.findAll((n: any) => n.type === 'Button' && n.props.title === 'Cambiar clave');
+      await act(async () => { submit[submit.length - 1].props.onPress(); });
+      expect(Alert.alert).toHaveBeenLastCalledWith('Clave de API',
+        'Listo: tu bot ya puede usar su nueva clave. La anterior dejó de funcionar y sus órdenes pendientes se cancelaron.');
+      await act(async () => { tree.unmount(); });
+    });
   });
 });
