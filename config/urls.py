@@ -226,13 +226,16 @@ from assistant.gmail.views import gmail_connect_callback
 from security.app_version import app_version
 from users.funnel_ingest import funnel_ingest
 from content_ingestion.views import enqueue_ai_context_commit, enqueue_telegram_sync
+from .api_host import agent_api_moved
 
 # Catch-all pattern should be last
 urlpatterns += [
     path('api/app-version/', app_version, name='app_version'),
-    # Extra slashes and any case too: nothing meant for the API falls through to the website.
-    # No inline (?i)/(?s) flags: reverse() of every URL in the project would raise.
-    re_path(r'^/*[aA][pP][iI]/+[aA][gG][eE][nN][tT](?![^/\s\x00-\x1f\x7f])', include('agent_api.urls')),
+    # The agent API is on settings.API_HOST (api.confio.lat/agent/v1/: config/urls_api.py); its old path here
+    # says so (410, JSON). Off mainnet (no API_HOST) it is on this host at /agent/v1/.
+    re_path(r'^/*[aA][pP][iI]/+[aA][gG][eE][nN][tT](?![^/\s\x00-\x1f\x7f])', agent_api_moved),
+    *([] if getattr(settings, 'API_HOST', '') else [
+        re_path(r'^/*[aA][gG][eE][nN][tT](?![^/\s\x00-\x1f\x7f])', include('agent_api.urls'))]),
     path('api/didit/webhook/', didit_webhook, name='didit_webhook'),
     path('api/koywe/webhook/', koywe_webhook, name='koywe_webhook'),
     path('api/vexpay/webhook/', vexpay_webhook, name='vexpay_webhook'),

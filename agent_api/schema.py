@@ -21,8 +21,8 @@ from . import keys
 
 logger = logging.getLogger(__name__)
 
-# GET, no key: what the API offers (views.DocsView), on the host that answered.
-DOCS_PATH = '/api/agent/v1/'
+# GET, no key: what the API offers (views.DocsView), on the outside-API host (config/api_host.py).
+DOCS_PATH = '/agent/v1/'
 
 
 class AgentApiKeyStatusType(graphene.ObjectType):
@@ -53,12 +53,10 @@ class AgentApiKeyResultType(graphene.ObjectType):
 
 
 def _docs_url(request) -> str:
-    """Always https (a bot copying this base URL must never send its orders
-    in clear), on the host that answered (validated by ALLOWED_HOSTS)."""
-    try:
-        return f'https://{request.get_host()}{DOCS_PATH}'
-    except Exception:  # noqa: BLE001 — no request host (tests, scripts)
-        return f'https://confio.lat{DOCS_PATH}'
+    """Always https, on the outside-API host (settings.API_HOST: https://api.confio.lat/agent/v1/ on mainnet),
+    whichever host the app asked; off mainnet, the app's own host."""
+    from config.api_host import agent_base_url
+    return agent_base_url(request)
 
 
 def _person(info):

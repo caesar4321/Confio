@@ -59,7 +59,7 @@ MESSAGES = {
     'futuros_unavailable': 'Futuros para tu bot no está disponible por ahora.',
     'futuros_setup_required': 'Primero configura Futuros para tu bot en Perfil → Clave de API.',
     'key_not_granted': 'Tu clave de API no tiene permiso para operar este mercado en tu cuenta de Futuros.',
-    'bad_instruction': 'Instrucción no válida. Revisa los campos en /api/agent/v1/.',
+    'bad_instruction': 'Instrucción no válida. Revisa los campos en /agent/v1/.',
     'bad_instruction_signature': 'La instrucción no está firmada por tu clave de API.',
     'instruction_expires_too_soon': 'La instrucción debe valer al menos 20 minutos (deadline).',
     'instruction_deadline_too_far': 'La instrucción no puede valer más de 24 horas.',

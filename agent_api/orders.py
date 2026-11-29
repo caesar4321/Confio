@@ -37,9 +37,9 @@ MAX_OPEN_ORDERS = 5
 LIST_LIMIT = 50
 
 MESSAGES = {
-    'bad_order': 'Orden no válida. Revisa los campos en /api/agent/v1/.',
+    'bad_order': 'Orden no válida. Revisa los campos en /agent/v1/.',
     'bad_client_order_id': 'client_order_id: de 1 a 36 letras, números, - o _.',
-    'futuros_orders_not_available': 'Las órdenes de futuros van a /api/agent/v1/futuros/orders (instrucciones '
+    'futuros_orders_not_available': 'Las órdenes de futuros van a /agent/v1/futuros/orders (instrucciones '
                                     'firmadas para tu cuenta de Futuros).',
     'bad_symbol': 'Ese activo no se puede operar por API.',
     'bad_amount': 'Monto no válido.',

@@ -160,7 +160,7 @@ class Base(TestCase):
 
     def signed_in(self, bot, user=None):
         """The key a bot's signed request authenticates as (raises ApiAuthError)."""
-        path = '/api/agent/v1/account'
+        path = '/agent/v1/account'
         cache.clear()  # each check is a new request, never a replay of the last one
         return keys.authenticate(keys.parse_authorization(sign(bot, 'GET', path)), method='GET', path=path,
                                  query='', body=b'')
@@ -245,8 +245,8 @@ class KeyLifecycleTests(Base):
             out = self.mutate('registerAgentApiKey', signature=signature, signed_at=signed_at)
         self.assertEqual(out['error'], 'bad_registration')
         self.assertTrue(self.mutate('registerAgentApiKey')['success'])
-        header = sign(BOT, 'GET', '/api/agent/v1/account')
-        path = '/api/agent/v1/account'
+        header = sign(BOT, 'GET', '/agent/v1/account')
+        path = '/agent/v1/account'
         with override_settings(BSC_CHAIN_ID=56), self.assertRaises(keys.ApiAuthError):
             keys.authenticate(keys.parse_authorization(header), method='GET', path=path, query='', body=b'')
 
@@ -318,8 +318,12 @@ class KeyLifecycleTests(Base):
     def test_the_docs_url_is_always_https(self):
         from agent_api.schema import _docs_url
 
-        request = SimpleNamespace(get_host=lambda: 'testnet.confio.lat')
-        self.assertEqual(_docs_url(request), 'https://testnet.confio.lat/api/agent/v1/')
+        request = SimpleNamespace(get_host=lambda: 'confio.lat')
+        with override_settings(API_HOST='api.confio.lat'):
+            self.assertEqual(_docs_url(request), 'https://api.confio.lat/agent/v1/')  # whichever host the app asked
+        testnet = SimpleNamespace(get_host=lambda: 'testnet.confio.lat')
+        with override_settings(API_HOST=''):  # off mainnet: the app's own host, never prod's
+            self.assertEqual(_docs_url(testnet), 'https://testnet.confio.lat/agent/v1/')
 
     def test_deleting_the_account_revokes_its_key(self):
         self.face()
@@ -688,7 +692,7 @@ class ApiCalls(Base):
         from django.test import RequestFactory
         from django.urls import resolve
 
-        url = '/api/agent/v1/' + path
+        url = '/agent/v1/' + path
         route, _, query = url.partition('?')
         raw = b'' if body is None else (body if isinstance(body, bytes) else __import__('json').dumps(body).encode())
         if token == '':
@@ -702,7 +706,7 @@ class ApiCalls(Base):
             request = factory(url, data=raw, content_type='application/json', **auth, **meta)
         else:
             request = factory(url, **auth, **meta)
-        match = resolve(route)
+        match = resolve(route, urlconf='config.urls_api')
         response = match.func(request, *match.args, **match.kwargs)
         if hasattr(response, 'render'):
             response.render()
@@ -720,14 +724,14 @@ class ApiTests(ApiCalls):
     def test_bad_signatures_are_401_and_recorded(self):
         import time
 
-        good = sign(BOT, 'GET', '/api/agent/v1/account')
+        good = sign(BOT, 'GET', '/agent/v1/account')
         forged = good.replace(f'address={BOT.address}', f'address={BOT.address}').rsplit('signature=', 1)[0] + \
-            'signature=' + sign(OTHER_BOT, 'GET', '/api/agent/v1/account').rsplit('signature=', 1)[1]
+            'signature=' + sign(OTHER_BOT, 'GET', '/agent/v1/account').rsplit('signature=', 1)[1]
         cases = ('', 'nope', 'Bearer cfa_x', good.replace('Confio-Agent', 'Other'),
-                 sign(OTHER_BOT, 'GET', '/api/agent/v1/account'),  # a key nobody registered
+                 sign(OTHER_BOT, 'GET', '/agent/v1/account'),  # a key nobody registered
                  forged,  # BOT's address, another key's signature
-                 sign(BOT, 'GET', '/api/agent/v1/positions'),  # signed for another path
-                 sign(BOT, 'POST', '/api/agent/v1/account'))  # signed for another method
+                 sign(BOT, 'GET', '/agent/v1/positions'),  # signed for another path
+                 sign(BOT, 'POST', '/agent/v1/account'))  # signed for another method
         for header in cases:
             response = self.get('account', token=header)
             self.assertEqual(response.status_code, 401, header)
@@ -743,25 +747,25 @@ class ApiTests(ApiCalls):
             self.assertEqual(response.json()['error']['code'], 'stale_timestamp')
 
     def test_the_same_signed_read_twice_is_fine(self):
-        header = sign(BOT, 'GET', '/api/agent/v1/account')
+        header = sign(BOT, 'GET', '/agent/v1/account')
         with mock.patch('agent_api.products.all_access', return_value={}):
             self.assertEqual(self.get('account', token=header).status_code, 200)
             self.assertEqual(self.get('account', token=header).status_code, 200)
 
     def test_the_path_and_query_are_signed_as_sent(self):
         # Signed for one form, sent as another: never the same request.
-        for signed_path, signed_query, sent in (('/api/agent/v1/account', '', 'account/'),
-                                                ('/api/agent/v1/account', '', 'account?x=1'),
-                                                ('/api/agent/v1/prices', 'product=stocks&symbols=A',
+        for signed_path, signed_query, sent in (('/agent/v1/account', '', 'account/'),
+                                                ('/agent/v1/account', '', 'account?x=1'),
+                                                ('/agent/v1/prices', 'product=stocks&symbols=A',
                                                  'prices?symbols=A&product=stocks'),
-                                                ('/api/agent/v1/account', '', '../v1/account')):
+                                                ('/agent/v1/account', '', '../v1/account')):
             header = sign(BOT, 'GET', signed_path, signed_query)
             response = self.get(sent, token=header)
             self.assertIn(response.status_code, (401, 404), sent)  # never the signed request's answer
 
     def test_the_body_is_signed_too(self):
         body = b'{"client_order_id":"a1","product":"stocks","side":"buy","symbol":"TSLA","amount_usd":"5.00"}'
-        header = sign(BOT, 'POST', '/api/agent/v1/orders', '', body)
+        header = sign(BOT, 'POST', '/agent/v1/orders', '', body)
         response = self.call('post', 'orders', token=header, body=body.replace(b'5.00', b'500.00'))
         self.assertEqual(response.json()['error']['code'], 'invalid_api_key')
 
@@ -799,7 +803,7 @@ class ApiTests(ApiCalls):
             data = self.get('account').json()
         self.assertEqual(data['accounts'], {'personal': WALLET, 'smart': CONTRACT})
         self.assertEqual(access.call_args.args[0], self.user)
-        record = AgentApiRequest.objects.get(path='/api/agent/v1/account')
+        record = AgentApiRequest.objects.get(path='/agent/v1/account')
         self.assertEqual((record.user, record.key, record.status_code), (self.user, self.key, 200))
 
     def test_platform_headers_never_reach_the_checks(self):
@@ -884,7 +888,7 @@ class ApiTests(ApiCalls):
     def test_forgeries_against_a_real_key_survive_a_keyless_flood(self):
         from agent_api import views
 
-        forged = sign(BOT, 'GET', '/api/agent/v1/account').rsplit('signature=', 1)[0] + 'signature=0x' + '1b' * 65
+        forged = sign(BOT, 'GET', '/agent/v1/account').rsplit('signature=', 1)[0] + 'signature=0x' + '1b' * 65
         with mock.patch('agent_api.views.KEYLESS_RECORDS_PER_MINUTE', 1):
             self.get('', token='')
             self.get('', token='', REMOTE_ADDR='10.3.0.1')  # pool used up
@@ -992,9 +996,9 @@ class ApiTests(ApiCalls):
 
     def test_a_failing_ip_never_hides_a_forgery_or_a_revoked_key(self):
         for _ in range(keys.FAILED_AUTH_PER_IP_PER_MINUTE):
-            self.get('account', token=sign(OTHER_BOT, 'GET', '/api/agent/v1/account'))
+            self.get('account', token=sign(OTHER_BOT, 'GET', '/agent/v1/account'))
         before = AgentApiRequest.objects.count()
-        forged = sign(BOT, 'GET', '/api/agent/v1/account').rsplit('signature=', 1)[0] + 'signature=0x' + '1b' * 65
+        forged = sign(BOT, 'GET', '/agent/v1/account').rsplit('signature=', 1)[0] + 'signature=0x' + '1b' * 65
         response = self.get('account', token=forged)
         self.assertEqual(response.json()['error']['code'], 'auth_rate_limited')
         self.assertEqual(AgentApiRequest.objects.filter(claimed_address=self.key.address).count(), 1)
@@ -1025,7 +1029,7 @@ class ApiTests(ApiCalls):
         self.assertNotIn(b'accounts', response.content)
 
     def test_a_nul_in_the_url_never_takes_a_call_out_of_the_trail(self):
-        self.get('account?z=%00', token=sign(OTHER_BOT, 'GET', '/api/agent/v1/account', 'z=%00'),
+        self.get('account?z=%00', token=sign(OTHER_BOT, 'GET', '/agent/v1/account', 'z=%00'),
                  HTTP_USER_AGENT='bot\x00')
         keys.revoke(self.user, None)
         self.get('account?z=%00')
@@ -1055,9 +1059,9 @@ class ApiTests(ApiCalls):
         from django.test import RequestFactory
         from django.urls import resolve
 
-        for url in ('/api/agent/v1/account\n', '/api/agent/v1/\nx', '/api/agent\n', '/api/agent\r',
-                    '/api/agent\t/v1/account', '/api/agent\r?k=x'):
-            response = resolve(url).func(RequestFactory().get(url))
+        for url in ('/agent/v1/account\n', '/agent/v1/\nx', '/agent\n', '/agent\r',
+                    '/agent\t/v1/account', '/agent\r?k=x'):
+            response = resolve(url, urlconf='config.urls_api').func(RequestFactory().get(url))
             response.render()
             self.assertIn(response.status_code, (400, 401, 404), url)
             self.assertIn(b'"error"', response.content)
@@ -1092,9 +1096,9 @@ class ApiTests(ApiCalls):
 
         from agent_api.views import AccountView
 
-        for url in ('//api/agent/v1/account', '/api//agent/v1/account', '/API/agent/v1/account',
-                    '/api/agent//v1/account', '/api/agent/V1/Account', '/api/agent/v1//account/'):
-            self.assertIs(resolve(url).func.view_class, AccountView, url)
+        for url in ('//agent/v1/account', '/AGENT/v1/account', '/agent//v1/account', '/agent/V1/Account',
+                    '/agent/v1//account/'):
+            self.assertIs(resolve(url, urlconf='config.urls_api').func.view_class, AccountView, url)
 
     def test_a_refund_lands_in_the_minute_it_was_charged(self):
         minutes = iter([100])
@@ -1105,7 +1109,7 @@ class ApiTests(ApiCalls):
 
     def test_a_plus_in_a_path_is_kept(self):
         self.get('a+b', token='')
-        self.assertEqual(AgentApiRequest.objects.get().path, '/api/agent/v1/a+b')
+        self.assertEqual(AgentApiRequest.objects.get().path, '/agent/v1/a+b')
 
     def test_a_revoked_key_is_recorded_once_a_minute(self):
         keys.revoke(self.user, None)
@@ -1319,13 +1323,13 @@ class ApiTests(ApiCalls):
         from django.urls import resolve
 
         for path in ('/v1/orderz', '/v1/account/extra', '/v2/account', ''):
-            url = '/api/agent' + path
+            url = '/agent' + path
             request = RequestFactory().get(url)
-            response = resolve(url).func(request)
+            response = resolve(url, urlconf='config.urls_api').func(request)
             response.render()
             self.assertEqual(response.status_code, 404, path)
             self.assertIn(b'"not_found"', response.content)
-        self.assertTrue(AgentApiRequest.objects.filter(path='/api/agent/v1/orderz', status_code=404).exists())
+        self.assertTrue(AgentApiRequest.objects.filter(path='/agent/v1/orderz', status_code=404).exists())
         docs = self.get('', token='')
         self.assertEqual(docs.status_code, 200)
         self.assertEqual(docs.json()['version'], 'v1')
@@ -1533,7 +1537,7 @@ ORDER = {'client_order_id': 'bot-1', 'product': 'stocks', 'side': 'buy', 'symbol
 
 
 class OrderTests(ApiCalls):
-    """POST /api/agent/v1/orders: a signed body, the hands-off path, the full fee."""
+    """POST /agent/v1/orders: a signed body, the hands-off path, the full fee."""
 
     def setUp(self):
         super().setUp()
@@ -1575,7 +1579,7 @@ class OrderTests(ApiCalls):
                          ('api', 'api:bot-1', 'TSLA', None, self.user))
         self.assertEqual(self.scheduled, [trade.pk])
         placed = AgentApiOrder.objects.get()
-        record = AgentApiRequest.objects.get(path='/api/agent/v1/orders')
+        record = AgentApiRequest.objects.get(path='/agent/v1/orders')
         # Which key and which signed request made it.
         self.assertEqual((placed.key, placed.trade, placed.request_id), (self.key, trade, record.request_id))
         self.assertEqual((record.status_code, record.method), (202, 'POST'))
@@ -1586,7 +1590,7 @@ class OrderTests(ApiCalls):
 
         body = {**ORDER, 'client_order_id': 'later'}
         raw = __import__('json').dumps(body).encode()
-        header = sign(BOT, 'POST', '/api/agent/v1/orders', '', raw)
+        header = sign(BOT, 'POST', '/agent/v1/orders', '', raw)
         self.route = hands_off.Route('cap')
         first = self.call('post', 'orders', token=header, body=raw)
         self.assertEqual(first.json()['error']['code'], 'over_weekly_limit')
@@ -1646,7 +1650,7 @@ class OrderTests(ApiCalls):
         from django.core.cache import cache as real_cache
 
         raw = __import__('json').dumps(ORDER).encode()
-        header = sign(BOT, 'POST', '/api/agent/v1/orders', '', raw)
+        header = sign(BOT, 'POST', '/agent/v1/orders', '', raw)
         with mock.patch.object(real_cache, 'add', return_value=False), \
                 mock.patch.object(real_cache, 'get', side_effect=lambda name, *a: (
                     ('in_progress',) if name.startswith('agent-api-refused-order:') else None)):
@@ -1785,29 +1789,69 @@ class OrderTests(ApiCalls):
         self.assertFalse(admin.has_change_permission(request))
 
 
+@override_settings(ALLOWED_HOSTS=['api.confio.lat', 'confio.lat', 'testserver'], API_HOST='api.confio.lat')
 class MiddlewareStackTests(TransactionTestCase):
     """Through the project's whole middleware stack and URLconf (autocommit,
     so its close_old_connections does not drop a test transaction)."""
 
+    API = {'HTTP_HOST': 'api.confio.lat'}
+
     def test_json_through_the_stack(self):
-        response = self.client.get('/api/agent/v1/')
+        response = self.client.get('/agent/v1/', **self.API)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['version'], 'v1')
         self.assertEqual(response['Cache-Control'], 'no-store, private')
-        response = self.client.get('/api/agent/v1/account')
+        response = self.client.get('/agent/v1/account', **self.API)
         self.assertEqual((response.status_code, response.json()['error']['code']), (401, 'invalid_api_key'))
-        response = self.client.get('/api/agent')
+        response = self.client.get('/agent', **self.API)
         self.assertEqual((response.status_code, response.json()['error']['code']), (404, 'not_found'))
         self.assertEqual(AgentApiRequest.objects.count(), 3)
+
+    def test_the_api_host_serves_nothing_else_and_the_app_host_no_agent_api(self):
+        for path in ('/graphql/', '/robots.txt', '/', '/api/agent/v1/', '/portal/login/', '/index.html',
+                     '/static/x.js', '/agentx'):
+            response = self.client.get(path, **self.API)
+            self.assertEqual((path, response.status_code), (path, 404))
+            self.assertEqual(response.json()['error']['code'], 'not_found')
+        self.assertEqual(AgentApiRequest.objects.count(), 0)  # a scanner's paths are never the agent API's rows
+        # The website's own files (WhiteNoise answers before any URLconf) never on the API host.
+        with mock.patch('whitenoise.middleware.WhiteNoiseMiddleware.__call__') as whitenoise:
+            self.assertEqual(self.client.get('/robots.txt', **self.API).status_code, 404)
+        whitenoise.assert_not_called()
+        # The FQDN form is the same host (Django's host check accepts it).
+        response = self.client.get('/agent/v1/', HTTP_HOST='api.confio.lat.')
+        self.assertEqual(response.json()['version'], 'v1')
+        self.assertEqual(self.client.get('/graphql/', HTTP_HOST='api.confio.lat.').status_code, 404)
+        # The app's host: the old path says where the API is now, for every method, never the website's page.
+        for method, path in (('get', '/api/agent/v1/account'), ('post', '/api/agent/v1/orders'),
+                             ('get', '/agent/v1/positions'), ('post', '/agent/v1/orders'), ('get', '/Agent')):
+            response = getattr(self.client, method)(path, HTTP_HOST='confio.lat')
+            self.assertEqual(response.status_code, 410)
+            self.assertEqual(response.json()['error']['base_url'], 'https://api.confio.lat/agent/v1/')
 
     def test_a_signed_post_reaches_the_view_through_the_stack(self):
         # No CSRF token, no session: the signature is the only credential, and
         # an unknown key's order is the API's own JSON 401 (never a CSRF 403).
         body = b'{"client_order_id":"x1","product":"stocks","side":"buy","symbol":"TSLA","amount_usd":"5.00"}'
-        header = sign(OTHER_BOT, 'POST', '/api/agent/v1/orders', '', body)
-        response = self.client.post('/api/agent/v1/orders', data=body, content_type='application/json',
-                                    HTTP_AUTHORIZATION=header)
+        header = sign(OTHER_BOT, 'POST', '/agent/v1/orders', '', body)
+        response = self.client.post('/agent/v1/orders', data=body, content_type='application/json',
+                                    HTTP_AUTHORIZATION=header, **self.API)
         self.assertEqual((response.status_code, response.json()['error']['code']), (401, 'invalid_api_key'))
+
+
+@override_settings(ALLOWED_HOSTS=['testnet.confio.lat'], API_HOST='')
+class OffMainnetHostTests(TransactionTestCase):
+    """Off mainnet (these tests run with CONFIO_ENV=testnet, so no API_HOST): the agent API is on the app's own
+    host, and its docs say so (never prod's api.confio.lat)."""
+
+    def test_the_app_host_serves_the_agent_api(self):
+        from django.conf import settings as live
+
+        self.assertEqual(live.API_HOST, '')
+        response = self.client.get('/agent/v1/', HTTP_HOST='testnet.confio.lat')
+        self.assertEqual(response.json()['version'], 'v1')
+        response = self.client.get('/api/agent/v1/', HTTP_HOST='testnet.confio.lat')
+        self.assertEqual(response.json()['error']['base_url'], 'https://testnet.confio.lat/agent/v1/')
 
 
 class AdminPagesTests(TestCase):
@@ -1818,8 +1862,8 @@ class AdminPagesTests(TestCase):
         from django.urls import reverse
 
         self.assertEqual(reverse('robots_txt'), '/robots.txt')
-        self.assertEqual(reverse('agent_api_docs'), '/api/agent/v1')
-        self.assertEqual(reverse('agent_api_account'), '/api/agent/v1/account')
+        self.assertEqual(reverse('agent_api_docs', urlconf='config.urls_api'), '/agent/v1')
+        self.assertEqual(reverse('agent_api_account', urlconf='config.urls_api'), '/agent/v1/account')
 
     def test_changelists_and_change_forms_render(self):
         from django.conf import settings

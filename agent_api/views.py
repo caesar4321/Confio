@@ -332,7 +332,7 @@ DOCS = {
         'eip712': {'domain': 'name "Confio Agent API", version "1", chainId {chain}', 'primaryType': 'AgentRequest',
                    'types': {'AgentRequest': keys.EIP712_TYPES['AgentRequest']},
                    'message': {'method': 'GET, POST… en mayúsculas', 'path': 'la ruta tal como la envías, '
-                               'p. ej. /api/agent/v1/orders', 'query': 'lo que va después de ?, tal como lo '
+                               'p. ej. /agent/v1/orders', 'query': 'lo que va después de ?, tal como lo '
                                'envías ("" si no hay)', 'timestamp': 'el mismo del encabezado',
                                'bodyHash': 'keccak256 de los bytes exactos del cuerpo (vacío si no hay)'}},
         'window': f'La hora de la firma debe estar a menos de {keys.TIMESTAMP_WINDOW_SECONDS} segundos de la '
@@ -348,31 +348,31 @@ DOCS = {
     'rate_limit': 'Hasta {limit} llamadas por minuto por clave, contando las rechazadas; 429 rate_limited al '
                   'pasarlas.',
     'endpoints': [
-        {'get': '/api/agent/v1/account', 'returns': 'Tus cuentas y qué productos puedes usar hoy.'},
-        {'get': '/api/agent/v1/markets?product=stocks|crypto|futuros',
+        {'get': '/agent/v1/account', 'returns': 'Tus cuentas y qué productos puedes usar hoy.'},
+        {'get': '/agent/v1/markets?product=stocks|crypto|futuros',
          'returns': 'Mercados del producto con precios; 403 product_not_available si no está disponible para ti.'},
-        {'get': '/api/agent/v1/prices?product=…&symbols=A,B', 'returns': 'Solo precios.'},
-        {'get': '/api/agent/v1/positions',
+        {'get': '/agent/v1/prices?product=…&symbols=A,B', 'returns': 'Solo precios.'},
+        {'get': '/agent/v1/positions',
          'returns': 'Lo que tienes en tu cuenta personal y tu Cuenta inteligente, y tus futuros en curso '
                     '(abiertos o con dinero en camino: mira state; null = no se pudo leer ahora).'},
-        {'get': '/api/agent/v1/history?product=…&format=csv|json',
+        {'get': '/agent/v1/history?product=…&format=csv|json',
          'returns': 'Tus operaciones confirmadas, las más nuevas primero (máximo 5000).'},
-        {'post': '/api/agent/v1/orders',
+        {'post': '/agent/v1/orders',
          'body': {'client_order_id': 'tu id, 1 a 36 de A-Z a-z 0-9 - _ (repetirlo devuelve la misma orden)',
                   'product': 'stocks | crypto', 'side': 'buy | sell',
                   'symbol': 'p. ej. TSLA, BTCB o XAUT', 'amount_usd': '"25.00" (2 decimales)',
                   'sell_all': 'true para vender todo (sin amount_usd)'},
          'returns': '202 con la orden (status pending); se ejecuta en segundos. Al menos 60 s entre '
                     'operaciones de tu Cuenta inteligente. Vende solo lo que está en tu Cuenta inteligente.'},
-        {'get': '/api/agent/v1/orders[?client_order_id=…]', 'returns': 'Tus últimas órdenes por API.'},
-        {'get': '/api/agent/v1/orders/<id>',
+        {'get': '/agent/v1/orders[?client_order_id=…]', 'returns': 'Tus últimas órdenes por API.'},
+        {'get': '/agent/v1/orders/<id>',
          'returns': 'Una orden: pending | filled | failed | cancelled, con tx_hash, montos y fee_bps.'},
     ],
 }
 
 
 class DocsView(AgentApiView):
-    """GET /api/agent/v1/: what the API offers. No key (it says nothing
+    """GET /agent/v1/: what the API offers. No key (it says nothing
     about anyone); recorded within the keyless bounds (_worth_recording)."""
     authentication_classes = []
     permission_classes = []
@@ -384,7 +384,7 @@ class DocsView(AgentApiView):
 
 
 class NotFoundView(AgentApiView):
-    """Any other path under /api/agent (itself, v2/…, typos): a JSON 404, recorded (never the
+    """Any other path under /agent on api.confio.lat (itself, v2/…, typos): a JSON 404, recorded (never the
     website's page). Asks no key, so a wrong path says so even without one."""
     authentication_classes = []
     permission_classes = []
@@ -396,7 +396,7 @@ class NotFoundView(AgentApiView):
 
 
 class AccountView(AgentApiView):
-    """GET /api/agent/v1/account: the key's owner, accounts and products."""
+    """GET /agent/v1/account: the key's owner, accounts and products."""
 
     def get(self, request):
         from smart_account.context import own_account, personal_account
@@ -423,7 +423,7 @@ def _available(view, product):
 
 
 class MarketsView(AgentApiView):
-    """GET /api/agent/v1/markets?product=stocks|crypto|futuros"""
+    """GET /agent/v1/markets?product=stocks|crypto|futuros"""
 
     def get(self, request):
         product = self.product_param()
@@ -437,7 +437,7 @@ class MarketsView(AgentApiView):
 
 
 class PricesView(AgentApiView):
-    """GET /api/agent/v1/prices?product=…[&symbols=A,B]"""
+    """GET /agent/v1/prices?product=…[&symbols=A,B]"""
 
     def get(self, request):
         product = self.product_param()
@@ -455,7 +455,7 @@ class PricesView(AgentApiView):
 
 
 class PositionsView(AgentApiView):
-    """GET /api/agent/v1/positions: holdings of the personal wallet and the
+    """GET /agent/v1/positions: holdings of the personal wallet and the
     Cuenta inteligente, and live Futuros positions. null = could not be read
     now (never shown as empty)."""
 
@@ -470,7 +470,7 @@ HISTORY_CACHE_SECONDS = 30
 
 
 class HistoryView(AgentApiView):
-    """GET /api/agent/v1/history?product=…[&format=csv|json]
+    """GET /agent/v1/history?product=…[&format=csv|json]
 
     The same confirmed trades as the app's file (cusd_plus/trade_export.py):
     the personal wallet's, with the person's own Cuenta inteligente stock
@@ -537,7 +537,7 @@ def _order_refused(exc: orders.OrderRefused):
 
 
 class OrdersView(AgentApiView):
-    """POST /api/agent/v1/orders: one spot order (agent_api/orders.py).
+    """POST /agent/v1/orders: one spot order (agent_api/orders.py).
     GET: the latest API orders, or the one with ?client_order_id=…"""
 
     def post(self, request):
@@ -564,7 +564,7 @@ class OrdersView(AgentApiView):
 
 
 class OrderView(AgentApiView):
-    """GET /api/agent/v1/orders/<id>: one order of the key's owner."""
+    """GET /agent/v1/orders/<id>: one order of the key's owner."""
 
     def get(self, request, order_id):
         import uuid as uuid_mod
@@ -587,7 +587,7 @@ def _futuros_refused(exc):
 
 
 class FuturosOrdersView(AgentApiView):
-    """POST /api/agent/v1/futuros/orders: the bot's signed instruction for its Futuros account
+    """POST /agent/v1/futuros/orders: the bot's signed instruction for its Futuros account
     (futuros_agent/flow.py): {"action": "open", "client_order_id", "margin_usd", "instruction", "signature"},
     {"action": "close", "instruction", "signature"} or {"action": "sweep", "sweeps": [{"instruction",
     "signature"}, …]} (one to three signed Sweeps: perp → spot, then spot → HyperEVM). `instruction` is the EIP-712
@@ -637,7 +637,7 @@ class FuturosOrdersView(AgentApiView):
 
 
 class FuturosOrderView(AgentApiView):
-    """GET /api/agent/v1/futuros/orders/<id>"""
+    """GET /agent/v1/futuros/orders/<id>"""
 
     def get(self, request, order_id):
         import uuid as uuid_mod

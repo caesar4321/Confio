@@ -18,6 +18,6 @@ urlpatterns = [
             name='agent_api_futuros_orders'),
     re_path(r'^/+[vV]1/+[fF][uU][tT][uU][rR][oO][sS]/+[oO][rR][dD][eE][rR][sS]/+(?P<order_id>[0-9a-fA-F-]{32,36})/*$',
             views.FuturosOrderView.as_view(), name='agent_api_futuros_order'),
-    # Last: nothing under /api/agent (with or without the slash) falls through to the website.
+    # Last: nothing under /agent on api.confio.lat (with or without the slash) falls through to the website.
     re_path(r'^[\s\S]*$', views.NotFoundView.as_view(), name='agent_api_not_found'),
 ]

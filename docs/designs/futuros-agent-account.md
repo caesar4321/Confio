@@ -241,7 +241,7 @@ Terms clause (Spanish, for the next Terms version; wording to approve):
   signature (v 27/28, low s) by the API key for this account, the key granted on chain for this market, the on-chain
   nonce, leverage priced at the mark, the price within 10%, the card cap, money left from an earlier round trip.
 - Revoking or replacing the API key fails a pull not yet sent and holds an Open not yet relayed.
-- API: `POST /api/agent/v1/futuros/orders` (`open` with `margin_usd` and the signed Open; `close`; `sweep` with one to
+- API: `POST https://api.confio.lat/agent/v1/futuros/orders` (`open` with `margin_usd` and the signed Open; `close`; `sweep` with one to
   three signed Sweeps), `GET …/futuros/orders[/<id>]`.
 - App (GraphQL): `futurosAgentSetup`; `prepareFuturosAgentGrant` / `submitFuturosAgentGrant` (Face);
   `prepareFuturosAgentRevoke(key)` / `submitFuturosAgentRevoke`; `prepareFuturosAgentOwnerAction(close|sweep)` /
@@ -303,7 +303,7 @@ Built 2026-11-27 (server, `agent_api/`; the Android Perfil screen ships in the n
   person). Deleting the account
   revokes its key. A refusal or failure after the Face check gives the check back (same transaction).
   Changing `AGENT_API_SECRET_KEY` ends every key (Perfil says so before any Face; the owner rotates).
-- Read API, `Authorization: Bearer cfa_…`, under `/api/agent/v1/`: `account`, `markets`, `prices`, `positions`,
+- Read API, `Authorization: Bearer cfa_…`, under `https://api.confio.lat/agent/v1/` (its own host, `settings.API_HOST`; the app's host serves none of it): `account`, `markets`, `prices`, `positions`,
   `history` (CSV or JSON, the app file's rows). The key stops working while the subscription is not paid, the
   account is banned, inactive or deleted, or the KYC no longer stands (a document found borrowed; an expired one
   still stands). App platform headers are dropped before each product's own check; the caller's
@@ -330,9 +330,9 @@ Built 2026-11-27 (server, `agent_api/`; the Android Perfil screen ships in the n
   entry lapsing between charge and read goes uncharged, at most once per dex per 15 s.) The identity-review hold does not apply to keys (they move no money);
   bans do.
   An address Confío's security middleware blocks gets that middleware's plain 403, not the API's JSON
-  error (and no request row). Docs without a key at `GET /api/agent/v1/`.
+  error (and no request row). Docs without a key at `GET https://api.confio.lat/agent/v1/`.
 - Deploy: `AGENT_API_SECRET_KEY` — ONE Fernet key, generated once and set identically on every host and process
-  serving GraphQL or `/api/agent` (it seals and checks every key) — must be set first, else every key operation
+  serving GraphQL or the agent API (it seals and checks every key) — must be set first, else every key operation
   answers `unavailable`. The app starts the Face check with `startFaceCheck(purpose: "agent_api_key")`.
 - Superseded on 2026-11-28 (next item): the bearer key, `AGENT_API_SECRET_KEY`, reveal and `key_in_url`.
 
@@ -352,7 +352,7 @@ Changed 2026-11-28 (founder: "implement that key", spot orders, "full 0.9% entry
   endpoint must keep that. Bodies up to 8 KB. Bad signatures and unknown keys are 401 `invalid_api_key`;
   a forgery naming a real key's address is recorded against the address (`claimed_address`), never against
   its owner.
-- Spot orders, `POST /api/agent/v1/orders` (stocks, BTCB, XAUT), `GET /orders`, `GET /orders/<id>`: the
+- Spot orders, `POST https://api.confio.lat/agent/v1/orders` (stocks, BTCB, XAUT), `GET /orders`, `GET /orders/<id>`: the
   signed body is the order (the owner's bot's signature per order, as section 1 asks). It becomes a
   `SmartRelayTrade` with `source='api'` (nonce `api:<client_order_id>`, idempotent) and runs the hands-off chat
   path: the account's own Trade rule bounds it on chain (weekly cap with buys and sells, 60 s between trades,

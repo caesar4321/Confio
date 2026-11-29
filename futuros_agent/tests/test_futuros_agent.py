@@ -472,12 +472,12 @@ class ApiEndpointTests(Base):
 
         from agent_api.tests.test_agent_api import sign as sign_request
         raw = b'' if body is None else json.dumps(body).encode()
-        url = '/api/agent/v1/' + path
+        url = '/agent/v1/' + path
         header = sign_request(signer, method.upper(), url, '', raw)
         factory = getattr(RequestFactory(), method)
         request = factory(url, data=raw, content_type='application/json', HTTP_AUTHORIZATION=header) \
             if method == 'post' else factory(url, HTTP_AUTHORIZATION=header)
-        match = resolve(url)
+        match = resolve(url, urlconf='config.urls_api')
         with mock.patch('agent_api.keys.subscribed', return_value=True), \
                 mock.patch('security.identity_status.has_ever_passed_kyc', return_value=True):
             response = match.func(request, *match.args, **match.kwargs)
