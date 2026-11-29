@@ -64,3 +64,17 @@ class TappedPortugueseTests(SimpleTestCase):
         self.assertTrue(is_tapped_text('Enviar ou receber dinheiro da minha família'))
         self.assertTrue(is_tapped_text('Enviar o recibir dinero de mi familia'))
         self.assertFalse(is_tapped_text('Quero recarregar'))  # a request, never ignored as a tap
+
+
+class AccountDeletionFaqTests(SimpleTestCase):
+    """2026-11-29: a "Confirmado" in the chat was taken as a deletion request. Deletion goes by email with an
+    identity check (Eliminación de Datos 1.2.3), never from a chat message."""
+
+    def test_deletion_is_by_email_and_never_confirmed_in_the_chat(self):
+        from pathlib import Path
+        faq = (Path(__file__).resolve().parent / 'faq.md').read_text()
+        line = next(l for l in faq.splitlines() if l.startswith('- Eliminar la cuenta'))
+        self.assertIn('privacy@confio.lat', line)
+        self.assertIn('Solicitud de Eliminación de Datos', line)
+        self.assertIn('No le pidas que lo confirme aquí', line)
+        self.assertNotIn('quedó escrito en este chat, sin', line)
