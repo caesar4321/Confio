@@ -1597,6 +1597,15 @@ confio_admin_site.register(AgentApiKeyEvent, AgentApiKeyEventAdmin)
 confio_admin_site.register(AgentApiRequest, AgentApiRequestAdmin)
 confio_admin_site.register(AgentApiOrder, AgentApiOrderAdmin)
 
+# Futuros for agents (futuros_agent/): read-only.
+from futuros_agent.admin import (FuturosAgentAccountAdmin, FuturosAgentSignatureAdmin, FuturosRoundAdmin,
+                                 HyperEvmTxAdmin)
+from futuros_agent.models import FuturosAgentAccount, FuturosAgentSignature, FuturosRound, HyperEvmTx
+confio_admin_site.register(FuturosRound, FuturosRoundAdmin)
+confio_admin_site.register(FuturosAgentAccount, FuturosAgentAccountAdmin)
+confio_admin_site.register(FuturosAgentSignature, FuturosAgentSignatureAdmin)
+confio_admin_site.register(HyperEvmTx, HyperEvmTxAdmin)
+
 # The person's linked WhatsApp (whatsapp_link/): states and times only.
 from whatsapp_link.admin import WhatsAppLinkAdmin, WhatsAppLinkRecordAdmin
 from whatsapp_link.models import WhatsAppLink, WhatsAppLinkRecord

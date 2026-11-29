@@ -202,6 +202,56 @@ Canary (section 7) still decides: that a contract trades on HyperCore; its defau
 personal path; if spot, opens would fail with NoMoney); whether USDC HyperCore to HyperEVM needs Core HYPE
 (`fundCoreGas`); CoreWriter's real delay (OPEN_SETTLE 300 s assumes seconds); HYPE gas per step.
 
+## 8c. Drafts for the founder's word: spec amendment and terms clause (not applied)
+
+Spec decision 7 (`cuenta-inteligente-spec.md`) is FINAL and says futures/perps are excluded from the account. The
+proposed amendment, unchanged otherwise:
+
+> Futures/perps are excluded from the account itself. Futuros for agents (futuros-agent-account.md) is not inside
+> the account: the position is held by the member's own ConfioHyperAccount on HyperEVM, whose money comes only from
+> a Card rule the owner signed (cardPull, the 0.9% exit, the cap) and goes back only to the account (the 0.9%
+> entry). Confío holds no key that can trade, close or move it.
+> - At the end of the paid period, at a missed payment and during a beneficiary claim: new opens stop by
+>   themselves (cardPull needs an active, current account); an open position stays until the owner or their bot
+>   closes it, and its money then goes home. Confío cannot close it (no key can).
+> - After a claim the old Hyper account answers only the old owner and their keys (§8b): the heir cannot close an
+>   open position there. Accepted: Futuros for agents is for active traders; the claim notice says so.
+> - The expiry return and "Mover todo" do not move it (as locked presale today).
+
+Terms clause (Spanish, for the next Terms version; wording to approve):
+
+> **Futuros con tu propio bot.** Si conectas un bot a tu Cuenta inteligente, el bot opera futuros con tu dinero
+> dentro de los límites que tú firmas: el límite del período, los mercados, el apalancamiento y el monto por
+> operación. La clave del bot es tuya: Confío no la conoce ni la guarda, y no puede abrir, cerrar ni mover tus
+> posiciones. Las operaciones de tu bot son tuyas, con sus ganancias y sus pérdidas, incluida la liquidación.
+> Cada operación paga la comisión de 0,9% al salir de tus dólares y al volver, además de los costos de la red y
+> del puente. Puedes revocar la clave cuando quieras; revocarla no cierra una posición abierta.
+
+## 8d. Server written 2026-11-29 (`futuros_agent/`, not deployed)
+
+- `hyperevm.py`: Confío's HyperEVM relayer, two KMS keys (`HYPEREVM_RELAYER_*` on small blocks, `HYPEREVM_DEPLOYER_*`
+  on large blocks for `factory.create`), durable `HyperEvmTx` written before broadcast, its own nonce lock per role,
+  simulation with the call's value, large-block gas price for the deployer, an ops alert after 15 minutes unmined.
+- `FuturosRound`: pulling → bridging → funded → opening → open/unfilled → closing → flat → sweeping → returning →
+  done (or failed / attention). Every step and every API write takes the round's lock and moves by compare-and-set;
+  quotes are recorded in the same transaction as the transaction that carries them. A total loss or a remainder
+  under US$0.50 ends the round trip on chain (`endRoundTrip`) after two empty reads a minute apart. `attention`
+  alerts ops; a signed Sweep (the bot's, or the owner's from the app) or the admin "Resume" moves it on.
+- Every check the contracts make is made first, so nothing that would be refused on chain costs a pull: the bot's
+  signature (v 27/28, low s) by the API key for this account, the key granted on chain for this market, the on-chain
+  nonce, leverage priced at the mark, the price within 10%, the card cap, money left from an earlier round trip.
+- Revoking or replacing the API key fails a pull not yet sent and holds an Open not yet relayed.
+- API: `POST /api/agent/v1/futuros/orders` (`open` with `margin_usd` and the signed Open; `close`; `sweep` with one to
+  three signed Sweeps), `GET …/futuros/orders[/<id>]`.
+- App (GraphQL): `futurosAgentSetup`; `prepareFuturosAgentGrant` / `submitFuturosAgentGrant` (Face);
+  `prepareFuturosAgentRevoke(key)` / `submitFuturosAgentRevoke`; `prepareFuturosAgentOwnerAction(close|sweep)` /
+  `submitFuturosAgentOwnerAction` (the owner's way out without the bot). The Card rule uses the existing
+  `prepareSmartAccountCardRule` with the Futuros spender. The app screen is not built.
+- Settings (all empty = off): `HYPEREVM_RPC_URLS`, `HYPEREVM_RELAYER_KMS_KEY_ALIAS` / `_ADDRESS`,
+  `HYPEREVM_DEPLOYER_KMS_KEY_ALIAS` / `_ADDRESS`, `HYPEREVM_MAX_GAS_PRICE_WEI`, `HYPER_ACCOUNT_FACTORY_ADDRESS`,
+  `FUTUROS_SPENDER_ADDRESS`, `FUTUROS_CORE_GAS_WEI`; beat `futuros_agent.reconcile` every 30 s.
+- Audited by an independent Claude reviewer until clean (4 rounds).
+
 ## 9. API surface (first cut)
 
 Authenticated by a key bound to the owner (the person), usable while their Cuenta inteligente period is

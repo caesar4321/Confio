@@ -66,12 +66,13 @@ def sponsor_address() -> str:
     return value if _ADDRESS.fullmatch(value) else ''
 
 
-def purchase_rule(own):
+def purchase_rule(own, spender: str | None = None):
     """The live "Compras con Confío IA" rule of this account, from the mirror:
     on chain, active, a Card rule of the current subscription, paying the
-    purchase spender. None otherwise."""
+    purchase spender (or `spender`: the same rule shape for another card
+    spender, e.g. Futuros for agents). None otherwise."""
     from .models import SmartAccountRule
-    spender = spender_address()
+    spender = (spender or spender_address() or '').lower()
     if own is None or not spender:
         return None
     return SmartAccountRule.objects.filter(
@@ -140,14 +141,14 @@ def _period_spent(onchain: dict, spent_wei: int, now: int) -> int | None:
     return 0 if now >= start + gap else int(spent_wei)
 
 
-def standing(user, usdt_out_wei: int, *, personal_address: str = '') -> Standing:
+def standing(user, usdt_out_wei: int, *, personal_address: str = '', spender: str | None = None) -> Standing:
     """Where a purchase of exactly `usdt_out_wei` USDT stands. Every fact the
     contract checks is read fresh from the chain; anything unread is 'off'
     (the person's own card, as before), never a guess that the account pays.
     The relayer's simulation is asked again right before the pull."""
     from . import context, payouts
     usdt_out_wei = int(usdt_out_wei)
-    spender = spender_address()
+    spender = (spender or spender_address() or '').lower()
     if usdt_out_wei <= 0 or not spender:
         return Standing('off', why='spender')
     if not chain.enabled():
@@ -155,7 +156,7 @@ def standing(user, usdt_out_wei: int, *, personal_address: str = '') -> Standing
     own = context.own_account(user)
     if own is None or own.status not in ('active', 'cancel_pending') or own.billing_status != 'current':
         return Standing('off', own=own, why='account')
-    rule = purchase_rule(own)
+    rule = purchase_rule(own, spender)
     if rule is None or payouts.card_authorization_problem(rule) is not None:
         return Standing('no_rule', own=own)
     if cards.allowed_spender(spender) is None:

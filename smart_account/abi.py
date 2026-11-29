@@ -245,6 +245,8 @@ RELAY_GAS = {
     # Measured in the spender's Foundry tests at about 540k (a cUSD+ pull),
     # never on BSC: simulated under this budget before every send.
     'smart_purchase_pull': 900_000,
+    # ConfioFuturosSpender.pullToHyper: cardPull plus the Relay order's on-chain hash and solver check.
+    'smart_futuros_pull': 1_400_000,
 }
 RELAY_GAS_RULE = {'send': 1_100_000, 'payout': 1_200_000, 'buy_stock': 2_400_000, 'buy_crypto': 1_900_000}
 RELAY_GAS_SALE_LEG = {'stock': 2_300_000, 'crypto': 1_700_000, 'confio': 1_700_000}
@@ -475,6 +477,8 @@ def decode_log(log: dict, *, factory: bool = False):
 # spender (purchases.spender_address), never the account, and relayer.
 # relay_target checks that the call names the account it is sent for.
 PURCHASE_KIND = 'smart_purchase_pull'
+# Futuros for agents (futuros_agent/flow.py): ConfioFuturosSpender.pullToHyper for this very account.
+FUTUROS_PULL_KIND = 'smart_futuros_pull'
 PURCHASE_PULL_SIG = 'pullTo(address,uint256,uint256,address,bytes32)'
 PURCHASE_PULL_TYPES = ['address', 'uint256', 'uint256', 'address', 'bytes32']
 SEL_PURCHASE_PULL = selector(PURCHASE_PULL_SIG)

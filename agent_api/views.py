@@ -62,6 +62,14 @@ API_MESSAGES = {
 API_MESSAGES = {**orders.MESSAGES, **API_MESSAGES}
 
 
+def _futuros_messages():
+    from futuros_agent.flow import MESSAGES
+    return MESSAGES
+
+
+API_MESSAGES = {**_futuros_messages(), **API_MESSAGES}
+
+
 class ApiError(APIException):
     def __init__(self, code: str, status: int, message: str | None = None):
         self.status_code = status
@@ -572,3 +580,75 @@ class OrderView(AgentApiView):
         if placed is None:
             raise ApiError('order_not_found', 404)
         return Response(orders.as_dict(placed))
+
+
+def _futuros_refused(exc):
+    return ApiError(exc.code, exc.status, exc.message)
+
+
+class FuturosOrdersView(AgentApiView):
+    """POST /api/agent/v1/futuros/orders: the bot's signed instruction for its Futuros account
+    (futuros_agent/flow.py): {"action": "open", "client_order_id", "margin_usd", "instruction", "signature"},
+    {"action": "close", "instruction", "signature"} or {"action": "sweep", "sweeps": [{"instruction",
+    "signature"}, …]} (one to three signed Sweeps: perp → spot, then spot → HyperEVM). `instruction` is the EIP-712
+    message (Open, Close or Sweep, domain ConfioHyperAccount v1, chain 999, the account) signed by the same key as
+    the request. GET: the latest round trips."""
+
+    def post(self, request):
+        import json
+
+        from futuros_agent import flow
+        django_request = getattr(request, '_request', request)
+        try:
+            body = json.loads((django_request.body or b'').decode('utf-8'))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ApiError('bad_order', 400) from exc
+        if not isinstance(body, dict) or body.get('action') not in ('open', 'close', 'sweep'):
+            raise ApiError('bad_order', 400)
+        allowed = {'open': {'action', 'client_order_id', 'margin_usd', 'instruction', 'signature'},
+                   'close': {'action', 'instruction', 'signature'},
+                   'sweep': {'action', 'sweeps'}}[body['action']]
+        if set(body) - allowed:
+            raise ApiError('bad_order', 400)
+        if body['action'] == 'open':
+            client_id = body.get('client_order_id')
+            if not isinstance(client_id, str) or not orders._CLIENT_ID.match(client_id):
+                raise ApiError('bad_client_order_id', 400)
+        try:
+            if body['action'] == 'open':
+                row, created = flow.place_open(request.auth, body, self.meta(), _request_id(request))
+                return Response(flow.as_dict(row), status=202 if created else 200)
+            if body['action'] == 'close':
+                return Response(flow.as_dict(flow.place_close(request.auth, body)), status=202)
+            return Response(flow.as_dict(flow.place_sweep(request.auth, body)), status=202)
+        except flow.FuturosRefused as exc:
+            raise _futuros_refused(exc) from exc
+        except ApiError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — an unreadable chain or Relay: try again, never a 500
+            logger.warning('agent api: futuros order failed', exc_info=True)
+            raise ApiError('futuros_unavailable', 503) from exc
+
+    def get(self, request):
+        from futuros_agent import flow
+        from futuros_agent.models import FuturosRound
+        rows = FuturosRound.objects.select_related('account').filter(user=self.owner).order_by('-created_at', '-pk')
+        return Response({'rounds': [flow.as_dict(r) for r in rows[:orders.LIST_LIMIT]]})
+
+
+class FuturosOrderView(AgentApiView):
+    """GET /api/agent/v1/futuros/orders/<id>"""
+
+    def get(self, request, order_id):
+        import uuid as uuid_mod
+
+        from futuros_agent import flow
+        from futuros_agent.models import FuturosRound
+        try:
+            internal = uuid_mod.UUID(str(order_id))
+        except ValueError as exc:
+            raise ApiError('order_not_found', 404) from exc
+        row = FuturosRound.objects.select_related('account').filter(user=self.owner, internal_id=internal).first()
+        if row is None:
+            raise ApiError('order_not_found', 404)
+        return Response(flow.as_dict(row))

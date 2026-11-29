@@ -39,7 +39,8 @@ LIST_LIMIT = 50
 MESSAGES = {
     'bad_order': 'Orden no válida. Revisa los campos en /api/agent/v1/.',
     'bad_client_order_id': 'client_order_id: de 1 a 36 letras, números, - o _.',
-    'futuros_orders_not_available': 'Las órdenes por API son para acciones y Oro y Bitcoin. Futuros todavía no.',
+    'futuros_orders_not_available': 'Las órdenes de futuros van a /api/agent/v1/futuros/orders (instrucciones '
+                                    'firmadas para tu cuenta de Futuros).',
     'bad_symbol': 'Ese activo no se puede operar por API.',
     'bad_amount': 'Monto no válido.',
     'below_minimum': 'El monto está por debajo del mínimo.',

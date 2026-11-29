@@ -110,6 +110,8 @@ def relay_target(account, calldata: str, kind: str) -> str:
     this account. Anything else is refused before signing."""
     if kind == abi.PURCHASE_KIND:
         return _purchase_target(account, calldata)
+    if kind == abi.FUTUROS_PULL_KIND:
+        return _futuros_target(account, calldata)
     if kind == abi.RELAY_TRADE_KIND:
         # v2 only (abi.V2_*): relayTrade on this very account, nothing else.
         try:
@@ -159,6 +161,23 @@ def _purchase_target(account, calldata: str) -> str:
         raise RelayError('bad_calldata', abi.PURCHASE_KIND) from exc
     if pulled_from != (account.contract_address or '').lower():
         raise RelayError('call_not_allowed', f'{abi.PURCHASE_KIND}: other account')
+    return spender
+
+
+def _futuros_target(account, calldata: str) -> str:
+    """ConfioFuturosSpender.pullToHyper (futuros-agent-account.md §3), only for this very account. The spender's
+    own checks (operator, the Relay order to the owner's own Hyper account) and the account's (rule, payee, cap,
+    allowlist, pause) still decide on chain."""
+    from futuros_agent.abi import decode_pull_to_hyper
+    spender = (getattr(settings, 'FUTUROS_SPENDER_ADDRESS', '') or '').lower()
+    if not spender:
+        raise RelayError('disabled')
+    try:
+        pulled_from = decode_pull_to_hyper(calldata)[0]
+    except ValueError as exc:
+        raise RelayError('bad_calldata', abi.FUTUROS_PULL_KIND) from exc
+    if pulled_from != (account.contract_address or '').lower():
+        raise RelayError('call_not_allowed', f'{abi.FUTUROS_PULL_KIND}: other account')
     return spender
 
 

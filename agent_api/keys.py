@@ -407,8 +407,12 @@ def _cancel_unsent_orders(key) -> int:
     'pending' row, and checks the key again right before sending)."""
     from smart_account.models import SmartRelayTrade
 
-    return SmartRelayTrade.objects.filter(agent_order__key=key, source='api', status='pending').update(
+    cancelled = SmartRelayTrade.objects.filter(agent_order__key=key, source='api', status='pending').update(
         status='cancelled', error_code='key_revoked', updated_at=timezone.now())
+    # Futuros for agents: a pull not sent fails, an Open not relayed waits (futuros_agent.flow.on_key_revoked).
+    from futuros_agent.flow import on_key_revoked
+    on_key_revoked(key)
+    return cancelled
 
 
 def _new_key(user, address, replaces=None) -> AgentApiKey:
