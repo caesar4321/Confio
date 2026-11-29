@@ -490,9 +490,16 @@ HANDS_OFF_REPLIES = {
     'go': {'es': 'Listo: lo hago desde tu Cuenta inteligente. Te aviso aquí cuando esté hecho.',
            'pt': 'Certo: faço pela sua Cuenta inteligente. Aviso aqui quando estiver feito.',
            'en': "Done: I'm doing it from your Cuenta inteligente. I'll tell you here when it's finished."},
-    'paywall': {'es': 'Con Cuenta inteligente lo hago yo por ti, sin firmar cada vez. O puedes hacerlo tú ahora.',
-                'pt': 'Com a Cuenta inteligente eu faço por você, sem assinar cada vez. Ou faça você agora.',
-                'en': 'With Cuenta inteligente I do it for you, without signing each time. Or do it yourself now.'},
+    # What the account automates, said once in a line (Julian, 2026-11-29: the offer goes first; tell what it does).
+    'paywall': {'es': 'Con Cuenta inteligente lo hago yo por ti aquí mismo, sin firmar cada vez. También invierte por ti '
+                      'cada semana o cada mes, programa tus pagos y envíos, y deja tu cuenta a quien tú elijas si te '
+                      'pasa algo. O, si prefieres, hazlo tú ahora con el otro botón.',
+                'pt': 'Com a Cuenta inteligente eu faço por você aqui mesmo, sem assinar cada vez. Ela também investe '
+                      'por você toda semana ou todo mês, agenda seus pagamentos e envios, e deixa sua conta para quem '
+                      'você escolher se algo acontecer. Ou, se preferir, faça você agora com o outro botão.',
+                'en': 'With Cuenta inteligente I do it for you right here, without signing each time. It also invests '
+                      'for you every week or month, schedules your payments and transfers, and leaves your account to '
+                      'someone you choose if something happens to you. Or do it yourself now with the other button.'},
     'no_rule': {'es': 'Para que lo haga por ti, elige una vez cuánto puedo operar por semana y fírmalo con Confío '
                       'Face. Después lo hago y te aviso aquí.',
                 'pt': 'Para eu fazer por você, escolha uma vez quanto posso comprar por semana e assine com Confío '

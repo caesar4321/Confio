@@ -57,7 +57,9 @@ SPEC = {
 
 REPLIES = {
     'go': 'Listo: lo compro desde tu Cuenta inteligente. Te aviso aquí cuando el pago esté hecho.',
-    'paywall': 'Con Cuenta inteligente lo compro yo por ti, sin firmar cada vez. O puedes comprarlo tú ahora.',
+    'paywall': ('Con Cuenta inteligente lo compro yo por ti aquí mismo, sin firmar cada vez. También invierte por ti '
+                'cada semana o cada mes, programa tus pagos y envíos, y deja tu cuenta a quien tú elijas si te pasa '
+                'algo. O, si prefieres, cómpralo tú ahora con el otro botón.'),
     'no_rule': 'Para comprar por ti, elige una vez cuánto puedo gastar en Comprar por semana y fírmalo con Confío '
                'Face. Después lo compro y te aviso aquí.',
     'cap': 'Esta compra supera tu límite semanal de compras ({cap}). Si lo subes con Confío Face, la hago y te aviso '

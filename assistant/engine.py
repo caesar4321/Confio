@@ -3339,6 +3339,18 @@ def _keep_show_me_promise(result):
         result.reply = kept
 
 
+_VERIFY_SAID = re.compile(r'(?i)\bverific\w*\s+(?:tu|su)\s+identidad\b|\bverificaci[oó]n\s+de\s+identidad\b')
+
+
+def _with_previous(sentences, promised):
+    """The promised sentences and the one right before each."""
+    out = []
+    for i, sentence in enumerate(sentences):
+        if sentence in promised:
+            out += ([sentences[i - 1]] if i > 0 else []) + [sentence]
+    return out
+
+
 def _keep_card_promise(belt, result):
     """A reply that promises a card the turn never made (Gemini did, 2026-11-26:
     "te dejo la tarjeta de Recibir" and nothing under it). Code makes it when the
@@ -3358,7 +3370,12 @@ def _keep_card_promise(belt, result):
         promised.append(sentences[-1] if sentences[-1].strip() else reply.rstrip().split('\n')[-1])
     if conversation_home(belt.viewer.request_meta):  # older builds open a screen at once: there, no card is made
         # The promise itself may name Verificación; elsewhere in a reply it is usually just the word.
-        named = set(_PROMISE_SCREEN.findall(' '.join(promised))) or set(_ANY_SCREEN.findall(reply))
+        named = set(_PROMISE_SCREEN.findall(' '.join(promised)))
+        if not named and _VERIFY_SAID.search(' '.join(_with_previous(sentences, promised))):
+            # "Primero verifica tu identidad. Toca la tarjeta de abajo." names no screen, but the card is
+            # Verificación, never the Recibir said further on (Roberto, 2026-11-29).
+            named = {'Verificación'}
+        named = named or set(_ANY_SCREEN.findall(reply))
         named.discard('Inicio')  # there Inicio is this conversation, not a screen
         keys = {_PROMISE_SCREEN_WORDS[word] for word in named}
         if len(keys) == 1:
