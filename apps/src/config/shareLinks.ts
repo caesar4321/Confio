@@ -24,8 +24,8 @@ export const SHARE_LINKS = {
   
   // Share messages templates
   messages: {
-    beta: '¡Únete a Confío! 💚\nLa billetera digital diseñada para Venezuela.\n\n',
-    referral: '¡Te invito a Confío! 💚\nLa red de confianza para guardar y mover tus dólares.\n\n',
+    beta: '¡Únete a Confío! 💚\nTu asistente con IA para enviar, pagar y recargar en la moneda de tu país.\n\n',
+    referral: '¡Te invito a Confío! 💚\nUn asistente con IA para tu dinero: se lo pides y lo deja listo.\n\n',
     achievement: '¡Mira lo que logré en Confío! 🏆\n\n',
     tiktok: '¡Sígueme en mi reto Confío! 🎬\n\n',
     transaction: '¡Te envié dinero por Confío! 💰\n\n',

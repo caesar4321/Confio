@@ -276,22 +276,25 @@ export default {
         }
 
         const html = `<!DOCTYPE html>
-<html>
+<html lang="es">
 <head>
   <meta charset="utf-8">
-  <title>Traer confianza a América Latina</title>
+  <title>Confío: pedíselo y listo</title>
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Traer confianza a América Latina">
-  <meta property="og:description" content="Dólares digitales para guardar, enviar y pagar sin bancos.">
-  <meta property="og:image" content="https://confio.lat/WhatsApp_og_card_v2.jpeg">
-  <meta property="og:image:width" content="1024">
-  <meta property="og:image:height" content="1024">
-  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:site_name" content="Confío">
+  <meta property="og:locale" content="es_LA">
+  <meta property="og:title" content="Confío: pedíselo y listo">
+  <meta property="og:description" content="Escribile a Confío lo que necesitás: mandar plata a tu familia, pagar en la moneda de tu país o comprar acciones de EE.UU. Vos aprobás cada paso.">
+  <meta property="og:image" content="https://confio.lat/images/og_confio_2026_11.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:alt" content="Confío en vos. Pedíselo y listo.">
   <meta property="og:url" content="${url.href}">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Traer confianza a América Latina">
-  <meta name="twitter:description" content="Dólares digitales para guardar, enviar y pagar sin bancos.">
-  <meta name="twitter:image" content="https://confio.lat/WhatsApp_og_card_v2.jpeg">
+  <meta name="twitter:title" content="Confío: pedíselo y listo">
+  <meta name="twitter:description" content="Escribile a Confío lo que necesitás: mandar plata a tu familia, pagar en la moneda de tu país o comprar acciones de EE.UU. Vos aprobás cada paso.">
+  <meta name="twitter:image" content="https://confio.lat/images/og_confio_2026_11.png">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <script>
     window.location.href = "${redirectUrl}";

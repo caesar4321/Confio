@@ -38,7 +38,9 @@ export const buildReferralShareMessage = (username?: string | null): string => {
     source: 'whatsapp',
   });
   // Referral commission live (the US$5 $CONFIO bonus ended with it): the
-  // friend's reason to join is Confío itself, and because Confío is built on
+  // friend's reason to join is Confío itself (an assistant that prepares
+  // payments in local money and asks before each one; the message is the
+  // inviter's own voice, so it stays in tú), and because Confío is built on
   // trust, the inviter says plainly that they earn a share of Confío's own
   // fee, at no extra cost to the friend.
   // WhatsApp renders *bold* and _italic_; other apps show the marks as-is,
@@ -53,9 +55,17 @@ export const buildReferralShareMessage = (username?: string | null): string => {
   return [
     '*En Latinoamérica, la confianza entre personas ya existe.* Lo que falta es un sistema que la merezca.',
     '',
-    'Yo ya estoy usando Confío para *guardar y mover dólares digitales* entre personas, sin depender de bancos ni intermediarios.',
+    'Yo ya uso Confío, un asistente con IA: *se lo pides y lo deja listo.*',
     '',
-    '👇 *Únete para recuperar el control de tu dinero:*',
+    // What a friend would actually type, not a description of the product.
+    '💬 _«Mándale dinero a mi mamá.»_',
+    '💬 _«Resérvame una mesa para cenar el sábado.»_',
+    '💬 _«Cómprame unos audífonos en Mercado Libre.»_',
+    '💬 _«¿Algo importante en mi WhatsApp y mi Gmail?»_',
+    '',
+    '*Tú apruebas cada paso*, y cada pago con tu cara o tu huella. El dinero siempre es tuyo.',
+    '',
+    '👇 *Pruébalo con mi link:*',
     inviteLink,
     ...commissionLines,
     '',
@@ -88,7 +98,7 @@ export const buildSendAndInviteShareMessage = ({
   return [
     `¡Hola! *Te envié ${amount} ${currency} por Confío.*`,
     '',
-    'Confío es una app para *guardar, enviar y pagar dólares digitales* sin bancos.',
+    'Confío es un *asistente con IA para tu dinero*: le escribes lo que necesitas (enviar, pagar, recargar) y lo deja listo. Tú apruebas cada paso.',
     '',
     '⏳ Tienes *7 días* para reclamarlo. Crea tu cuenta acá:',
     inviteLink,

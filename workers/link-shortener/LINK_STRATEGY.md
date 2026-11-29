@@ -39,7 +39,7 @@ const SHARE_LINKS = {
 
 const shareOnWhatsApp = (campaign: string) => {
   const link = SHARE_LINKS[campaign];
-  const message = `¡Únete a Confío! La billetera digital para Venezuela 🇻🇪\n\n${link}`;
+  const message = `¡Únete a Confío! Tu asistente con IA para enviar, pagar y recargar en la moneda de tu país.\n\n${link}`;
   
   Linking.openURL(`whatsapp://send?text=${encodeURIComponent(message)}`);
 };
@@ -152,7 +152,7 @@ export const ShareButton: React.FC = () => {
   const handleShare = () => {
     // Use user-specific link if available, otherwise campaign link
     const shareUrl = userLink || 'https://confio.lat/wa-beta';
-    const message = `¡Descarga Confío! 💚\nLa billetera digital diseñada para Venezuela.\n\n${shareUrl}`;
+    const message = `¡Descarga Confío! 💚\nTu asistente con IA para enviar, pagar y recargar en la moneda de tu país.\n\n${shareUrl}`;
     
     Share.share({
       message,

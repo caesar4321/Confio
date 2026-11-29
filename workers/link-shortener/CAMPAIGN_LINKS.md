@@ -72,7 +72,7 @@ const CAMPAIGN_LINKS = {
 
 export const shareOnWhatsApp = (campaign: 'beta' | 'referral' | 'tiktok') => {
   const link = CAMPAIGN_LINKS[campaign];
-  const message = `¡Únete a Confío! 💚\nLa billetera digital para Venezuela.\n\n${link}`;
+  const message = `¡Únete a Confío! 💚\nTu asistente con IA para enviar, pagar y recargar en la moneda de tu país.\n\n${link}`;
   
   // Option 1: Direct WhatsApp share
   Linking.openURL(`whatsapp://send?text=${encodeURIComponent(message)}`);
