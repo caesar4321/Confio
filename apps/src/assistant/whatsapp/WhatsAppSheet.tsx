@@ -14,6 +14,7 @@ import WhatsAppLogo from '../../assets/svg/WhatsApp.svg';
 
 import { Text, TextInput } from '../../components/common/AppText';
 import { colors } from '../../config/theme';
+import { AnalyticsService } from '../../services/analyticsService';
 import { ACCEPT_WHATSAPP_CONSENT, REFRESH_WHATSAPP, START_WHATSAPP_LINK, UNLINK_WHATSAPP, WHATSAPP_CONSENT_VERSION } from './api';
 import {
   CONSENT_DATA, CONSENT_POINTS, PAIRING_STEPS, checkedAgo, codeForCopy, consentText, validPhone,
@@ -56,6 +57,23 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
   useEffect(() => () => {
     open.current = false;
   }, []);
+  // Where people stop on the way to a link: the screen opened, the code copied, WhatsApp opened from here.
+  // Only the step is sent; the server records the rest (code asked, linked, cancelled, expired).
+  const track = useCallback((stage: 'sheet_opened' | 'code_copied' | 'whatsapp_opened') => {
+    AnalyticsService.logFunnelEvent('whatsapp_link_funnel', { stage }).catch(() => undefined);
+  }, []);
+  // Once per opening, and only on the way to a link: someone already linked opened it to manage theirs.
+  const counted = useRef(false);
+  const linkState = link?.state;
+  useEffect(() => {
+    if (!linkState || counted.current) {
+      return;
+    }
+    counted.current = true;  // decided on the first state seen: unlinking in here is not a new opening
+    if (linkState !== 'linked') {
+      track('sheet_opened');
+    }
+  }, [linkState, track]);
 
   const run = useCallback(async (mutation: DocumentNode, field: string, variables?: Record<string, unknown>,
     onRefused?: (code: string) => void, timeoutMs?: number) => {
@@ -242,9 +260,17 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
                 onPress={() => {
                   Clipboard.setString(codeForCopy(code));
                   setCopied(code);  // a new code shows "Copiar código" again
+                  track('code_copied');
                 }}
               />
-              <Pill label="Abrir WhatsApp" logo onPress={() => void Linking.openURL('whatsapp://').catch(() => undefined)} />
+              <Pill
+                label="Abrir WhatsApp"
+                logo
+                onPress={() => {
+                  track('whatsapp_opened');
+                  void Linking.openURL('whatsapp://').catch(() => undefined);
+                }}
+              />
             </View>
           </View>
           <View style={styles.timeline}>

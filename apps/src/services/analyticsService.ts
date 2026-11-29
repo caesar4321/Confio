@@ -49,7 +49,10 @@ export type ClientFunnelEvent =
     | 'smart_account_funnel'
     // Which doors of Inicio people use (services/homeNavAnalytics.ts): the
     // server keeps only `surface`, `target` and `home`, as short slugs.
-    | 'home_nav_tapped';
+    | 'home_nav_tapped'
+    // Linking WhatsApp: what the screen saw, in `stage` (sheet_opened, code_copied,
+    // whatsapp_opened). The server writes the steps that matter itself.
+    | 'whatsapp_link_funnel';
 
 export const AnalyticsService = {
     /**

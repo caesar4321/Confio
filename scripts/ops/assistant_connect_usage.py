@@ -14,6 +14,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 
+from users.models_analytics import FunnelEvent
 from assistant.models import AssistantConnectionRequest, AssistantNeed, AssistantTurn, GmailConnection
 from users.analytics import get_real_users_queryset
 from whatsapp_link.models import WhatsAppLink, WhatsAppLinkRecord
@@ -52,6 +53,37 @@ print('  link rows by state:', dict(Counter(WhatsAppLink.objects.filter(user_id_
 print('  records ended by:', dict(Counter(e or 'open' for e in WhatsAppLinkRecord.objects.filter(user_id__in=REAL).values_list('ended_by', flat=True))))
 first = WhatsAppLinkRecord.objects.filter(user_id__in=REAL).order_by('linked_at').values_list('linked_at', flat=True).first()
 print(f"  first link: {first:%Y-%m-%d}" if first else '  no link yet')
+
+# Every step of a link since the funnel was added (whatsapp_link/service._track and the screen): a cancelled
+# pairing deletes its row, so only these events show it.
+steps = FunnelEvent.objects.filter(event_name='whatsapp_link_funnel', user_id__in=REAL)
+if steps.exists():
+    since = steps.order_by('created_at').values_list('created_at', flat=True).first()
+    print(f"  funnel since {since:%Y-%m-%d} (users, events; sheet_opened = opened while not linked):")
+    order = ('sheet_opened', 'refused', 'code_asked', 'code_shown', 'code_copied', 'whatsapp_opened', 'linked', 'cancelled',
+             'failed', 'unlinked', 'gone')
+    seen, waits = {}, {}
+    for user_id, properties in steps.values_list('user_id', 'properties').iterator():
+        properties = properties if isinstance(properties, dict) else {}
+        stage = str(properties.get('stage') or '?')[:24]
+        # Why it ended: a reason code, or who ended it (confio = the person, in the app; restart = asked again;
+        # note / account = Confío undid it).
+        detail = properties.get('reason') if stage in ('failed', 'gone', 'refused') else (
+            properties.get('ended_by') if stage in ('cancelled', 'unlinked') else '')
+        key = f"{stage}:{str(detail or '')[:24]}" if detail else stage
+        users, count = seen.setdefault(key, (set(), [0]))
+        users.add(user_id)
+        count[0] += 1
+        by_person = stage == 'linked' or properties.get('ended_by') == 'confio'
+        if stage in ('linked', 'cancelled') and by_person and isinstance(properties.get('seconds'), int):
+            waits.setdefault(stage, []).append(properties['seconds'])
+    for key in sorted(seen, key=lambda k: (order.index(k.split(':')[0]) if k.split(':')[0] in order else 99, k)):
+        print(f"    {key:<28}{len(seen[key][0]):>6}{seen[key][1][0]:>7}")
+    for stage, values in sorted(waits.items()):
+        values.sort()
+        print(f"    seconds on the code screen before {stage}: median {values[len(values) // 2]}, n={len(values)}")
+else:
+    print('  funnel: no step recorded yet')
 
 print('\nGmail / calendar')
 for feature in ('gmail', 'calendar'):

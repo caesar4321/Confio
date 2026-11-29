@@ -47,7 +47,12 @@ CLIENT_EMITTABLE_EVENTS = frozenset({
     'home_nav_tapped',
     # Where a verification attempt ended inside Didit's SDK; `outcome` only.
     'verification_sdk_result',
+    # Linking WhatsApp: what the screen saw (`stage` only). The steps that matter
+    # (code asked, linked, cancelled, expired) are written by whatsapp_link/service.py.
+    'whatsapp_link_funnel',
 })
+
+WHATSAPP_LINK_CLIENT_STAGES = frozenset({'sheet_opened', 'code_copied', 'whatsapp_opened'})
 
 VERIFICATION_SDK_OUTCOMES = frozenset({'launched', 'completed', 'cancelled', 'failed', 'not_launched'})
 
@@ -185,6 +190,15 @@ class TrackFunnelEvent(graphene.Mutation):
                 return cls(success=True, recorded=False)
             from users.paid_offers import app_version
             properties = {'outcome': outcome, 'app_version': app_version(getattr(info.context, 'META', {}))}
+
+        if event_name == 'whatsapp_link_funnel':
+            stage = properties.get('stage') if isinstance(properties, dict) else None
+            if not isinstance(stage, str) or stage not in WHATSAPP_LINK_CLIENT_STAGES:
+                logger.info('[funnel] rejected client whatsapp_link_funnel')
+                return cls(success=True, recorded=False)
+            from users.paid_offers import app_version
+            properties = {'stage': stage, 'app_version': app_version(getattr(info.context, 'META', {}))}
+            source_type = 'whatsapp_link'
 
         if event_name == 'paid_offer_interest':
             # Server-stamped (never the client's word): which pitch the build had.

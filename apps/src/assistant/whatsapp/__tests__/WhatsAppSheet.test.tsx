@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, Linking } from 'react-native';
 import { act, create } from 'react-test-renderer';
 
 import WhatsAppSheet from '../WhatsAppSheet';
@@ -17,6 +17,10 @@ jest.mock('../../../components/common/AppText', () => {
   const RN = require('react-native');
   return { Text: RN.Text, TextInput: RN.TextInput };
 });
+const mockFunnel = jest.fn(async (..._args: unknown[]) => undefined);
+jest.mock('../../../services/analyticsService', () => ({
+  AnalyticsService: { logFunnelEvent: (...args: unknown[]) => mockFunnel(...args) },
+}));
 jest.mock('../useWhatsApp', () => ({ useWhatsApp: () => ({ link: mockLink, refetch: jest.fn(async () => ({})) }) }));
 
 const link = (over: Record<string, unknown> = {}) => ({
@@ -49,7 +53,7 @@ function open() {
   const type = (text: string) => act(() => {
     tree.root.findByProps({ placeholder: 'Escribe tu respuesta' }).props.onChangeText(text);
   });
-  return { words, press, type };
+  return { words, press, type, tree };
 }
 
 beforeEach(() => {
@@ -82,8 +86,33 @@ it('pairing: the code, copied as WhatsApp takes it, and the steps', async () => 
   const { words, press } = open();
   expect(words()).toContain('Código A B C D E F G H');  // one cell per character, read out one by one
   expect(words()).toContain('Vincular con el número de teléfono');
+  mockFunnel.mockClear();
   await press('Copiar código');
   expect(mockSetString).toHaveBeenCalledWith('ABCDEFGH');
+  const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  await press('Abrir WhatsApp');
+  expect(openURL).toHaveBeenCalledWith('whatsapp://');
+  openURL.mockRestore();
+  // Where people stop on the way to a link: only the step is sent, never the code.
+  expect(mockFunnel.mock.calls).toEqual([
+    ['whatsapp_link_funnel', { stage: 'code_copied' }],
+    ['whatsapp_link_funnel', { stage: 'whatsapp_opened' }],
+  ]);
+});
+
+it('opening the screen is counted once, and not for someone already linked', () => {
+  mockFunnel.mockClear();
+  mockLink = link();
+  open();
+  expect(mockFunnel.mock.calls).toEqual([['whatsapp_link_funnel', { stage: 'sheet_opened' }]]);
+  mockFunnel.mockClear();
+  mockLink = link({ state: 'linked' });
+  const { tree } = open();
+  expect(mockFunnel).not.toHaveBeenCalled();
+  // Unlinking inside the screen is still that same opening, not a new one on the way to a link.
+  mockLink = link();
+  act(() => tree.update(<WhatsAppSheet userId="1" onClose={jest.fn()} />));
+  expect(mockFunnel).not.toHaveBeenCalled();
 });
 
 it('unlinking asks first', async () => {

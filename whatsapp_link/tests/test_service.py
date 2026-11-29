@@ -312,6 +312,89 @@ class MessageTests(LinkTestBase):
         self.tasks.sync.apply_async.assert_called_once_with((link.pk,), countdown=0)
 
 
+class FunnelTests(LinkTestBase):
+    """Each step of a link leaves one row, with the step and nothing of the person's WhatsApp."""
+
+    def stages(self):
+        from users.models_analytics import FunnelEvent
+        rows = FunnelEvent.objects.filter(event_name=service.FUNNEL_EVENT, user=self.user).order_by('id')
+        return [(row.properties.get('stage'), row.properties.get('reason', '')) for row in rows]
+
+    def rows(self):
+        from users.models_analytics import FunnelEvent
+        return [row.properties for row in FunnelEvent.objects.filter(
+            event_name=service.FUNNEL_EVENT, user=self.user).order_by('id')]
+
+    def test_a_link_leaves_asked_shown_and_linked(self):
+        link = service.start_link(self.user, f'+{PHONE}', CONSENT)
+        self.event(link, 'code', code='WXYZ-1234')  # a renewed code is not a new step
+        self.event(link, 'paired', phone=PHONE)
+        self.assertEqual(self.stages(), [('code_asked', ''), ('code_shown', ''), ('linked', '')])
+        self.assertIsInstance(self.rows()[-1]['seconds'], int)
+
+    def test_an_expired_code_and_a_cancelled_one_are_told_apart(self):
+        link = service.start_link(self.user, f'+{PHONE}', CONSENT)
+        self.event(link, 'pair_timeout')
+        self.assertEqual(self.stages()[-1], ('failed', 'timeout'))
+        cache.clear()
+        service.start_link(self.user, f'+{PHONE}', CONSENT)
+        self.assertTrue(service.unlink(self.user))
+        self.assertEqual(self.stages()[-1], ('cancelled', ''))
+        failed = next(row for row in self.rows() if row['stage'] == 'failed')
+        cancelled = self.rows()[-1]
+        self.assertIsInstance(failed['seconds'], int)
+        self.assertIsInstance(cancelled['seconds'], int)
+        self.assertEqual(cancelled['ended_by'], 'confio')
+
+    def test_asking_again_ends_the_pairing_before_it(self):
+        service.start_link(self.user, f'+{PHONE}', CONSENT)
+        cache.clear()
+        service.start_link(self.user, f'+{PHONE}', CONSENT)
+        self.assertEqual([stage for stage, _ in self.stages()],
+                         ['code_asked', 'code_shown', 'cancelled', 'code_asked', 'code_shown'])
+        self.assertEqual(self.rows()[2]['ended_by'], 'restart')
+
+    def test_a_refusal_is_counted_with_its_reason(self):
+        self.linked(self.other)
+        with self.assertRaises(service.LinkRefused):
+            service.start_link(self.user, f'+{PHONE}', CONSENT)
+        with self.assertRaises(service.LinkRefused):
+            service.start_link(self.user, PHONE, CONSENT)
+        self.assertEqual(self.stages(), [('refused', 'number_taken'), ('refused', 'phone')])
+
+    def test_a_refused_code_is_a_failure_with_its_reason_and_no_code_shown(self):
+        self.pair.side_effect = bridge.BridgeUnavailable('ConnectionRefusedError')
+        service.start_link(self.user, f'+{PHONE}', CONSENT)
+        self.assertEqual(self.stages(), [('code_asked', ''), ('failed', 'browser')])
+
+    def test_unlinking_and_losing_a_linked_whatsapp_are_recorded(self):
+        self.linked()
+        service.unlink(self.user)
+        self.assertEqual(self.stages(), [('unlinked', '')])
+        self.assertEqual(self.rows()[0], {'stage': 'unlinked', 'ended_by': 'confio'})  # no wait: nothing was pending
+        link = self.linked(self.other)
+        self.event(link, 'logged_out')
+        from users.models_analytics import FunnelEvent
+        gone = FunnelEvent.objects.get(event_name=service.FUNNEL_EVENT, user=self.other)
+        self.assertEqual((gone.properties['stage'], gone.properties['reason']), ('gone', 'gone'))
+
+    def test_rows_carry_only_the_step_why_and_how_long(self):
+        from users.models_analytics import FunnelEvent
+        link = service.start_link(self.user, f'+{PHONE}', CONSENT)
+        self.event(link, 'paired', phone=PHONE)
+        service.unlink(self.user)
+        for row in FunnelEvent.objects.filter(event_name=service.FUNNEL_EVENT):
+            self.assertLessEqual(set(row.properties), {'stage', 'reason', 'seconds', 'ended_by'})
+            self.assertNotIn(PHONE[-8:], json.dumps(row.properties))
+            self.assertNotIn('ABCD', json.dumps(row.properties))
+
+    def test_a_funnel_error_never_stops_the_link(self):
+        with mock.patch('users.funnel.emit_event', side_effect=RuntimeError('db')):
+            link = service.start_link(self.user, f'+{PHONE}', CONSENT)
+            self.event(link, 'paired', phone=PHONE)
+        self.assertEqual(link.state, WhatsAppLink.State.LINKED)
+
+
 class UnlinkTests(LinkTestBase):
     def test_unlink_erases_now_and_the_bridge_logs_the_device_out(self):
         link = self.linked()

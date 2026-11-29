@@ -110,6 +110,28 @@ class LinkRefused(Exception):
 
 # ------------------------------------------------------------------ helpers
 
+FUNNEL_EVENT = 'whatsapp_link_funnel'
+
+
+def _track(user_id, stage, link=None, **properties):
+    """One row per step of a link (users FunnelEvent `whatsapp_link_funnel`), so we can see where people stop:
+    refused (why), code_asked, code_shown, linked, failed (why), cancelled, unlinked, gone. Only the step, why it ended and
+    how long the pairing had been open: never a number, a code or anything from a chat. Never raises."""
+    try:
+        from types import SimpleNamespace
+
+        from users.funnel import emit_event
+        if link is not None and link.state == WhatsAppLink.State.PAIRING and link.updated_at:
+            # updated_at is when this pairing was asked for: nothing bumps it while the code waits.
+            properties['seconds'] = max(0, int((timezone.now() - link.updated_at).total_seconds()))
+        emit_event(FUNNEL_EVENT, user=SimpleNamespace(id=user_id), source_type='whatsapp_link',
+                   properties={'stage': stage, **properties})
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:  # noqa: BLE001 - counting a step never changes what the step did
+        logger.warning('WhatsApp funnel %s not recorded', stage, exc_info=True)
+
+
 def _seal(value) -> str:
     return encrypt_data(json.dumps(value, ensure_ascii=False))
 
@@ -394,6 +416,16 @@ def _claim_number(key):
 
 
 def start_link(user, phone, consent_version, country=''):
+    """_start_link, with a refusal counted (why, never the number) before it reaches the person. Only what is
+    refused here: an account that may not link at all (schema._check) never gets this far and is not counted."""
+    try:
+        return _start_link(user, phone, consent_version, country)
+    except LinkRefused as exc:
+        _track(user.pk, 'refused', reason=str(exc.code)[:24])
+        raise
+
+
+def _start_link(user, phone, consent_version, country=''):
     """Asks WhatsApp for a pairing code for the number the person typed (with its country code), and waits
     for it (a few seconds): the screen shows the code as soon as this returns.
 
@@ -426,6 +458,8 @@ def start_link(user, phone, consent_version, country=''):
         if link is None:
             link = WhatsAppLink.objects.create(user=user, **fields)
         else:
+            if link.state == WhatsAppLink.State.PAIRING:
+                _track(user.pk, 'cancelled', link, ended_by='restart')  # asked again before the last one ended
             # A new pairing may be another WhatsApp: nothing of the last one carries over.
             link.notices.all().delete()
             link.drafts.all().delete()
@@ -433,6 +467,7 @@ def start_link(user, phone, consent_version, country=''):
             for name, value in fields.items():
                 setattr(link, name, value)
             link.save()
+    _track(user.pk, 'code_asked')
     _ask_code(link, phone_country(digits, country, getattr(user, 'phone_country', '')))
     return link
 
@@ -450,8 +485,9 @@ def _ask_code(link, country):
         logger.warning('WhatsApp pairing %s: bridge %s', link.pk, type(exc).__name__)
         _fail(link, 'browser')
         return
-    _mine(link).filter(state=WhatsAppLink.State.PAIRING).update(sealed_code=_seal(code), code_at=timezone.now(),
-                                                                session_expires_at=_pairing_ends())
+    if _mine(link).filter(state=WhatsAppLink.State.PAIRING).update(sealed_code=_seal(code), code_at=timezone.now(),
+                                                                   session_expires_at=_pairing_ends()):
+        _track(link.user_id, 'code_shown')
 
 
 def _pairing_ends():
@@ -478,6 +514,10 @@ def unlink(user, ended_by=WhatsAppLinkRecord.EndedBy.CONFIO, grant=None, only_pe
         link.notices.all().delete()
         link.drafts.all().delete()
         link.inbox.all().delete()
+        # A pairing given up on the code screen, or a WhatsApp that was linked; a failed or gone row is only cleared.
+        ended = {WhatsAppLink.State.PAIRING: 'cancelled', WhatsAppLink.State.LINKED: 'unlinked'}.get(link.state)
+        if ended:
+            _track(user.pk, ended, link, ended_by=str(ended_by))
         WhatsAppLink.objects.filter(pk=link.pk).update(
             reason='unlinking', grant=uuid.uuid4(), sealed_code='', code_at=None, sealed_phone='', next_sync_at=None,
             history_at=None, updated_at=timezone.now())
@@ -622,6 +662,7 @@ def _linked(link, signed):
         _fail(link, 'number_taken')  # another account linked it first: this one never holds it
         return
     if linked:
+        _track(link.user_id, 'linked', link)
         _notify(link.user, 'Tu WhatsApp quedó vinculado. Te aviso cuando llegue algo importante.')
 
 
@@ -962,9 +1003,12 @@ def _end_record(user_id, ended_by, now=None):
 
 def _fail(link, reason, logout=True):
     """The pairing ended without a link (a link already made is never failed). The device goes with it."""
-    if _mine(link).filter(state=WhatsAppLink.State.PAIRING).update(
+    if not _mine(link).filter(state=WhatsAppLink.State.PAIRING).update(
             state=WhatsAppLink.State.FAILED, reason=reason, sealed_code='', code_at=None, sealed_phone='',
-            session_expires_at=None) and logout:
+            session_expires_at=None):
+        return
+    _track(link.user_id, 'failed', link, reason=reason)
+    if logout:
         _queue_logout(link.pk, link.grant)
 
 
@@ -973,6 +1017,7 @@ def _gone(link, reason='gone', ended_by=WhatsAppLinkRecord.EndedBy.PHONE):
     if not _mine(link).filter(state=WhatsAppLink.State.LINKED).update(
             state=WhatsAppLink.State.GONE, reason=reason, next_sync_at=None, sealed_phone='', history_at=None):
         return
+    _track(link.user_id, 'gone', reason=reason)
     link.notices.all().delete()
     link.inbox.all().delete()
     link.drafts.exclude(status=WhatsAppDraft.Status.SENDING).delete()
