@@ -23,6 +23,8 @@ import { livePnl } from '../utils/perpsPresentation';
 import { formatShortDate } from '../utils/portfolioFormat';
 import type { AssetClass, PerpMarket, PerpPosition } from '../services/perps';
 import { MainStackParamList } from '../types/navigation';
+import { TradeHistoryDownload } from '../components/TradeHistoryDownload';
+import { useAccount } from '../contexts/AccountContext';
 import {
   ASSET_CLASS_LABELS,
   ASSET_CLASS_ORDER,
@@ -47,6 +49,9 @@ const CLOSED_PAGE = 10;
 const CLOSED_MAX = 200;
 
 export const FuturesMarketsScreen = () => {
+  // The Futuros file is the personal account's (server: personal_only for a business, owner_only for staff).
+  const { activeAccount } = useAccount();
+  const futurosHistory = activeAccount?.type?.toLowerCase() === 'personal' && !activeAccount?.isEmployee;
   const navigation = useNavigation<Nav>();
   const { capabilities, loading: capsLoading } = usePerpsCapabilities();
   const enabled = Boolean(capabilities?.enabled);
@@ -96,6 +101,9 @@ export const FuturesMarketsScreen = () => {
   const closed = useMemo(() => (positions ?? [])
     .filter((p) => p.state === 'done' && p.resultUsd != null)
     .sort((a, b) => (b.doneAt ?? '').localeCompare(a.doneAt ?? '')), [positions]);
+  // The file holds positions that opened (server: confirmed open batch, opened_at set). A state alone does not
+  // say so: a funded open that never filled can still be returning or landed.
+  const hasHistoryRows = (positions ?? []).some((p) => !!p.openedAt);
   const equity = live.reduce((sum, p) => sum + positionValueUsd(p), 0);
   const unrealized = live.reduce((sum, p) => sum + (livePnl(p, mids[p.coin]) ?? 0), 0);
 
@@ -179,6 +187,15 @@ export const FuturesMarketsScreen = () => {
           )}
         </View>
       )}
+      {/* Shown once the file has a row (hasHistoryRows). Mounted outside the closed
+          section and only hidden otherwise, so a poll that briefly empties the lists (unreadable venue) is not
+          leaving and a file being prepared still opens. */}
+      {futurosHistory && (
+        <View style={hasHistoryRows ? styles.closedDownload : styles.collapsed}
+          testID="futures-history-download">
+          <TradeHistoryDownload products={['futuros']} title={null} subtitle={null} />
+        </View>
+      )}
 
       <View style={styles.search}>
         <Icon name="search" size={18} color={colors.text.light} />
@@ -227,7 +244,8 @@ export const FuturesMarketsScreen = () => {
         showBackButton
       />
       {!enabled && !capsLoading ? (
-        <View style={styles.blocked}>
+        // Scrolls: several open positions plus the download must all stay reachable.
+        <ScrollView contentContainerStyle={styles.blocked} testID="futures-blocked">
           <Icon name="info" size={22} color={colors.text.secondary} />
           <Text style={styles.blockedText}>
             {capabilities?.blockedMessage || 'Los futuros no están disponibles para tu cuenta.'}
@@ -247,7 +265,16 @@ export const FuturesMarketsScreen = () => {
               <Icon name="chevron-right" size={18} color={colors.text.light} />
             </Pressable>
           ))}
-        </View>
+          {/* Past trades stay theirs to download where Futuros is no longer offered (server: blocked countries too).
+              A switch between this view and the markets list is a different screen: an export in flight is dropped. */}
+          {/* Hidden, never unmounted, while the file has no row: a poll that briefly empties the lists is not
+              leaving, so an export in flight still opens. */}
+          {futurosHistory && (
+            <View style={hasHistoryRows ? styles.blockedDownload : styles.collapsed} testID="futures-blocked-download">
+              <TradeHistoryDownload products={['futuros']} title={null} subtitle={null} />
+            </View>
+          )}
+        </ScrollView>
       ) : (
         <FlatList
           data={rows}
@@ -351,6 +378,10 @@ const styles = StyleSheet.create({
   closedMore: { alignItems: 'center', justifyContent: 'center', minHeight: 44,
     borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   closedMoreText: { fontSize: 14, fontWeight: '700', color: colors.primaryDark },
+  collapsed: { display: 'none' },
+  blockedDownload: { marginTop: 16 },
+  // Under the closed card, aligned with it.
+  closedDownload: { marginHorizontal: 16, marginTop: 10 },
   closedCap: { fontSize: 12, color: colors.text.light, textAlign: 'center', paddingVertical: 12,
     borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   closedRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12,

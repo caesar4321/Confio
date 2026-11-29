@@ -74,7 +74,7 @@ const InvestDrawerScreen = ({ route }: { route?: { params?: { segment?: InvestSe
       {/* No Comunidad preview on top of Invertir here: Comunidad is its own
           entry in the menu, with its own badge. */}
       <View style={[styles.pane, segment !== 'invest' && styles.hidden]}>
-        <InvestScreen />
+        <InvestScreen shown={segment === 'invest'} />
       </View>
       <View style={[styles.pane, segment !== 'community' && styles.hidden]}>
         <DiscoverScreen
@@ -147,6 +147,7 @@ const InvestSegmentsScreen = ({ route }: { route?: { params?: { segment?: Invest
       </View>
       <View style={[styles.pane, segment !== 'invest' && styles.hidden]}>
         <InvestScreen
+          shown={segment === 'invest'}
           topAccessory={(
             <CommunityPreviewCard
               onOpen={() => setSegment('community')}

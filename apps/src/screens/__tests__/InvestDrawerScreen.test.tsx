@@ -72,10 +72,14 @@ it('Comunidad opens with the network figures that left Inicio, drawn as one of i
 
 it('the menu (or the assistant) switches between the two by name', async () => {
   const tree = await mount({ segment: 'invest', at: 1 });
+  expect(invest(tree).shown).toBe(true);
   await act(async () => { tree.update(<InvestTabScreen route={{ params: { segment: 'community', at: 5 } }} />); });
   expect(header(tree).title).toBe('Comunidad');
+  // Hidden behind Comunidad (no navigation blur): its download must not open a share sheet there.
+  expect(invest(tree).shown).toBe(false);
   await act(async () => { tree.update(<InvestTabScreen route={{ params: { segment: 'invest', at: 6 } }} />); });
   expect(header(tree).title).toBe('Invertir');
+  expect(invest(tree).shown).toBe(true);
   await act(async () => tree.unmount());
 });
 
@@ -94,5 +98,11 @@ it('five tabs: the segment bar, unchanged', async () => {
   expect(tree.root.findAll((n) => n.props.accessibilityRole === 'tablist').length).toBeGreaterThan(0);
   expect(tree.root.findAllByType('DrawerHeader' as any)).toHaveLength(0);
   expect(tree.root.findByType('DiscoverScreen' as any).props.topAccessory).toBeUndefined();
+  // Hidden behind Comunidad (a segment, no navigation blur): Invertir's download must not open a sheet there.
+  expect(invest(tree).shown).toBe(true);
+  const comunidad = tree.root.findAll((n) => n.props.accessibilityRole === 'tab' && typeof n.props.onPress === 'function'
+    && n.props.accessibilityState?.selected === false)[0];
+  await act(async () => { comunidad.props.onPress(); });
+  expect(invest(tree).shown).toBe(false);
   await act(async () => tree.unmount());
 });

@@ -1,4 +1,6 @@
 import { DEX_TRADING_UI_ENABLED } from '../config/features';
+import { TradeHistoryDownload } from '../components/TradeHistoryDownload';
+import type { TradeHistoryProduct } from '../services/tradeHistoryExport';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Image, Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { Text } from '../components/common/AppText';
@@ -65,7 +67,8 @@ const num = (v: unknown): number | null => {
  * shows the phase, price and how far the raise has come. Red days are allowed
  * here (a hub), never on Home.
  */
-export const InvestScreen = ({ topAccessory }: { topAccessory?: React.ReactNode } = {}) => {
+// shown: false while the Invertir pane is hidden behind Comunidad (InvestTabScreen), which is no navigation blur.
+export const InvestScreen = ({ topAccessory, shown = true }: { topAccessory?: React.ReactNode; shown?: boolean } = {}) => {
   // Room for the floating Pagar button at the end of the list (conversation home).
   const floatingInset = useFloatingPrimaryInset();
   const navigation = useNavigation<Nav>();
@@ -74,6 +77,13 @@ export const InvestScreen = ({ topAccessory }: { topAccessory?: React.ReactNode 
   const { stocks } = useSavingsPortfolio();
   const { activeAccount } = useAccount();
   const isEmployee = Boolean(activeAccount?.isEmployee);
+  // Whose files the server gives (cusd_plus/trade_export resolve_account): a personal account all three, a business
+  // owner stocks and crypto (Futuros is personal_only, the same rule as the Futuros screen), a Cuenta inteligente
+  // none (account_not_supported). Employees never get here (their screen returns early).
+  const accountType = activeAccount?.type?.toLowerCase();
+  const historyProducts: TradeHistoryProduct[] = accountType === 'smart' ? []
+    : !DEX_TRADING_UI_ENABLED ? ['stocks']
+      : accountType === 'personal' ? ['stocks', 'crypto', 'futuros'] : ['stocks', 'crypto'];
 
   const scrollRef = useRef<ScrollView>(null);
   const onGuideScroll = useScrollToGuidePointer(scrollRef);
@@ -551,6 +561,14 @@ export const InvestScreen = ({ topAccessory }: { topAccessory?: React.ReactNode 
               </>
             )}
           </Pressable>
+
+          {/* Your own trades as a file, one per product this build offers
+              (also for someone who sold everything). Futuros is personal only. */}
+          {historyProducts.length > 0 && (
+            <View style={styles.card}>
+              <TradeHistoryDownload shown={shown} products={historyProducts} />
+            </View>
+          )}
         </View>
       </ScrollView>
     </View>
