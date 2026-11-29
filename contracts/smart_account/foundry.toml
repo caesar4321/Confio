@@ -5,7 +5,7 @@ script = "script"
 out = "out"
 cache_path = "cache"
 libs = ["../ondo_stocks/node_modules", "../ondo_stocks/lib"]
-allow_paths = ["../cusd_plus", "../ondo_stocks", "../crypto_swap"]
+allow_paths = ["../cusd_plus", "../ondo_stocks", "../crypto_swap", "../hyper_account"]
 optimizer = true
 # Size is the binding constraint (the account implementation must fit
 # EIP-170). via_ir at 100 runs was the smallest of 1/50/100/200 runs with

@@ -1,0 +1,60 @@
+{
+ "orderId": "0xa746a23d22de57de1b871dd820648df74f4df5ccce306ca1c6ebcb3fbe38541d",
+ "hubType": "onchain",
+ "orderData": {
+  "version": "v1",
+  "solverChainId": "base",
+  "solver": "0xf70da97812cb96acdf810712aa562db8dfa3dbef",
+  "salt": "0x42d7cf79d758ce4ee53396e7ad29f696236c644ffa5284d310d05dd60f382eff",
+  "inputs": [
+   {
+    "payment": {
+     "chainId": "hyperevm",
+     "currency": "0xb88339cb7199b77e23db6e890353e22632ba630f",
+     "amount": "100000000",
+     "weight": "1"
+    },
+    "refunds": [
+     {
+      "chainId": "hyperevm",
+      "recipient": "0x00000000000000000000000000000000000000c1",
+      "currency": "0xb88339cb7199b77e23db6e890353e22632ba630f",
+      "minimumAmount": "0",
+      "deadline": 1796514237,
+      "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+     },
+     {
+      "chainId": "bnb",
+      "recipient": "0x00000000000000000000000000000000000000b5",
+      "currency": "0x55d398326f99059ff775485246999027b3197955",
+      "minimumAmount": "0",
+      "deadline": 1796514237,
+      "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+     }
+    ]
+   }
+  ],
+  "output": {
+   "chainId": "bnb",
+   "payments": [
+    {
+     "recipient": "0x00000000000000000000000000000000000000b5",
+     "currency": "0x55d398326f99059ff775485246999027b3197955",
+     "minimumAmount": "97735841843184829484",
+     "expectedAmount": "99730450860392683147"
+    }
+   ],
+   "calls": [],
+   "deadline": 1796514237,
+   "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+  },
+  "fees": []
+ },
+ "orderSignature": "0x8e7e4d5006db18db932c1b9b69e4195292dfafac141010c3a9383166fa5ba66a22aa66081ef184b0d8258973ca91002a6bb3b3c0ba1281437b3ae55b57dc9cdf1b",
+ "paymentDetails": {
+  "chainId": "hyperevm",
+  "depository": "0x4cd00e387622c35bddb9b4c962c136462338bc31",
+  "currency": "0xb88339cb7199b77e23db6e890353e22632ba630f",
+  "amount": "100000000"
+ }
+}

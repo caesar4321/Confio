@@ -1,0 +1,3 @@
+@openzeppelin/contracts/=../ondo_stocks/node_modules/@openzeppelin/contracts/
+forge-std/=../ondo_stocks/lib/forge-std/src/
+@hyper-evm-lib/=lib/hyper-evm-lib/

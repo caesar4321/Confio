@@ -1,0 +1,60 @@
+{
+ "orderId": "0x2e2deba3409c53bf6795dde420e34ef49998a20e6068e78a3cb5559924c773e1",
+ "hubType": "onchain",
+ "orderData": {
+  "version": "v1",
+  "solverChainId": "base",
+  "solver": "0xf70da97812cb96acdf810712aa562db8dfa3dbef",
+  "salt": "0xa262fe2bd57601c9a008fc8b0fe13f939d75affafec4d46f268cc1c84ee3f85f",
+  "inputs": [
+   {
+    "payment": {
+     "chainId": "bnb",
+     "currency": "0x55d398326f99059ff775485246999027b3197955",
+     "amount": "100000000000000000000",
+     "weight": "1"
+    },
+    "refunds": [
+     {
+      "chainId": "bnb",
+      "recipient": "0x00000000000000000000000000000000000000b5",
+      "currency": "0x55d398326f99059ff775485246999027b3197955",
+      "minimumAmount": "0",
+      "deadline": 1796514238,
+      "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7"
+     },
+     {
+      "chainId": "hyperliquid",
+      "recipient": "0x00000000000000000000000000000000000000c1",
+      "currency": "0x00000000000000000000000000000000",
+      "minimumAmount": "0",
+      "deadline": 1796514238,
+      "extraData": "0x"
+     }
+    ]
+   }
+  ],
+  "output": {
+   "chainId": "hyperliquid",
+   "payments": [
+    {
+     "recipient": "0x00000000000000000000000000000000000000c1",
+     "currency": "0x00000000000000000000000000000000",
+     "minimumAmount": "9661416100",
+     "expectedAmount": "9858587800"
+    }
+   ],
+   "calls": [],
+   "deadline": 1796514238,
+   "extraData": "0x"
+  },
+  "fees": []
+ },
+ "orderSignature": "0xd2f3fdd50f7783dcc9e74c1a48ec2b6495938b4cab08a2e4ea9ff9f3437b72c40892706b6cd9f16f83595787b8b6bc100076f45898c48ce98a01915963815ce21c",
+ "paymentDetails": {
+  "chainId": "bnb",
+  "depository": "0x4cd00e387622c35bddb9b4c962c136462338bc31",
+  "currency": "0x55d398326f99059ff775485246999027b3197955",
+  "amount": "100000000000000000000"
+ }
+}

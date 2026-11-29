@@ -1,6 +1,7 @@
 # Futuros for agents: a Cuenta inteligente trading account on Hyperliquid — draft 2026-11-27
 
-Status: DRAFT for the founder. The contracts and the Futuros order path are not built; the API keys, the
+Status: DRAFT for the founder. The contracts are written and tested, not deployed (section 8b); the Futuros
+order path on the server is not built; the API keys, the
 read API and spot orders are (section 9, "Built 2026-11-27" and "Changed 2026-11-28"). Sections marked UNVERIFIED were checked against documents and
 read-only quotes only, never with money.
 
@@ -146,6 +147,60 @@ UNVERIFIED, needs a mainnet canary with a few dollars before any design freeze:
 - Costs: bridge about 0.55% per round trip (as today), venue fees, the one-time Hyperliquid activation, HYPE gas.
   At US$100 margin the perimeter fee is US$1.78 per round trip, unchanged.
 - Android only, as Futuros is today.
+
+## 8b. Contracts written 2026-11-28 (not deployed; canary first)
+
+`contracts/hyper_account/` (HyperEVM, solc 0.8.28, Hyperliquid's hyper-evm-lib vendored at a pinned commit, its
+HyperCore simulator for the tests) and `contracts/smart_account/ConfioFuturosSpender.sol` (BSC).
+
+- `RelayOrder.sol`: Relay's order hashStruct and the solver's eth_sign, checked on chain; it reproduces the
+  `orderId` of real recorded quotes both ways (`test/fixtures`).
+- `ConfioHyperAccountFactory`: CREATE2 per (owner, home), init code without arguments (read back through
+  `parameters()`), so the account's address is `keccak(0xff, factory, keccak(owner, home), INIT_CODE_HASH)`.
+  Solver, HyperEVM depository and USDC fixed at the factory's deployment.
+- `ConfioHyperAccount`: instructions EIP-712 (`ConfioHyperAccount` v1, chain 999, the account) signed by the owner
+  or a granted key: `Open` (IOC only), `Close` (reduce-only, any TIF, direction from the live position), `Cancel`,
+  `Sweep`, `Grant`/`Revoke` (owner only). A key's limits: markets (default perp dex only), max leverage, max money;
+  its order price within 10% of the mark, notional priced at the higher of limit and mark (a sell's limit is only a
+  floor). One open per round trip: after an open, the next needs the money home first; an IOC that did not fill
+  may be retried after 300 s if nothing moved. The round trip ends when only dust (under US$0.50) is left anywhere.
+  `sweep` (perp to spot to HyperEVM) is open to anyone only once a trade certainly happened (a close sent, or the
+  money changed after the open settled). `sendHome` deposits to Relay for an order checked term by term: home is
+  the only payee, refunds only here or home and at least one, no calls, no fees, the pinned solver, at most 3% under
+  the amount and 1.5% under Relay's own expectation, each order once. The owner's own transaction needs no
+  signature (the escape), but needs HYPE for gas: without HYPE the owner depends on Confío's relayer.
+- `ConfioFuturosSpender`: `pullToHyper(account, rule, usdtOut, order, solverSig, firstDeposit)`: the account's
+  `cardPull` (0.9% exit, cap) then Relay's BSC depository for an order paying only the owner's own Hyper account
+  (computed, never told), refunds only to the account or that Hyper account, at most 3% under (US$1.20 more only
+  when the operator flags the first deposit), each order once.
+
+Audit (Claude reviewer, 4 rounds to clean). Round 1 found and fixed: a key's short past its leverage through a low limit, a stranger's
+sweep racing an open or ending its retry, dust locking every later open, an empty refund list, order-id reuse, a
+wide-slippage return quote, the activation allowance on every pull, stray HYPE (`receive` removed).
+
+Known and accepted (documented, not fixed in code):
+- Relay's `extraData` (an address in real quotes) and refund minimums/deadlines are signed by the solver but not
+  interpreted: their meaning is Relay's.
+- Money sent to the Hyper account from outside (a stranger, the owner's own Hyperliquid account) can fund an open
+  without a pull; no cUSD exit is skipped by it, since that money never was cUSD. Only a fall of the money (a fill,
+  a loss, a liquidation) ends an unfilled open's retry; a rise (a donation, a second pull) never does.
+- A tiny fill that ends without close() (a liquidation or ADL) at a net change under US$0.50 looks like an unfilled
+  IOC and re-arms the retry: a losing or forced trade, bounded by the dust.
+- A filled position the venue itself closes at a gain (auto-deleveraging, a delisted market's settlement) leaves
+  the account flat with more money and no close sent: a second open on that pull is then allowed. Neither the bot
+  nor the owner can cause it; the key's limits still bound it.
+- A compromised operator key can pull up to the cap while a round trip is in progress (each such pull costs the
+  owner the fees without a trade); the cap bounds it.
+- Inheritance: after a claim the old Hyper account still answers only the old owner and their keys (section 8 open
+  point: what happens to an open position at a claim).
+- Deploy: the spender's `HYPER_INIT_CODE_HASH` and `HYPER_FACTORY` must be read from the deployed HyperEVM factory
+  (`INIT_CODE_HASH()`), never recomputed elsewhere; a mismatch pays an address no factory can deploy. Canary one
+  small deposit first. Account deployment may need HyperEVM's large blocks.
+
+Canary (section 7) still decides: that a contract trades on HyperCore; its default leverage and margin mode
+(unified or portfolio margin would change the flat and empty checks); where Relay credits (perp, as for the
+personal path; if spot, opens would fail with NoMoney); whether USDC HyperCore to HyperEVM needs Core HYPE
+(`fundCoreGas`); CoreWriter's real delay (OPEN_SETTLE 300 s assumes seconds); HYPE gas per step.
 
 ## 9. API surface (first cut)
 

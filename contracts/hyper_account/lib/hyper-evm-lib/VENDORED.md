@@ -1,0 +1,1 @@
+hyper-evm-lib vendored from https://github.com/hyperliquid-dev/hyper-evm-lib at 4eb7ab044d0a368e0c01ec5b38d5ea48a3e3b427 (MIT). Only src/ and test/simulation, test/utils (the HyperCore simulator for tests); examples removed.

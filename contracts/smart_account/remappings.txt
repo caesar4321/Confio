@@ -4,3 +4,4 @@ forge-std/=../ondo_stocks/lib/forge-std/src/
 cusd-plus/=../cusd_plus/
 ondo-stocks/=../ondo_stocks/
 crypto-swap/=../crypto_swap/
+hyper-account/=../hyper_account/
