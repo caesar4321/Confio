@@ -126,7 +126,7 @@ Confío holds no key that can place a trade.
 - Account v2: `cardPull` (Card rule, allowlisted spender, 0.9% exit, cap) and `convertUsdt` (relayer, whole USDT
   balance, 0.9% entry, recipient the account) exist as described.
 
-UNVERIFIED, needs a mainnet canary with a few dollars before any design freeze:
+UNVERIFIED, needs a mainnet canary with a few dollars before any design freeze (runbook: `futuros-canary.md`):
 1. A contract address is credited and can trade on HyperCore like any account (activation fee, first deposit).
 2. A contract account's default leverage and margin mode, per market; which markets refuse it.
 3. A CoreWriter order's real delay and how the contract learns it filled (read precompiles).
