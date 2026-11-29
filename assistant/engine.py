@@ -856,6 +856,8 @@ INFORMATIONAL_PROMPTS = {
     # The same chips in Portuguese (assistant/suggestions.PORTUGUESE).
     'quanto custa usar o confío?', 'o que é o confío e para que me serve?', 'o que é o confío e para que serve?',
     'é seguro? quem controla meu dinheiro?', 'como coloco meus primeiros dólares no confío?',
+    # The shopping chip (suggestions.FEATURE_SHOP) asks what it can do: it is never what to buy.
+    '¿qué puedes comprar o reservar por mí?', 'o que você pode comprar ou reservar por mim?',
 }
 def is_tapped_text(message):
     """An informational suggestion or a first-use probe answer, sent by a tap."""

@@ -465,6 +465,91 @@ def _own_chips(viewer, state):
     return stock, rate
 
 
+# What Confío does for the person beyond answering: one chip, for someone who doesn't use it yet. 2026-11-29: of
+# 1,211 people who used the assistant in 30 days, 0 had bought or booked through it, 1 had linked WhatsApp and 2
+# Gmail, and every chip was a question. Written as the person's own request: a tap sends it, and "conecta mi
+# WhatsApp" / "conecta mi correo" bring up the app's connect card under the answer (connections/rules.ts INTENT).
+CONNECTIONS_MIN_APP_VERSION = '5.4.4'  # the first build that links WhatsApp and Gmail
+FEATURE_BILLS = _s('feature.bills', '¿Qué tengo que pagar esta semana?')
+FEATURE_WHATSAPP = _s('feature.whatsapp', 'Conecta mi WhatsApp y avísame lo importante')
+FEATURE_MAIL = _s('feature.mail', 'Conecta mi correo y avísame qué tengo que pagar')
+FEATURE_SHOP = _s('feature.shop', '¿Qué puedes comprar o reservar por mí?')
+PORTUGUESE.update({
+    FEATURE_BILLS.text: 'O que tenho que pagar esta semana?',
+    FEATURE_WHATSAPP.text: 'Conecte meu WhatsApp e me avise do que importa',
+    FEATURE_MAIL.text: 'Conecte meu e-mail e me avise do que tenho que pagar',
+    FEATURE_SHOP.text: 'O que você pode comprar ou reservar por mim?',
+})
+_CHIP_TEXTS = frozenset(' '.join(text.lower().split()) for pair in PORTUGUESE.items() for text in pair)
+
+
+def _connections_build(request_meta):
+    from users.paid_offers import _version
+
+    floor = _version(CONNECTIONS_MIN_APP_VERSION)
+    version = _version(str((request_meta or {}).get('HTTP_X_CONFIO_VERSION', '') or ''))
+    return floor is not None and version is not None and version >= floor
+
+
+def _feature_chip(viewer, state, request_meta):
+    """The one thing to show this person that Confío can do for them, or None. Each check fails closed: a chip
+    for something they cannot use would be worse than none."""
+    if state.employee or not state.personal or viewer.account_type != 'personal':
+        return None
+    user = viewer.user
+    jwt_context = {'account_type': 'personal'}
+    try:
+        from django.db.models import Q
+
+        from .gmail import config as gmail
+        from .gmail.models import GmailConnection, MailNeed
+
+        row = GmailConnection.objects.filter(user=user, status=GmailConnection.Status.ACTIVE).first()
+        # Connected and read, with something still open this week: what the mail turned up, the reason it was
+        # connected. A paused place reads nothing, so it is asked nothing.
+        if row is not None and gmail.user_allowed(user):
+            today = timezone.localdate()
+            open_now = MailNeed.objects.filter(
+                connection=row, dismissed=False, resolved_at__isnull=True, kind__in=('payment', 'deadline')).filter(
+                Q(due_date__gte=today, due_date__lte=today + timedelta(days=7))
+                | Q(due_date__isnull=True, created_at__gte=timezone.now() - timedelta(days=7)))
+            if open_now.exists():
+                return FEATURE_BILLS
+        if _connections_build(request_meta):
+            from whatsapp_link import service as whatsapp
+            from whatsapp_link.models import WhatsAppLink
+
+            try:
+                whatsapp.allowed(user, viewer.account, jwt_context)
+                can_link = not WhatsAppLink.objects.filter(user=user, state__in=(
+                    WhatsAppLink.State.LINKED, WhatsAppLink.State.PAIRING)).exists()
+            except whatsapp.LinkRefused:
+                can_link = False
+            if can_link:
+                return FEATURE_WHATSAPP
+            from . import connections
+
+            mail = connections.overview(user, viewer.account, jwt_context)
+            # Their place is ready, or there are places and they have not answered: a "no" holds, as the
+            # app's own card holds it.
+            if mail and (mail.get('gmail') == 'invited'
+                         or (mail.get('gmail') == 'request' and not mail.get('gmail_answered'))):
+                return FEATURE_MAIL
+    except Exception:  # noqa: BLE001 - a chip, never a failed screen
+        logger.warning('suggestions: connections unavailable', exc_info=True)
+    try:
+        import dataclasses
+
+        from agent_tasks import assistant_tool
+
+        # The suggestions viewer is built without the request: the store check reads the build from it.
+        if assistant_tool.ready(dataclasses.replace(viewer, request_meta=dict(request_meta or {}))):
+            return FEATURE_SHOP
+    except Exception:  # noqa: BLE001
+        logger.warning('suggestions: store tasks unavailable', exc_info=True)
+    return None
+
+
 def build(viewer, screen: str = '', request_meta=None) -> Suggestions:
     state = _state(viewer, request_meta)
     asked = _recently_asked(viewer)
@@ -547,9 +632,13 @@ def build(viewer, screen: str = '', request_meta=None) -> Suggestions:
         personal = (attention + fresh([stock] if stock else []) + money[:1] + fresh([rate] if rate else [])
                     + theirs[:1] + money[1:] + theirs[1:])
         personal = [s for s in {s.id: s for s in personal}.values() if s.id != ours.id]
-        starters = personal[:MAX_STARTERS - 1] + [ours]
+        feature = fresh([f for f in [_feature_chip(viewer, state, request_meta)] if f])
+        starters = personal[:MAX_STARTERS - 1 - len(feature)] + feature + [ours]
     else:
-        starters = ranked[:MAX_STARTERS]
+        feature = fresh([f for f in [_feature_chip(viewer, state, request_meta)] if f])
+        # After what needs attention, before the rest of their situation.
+        lead = [s for s in ranked if s in attention]
+        starters = (lead + feature + [s for s in ranked if s not in attention])[:MAX_STARTERS]
     lang = _chip_language(viewer, state)
     return Suggestions(hints=_translated(hints, lang), starters=_translated(starters, lang),
                        probe=probe_payload() if wants_probe(state) else None)
