@@ -78,7 +78,7 @@ const FriendlyFounder = () => {
               <a href="https://facebook.com/julianmoonluna" target="_blank" rel="noopener noreferrer" className={styles.socialIconLink} title="Facebook">
                 <img src={facebookIcon} alt="Facebook" className={styles.socialIcon} />
               </a>
-              <a href="https://x.com/julianmoonluna_" target="_blank" rel="noopener noreferrer" className={styles.socialIconLink} title="X">
+              <a href="https://x.com/julianmoonluna" target="_blank" rel="noopener noreferrer" className={styles.socialIconLink} title="X">
                 <img src={xIcon} alt="X" className={styles.socialIcon} />
               </a>
               <a href="https://t.me/julianmoonluna" target="_blank" rel="noopener noreferrer" className={styles.socialIconLink} title="Telegram">

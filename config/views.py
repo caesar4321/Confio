@@ -114,7 +114,7 @@ JULIAN_MOON_PERSON = {
         },
         {
             'label': 'X',
-            'url': 'https://x.com/julianmoonluna_',
+            'url': 'https://x.com/julianmoonluna',
             'icon': '/images/X.png',
         },
         {
