@@ -307,7 +307,7 @@ def _note_in_thread(conversation, body, tag, answered=None):
         conversation.save(update_fields=['last_message_at', 'updated_at'])
 
 
-def post_system_note(user, body, tag, *, actions=None, rule_proposal=None, payment_intent=None):
+def post_system_note(user, body, tag, *, actions=None, rule_proposal=None, payment_intent=None, extra=None):
     """A server-side notice in the user's PERSONAL assistant thread (the
     support thread Confio Assistant answers), e.g. a claim on their Cuenta
     inteligente. Shown as a system line, like the greeting: never as the
@@ -337,7 +337,8 @@ def post_system_note(user, body, tag, *, actions=None, rule_proposal=None, payme
             conversation=conversation, sender_type='SYSTEM', message_type='TEXT', body=body,
             metadata={'notice': tag, 'system_note': True, 'actions': list(actions or []),
                       **({'rule_proposal': rule_proposal} if rule_proposal else {}),
-                      **({'payment_intent': payment_intent} if payment_intent else {})})
+                      **({'payment_intent': payment_intent} if payment_intent else {}),
+                      **dict(extra or {})})
         conversation.last_message_at = message.created_at
         conversation.save(update_fields=['last_message_at', 'updated_at'])
     return message, True
@@ -1274,7 +1275,7 @@ def _watch_terms(draft):
         return draft['texto']
     return watches.describe_in(lang, draft['kind'], asset_key=draft.get('asset_key') or '',
                                currency=draft.get('currency') or '', threshold=Decimal(draft['threshold']),
-                               action=draft.get('action') or None)
+                               action=draft.get('action') or None, topic=draft.get('topic') or '')
 
 
 _NOTICE_QUESTION = {'es': '¿Te aviso aquí cuando esté disponible? Responde "sí" para anotarte.',

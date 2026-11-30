@@ -283,7 +283,8 @@ SMART_ACCOUNT_NEEDS_IDENTITY = (
 IA_PLUS_IN_SMART_ACCOUNT = (
     ' Incluye Confío IA+: el asistente opera tu Cuenta inteligente por ti. Le dices "compra US$10 de bitcoin cada '
     'mes" o "manda US$50 a mamá el día 1" y te deja el cambio listo; tú lo revisas y lo firmas. También te hace la '
-    'revisión de cada mes y te avisa cuando un precio llega al nivel que tú elegiste. Confío IA gratis responde y '
+    'revisión de cada mes y te avisa cuando un precio llega al nivel que tú elegiste o cuando hay novedades '
+    'sobre un tema que le pides seguir. Confío IA gratis responde y '
     'orienta; Confío IA+ ejecuta en tu cuenta, siempre con tu confirmación. Descríbelo siempre así: nunca como más '
     'uso, un modelo mejor o funciones ilimitadas. Confío IA+ no se ofrece por separado: si preguntan por Confío IA+, '
     'dilo así y abre `cuenta_inteligente`.')
@@ -301,7 +302,7 @@ SMART_ACCOUNT_OPS_SECTION = """
 - "Ahorra / guarda X cada mes": no hay regla de ahorro. Su dólar de Confío ya es su saldo dentro de la cuenta; ofrece lo que sí existe (enviar, pagar, invertir).
 - Objetivo de reparto ("mantén 70/30 entre SPY y bitcoin"): `propose_target_allocation` con los porcentajes que ELLA dijo; el total lo pregunta el servidor. Se mantiene solo con compras nuevas, nunca vendiendo. Si se aleja del objetivo, puedes ofrecer repartir las próximas compras (next_split). Si el monto es muy chico para mover la proporción, dilo tal cual.
 - Revisión del mes (qué entró y salió, cobros del plan, qué ejecutó u omitió cada regla y por qué, saldos): `smart_account_review`.
-- Alertas ("avísame si TSLA baja 5% y prepárame una compra de 100"): `smart_account_alerts`. La alerta se guarda solo cuando responde a la pregunta que agrega la app ("sí", o el número de dólares si pidió dejar lista una compra); cuando se cumple, le avisamos y, si pidió una compra, se la dejamos lista para revisar y firmar. Una alerta nunca compra ni vende sola.
+- Alertas ("avísame si TSLA baja 5% y prepárame una compra de 100"): `smart_account_alerts`. La alerta se guarda solo cuando responde a la pregunta que agrega la app ("sí", o el número de dólares si pidió dejar lista una compra); cuando se cumple, le avisamos y, si pidió una compra, se la dejamos lista para revisar y firmar. Una alerta nunca compra ni vende sola. También sigue temas: "avísame si hay novedades sobre la OPEP" es una alerta de tema (kind topic), con el tema en sus palabras; nunca digas que no puedes crear alertas de noticias o de un tema.
 """
 
 

@@ -41,7 +41,12 @@ DEFAULT_COOLDOWN_HOURS = 24
 FX_MAX_AGE = timedelta(days=2)
 PRICE_KINDS = ('asset_price_drop_pct', 'asset_price_rise_pct', 'asset_price_below', 'asset_price_above')
 FX_KINDS = ('fx_rate_below', 'fx_rate_above')
-KINDS = PRICE_KINDS + FX_KINDS
+TOPIC_KIND = 'topic'
+KINDS = PRICE_KINDS + FX_KINDS + (TOPIC_KIND,)
+# Topic watches run a paid web search once a day each: a few per person.
+MAX_TOPICS = 3
+TOPIC_MAX_CHARS = 120
+SEEN_KEPT = 60
 
 
 # ── prices from existing sources ───────────────────────────────────────
@@ -115,7 +120,13 @@ def _num(value: Decimal) -> str:
     return format(Decimal(value).normalize(), 'f')
 
 
-def describe(kind, *, asset_key='', currency='', threshold: Decimal, action=None) -> str:
+def _topic_words(topic):
+    return ' '.join(str(topic or '').replace('«', '').replace('»', '').split())[:TOPIC_MAX_CHARS]
+
+
+def describe(kind, *, asset_key='', currency='', threshold: Decimal, action=None, topic='') -> str:
+    if kind == TOPIC_KIND:
+        return f'Te aviso una vez al día, en la mañana, si hay novedades sobre «{_topic_words(topic)}».'
     target = _asset_label(asset_key) if asset_key else f'el dólar en {currency}'
     text = {
         'asset_price_drop_pct': f'si {target} baja {_num(threshold)}% desde hoy',
@@ -147,10 +158,17 @@ _TERMS = {
 }
 
 
-def describe_in(lang, kind, *, asset_key='', currency='', threshold, action=None) -> str:
+_TOPIC_TERMS = {'pt': 'Eu te aviso uma vez por dia, de manhã, se houver novidades sobre «{t}».',
+                'en': "I'll let you know once a day, in the morning, if there is news about «{t}»."}
+
+
+def describe_in(lang, kind, *, asset_key='', currency='', threshold, action=None, topic='') -> str:
     """describe() in the person's language: the terms they agree to are always the ones they read."""
+    if kind == TOPIC_KIND and lang in _TOPIC_TERMS:
+        return _TOPIC_TERMS[lang].format(t=_topic_words(topic))
     if lang not in _TERMS:
-        return describe(kind, asset_key=asset_key, currency=currency, threshold=threshold, action=action)
+        return describe(kind, asset_key=asset_key, currency=currency, threshold=threshold, action=action,
+                        topic=topic)
     words = _TERMS[lang]
     target = _asset_label(asset_key) if asset_key else words['dollar'].format(c=currency)
     text = words[kind].format(t=target, n=_num(threshold), u=_usd(threshold), c=currency)
@@ -184,16 +202,43 @@ def _decimal(value, what):
     return out
 
 
+def _fold(text):
+    import unicodedata
+    text = unicodedata.normalize('NFKD', str(text or '').lower())
+    return ''.join(ch for ch in text if not unicodedata.combining(ch))
+
+
+def _propose_topic(own, said, topic) -> dict:
+    """A topic is the owner's own words: every word of it that carries meaning is one they wrote. It is searched
+    on the web as it is, so it must be a public question (market.clean_web_query: no addresses, emails, long
+    numbers)."""
+    from assistant import market
+    words = _topic_words(topic)
+    if len(words) < 3 or market.clean_web_query(words) is None:
+        raise OpsRefused('Dime sobre qué tema quieres que te avise, con tus palabras (sin direcciones, correos ni '
+                         'números largos).', 'not_said')
+    heard = set(re.findall(r'\w+', _fold(said)))
+    if any(w not in heard for w in re.findall(r'\w{4,}', _fold(words))):
+        raise OpsRefused('Dime tú, con tus palabras, sobre qué tema quieres que te avise.', 'not_said')
+    if SmartAccountWatch.objects.filter(smart_account=own, active=True, kind=TOPIC_KIND).count() >= MAX_TOPICS:
+        raise OpsRefused(f'Ya sigues {MAX_TOPICS} temas. Borra alguno para seguir otro.')
+    return {'kind': TOPIC_KIND, 'topic': words, 'threshold': '0', 'asset_key': '', 'currency': '', 'action': {},
+            'texto': describe(TOPIC_KIND, threshold=Decimal(0), topic=words)}
+
+
 def propose(user, *, said: str, kind: str, asset=None, currency=None, threshold=None, action_asset=None,
-            action_amount_usd=None, meta=None, amount_given=False) -> dict:
+            action_amount_usd=None, meta=None, amount_given=False, topic=None) -> dict:
     """Validate a watch the owner asked for; returns the draft to confirm."""
     own = operable_account(user)
     if own is None:
         raise OpsRefused('No tienes una Cuenta inteligente activa.')
     if kind not in KINDS:
-        raise OpsRefused('Puedo avisarte cuando un precio o el tipo de cambio sube o baja.')
+        raise OpsRefused('Puedo avisarte cuando un precio o el tipo de cambio sube o baja, o cuando hay novedades '
+                         'sobre un tema.')
     if SmartAccountWatch.objects.filter(smart_account=own, active=True).count() >= MAX_ACTIVE:
         raise OpsRefused(f'Ya tienes {MAX_ACTIVE} alertas activas. Borra alguna para crear otra.')
+    if kind == TOPIC_KIND:
+        return _propose_topic(own, said, topic)
     if not kind.endswith('_pct') and ((isinstance(threshold, str) and '%' in threshold)
                                        or said_percent(said, _level(threshold))):
         # "5%" filed as a price would be an alert at US$5: never guessed, asked.
@@ -246,9 +291,16 @@ def save(user, draft: dict) -> SmartAccountWatch:
     if own is None:
         raise OpsRefused('No tienes una Cuenta inteligente activa.')
     with transaction.atomic():
-        live = SmartAccountWatch.objects.select_for_update().filter(smart_account=own, active=True)
-        if len(list(live)) >= MAX_ACTIVE:
+        live = list(SmartAccountWatch.objects.select_for_update().filter(smart_account=own, active=True))
+        if len(live) >= MAX_ACTIVE:
             raise OpsRefused(f'Ya tienes {MAX_ACTIVE} alertas activas. Borra alguna para crear otra.')
+        if draft['kind'] == TOPIC_KIND:
+            if sum(1 for w in live if w.kind == TOPIC_KIND) >= MAX_TOPICS:
+                raise OpsRefused(f'Ya sigues {MAX_TOPICS} temas. Borra alguno para seguir otro.')
+            return SmartAccountWatch.objects.create(
+                smart_account=own, user=user, kind=TOPIC_KIND, topic=_topic_words(draft.get('topic')),
+                language=draft.get('lang') if draft.get('lang') in ('es', 'pt', 'en') else 'es',
+                threshold=Decimal(0), cooldown_hours=24)
         return SmartAccountWatch.objects.create(
             smart_account=own, user=user, kind=draft['kind'], asset_key=draft.get('asset_key') or '',
             currency=draft.get('currency') or '', threshold=Decimal(draft['threshold']),
@@ -262,7 +314,8 @@ def list_for(user) -> list[dict]:
     if own is None:
         return []
     return [{'alerta_id': str(w.internal_id), 'texto': describe(
-                w.kind, asset_key=w.asset_key, currency=w.currency, threshold=w.threshold, action=w.action or None),
+                w.kind, asset_key=w.asset_key, currency=w.currency, threshold=w.threshold, action=w.action or None,
+                topic=w.topic),
              'ultima_vez': w.last_triggered_at.date().isoformat() if w.last_triggered_at else None}
             for w in SmartAccountWatch.objects.filter(smart_account=own, active=True).order_by('-created_at')]
 
@@ -328,7 +381,7 @@ def evaluate(now=None) -> dict:
     out = {'checked': 0, 'triggered': 0, 'unknown': 0, 'errors': 0}
     prices: dict = {}
     watches = (SmartAccountWatch.objects.filter(active=True, smart_account__status__in=('active', 'cancel_pending'))
-               .select_related('smart_account', 'user').order_by('id'))
+               .exclude(kind=TOPIC_KIND).select_related('smart_account', 'user').order_by('id'))
     plus: dict = {}
     for watch in watches:
         try:

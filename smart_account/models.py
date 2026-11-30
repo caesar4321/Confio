@@ -518,9 +518,16 @@ class SmartAccountWatch(SoftDeleteModel):
         ('asset_price_above', 'Asset price above'),
         ('fx_rate_below', 'Local currency per USD below'),
         ('fx_rate_above', 'Local currency per USD above'),
+        ('topic', 'News or updates on a topic'),
     ]
     internal_id = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
     smart_account = models.ForeignKey(SmartAccount, on_delete=models.PROTECT, related_name='watches')
+    # Topic watches ("avísame de novedades sobre la OPEP"): the owner's own words, searched once a day; the
+    # language the person wrote it in; the sources already told (url hashes), so only new ones are told again.
+    topic = models.CharField(max_length=160, blank=True, default='')
+    language = models.CharField(max_length=2, blank=True, default='')
+    seen = models.JSONField(default=list, blank=True)
+    last_checked_at = models.DateTimeField(null=True, blank=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
     kind = models.CharField(max_length=24, choices=KIND_CHOICES)
     asset_key = models.CharField(max_length=64, blank=True, default='')  # price watches

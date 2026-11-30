@@ -572,7 +572,7 @@ class Query(graphene.ObjectType):
             watch_id=str(w.internal_id), has_action=bool(w.action), last_triggered_at=w.last_triggered_at,
             created_at=w.created_at,
             text=watches.describe(w.kind, asset_key=w.asset_key, currency=w.currency, threshold=w.threshold,
-                                  action=w.action or None))
+                                  action=w.action or None, topic=w.topic))
             for w in SmartAccountWatch.objects.filter(smart_account=own, active=True).order_by('-created_at')]
 
     def resolve_smart_account_exit_question(self, info):

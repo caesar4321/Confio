@@ -137,6 +137,13 @@ def evaluate_watches():
     return _single('evaluate_watches', 280, watches.evaluate)
 
 
+@shared_task(name='smart_account.run_topic_watches', ignore_result=True)
+def run_topic_watches():
+    """Topic alerts: one web search per followed topic per day, in the owner's morning."""
+    from . import topic_watches
+    return _single('run_topic_watches', 3000, topic_watches.run)
+
+
 @shared_task(name='smart_account.latch_confio_sale', ignore_result=True)
 def latch_confio_sale():
     from . import automation
