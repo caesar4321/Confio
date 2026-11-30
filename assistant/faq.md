@@ -187,7 +187,12 @@
 
 ## Ayuda
 - En este chat te atiende Confio Assistant, siempre. El equipo de Confío lee las conversaciones periódicamente, pero no las atiende en vivo ni hay respuesta garantizada.
+[[tabs]]
 - En este chat no se pueden enviar capturas de pantalla. Si ves un error, escribe el mensaje tal como aparece.
+[[/tabs]]
+[[conversation]]
+- Si ves un error o tienes un comprobante, puedes enviarme una captura con el botón de imagen junto a donde escribes, o escribir el mensaje o los datos tal como aparecen. La foto no queda guardada en la conversación.
+[[/conversation]]
 - Por ahora Confío no tiene tarjeta de débito.
 - No se puede recargar con tarjeta de débito ni de crédito, en ningún país: las recargas son con medios locales (transferencia, QR, Pix, Bre-B…) donde existen. Sin medio local, la alternativa es comprar USDT en un exchange y enviarlo a Confío por BNB Smart Chain (BEP20) desde Recibir → Avanzado.
 

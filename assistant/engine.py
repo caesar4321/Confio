@@ -1022,7 +1022,8 @@ def topup_status_data(viewer: Viewer, days=30):
         return {'disponible': False, 'motivo': 'No pude identificar tu cuenta.'}
     since = timezone.now() - timedelta(days=days)
     out = []
-    for row in rows.filter(created_at__gte=since).order_by('-created_at')[:5]:
+    listed = list(rows.filter(created_at__gte=since).order_by('-created_at')[:5])
+    for row in listed:
         created = timezone.localtime(row.created_at, viewer.tz)
         item = {
             'tipo': 'recarga' if row.direction == 'on_ramp' else 'retiro',
@@ -1045,6 +1046,20 @@ def topup_status_data(viewer: Viewer, days=30):
         if row.status == 'COMPLETED':
             if row.completed_at:
                 item['completada'] = f'{timezone.localtime(row.completed_at, viewer.tz):%Y-%m-%d %H:%M}'
+        twin = _paid_twin(row, listed)
+        if twin is not None:
+            # A failed order with a completed one of the same amount just before it: the payment the person
+            # names is usually that one (Jhon, 2026-11-30: paid 23:36, order of 23:26 completed 23:38, the
+            # 23:45 order failed; he was told his money had not arrived).
+            done = timezone.localtime(twin.completed_at or twin.updated_at, viewer.tz)
+            item['que_hacer'] = (
+                f'Antes que nada: la recarga del mismo monto pedida el '
+                f'{timezone.localtime(twin.created_at, viewer.tz):%Y-%m-%d %H:%M} sí se completó el '
+                f'{done:%Y-%m-%d %H:%M}' + (f' y le llegaron US${twin.final_amount.quantize(Decimal("0.01"))}'
+                                           if twin.final_amount is not None else '')
+                + '. Si la hora o el comprobante de su pago caen cerca de esa, dile que ese dinero ya llegó y que '
+                'esta orden fallida es otra, creada después, que no hace falta pagar. Si su pago fue después de '
+                'crear esta orden fallida, sigue lo de abajo. ' + item.get('que_hacer', ''))
         out.append(item)
     return {
         'disponible': True, 'movimientos': out,
@@ -1054,6 +1069,18 @@ def topup_status_data(viewer: Viewer, days=30):
                  'fallida, dilo y sigue «que_hacer» si viene. Si dice que pagó y no le llegó, que no pague de nuevo: '
                  'sigue la regla de dinero que falta.'),
     }
+def _paid_twin(row, listed):
+    """The completed top-up of the same amount and currency created up to 3 h before this failed one, or None."""
+    if row.status != 'FAILED' or row.direction != 'on_ramp' or row.fiat_amount is None:
+        return None
+    for other in listed:
+        if (other is not row and other.direction == 'on_ramp' and other.status == 'COMPLETED'
+                and other.fiat_amount == row.fiat_amount and other.fiat_currency == row.fiat_currency
+                and timedelta(0) <= row.created_at - other.created_at <= timedelta(hours=3)):
+            return other
+    return None
+
+
 # Where a connection-based block comes from, said as a person would.
 # Covers every country in cusd_plus.eligibility.ONDO_BLOCKED (a test keeps it so).
 COUNTRY_NAMES_ES = {
