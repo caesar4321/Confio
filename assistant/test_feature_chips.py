@@ -33,15 +33,13 @@ class FeatureChipPlacementTests(TestCase):
                 patch('assistant.suggestions._has_local_rate', return_value=False):
             return [s.id for s in suggestions.build(viewer, 'Home', meta).starters]
 
-    def test_in_the_conversation_home_it_sits_before_the_general_chip(self):
+    def test_in_the_conversation_home_it_comes_right_after_what_needs_attention(self):
         home = {'HTTP_X_CONFIO_HOME': 'conversation', **NEW}
         ids = self._chips(_state(), suggestions.FEATURE_WHATSAPP, home)
-        self.assertEqual(len(ids), 4)
-        self.assertEqual(ids[2], 'feature.whatsapp')
-        self.assertTrue(ids[3].startswith('general.'))
+        self.assertEqual(ids, ['feature.whatsapp', 'do.send', 'do.invest', 'month.where'])
         # What needs attention still leads, and stays.
         ids = self._chips(_state(topup_in_progress=True, verification_pending=True), suggestions.FEATURE_MAIL, home)
-        self.assertEqual(ids[:3], ['attention.topup', 'attention.verification', 'feature.mail'])
+        self.assertEqual(ids, ['attention.topup', 'attention.verification', 'feature.mail', 'do.send'])
         # None to show: the chips are as they were.
         self.assertEqual(len(self._chips(_state(), None, home)), 4)
         # Tapped today: it makes room, like any chip.
@@ -49,17 +47,27 @@ class FeatureChipPlacementTests(TestCase):
         self.assertNotIn('feature.whatsapp', self._chips(_state(), suggestions.FEATURE_WHATSAPP, home, asked))
 
     def test_on_five_tabs_it_comes_right_after_what_needs_attention(self):
-        self.assertEqual(self._chips(_state(), suggestions.FEATURE_SHOP, NEW)[:2], ['feature.shop', 'month.where'])
+        self.assertEqual(self._chips(_state(), suggestions.FEATURE_SHOP, NEW),
+                         ['feature.shop', 'do.send', 'do.invest', 'month.where'])
         ids = self._chips(_state(topup_in_progress=True), suggestions.FEATURE_SHOP, NEW)
         self.assertEqual(ids[:2], ['attention.topup', 'feature.shop'])
         self.assertEqual(len(ids), 4)
 
     def test_every_feature_chip_has_portuguese_and_shopping_is_never_an_order(self):
         for chip in (suggestions.FEATURE_BILLS, suggestions.FEATURE_WHATSAPP, suggestions.FEATURE_MAIL,
-                     suggestions.FEATURE_SHOP):
+                     suggestions.FEATURE_SHOP, suggestions.DO_SEND, suggestions.DO_ABROAD, suggestions.DO_INVEST,
+                     suggestions.DO_BOOK, suggestions.DO_TOPUP, suggestions.DO_RECEIVE):
             self.assertIn(chip.text, suggestions.PORTUGUESE)
             self.assertTrue(suggestions._is_chip(suggestions._norm(suggestions.PORTUGUESE[chip.text])))
             self.assertFalse(any(ch.isdigit() or ch == '$' for ch in chip.text))
+        # A tapped action chip asks for a flow: never words to pay, send or buy from, in either language.
+        for chip in (suggestions.DO_SEND, suggestions.DO_ABROAD, suggestions.DO_INVEST, suggestions.DO_BOOK,
+                     suggestions.DO_TOPUP, suggestions.DO_RECEIVE, suggestions.FEATURE_BILLS):
+            for words in (chip.text, chip.prompt, suggestions.PORTUGUESE[chip.prompt]):
+                self.assertTrue(is_tapped_text(words), words)
+        self.assertFalse(is_tapped_text('Quiero enviar dinero a mi mamá'))
+        # A business owner gets none of the personal "do" chips.
+        self.assertEqual(suggestions._actions(_state(personal=False)), [])
         # A tapped "what can you buy for me" never becomes the goal of a purchase.
         self.assertTrue(is_tapped_text(suggestions.FEATURE_SHOP.prompt))
         self.assertTrue(is_tapped_text(suggestions.PORTUGUESE[suggestions.FEATURE_SHOP.text]))

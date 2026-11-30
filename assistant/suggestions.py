@@ -550,6 +550,55 @@ def _feature_chip(viewer, state, request_meta):
     return None
 
 
+# Things to ask it to DO, in the person's own words, ahead of questions (2026-11-29: the chips were all questions,
+# and so was what people asked). Each one starts a real flow: a send asks who and how much, a booking searches and
+# writes for them, the first top-up opens Recargar. No amounts: a chip shows while the balance is hidden.
+DO_SEND = _s('do.send', 'Envía dinero a alguien', 'Quiero enviar dinero a alguien')
+DO_ABROAD = _s('do.abroad', 'Envía dinero a otro país', 'Quiero enviar dinero a otro país')
+DO_INVEST = _s('do.invest', 'Invierte en una acción', 'Quiero invertir en una acción')
+DO_BOOK = _s('do.book', 'Resérvame una mesa para hoy', 'Ayúdame a reservar una mesa para hoy')
+DO_TOPUP = _s('do.topup', 'Recarga mis primeros dólares', 'Quiero recargar mis primeros dólares')
+DO_RECEIVE = _s('do.receive', 'Recibe dólares de otra persona', 'Quiero recibir dólares de otra persona')
+PORTUGUESE.update({
+    DO_SEND.text: 'Envie dinheiro para alguém', DO_SEND.prompt: 'Quero enviar dinheiro para alguém',
+    DO_ABROAD.text: 'Envie dinheiro para outro país', DO_ABROAD.prompt: 'Quero enviar dinheiro para outro país',
+    DO_INVEST.text: 'Invista em uma ação', DO_INVEST.prompt: 'Quero investir em uma ação',
+    DO_BOOK.text: 'Reserve uma mesa para hoje', DO_BOOK.prompt: 'Me ajude a reservar uma mesa para hoje',
+    DO_TOPUP.text: 'Recarregue meus primeiros dólares', DO_TOPUP.prompt: 'Quero recarregar meus primeiros dólares',
+    DO_RECEIVE.text: 'Receba dólares de outra pessoa', DO_RECEIVE.prompt: 'Quero receber dólares de outra pessoa',
+})
+_CHIP_TEXTS = frozenset(' '.join(text.lower().split()) for pair in PORTUGUESE.items() for text in pair)
+
+
+# The question a "do" chip already covers: shown together they say the same thing twice.
+_SAME_AS = {'do.topup': 'first.how', 'do.receive': 'norail.receive', 'do.invest': 'invest.how',
+            'do.abroad': 'send.abroad'}
+
+
+def _without_same(chips):
+    shown = {_SAME_AS[s.id] for s in chips if s.id in _SAME_AS}
+    return [s for s in chips if s.id not in shown]
+
+
+def tapped_only():
+    """Our action chips' words, both languages, normalized: a tap on one asks for a flow, it never carries what to
+    pay, to whom or what to buy (engine.is_tapped_text), so it cannot unlock a code or a name typed earlier."""
+    chips = (DO_SEND, DO_ABROAD, DO_INVEST, DO_BOOK, DO_TOPUP, DO_RECEIVE,
+             FEATURE_BILLS, FEATURE_WHATSAPP, FEATURE_MAIL, FEATURE_SHOP)
+    words = [w for chip in chips for w in (chip.text, chip.prompt)]
+    return {_norm(w) for w in words + [PORTUGUESE.get(w, w) for w in words]}
+
+
+def _actions(state):
+    if state.employee or not state.personal:
+        return []
+    if state.funded:
+        return [DO_SEND, DO_INVEST if state.ondo_eligible else DO_ABROAD, DO_BOOK]
+    if state.country in RAIL_COUNTRIES:
+        return [DO_TOPUP, DO_BOOK]
+    return [DO_RECEIVE, DO_BOOK]
+
+
 def build(viewer, screen: str = '', request_meta=None) -> Suggestions:
     state = _state(viewer, request_meta)
     asked = _recently_asked(viewer)
@@ -631,14 +680,19 @@ def build(viewer, screen: str = '', request_meta=None) -> Suggestions:
         money = [s for s in ranked if s not in attention and s.id != 'pay.qr']
         personal = (attention + fresh([stock] if stock else []) + money[:1] + fresh([rate] if rate else [])
                     + theirs[:1] + money[1:] + theirs[1:])
-        personal = [s for s in {s.id: s for s in personal}.values() if s.id != ours.id]
+        # Then what to have it do: what Confío does for them that they don't use yet, and things to ask it to do.
+        # Their own facts and questions fill what is left, and our general suggestion comes last.
         feature = fresh([f for f in [_feature_chip(viewer, state, request_meta)] if f])
-        starters = personal[:MAX_STARTERS - 1 - len(feature)] + feature + [ours]
+        personal = attention + feature + fresh(_actions(state))[:2] + [s for s in personal if s not in attention]
+        personal = [s for s in {s.id: s for s in personal}.values() if s.id != ours.id]
+        starters = _without_same(personal + [ours])[:MAX_STARTERS]
     else:
         feature = fresh([f for f in [_feature_chip(viewer, state, request_meta)] if f])
-        # After what needs attention, before the rest of their situation.
+        # After what needs attention: what to have it do, then the rest of their situation.
         lead = [s for s in ranked if s in attention]
-        starters = (lead + feature + [s for s in ranked if s not in attention])[:MAX_STARTERS]
+        rest = [s for s in ranked if s not in attention]
+        doing = fresh(_actions(state))[:2]
+        starters = _without_same(list({s.id: s for s in lead + feature + doing + rest}.values()))[:MAX_STARTERS]
     lang = _chip_language(viewer, state)
     return Suggestions(hints=_translated(hints, lang), starters=_translated(starters, lang),
                        probe=probe_payload() if wants_probe(state) else None)

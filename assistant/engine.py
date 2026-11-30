@@ -861,7 +861,7 @@ INFORMATIONAL_PROMPTS = {
 }
 def is_tapped_text(message):
     """An informational suggestion or a first-use probe answer, sent by a tap."""
-    from .suggestions import GUIDE_ANSWERS, PROBE_ANSWERS
+    from .suggestions import GUIDE_ANSWERS, PROBE_ANSWERS, tapped_only
 
     from .guide import PORTUGUESE as GUIDE_PORTUGUESE
 
@@ -869,7 +869,8 @@ def is_tapped_text(message):
     labels = [label for _, label in PROBE_ANSWERS + GUIDE_ANSWERS]
     # The guide's answers in Portuguese too (guide.PORTUGUESE), tapped by people who write it.
     labels += [GUIDE_PORTUGUESE[label] for label in labels if label in GUIDE_PORTUGUESE]
-    return text in INFORMATIONAL_PROMPTS or text in {' '.join(label.lower().split()) for label in labels}
+    return (text in INFORMATIONAL_PROMPTS or text in tapped_only()
+            or text in {' '.join(label.lower().split()) for label in labels})
 
 
 # While the team owns a thread, the assistant still answers a plain question

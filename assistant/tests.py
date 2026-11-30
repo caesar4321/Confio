@@ -1842,15 +1842,16 @@ class SuggestionRankingTests(TestCase):
     def test_chips_are_written_from_the_persons_own_facts(self):
         """A stock they hold and the dollar in their currency, not a list of FAQs."""
         chips = self._home_chips(self._state(funded=True, country='BO'), holding='NVDA', rate=True)
-        self.assertEqual([s.id for s in chips][:3], ['own.stock', 'month.where', 'own.rate'])
-        self.assertEqual(chips[0].text, '¿Cómo va NVDA hoy?')
-        self.assertEqual(chips[0].prompt, '¿Cómo va NVDA hoy y por qué se movió?')
-        self.assertTrue(chips[-1].id.startswith('general.'))
+        # Things to have it do lead (2026-11-29); their own facts come right after.
+        self.assertEqual([s.id for s in chips], ['do.send', 'do.invest', 'own.stock', 'month.where'])
+        self.assertEqual(chips[2].text, '¿Cómo va NVDA hoy?')
+        self.assertEqual(chips[2].prompt, '¿Cómo va NVDA hoy y por qué se movió?')
         # No amounts and no names: chips show while the balance is hidden.
         self.assertFalse(any(ch.isdigit() or ch == '$' for s in chips for ch in s.text))
-        # Not yet funded: the first dollars lead, the dollar's price right after.
+        # Not yet funded: the first top-up leads (never also asked as a question), the dollar's price after.
         new = [s.id for s in self._home_chips(self._state(country='BO'), rate=True)]
-        self.assertEqual(new[:2], ['first.how', 'own.rate'])
+        self.assertEqual(new[:3], ['do.topup', 'do.book', 'own.rate'])
+        self.assertNotIn('first.how', new)
         # Asked today: it makes room, like any other chip.
         from . import suggestions
         asked = {suggestions._norm('¿A cuánto está el dólar hoy?')}
@@ -1891,13 +1892,11 @@ class SuggestionRankingTests(TestCase):
         self.assertEqual(len(ids), 4)
         # Their situation first, then exactly one general suggestion of ours.
         # (Pagar is the round button beside the chips: it gets no chip here.)
-        self.assertEqual(ids[:2], ['month.where', 'save.plus'])
+        self.assertEqual(ids, ['do.send', 'do.invest', 'month.where', 'save.plus'])
         self.assertNotIn('pay.qr', ids)
-        self.assertEqual([i for i in ids if i.startswith('general.')], [ids[-1]])
         # What needs attention still leads.
         waiting = self._home_chips(self._state(funded=True, topup_in_progress=True))
-        self.assertEqual(waiting[0].id, 'attention.topup')
-        self.assertTrue(waiting[-1].id.startswith('general.'))
+        self.assertEqual([s.id for s in waiting], ['attention.topup', 'do.send', 'do.invest', 'month.where'])
         # The five-tab app keeps its money chips as they were.
         self.assertFalse(any(s.id.startswith('general.') for s in self._build(self._state(funded=True)).starters))
 
@@ -1905,10 +1904,7 @@ class SuggestionRankingTests(TestCase):
         history = ['tradúceme esto al inglés', 'puedes traducir este párrafo', 'una receta con pollo', '¿cuánto tengo?']
         ids = [s.id for s in self._home_chips(self._state(funded=True), history=history)]
         # Asked most: offered again, as theirs, ahead of more money chips.
-        self.assertEqual(ids[:3], ['month.where', 'general.translate', 'save.plus'])
-        # Ours is something they have not tried, never a repeat of theirs.
-        self.assertTrue(ids[3].startswith('general.'))
-        self.assertNotIn(ids[3], ('general.translate', 'general.cook'))
+        self.assertEqual(ids, ['do.send', 'do.invest', 'month.where', 'general.translate'])
 
     def test_the_general_suggestion_is_the_same_all_day_and_differs_by_person(self):
         from datetime import datetime, timezone as dt_tz
@@ -1927,8 +1923,11 @@ class SuggestionRankingTests(TestCase):
 
     def test_a_general_chip_tapped_today_makes_room_for_another(self):
         from . import suggestions
-        fresh = self._home_chips(self._state(funded=True))[-1]
-        again = self._home_chips(self._state(funded=True), asked={suggestions._norm(fresh.prompt)})[-1]
+        # Where there is room for ours (an employee has no "do" chips of their own).
+        state = self._state(personal=False, employee=True)
+        fresh = self._home_chips(state)[-1]
+        self.assertTrue(fresh.id.startswith('general.'))
+        again = self._home_chips(state, asked={suggestions._norm(fresh.prompt)})[-1]
         self.assertTrue(again.id.startswith('general.'))
         self.assertNotEqual(again.id, fresh.id)
 
@@ -1987,7 +1986,8 @@ class SuggestionRankingTests(TestCase):
         result = self._build(self._state())
         self.assertEqual(result.hints[0].kind, 'probe')
         self.assertEqual(result.probe['id'], 'first_use_2026_10')
-        self.assertEqual(result.starters[0].id, 'first.how')
+        self.assertEqual(result.starters[0].id, 'do.topup')
+        self.assertNotIn('first.how', [s.id for s in result.starters])
         self.assertLessEqual(len(result.starters), 4)
 
     def test_attention_outranks_everything(self):
@@ -2001,8 +2001,8 @@ class SuggestionRankingTests(TestCase):
         self.assertEqual(ve.hints[0].id, 'norail.receive')
         funded = self._build(self._state(funded=True, ondo_eligible=False))
         self.assertIsNone(funded.probe)
-        self.assertIn('save.dollars', [s.id for s in funded.starters])
-        self.assertNotIn('invest.how', [s.id for s in funded.starters])
+        self.assertEqual([s.id for s in funded.starters][:2], ['do.send', 'do.abroad'])
+        self.assertFalse({'invest.how', 'do.invest', 'send.abroad'} & {s.id for s in funded.starters})
         employee = self._build(self._state(personal=False, employee=True))
         self.assertIsNone(employee.probe)
         self.assertNotIn('first.how', [s.id for s in employee.starters])

@@ -30,14 +30,14 @@ class PortugueseChipTests(SimpleTestCase):
     def test_brazil_gets_portuguese_chips(self):
         out = self.chips()
         texts = [s.text for s in out.starters]
-        self.assertIn('Como recebo dólares de outra pessoa?', texts)
+        self.assertIn('Receba dólares de outra pessoa', texts)   # the action chip, in Portuguese
         self.assertTrue(all(s.prompt == '' or not s.prompt.startswith('¿') for s in out.starters), texts)
         self.assertTrue(all(not s.text.startswith('¿') for s in out.hints))
 
     def test_the_persons_own_words_decide(self):
         # A Venezuelan in Brazil writes Spanish: Spanish chips.
         es = self.chips(history=['Quiero enviar dinero a mi mamá en Caracas'])
-        self.assertIn('¿Cómo recibo dólares de otra persona?', [s.text for s in es.starters])
+        self.assertIn('Recibe dólares de otra persona', [s.text for s in es.starters])
         # A Brazilian anywhere writes Portuguese; a tapped Spanish chip is not their words.
         pt = self.chips(country='AR', funded=True, history=['¿Cómo recibo dólares de otra persona?',
                                                             'Quero recarregar por Pix, não consigo'])
@@ -90,7 +90,7 @@ class ShowMePromiseTests(SimpleTestCase):
 class AuditFindingsTests(PortugueseChipTests):
     def test_no_signal_falls_back_to_country(self):
         out = self.chips(history=['oi', 'bom dia'])
-        self.assertIn('Como recebo dólares de outra pessoa?', [s.text for s in out.starters])
+        self.assertIn('Receba dólares de outra pessoa', [s.text for s in out.starters])
 
     def test_ticker_shape_is_one_ticker(self):
         from . import suggestions
