@@ -146,6 +146,9 @@ def third_party_text(value, limit=THIRD_PARTY_MAX_CHARS):
 # marks it as that one: the only action allowed to stand beside a card.
 # Screens whose job prepare_payment does in the chat (a code pasted, or who to pay).
 PREPARED_HERE = ('send', 'pay_qr')
+# A send to a wallet outside Confío, which only Enviar → Avanzado does.
+_OUTSIDE_WALLET = re.compile(r'(?i)\b(?:usdt|tether|binance|bep ?-?20|bsc|billetera externa|otra billetera|exchange|'
+                             r'wallet|metamask|trust ?wallet)\b|\b0x[0-9a-f]{6,}')
 LANGUAGE_NAMES = {'pt': 'portugués', 'en': 'inglés'}
 
 
@@ -2050,7 +2053,10 @@ class Toolbelt:
         # A card stays in the conversation and opens on a tap; only builds
         # whose Inicio is the chat know it (others get the screen opened).
         as_card = open_now is False and conversation_home(self.viewer.request_meta)
-        if as_card and destination in PREPARED_HERE and self.payments_ready():
+        # prepare_payment has no rail to an outside wallet: a USDT send is done on Enviar → Avanzado, so its card
+        # stays (Leonardo, 2026-12-01: "cambiar confío por usdt" got the way and no card to it).
+        outside = destination == 'send' and bool(_OUTSIDE_WALLET.search(getattr(self, 'last_user_message', '') or ''))
+        if as_card and destination in PREPARED_HERE and self.payments_ready() and not outside:
             # A payment or a send is prepared in this chat: a card to the screen is a way out of it.
             return {'ok': False, 'error': ('No dejes esa tarjeta: aquí mismo lo preparas con `prepare_payment` (que '
                                            'pegue el código o escriba a quién). Solo si pide abrir esa pantalla, '
@@ -3438,7 +3444,10 @@ def _keep_card_promise(belt, result):
 _FORM_PROMISE = re.compile(
     r'(?i)\bformularios?\b[^.!?\n]{0,40}\b(?:de abajo|aqu[ií] abajo|m[aá]s abajo)\b'
     r'|\ben\s+este\s+formulario\s*:'
-    r'|\bte\s+dej[oéa]\w*\s+(?:aqu[ií]\s+|abajo\s+)?(?:el|un)\s+formulario\b')
+    r'|\bte\s+dej[oéa]\w*\s+(?:aqu[ií]\s+|abajo\s+)?(?:el|un)\s+formulario\b'
+    # "Aquí abajo puedes escribir el monto en bolivianos…" with nothing under it (Joel, 2026-11-30).
+    r'|\b(?:aqu[ií]\s+)?abajo\s+(?:puedes|pod[eé]s|tienes\s+que)?\s*(?:escrib\w*|pon(?:er|é)?|complet\w*|eleg\w*|elig\w*|llen\w*)\s+'
+    r'(?:el|la|tu|los)\s+(?:monto|cantidad|datos)\b')
 _DANGLING = re.compile(r'(?i)(?:\baquí(?:\s+mismo|\s+abajo)?|\bformulario)\s*:$')
 _LIST_MARK = re.compile(r'^\s*(?:\d+[.)]|[-*•])\s*$')
 # Which form a promise means, by its words; only a form this person can be handed counts.
