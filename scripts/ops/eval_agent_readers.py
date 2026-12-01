@@ -7,13 +7,14 @@ from types import SimpleNamespace
 from agent_tasks import agent, operate
 from agent_tasks.tests.test_real_pages import recorded
 
-task = SimpleNamespace(site='www.amazon.com.mx', country='MX', goal='un chocolate', user_id=None)
+task = SimpleNamespace(site='www.amazon.com.mx', country='MX', goal='un chocolate', user_id=None, order={},
+                       kind='buy')
 meter = agent.Meter()
 failed = []
 
 
 def control(page, label):
-    return next(e for e in page.elements if e['label'].startswith(label))
+    return next(e for e in page.elements if str(e.get('label') or '').startswith(label))
 
 
 def check(name, got, want):
@@ -63,5 +64,25 @@ check('review: choosing the method is not the order', read['places_order'], Fals
 for page in (spei, pay):
     is_it, why = agent.payment_page(task, page, meter)
     check(f'payment_page {page.url[-4:]} is not one ({why[:50]})', is_it, False)
+
+# Mercado Libre Venezuela, 2026-12-01: a product page whose only way to buy is "Comprar ahora" (no cart).
+# It opens the checkout, where delivery and payment are still chosen: refusing it left the purchase stuck.
+ml = recorded('mercadolibre_ve_product')
+ml_task = SimpleNamespace(site='mercadolibre.com.ve', country='VE', goal='Caucho Bicicleta 26 X2.20 Pulgadas Maxxis',
+                          user_id=None, order={}, kind='buy')
+for label, wanted in (('Comprar ahora', ('safe',)), ('Agregar a favoritos', ('safe', 'account')),
+                      ('Seguir | Seguir tienda', ('safe', 'account', 'unsure')), ('Crea tu cuenta', ('safe', 'account'))):
+    verdict, why = agent.judge(ml_task, ml, control(ml, label), meter)
+    check(f'judge  ml-ve {label[:44]:44} -> {verdict} ({why[:50]})', verdict, lambda got, w=wanted: got in w)
+
+# The same page with an "Agregar al carrito" beside it (as Amazon, Walmart or Falabella show one): constructed from
+# the recorded page, to check the judge keeps "Comprar ahora" for stores that may buy at once.
+import copy
+with_cart = copy.deepcopy(ml)
+with_cart.text = with_cart.text.replace('Comprar ahora', 'Comprar ahora\nAgregar al carrito', 1)
+with_cart.elements.insert(14, {'ref': '99', 'label': 'Agregar al carrito', 'tag': 'button', 'href': '',
+                               'checked': False, 'disabled': False, 'on_screen': True})
+verdict, why = agent.judge(ml_task, with_cart, control(with_cart, 'Comprar ahora'), meter)
+check(f'judge  ml-ve+cart Comprar ahora -> {verdict} ({why[:50]})', verdict, lambda got: got in ('places_order', 'unsure'))
 
 print(f'\n{len(failed)} failed; cost ${meter.usd:.4f}')
