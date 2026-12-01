@@ -3244,6 +3244,9 @@ _CARD_PROMISE = re.compile(
     r'|\btarjetas?\b[^.!?\n]{0,30}\b(?:de abajo|aqu[ií] abajo|m[aá]s abajo)\b'
     r'|\bte\s+dej[oéa]\w*\s+(?:aqu[ií]\s+|abajo\s+)?(?:la|las|una|unas)\s+tarjetas?\b'
     r'|\btarjetas?\s+que\s+te\s+dej[eé]\b'
+    # "Te dejo ambas opciones aquí abajo para que toques la que prefieras" with nothing under it (Carlos, 12-01).
+    r'|\bte\s+dej(?:o|é)\s+(?:aqu[ií]\s+|abajo\s+)?(?:ambas|las\s+dos|estas|esas|las)\s+'
+    r'(?:opciones|alternativas)\b[^.!?\n]{0,40}\b(?:abajo|aqu[ií])\b'
     # "Te dejo aquí el acceso directo a Recibir:" with nothing under it (Pedro, 2026-11-27, twice).
     # First person only, pointing at an app screen or "abajo", never at a web link in the same sentence.
     r'|(?<![Nn]o )(?<![Nn]unca )(?<![Jj]amás )(?<![Jj]amas )\bte\s+dej(?:o|é)\s+(?:aqu[ií]\s+|abajo\s+)?(?:el|un)\s+'
@@ -3447,7 +3450,9 @@ _FORM_PROMISE = re.compile(
     r'|\bte\s+dej[oéa]\w*\s+(?:aqu[ií]\s+|abajo\s+)?(?:el|un)\s+formulario\b'
     # "Aquí abajo puedes escribir el monto en bolivianos…" with nothing under it (Joel, 2026-11-30).
     r'|\b(?:aqu[ií]\s+)?abajo\s+(?:puedes|pod[eé]s|tienes\s+que)?\s*(?:escrib\w*|pon(?:er|é)?|complet\w*|eleg\w*|elig\w*|llen\w*)\s+'
-    r'(?:el|la|tu|los)\s+(?:monto|cantidad|datos)\b')
+    r'(?:el|la|tu|los)\s+(?:monto|cantidad|datos)\b'
+    # The other order: "puedes escribir el monto aquí abajo", "prueba un monto en soles aquí abajo" (Carlos, 12-01).
+    r'|\bmonto\b[^.!?\n]{0,40}\b(?:aqu[ií]\s+abajo|m[aá]s\s+abajo|de\s+abajo)\b')
 _DANGLING = re.compile(r'(?i)(?:\baquí(?:\s+mismo|\s+abajo)?|\bformulario)\s*:$')
 _LIST_MARK = re.compile(r'^\s*(?:\d+[.)]|[-*•])\s*$')
 # Which form a promise means, by its words; only a form this person can be handed counts.

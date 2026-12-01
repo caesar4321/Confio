@@ -77,6 +77,8 @@ def detect(mail, today, conversation=None):
         'appointment (cita, turno o reunión con fecha), delivery (un envío o paquete en camino o por retirar), '
         'money (le enviaron dinero, un reembolso o un cobro a su favor). Usa none para publicidad, boletines, '
         'avisos automáticos sin nada que hacer, pagos ya hechos, avisos que parecen estafa y cualquier duda. '
+        'También none para el aviso de una red social (TikTok, Instagram, Facebook, LinkedIn, X…) de que alguien le '
+        'escribió o comentó allí: se responde en esa red, no por correo. '
         'También none para cambios de precios, de términos, de políticas o de servicio que una empresa anuncia: '
         'deadline es solo cuando la persona misma tiene que hacer un trámite o un pago antes de esa fecha. '
         'due_date: AAAA-MM-DD solo si el correo la dice. amount: número con punto decimal solo si lo dice. '
@@ -88,6 +90,8 @@ def detect(mail, today, conversation=None):
     kind = found.get('kind')
     if kind not in KINDS:
         return None
+    if kind == 'reply' and _social_notice(mail):
+        return None  # "marichu te envió un mensaje" by TikTok's mail: answered in TikTok (2026-12-01)
     due = found.get('due_date')
     try:
         due = date.fromisoformat(due) if isinstance(due, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', due) else None
@@ -110,6 +114,23 @@ def detect(mail, today, conversation=None):
         amount = currency = None
     return {'kind': kind, 'due_date': due, 'amount': str(amount) if amount else None, 'currency': currency,
             'summary': _summary(found.get('summary')), 'replies': _replies(found.get('replies'), kind)}
+
+
+# A social network's own notice that someone wrote there. Its mail is never a person waiting for a reply.
+SOCIAL_DOMAINS = ('tiktok.com', 'instagram.com', 'facebookmail.com', 'facebook.com', 'linkedin.com', 'x.com',
+                  'twitter.com', 'threads.net', 'snapchat.com', 'pinterest.com', 'discord.com', 'reddit.com',
+                  'redditmail.com', 'youtube.com', 'telegram.org')
+
+
+def _social_notice(mail) -> bool:
+    try:
+        found = text.addresses(mail.headers.get('from'))
+    except Exception:  # noqa: BLE001 - not known: judged as before
+        return False
+    if len(found) != 1:
+        return False
+    domain = found[0].rpartition('@')[2].lower()
+    return any(domain == d or domain.endswith('.' + d) for d in SOCIAL_DOMAINS)
 
 
 def _replies(value, kind) -> list:
