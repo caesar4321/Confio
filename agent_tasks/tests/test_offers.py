@@ -337,3 +337,42 @@ class SchemaTests(OffersBase):
                          ('audífonos', None, 'mercadolibre.com.mx', 'Confío la paga'))
         # The product's page stays on the server: the app sends back only which offer.
         self.assertFalse(hasattr(shown.offers[0], 'href'))
+
+
+class SizeTests(OffersBase):
+    """Prod 2026-12-01 (VE): "20 pulgadas" offered a «26 X2.20» tyre: the 20 was its width's decimals."""
+    VE = [item('Caucho Bicicleta 26 X2.20 Pulgadas Maxxis', 'Mercado Libre', 'Bs. 38.062,16', 1),
+          item('Caucho Para Bicicleta Rin 20 Nylon', 'Mercado Libre', 'Bs. 9.213,79', 2),
+          item('Caucho 20x1.95 Kenda', 'Tienda Bici', 'Bs. 12.000,00', 3),
+          item('Caucho 24 X 1.95', 'Otra Tienda', 'Bs. 8.000,00', 4)]
+
+    def test_a_named_size_is_checked_in_each_title(self):
+        self.assertEqual(offers.sizes('caucho bicicleta 20 pulgadas'), {'20'})
+        self.assertEqual(offers.sizes('caucho rin 20 y 26'), {'20', '26'})
+        self.assertEqual(offers.sizes('zapatillas talla 42'), {'42'})
+        self.assertEqual(offers.sizes('rin 26 o 27.5'), {'26', '27.5'})
+        self.assertEqual(offers.sizes('rodado 27,5'), {'27.5'})
+        self.assertEqual(offers.sizes('zapatos talla 38 1/2'), {'38.5'})
+        self.assertEqual(offers.sizes('talla 38-40'), {'38', '40'})
+        self.assertEqual(offers.sizes('talla 42 o 43, usado, 120'), {'42', '43'})
+        self.assertEqual(offers.sizes('tamanho 40'), {'40'})
+        self.assertEqual(offers.sizes('perfume tamaño 100 ml'), set())   # a volume, not a size
+        self.assertTrue(offers.fits_size('Cubierta 27,5 x 2.1', {'26', '27.5'}))
+        self.assertTrue(offers.fits_size('Zapato 38 1/2', {'38.5'}))
+        self.assertFalse(offers.fits_size('Zapato 38', {'38.5'}))
+        # A bare number, a price, a quantity or a model is never a size.
+        for query in ('caucho bici 20', 'iphone 15 128gb', '2 cauchos', 'menos de 300 dólares'):
+            self.assertEqual(offers.sizes(query), set(), query)
+        self.assertFalse(offers.fits_size('Caucho Bicicleta 26 X2.20 Pulgadas', {'20'}))
+        for title in ('Caucho Para Bicicleta Rin 20 Nylon', 'Caucho 20x1.95', 'Tripa 20" válvula', '2.20 x 20'):
+            self.assertTrue(offers.fits_size(title, {'20'}), title)
+
+    def test_offers_of_another_size_are_not_offered(self):
+        self.answers['shopping'] = {'shopping': self.VE}
+        titles = [one['title'] for one in offers.search(self.user, 'caucho bicicleta 20 pulgadas', 'VE')]
+        self.assertIn('Caucho Para Bicicleta Rin 20 Nylon', titles)
+        self.assertNotIn('Caucho Bicicleta 26 X2.20 Pulgadas Maxxis', titles)
+        self.assertNotIn('Caucho 24 X 1.95', titles)
+        # No size named: Google's results as they come.
+        everything = offers.search(self.user, 'caucho bicicleta', 'VE')
+        self.assertIn('Caucho Bicicleta 26 X2.20 Pulgadas Maxxis', [one['title'] for one in everything])

@@ -251,6 +251,52 @@ def _query_key(query, country):
     return f'{TAG}:q:{digest}'
 
 
+# A size the person named: a number right after "rin", "aro", "rodado", "talla", "número", "size", "tamanho", or
+# right before "pulgadas", "polegadas", "inch" or an inch mark; with sizes listed beside it ("rin 26 o 27.5",
+# "talla 38-40"). Only those: a price, a volume or a quantity is never a size.
+_NUM = r'\d{2,3}(?:[.,]\d)?(?:\s*(?:1/2|½))?'
+_SIZE_BEFORE = r'(?:rin|rines|aro|rodado|talla|tallas|numero|número|size|tamanho)'
+_SIZE_AFTER = r'(?:pulgadas?|pulg|polegadas?|inch(?:es)?|"|”|\'\')'
+_SIZE_IN_QUERY = re.compile(rf'\b{_SIZE_BEFORE}\s*({_NUM})(?![\d]|[.,]\d)|(?<![\d.,])({_NUM})\s*{_SIZE_AFTER}', re.I)
+_MORE_SIZES = re.compile(rf'\s*(?:\by\b|\be\b|\bo\b|\bou\b|\bor\b|\ba\b|,|/|-)\s*({_NUM})(?![\d]|[.,]\d)', re.I)
+
+
+def _size(text):
+    text = re.sub(r'\s+', '', text).replace(',', '.')
+    if text.endswith(('1/2', '½')):
+        whole = text[:-3] if text.endswith('1/2') else text[:-1]
+        return f'{whole}.5'
+    return text[:-2] if text.endswith('.0') else text
+
+
+def sizes(query):
+    """The sizes the person named in `query` ("20 pulgadas", "rin 26 o 27.5", "talla 38 1/2"), as strings."""
+    query, found = str(query or ''), set()
+    for match in _SIZE_IN_QUERY.finditer(query):
+        found.add(_size(match.group(1) or match.group(2)))
+        at = match.end(1) if match.group(1) else match.end(2)
+        while (more := _MORE_SIZES.match(query, at)) is not None:   # sizes listed right beside it
+            found.add(_size(more.group(1)))
+            at = more.end()
+    return found
+
+
+def fits_size(title, wanted):
+    """The title carries one of the wanted sizes as that number: "26 X2.20" is a 26 with a 2.20 width, never a
+    20; a 38.5 is "38.5", "38,5" or "38 1/2"."""
+    if not wanted:
+        return True
+    title = str(title or '')
+    for size in wanted:
+        whole, _, decimal = size.partition('.')
+        number = rf'{whole}[.,]{decimal}' if decimal else whole
+        if decimal == '5':
+            number = rf'{whole}(?:[.,]5|\s*(?:1/2|½))'
+        if re.search(rf'(?<![\d.,]){number}(?![\d]|[.,]\d)', title):
+            return True
+    return False
+
+
 def search(user, query, country, *, meta=None):
     """The best offers across stores for `query` in `country`, or OffersRefused."""
     from assistant.market import clean_web_query
@@ -270,7 +316,10 @@ def search(user, query, country, *, meta=None):
                      'shopping')
         items = [item for item in (data.get('shopping') or []) if isinstance(item, dict)][:40]
         cache.set(key, items, conf.get('AGENT_OFFERS_CACHE_SECONDS'))
-    return rank(items, country, cheapest=cheap(query), meta=meta)
+    wanted = sizes(query)
+    # A size they named is a fact to check, not a word to search: an offer of another size is not offered.
+    return rank([item for item in items if fits_size(item.get('title'), wanted)], country, cheapest=cheap(query),
+                meta=meta)
 
 
 def _words(text):
