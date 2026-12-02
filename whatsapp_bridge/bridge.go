@@ -34,9 +34,14 @@ type device struct {
 	until    time.Time
 	cancel   context.CancelFunc
 	paired   bool
-	dropping bool       // being removed: a PairSuccess landing now logs the device straight out
-	refused  bool       // paired, but not to be kept (another number, or dropping): passes nothing on
-	sendMu   sync.Mutex // one send at a time per person, at a person's pace
+	dropping bool // being removed: a PairSuccess landing now logs the device straight out
+	refused  bool // paired, but not to be kept (another number, or dropping): passes nothing on
+	// Codes of this pairing: one asked at a time (so the last one asked is the last one Django hears), when the
+	// current one was given, and how many WhatsApp asked for beyond the ones that lapsed by themselves.
+	codeMu    sync.Mutex
+	codeAt    time.Time
+	refreshes int
+	sendMu    sync.Mutex // one send at a time per person, at a person's pace
 }
 
 type bridge struct {

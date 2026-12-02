@@ -56,7 +56,7 @@ func (b *bridge) pair(link, grant, phone, country string, seconds int) (string, 
 	}
 	d := &device{link: link, grant: grant, phone: phone, country: country, started: time.Now(),
 		until: time.Now().Add(time.Duration(seconds) * time.Second)}
-	d.client = whatsmeow.NewClient(b.container.NewDevice(), newPairingLog())
+	d.client = whatsmeow.NewClient(b.container.NewDevice(), newPairingLog(func(asked time.Time) { b.refreshCode(d, asked) }))
 	// Paired from the same place it will live: the person's country, from the first socket on.
 	if err := b.route(d); err != nil {
 		log.Printf("link %s: %v", link, err)
@@ -72,7 +72,9 @@ func (b *bridge) pair(link, grant, phone, country string, seconds int) (string, 
 	b.devices[link] = d
 	b.mu.Unlock()
 
+	d.codeMu.Lock() // the first code too: nothing asks another while it is being given
 	code, err := b.askCode(ctx, d, true)
+	d.codeMu.Unlock()
 	if err != nil {
 		if dropErr := b.drop(context.Background(), d, false); dropErr != nil {
 			log.Printf("link %s: %v", link, dropErr)
@@ -123,8 +125,52 @@ func (b *bridge) askCode(ctx context.Context, d *device, push bool) (string, err
 		log.Printf("link %s: pair code refused: %v", d.link, err)
 		return "", errWhatsApp
 	}
+	b.mu.Lock()
+	d.codeAt = time.Now()
+	b.mu.Unlock()
 	go b.watchCodes(ctx, d, qr)
 	return code, nil
+}
+
+// How many codes one pairing gives because WhatsApp asked (a wrong or lapsed code typed on the phone asks one).
+const maxRefreshes = 5
+
+// mayRefresh: a code asked for at `asked` is given only to the pairing still waiting, with time left to type it,
+// not past its count, and only if no newer code was given meanwhile.
+func mayRefresh(current, paired bool, until, codeAt, asked, now time.Time, refreshes int) bool {
+	return current && !paired && now.Before(until.Add(-20*time.Second)) && refreshes < maxRefreshes &&
+		!codeAt.After(asked)
+}
+
+// refreshCode: WhatsApp said the code on screen is no longer good (the person typed one that had just been
+// replaced, or a wrong one). A new one is asked on the same socket and sent to Django like a lapsed code's.
+func (b *bridge) refreshCode(d *device, asked time.Time) {
+	d.codeMu.Lock()
+	defer d.codeMu.Unlock()
+	b.mu.Lock()
+	ok := mayRefresh(b.devices[d.link] == d && !d.dropping, d.paired, d.until, d.codeAt, asked, time.Now(), d.refreshes)
+	if ok {
+		d.refreshes++
+	}
+	b.mu.Unlock()
+	if !ok {
+		return
+	}
+	// Held briefly: the lapsed-code renewal waits behind this, and an answer that never comes must not hold it.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	// No push to the phone: the person is already on WhatsApp's code screen.
+	code, err := d.client.PairPhone(ctx, d.phone, false, whatsmeow.PairClientChrome, displayName)
+	if err != nil {
+		// The socket may be closing for its own new code (watchCodes): that one replaces this.
+		log.Printf("op=refresh_code link=%s result=failed: %v", d.link, err)
+		return
+	}
+	b.mu.Lock()
+	d.codeAt = time.Now()
+	b.mu.Unlock()
+	log.Printf("op=refresh_code link=%s result=ok", d.link)
+	b.enqueue(context.Background(), d.link, d.grant, "code", map[string]any{"code": code})
 }
 
 func (b *bridge) watchCodes(ctx context.Context, d *device, qr <-chan whatsmeow.QRChannelItem) {
@@ -140,12 +186,15 @@ func (b *bridge) watchCodes(ctx context.Context, d *device, qr <-chan whatsmeow.
 				return // expirePairings ends it
 			}
 			// No second push to the phone: the person already has WhatsApp open on the code screen.
+			d.codeMu.Lock()
 			code, err := b.askCode(ctx, d, false)
+			if err == nil {
+				b.enqueue(context.Background(), d.link, d.grant, "code", map[string]any{"code": code})
+			}
+			d.codeMu.Unlock()
 			if err != nil {
 				log.Printf("link %s: asking a new code failed: %v", d.link, err)
-				return
 			}
-			b.enqueue(context.Background(), d.link, d.grant, "code", map[string]any{"code": code})
 			return // the new socket has its own watcher
 		case item.Event == whatsmeow.QRChannelEventPasskeyRequest:
 			// WhatsApp asks this device to prove the account's passkey (WhatsApp Web does it in the browser). A

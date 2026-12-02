@@ -515,3 +515,56 @@ func TestPairingLogKeepsTheShapeNotTheValues(t *testing.T) {
 		t.Fatalf("logged: %s", got)
 	}
 }
+
+func TestPairingLogHearsWhatsAppAskForANewCode(t *testing.T) {
+	var lines []string
+	asked := make(chan struct{}, 4)
+	l := pairingLog{Logger: captureLog{&lines}, refresh: func(time.Time) { asked <- struct{}{} }}.Sub("Recv")
+	// The phone's own step, and other modules' lines, ask nothing.
+	l.Debugf("%s", `<notification type="link_code_companion_reg"><link_code_companion_reg stage="primary_hello"><link_code_pairing_ref>R</link_code_pairing_ref></link_code_companion_reg></notification>`)
+	l.Debugf("%s", `<message from="59171234567@s.whatsapp.net">stage="refresh_code"</message>`)
+	pairingLog{Logger: captureLog{&lines}, refresh: func(time.Time) { asked <- struct{}{} }}.Sub("Send").Debugf("%s",
+		`<link_code_companion_reg stage="refresh_code"></link_code_companion_reg>`)
+	select {
+	case <-asked:
+		t.Fatal("asked for a code nobody asked for")
+	case <-time.After(100 * time.Millisecond):
+	}
+	l.Debugf("%s", `<notification from="s.whatsapp.net" id="1" t="2" type="link_code_companion_reg"><link_code_companion_reg force_manual_refresh="false" stage="refresh_code"><link_code_pairing_ref>R</link_code_pairing_ref></link_code_companion_reg></notification>`)
+	select {
+	case <-asked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("refresh_code was not heard")
+	}
+	// The time handed on is when the stanza came, not when the callback got to run: a code given in between
+	// must count as newer.
+	when := make(chan time.Time, 1)
+	late := pairingLog{Logger: captureLog{&lines}, refresh: func(at time.Time) {
+		time.Sleep(50 * time.Millisecond)
+		when <- at
+	}}.Sub("Recv")
+	late.Debugf("%s", `<notification type="link_code_companion_reg"><link_code_companion_reg stage="refresh_code"></link_code_companion_reg></notification>`)
+	returned := time.Now()
+	if at := <-when; at.After(returned) {
+		t.Fatalf("asked at %v, after the stanza was read at %v", at, returned)
+	}
+}
+
+func TestMayRefreshOnlyTheWaitingPairingWithTimeLeft(t *testing.T) {
+	now := time.Now()
+	until, codeAt, asked := now.Add(5*time.Minute), now.Add(-time.Minute), now.Add(-time.Second)
+	if !mayRefresh(true, false, until, codeAt, asked, now, 0) {
+		t.Fatal("a waiting pairing asked by WhatsApp gets a new code")
+	}
+	for name, ok := range map[string]bool{
+		"replaced or dropping":        mayRefresh(false, false, until, codeAt, asked, now, 0),
+		"already paired":              mayRefresh(true, true, until, codeAt, asked, now, 0),
+		"no time left to type it":     mayRefresh(true, false, now.Add(10*time.Second), codeAt, asked, now, 0),
+		"past its count":              mayRefresh(true, false, until, codeAt, asked, now, maxRefreshes),
+		"a newer code was just given": mayRefresh(true, false, until, now, asked, now, 0),
+	} {
+		if ok {
+			t.Fatalf("%s: no new code", name)
+		}
+	}
+}
