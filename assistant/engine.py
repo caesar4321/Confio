@@ -3247,6 +3247,9 @@ _CARD_PROMISE = re.compile(
     # "Te dejo ambas opciones aquí abajo para que toques la que prefieras" with nothing under it (Carlos, 12-01).
     r'|\bte\s+dej(?:o|é)\s+(?:aqu[ií]\s+|abajo\s+)?(?:ambas|las\s+dos|estas|esas|las)\s+'
     r'(?:opciones|alternativas)\b[^.!?\n]{0,40}\b(?:abajo|aqu[ií])\b'
+    # "Toca la opción que necesites aquí abajo." with nothing under it (eullyin, 2026-12-02). Only "aquí abajo":
+    # "toca la opción de abajo" is as often a step on a bank's or the app's own screen.
+    r'|\bto(?:ca|cá|que)\s+(?:la|una|las)\s+opci(?:ón|on|ones)\b[^.!?\n]{0,40}\baqu[ií]\s+abajo\b'
     # "Te dejo aquí el acceso directo a Recibir:" with nothing under it (Pedro, 2026-11-27, twice).
     # First person only, pointing at an app screen or "abajo", never at a web link in the same sentence.
     r'|(?<![Nn]o )(?<![Nn]unca )(?<![Jj]amás )(?<![Jj]amas )\bte\s+dej(?:o|é)\s+(?:aqu[ií]\s+|abajo\s+)?(?:el|un)\s+'
@@ -3400,6 +3403,14 @@ def _with_previous(sentences, promised):
     return out
 
 
+# The promises of a choice among cards (the two option alternatives of _CARD_PROMISE). A card promised as
+# "la tarjeta" that also says "elige la opción que prefieras" is still that one card.
+_OPTIONS_PROMISED = re.compile(
+    r'(?i)\bte\s+dej(?:o|é)\s+(?:aqu[ií]\s+|abajo\s+)?(?:ambas|las\s+dos|estas|esas|las)\s+'
+    r'(?:opciones|alternativas)\b[^.!?\n]{0,40}\b(?:abajo|aqu[ií])\b'
+    r'|\bto(?:ca|cá|que)\s+(?:la|una|las)\s+opci(?:ón|on|ones)\b[^.!?\n]{0,40}\baqu[ií]\s+abajo\b')
+
+
 def _keep_card_promise(belt, result):
     """A reply that promises a card the turn never made (Gemini did, 2026-11-26:
     "te dejo la tarjeta de Recibir" and nothing under it). Code makes it when the
@@ -3424,7 +3435,10 @@ def _keep_card_promise(belt, result):
             # "Primero verifica tu identidad. Toca la tarjeta de abajo." names no screen, but the card is
             # Verificación, never the Recibir said further on (Roberto, 2026-11-29).
             named = {'Verificación'}
-        named = named or set(_ANY_SCREEN.findall(reply))
+        # "Toca la opción que necesites aquí abajo" offers a choice: not the one screen the reply happens to
+        # capitalise elsewhere ("usar Efectivo con un agente", eullyin 2026-12-02). The card model picks, or none.
+        offers_choice = any(_OPTIONS_PROMISED.search(sentence) for sentence in promised)
+        named = named or (set() if offers_choice else set(_ANY_SCREEN.findall(reply)))
         named.discard('Inicio')  # there Inicio is this conversation, not a screen
         keys = {_PROMISE_SCREEN_WORDS[word] for word in named}
         if len(keys) == 1:
