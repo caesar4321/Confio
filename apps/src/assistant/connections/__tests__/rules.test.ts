@@ -57,7 +57,11 @@ describe('what each state says', () => {
 describe('mentions', () => {
   const said = (body: string) => mentionsConnections([{ role: 'user', body }, { role: 'assistant', body: 'ok' }]);
   it.each(['¿puedes leer mi correo?', 'revisa Gmail', 'qué tengo en mi calendario', 'mis citas de hoy', 'lê meus e-mails', 'revisa mis mails', 'conecta el correo electrónico',
-    '¿qué hay en mi bandeja?'])(
+    '¿qué hay en mi bandeja?', 'Lee mis mensajes de WhatsApp', '¿Qué me escribió Juan por WhatsApp?',
+    '¿Me llegó algún correo del banco?', 'revisa si hay algún correo nuevo', 'me respondieron por wsp?',
+    'Conecta mi WhatsApp y avísame lo importante', 'Conecta mi correo y avísame qué tengo que pagar',
+    'me llego algun correo del banco', 'me escreveu no WhatsApp o João', 'lê minhas mensagens do whatsapp',
+    'chegou algum email do banco?'])(
     'yes: %s', (body) => expect(said(body)).toBe(true));
   it.each([
     'manda 20 a Juan', 'quiero ver mi agenda de contactos', 'cómo va el bitcoin', 'cambiar de gmailero',
@@ -67,8 +71,23 @@ describe('mentions', () => {
     'me robaron el celular y no puedo acceder a mi correo', 'perdí el acceso, no puedo ver mi correo',
     'no puedo ver el correo con mi frase de recuperación', 'revisa mi correo, te mandé el comprobante del depósito',
     'revisa el correo de verificación de mi identidad', 'tengo eventos raros en mi billetera', 'no quiero conectar mi correo',
+    'me mandó 20 dólares por WhatsApp', 'invítalo por WhatsApp', 'me escribió Juan', 'me llegó el dinero',
+    'revisa si me llegó el código al correo',
+    'me llegó un mensaje por WhatsApp de alguien que dice ser de Confío', 'me llegó un correo de Confío pidiendo mis datos, es real?',
+    'me llegó al correo un link para validar mi cuenta', 'me dijeron por WhatsApp que tengo que pagar una comisión',
+    'me llegaron 50 por whatsapp', 'me escribió por WhatsApp que ya me pagó', 'me dijo que te escriba por whatsapp',
+    'mira mis mensajes de whatsapp de mi mamá y mándale 20', 'te lo mando por WhatsApp',
   ])(
     'no: %s', (body) => expect(said(body)).toBe(false));
+  it('a question sent in two messages counts, as before only the turn just answered', () => {
+    const user = (body: string) => ({ role: 'user', body });
+    const answer = { role: 'assistant', body: 'ok' };
+    expect(mentionsConnections([user('Lee mis mensajes de WhatsApp'), user('porfa'), answer])).toBe(true);
+    expect(mentionsConnections([user('Lee mis mensajes de WhatsApp'), user('porfa')])).toBe(true);
+    // An older turn, answered and followed by another question, no longer shows it.
+    expect(mentionsConnections([user('Lee mis mensajes de WhatsApp'), answer, user('gracias'), answer])).toBe(false);
+    expect(mentionsConnections([user('Lee mis mensajes de WhatsApp'), answer, answer])).toBe(false);
+  });
   it('the assistant saying it does not count', () =>
     expect(mentionsConnections([{ role: 'assistant', body: 'tu Gmail' }])).toBe(false));
 });

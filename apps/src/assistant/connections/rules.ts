@@ -148,8 +148,19 @@ const ASK = '(?:lee[rs]?|leas|revis[a-záéíóú]*|mira[rs]?|busca[rs]?|conect[
   + '|sincroniz[a-záéíóú]*|acced[a-záéíóú]*|resum[a-záéíóú]*|organiz[a-záéíóú]*|chec[a-záéíóú]*|chequ?e[a-záéíóú]*'
   + '|ver|veas|tengo|tienes|hay|lê|ler)';
 const THING = '(?:whats ?app|wsp|gmail|correos?|e-?mails?|mails?|bandeja|inbox|calendarios?|google calendar|citas|eventos|reuniones)';
+// Words between the ask and the thing: "lee mis mensajes de WhatsApp", "revisa si hay algún correo nuevo".
+const FILLER = '(?:a|al|con|de|del|en|el|la|los|las|mi|mis|tu|meu|meus|minhas|últimos|últimas|mensajes|mensagens|chats'
+  + '|alg[uú]n|alguna|algo|nuevos?|nuevas?|si|por|no|na|do|da|pelo|pela|algum|alguma)';
+// What someone sent them there: "¿qué me escribió Juan por WhatsApp?", "¿me llegó algún correo del banco?"
+// (2026-12-02: the assistant pointed to this button and none was shown).
+// Not "me dijeron por WhatsApp que…": that is what someone asked of them (often a scam), not their mail.
+const RECEIVED = '(?:(?:me|nos)\\s+(?:escribi[óo]|escribieron|respondi[óo]|respondieron|contest[óo]|contestaron|lleg[óo]'
+  + '|llegaron|escreveu|escreveram|respondeu)|(?:(?:me|nos)\\s+)?(?:chegou|chegaram))';
 const INTENT = new RegExp(
-  `${START}${ASK}\\s+(?:(?:a|al|con|de|en|el|la|los|las|mi|mis|tu|meu|meus|últimos)\\s+){0,3}${THING}${END}`
+  `${START}${ASK}\\s+(?:${FILLER}\\s+){0,4}${THING}${END}`
+  // No digits in between: "me llegaron 50 por WhatsApp" is money.
+  + `|${START}${RECEIVED}${END}[^.?!\\n0-9]{0,40}?${START}(?:por|en|a|al|alg[uú]n|alguna|un|una|ning[uú]n|ninguna|el|mi`
+  + `|no|na|pelo|pela|algum|alguma|um|uma|meu)\\s+(?:mi\\s+|meu\\s+)?${THING}${END}`
   + `|${START}mis (?:citas|eventos|reuniones) (?:de|para) (?:hoy|mañana|esta semana)${END}`,
   'i',
 );
@@ -157,19 +168,30 @@ const INTENT = new RegExp(
 const OTHER_MATTER = new RegExp(
   `${START}(?:c[óo]digo|clave|contraseña|frase|cambi[a-záéíóú]*|fals[oa]s?|estaf[a-záéíóú]*|phishing|hack[a-záéíóú]*`
   + '|rob[a-záéíóú]*|perd[ií][a-záéíóú]*|sospech[a-záéíóú]*|rar[oa]s?|recuper[a-záéíóú]*|verific[a-záéíóú]*'
-  + '|comprobante|dep[óo]sito|retiro|recarga|billetera|no (?:puedo|quiero|conectes|leas|revises))'
+  + '|comprobante|dep[óo]sito|retiro|recarga|billetera|no (?:puedo|quiero|conectes|leas|revises)'
+  // Someone asking for money or data, or a payment to make: answered as that, never with a connect button.
+  + '|dice ser|link|enlace|premio|gan[éeo]|datos|valid[a-záéíóú]*|comisi[óo]n|dinero|plata|d[óo]lares|pag[óo]|pagaron'
+  + '|m[áa]nd[a-záéíóú]*le|env[ií]a[a-záéíóú]*|transfi[a-záéíóú]*)'
   + END,
   'i',
 );
 
-/** They asked, in their last message, to read or connect mail or calendar. */
+const asks = (body: string) => {
+  const said = body.slice(0, 300);
+  // An address is someone to pay, or their own data: not a wish to connect.
+  return !said.includes('@') && !OTHER_MATTER.test(said) && INTENT.test(said);
+};
+
+/** They asked, in their last turn, to read or connect mail or calendar. A turn is the messages they sent in a
+ * row (a question split in two counts), with at most the one answer after it. */
 export function mentionsConnections(messages: { role: string; body: string }[]): boolean {
-  const recent = messages.slice(-2);
-  for (let index = recent.length - 1; index >= 0; index -= 1) {
-    if (recent[index].role === 'user') {
-      const said = recent[index].body.slice(0, 300);
-      // An address is someone to pay, or their own data: not a wish to connect.
-      return !said.includes('@') && !OTHER_MATTER.test(said) && INTENT.test(said);
+  let index = messages.length - 1;
+  if (index >= 0 && messages[index].role !== 'user') {
+    index -= 1;
+  }
+  for (let seen = 0; index >= 0 && messages[index].role === 'user' && seen < 3; index -= 1, seen += 1) {
+    if (asks(messages[index].body)) {
+      return true;
     }
   }
   return false;
