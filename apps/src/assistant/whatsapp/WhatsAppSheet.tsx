@@ -2,7 +2,7 @@
 // Every message leaves only from "Enviar" on a card that shows the exact text and where it goes.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Animated, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View,
+  ActivityIndicator, Alert, Animated, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View,
 } from 'react-native';
 import { useApolloClient, type DocumentNode } from '@apollo/client';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -15,6 +15,7 @@ import WhatsAppLogo from '../../assets/svg/WhatsApp.svg';
 import { Text, TextInput } from '../../components/common/AppText';
 import { colors } from '../../config/theme';
 import { AnalyticsService } from '../../services/analyticsService';
+import { openWhatsApp } from './openWhatsApp';
 import { ACCEPT_WHATSAPP_CONSENT, REFRESH_WHATSAPP, START_WHATSAPP_LINK, UNLINK_WHATSAPP, WHATSAPP_CONSENT_VERSION } from './api';
 import {
   CONSENT_DATA, CONSENT_POINTS, PAIRING_STEPS, checkedAgo, codeForCopy, consentText, validPhone,
@@ -28,6 +29,7 @@ import type { Country } from '../../utils/countries';
 
 const CONFIO_ICON = require('../../assets/png/AppStoreIcon.png');
 const FAILED = 'No pude completar eso con tu WhatsApp. Inténtalo de nuevo.';
+const NOT_OPENED = 'No pude abrir WhatsApp desde aquí. Ábrelo tú y sigue los pasos de abajo.';
 
 type Props = { userId: string; onClose: () => void };
 
@@ -268,7 +270,12 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
                 logo
                 onPress={() => {
                   track('whatsapp_opened');
-                  void Linking.openURL('whatsapp://').catch(() => undefined);
+                  // A button that does nothing gets pressed again and again: say so when it could not open.
+                  void openWhatsApp().then(opened => {
+                    if (!opened && open.current) {
+                      setMessage(NOT_OPENED);
+                    }
+                  });
                 }}
               />
             </View>

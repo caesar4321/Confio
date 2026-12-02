@@ -38,6 +38,7 @@ class MainApplication : Application(), ReactApplication {
             add(FaceLivenessPackage())
             add(ConfioAudioRoutePackage())
             add(ConfioCalendarPackage())
+            add(ConfioAppLauncherPackage())
             // Manual: Didit SDK (custom maven repo; excluded from autolinking)
             add(SdkReactNativePackage())
           }

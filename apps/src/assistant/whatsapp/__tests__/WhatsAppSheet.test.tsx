@@ -100,6 +100,32 @@ it('pairing: the code, copied as WhatsApp takes it, and the steps', async () => 
   ]);
 });
 
+it('pairing: Android starts WhatsApp as its icon does, and says so when it could not be opened', async () => {
+  const { NativeModules, Platform } = require('react-native');
+  const os = Platform.OS;
+  Platform.OS = 'android';
+  const launch = jest.fn().mockResolvedValue(true);
+  NativeModules.ConfioAppLauncher = { open: launch };
+  const openURL = jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('no app answers that link'));
+  try {
+    mockLink = link({ state: 'pairing', code: 'ABCD-EFGH' });
+    const { words, press } = open();
+    await press('Abrir WhatsApp');
+    expect(launch).toHaveBeenCalledWith(['com.whatsapp', 'com.whatsapp.w4b']);
+    expect(openURL).not.toHaveBeenCalled();
+    expect(words()).not.toContain('No pude abrir WhatsApp');
+    // No WhatsApp found and the link unanswered: the person is told, not left pressing.
+    launch.mockResolvedValue(false);
+    await press('Abrir WhatsApp');
+    expect(openURL).toHaveBeenCalledWith('whatsapp://');
+    expect(words()).toContain('No pude abrir WhatsApp desde aquí');
+  } finally {
+    Platform.OS = os;
+    delete NativeModules.ConfioAppLauncher;
+    openURL.mockRestore();
+  }
+});
+
 it('opening the screen is counted once, and not for someone already linked', () => {
   mockFunnel.mockClear();
   mockLink = link();
