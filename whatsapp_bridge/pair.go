@@ -179,14 +179,17 @@ func (b *bridge) watchCodes(ctx context.Context, d *device, qr <-chan whatsmeow.
 		case item == whatsmeow.QRChannelSuccess:
 			return
 		case item == whatsmeow.QRChannelTimeout:
+			// Checked once the lock is held: while this waited behind a refresh, the device may have been paired
+			// or dropped, and a new login socket would take a linked device offline.
+			d.codeMu.Lock()
 			b.mu.Lock()
 			current, paired := b.devices[d.link] == d && !d.dropping, d.paired
 			b.mu.Unlock()
 			if !current || paired || time.Now().After(d.until.Add(-20*time.Second)) {
+				d.codeMu.Unlock()
 				return // expirePairings ends it
 			}
 			// No second push to the phone: the person already has WhatsApp open on the code screen.
-			d.codeMu.Lock()
 			code, err := b.askCode(ctx, d, false)
 			if err == nil {
 				b.enqueue(context.Background(), d.link, d.grant, "code", map[string]any{"code": code})

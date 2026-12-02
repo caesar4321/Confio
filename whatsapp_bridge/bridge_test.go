@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -538,11 +539,11 @@ func TestPairingLogHearsWhatsAppAskForANewCode(t *testing.T) {
 	}
 	// The time handed on is when the stanza came, not when the callback got to run: a code given in between
 	// must count as newer.
+	// One processor: the callback's goroutine cannot start before this one blocks on the channel below, so a
+	// time taken inside it would be later than "returned".
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	when := make(chan time.Time, 1)
-	late := pairingLog{Logger: captureLog{&lines}, refresh: func(at time.Time) {
-		time.Sleep(50 * time.Millisecond)
-		when <- at
-	}}.Sub("Recv")
+	late := pairingLog{Logger: captureLog{&lines}, refresh: func(at time.Time) { when <- at }}.Sub("Recv")
 	late.Debugf("%s", `<notification type="link_code_companion_reg"><link_code_companion_reg stage="refresh_code"></link_code_companion_reg></notification>`)
 	returned := time.Now()
 	if at := <-when; at.After(returned) {
