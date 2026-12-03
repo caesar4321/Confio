@@ -76,6 +76,7 @@ for _name, _task, _schedule in (
      crontab(day_of_month=1, hour=14, minute=25)),
     ('smart-account-evaluate-watches', 'smart_account.evaluate_watches', crontab(minute='*/5')),
     ('smart-account-topic-watches', 'smart_account.run_topic_watches', crontab(minute=7)),
+    ('assistant-daily-brief', 'assistant.daily_brief', crontab(minute=12)),
     ('smart-account-sweep-hands-off-relays', 'smart_account.sweep_hands_off_relays', crontab(minute='*/5')),
 ):
     app.conf.beat_schedule.setdefault(_name, {'task': _task, 'schedule': _schedule})

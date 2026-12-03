@@ -82,6 +82,11 @@ DEFAULTS = {
     # OpenAI only: the consent copy names it. Who gets it: GMAIL_PILOT_USER_IDS (settings).
     'GMAIL_PILOT_MODEL': 'gpt-6-luna',
 
+    # ---- «Tu día» (assistant/daily_brief.py, 2026-12-03): everyone with a linked WhatsApp or Gmail ----
+    # The model reads mail summaries: it stays the Gmail model (OpenAI) unless the consent copy changes.
+    'DAILY_BRIEF_ENABLED': True,
+    'DAILY_BRIEF_MODEL': '',
+
     # ---- Launch switches (2026-10-04: free launch) ----
     # Confio Assistant ships free: text, voice notes, analysis, pets. Realtime voice
     # (and the wake word, which opens a call) stay built but dark: realtime is

@@ -32,6 +32,19 @@ def tag_needs():
 
 
 # Both run on the analytics worker (CELERY_TASK_ROUTES): mail must never hold the money queue.
+@shared_task(name='assistant.daily_brief', soft_time_limit=1700, time_limit=1750, ignore_result=True)
+def daily_brief():
+    """«Tu día»: each person's brief in their morning (assistant/daily_brief.py). One run at a time."""
+    from django.core.cache import cache
+    from . import daily_brief as brief
+    if not cache.add('assistant-daily-brief-run', 1, 1750):
+        return None
+    try:
+        return brief.run()
+    finally:
+        cache.delete('assistant-daily-brief-run')
+
+
 @shared_task(name='assistant.gmail_sweep', soft_time_limit=240, time_limit=280, ignore_result=True)
 def gmail_sweep():
     """Gmail pilot: erase what must not stay, then (pilot on) nudge and queue due syncs."""

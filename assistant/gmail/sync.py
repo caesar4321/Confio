@@ -10,6 +10,7 @@ from django.contrib.auth import get_user_model
 from django.db.models import F, Q
 from django.utils import timezone
 
+from .. import daily_brief
 from . import chat, config, crypto, oauth, reader, session, text
 from .errors import GmailError, MailRefused
 from .models import GmailConnection, GmailOAuthState, MailDraft, MailNeed
@@ -368,6 +369,8 @@ def nudge(now=None):
             continue
         if not config.user_allowed(connection.user):
             continue
+        if first and daily_brief.covers(connection, local):
+            continue  # «Tu día» tells it this morning; if it gives up, the counts below go out instead
         needs = connection.needs.filter(dismissed=False, notified_at__isnull=True)
         if first:
             # Undated: since the person's yesterday began, so a late or missed sweep loses none.

@@ -205,6 +205,8 @@ def _forget_notices(user_id):
             Notification.objects.filter(user_id=user_id, data__type=NOTICE_TYPE).delete()
     except Exception as exc:  # noqa: BLE001
         logger.warning('Gmail notices not erased: %s', type(exc).__name__)
+    from assistant import daily_brief
+    daily_brief.forget_pushes(user_id, 'gmail')  # «Tu día» pushes that told this mail or calendar
     from . import chat
     chat.erase(user_id)  # what the assistant said about this mail in the conversation goes too
 

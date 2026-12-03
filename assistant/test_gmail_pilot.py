@@ -65,6 +65,10 @@ class GmailPilotTest(TestCase):
             self.addCleanup(patcher.stop)
         self.request.side_effect = AssertionError('unexpected Google call')
         self.box = MagicMock()
+        # «Tu día» takes the place of the morning counts; these tests are about the counts (test_daily_brief: both).
+        patcher = patch('assistant.daily_brief.enabled', return_value=False)
+        self.brief_on = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def connect(self, user=None, can_send=True, **fields):
         now = timezone.now()

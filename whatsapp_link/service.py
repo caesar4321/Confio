@@ -260,6 +260,11 @@ def _forget_pushes(user_id=None, before=None, kind=None):
             rows.delete()
     except Exception as exc:  # noqa: BLE001
         logger.warning('WhatsApp notices not erased: %s', type(exc).__name__)
+    from assistant import daily_brief
+    if user_id is not None and not kind:
+        daily_brief.forget_pushes(user_id, 'whatsapp')  # «Tu día» pushes that told this WhatsApp
+    elif before is not None:
+        daily_brief.forget_pushes(None, 'whatsapp', before=before)  # none outlives the messages it told
 
 
 PUSH_CHARS = 140
