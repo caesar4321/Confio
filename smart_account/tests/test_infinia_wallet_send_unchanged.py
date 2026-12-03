@@ -14,7 +14,7 @@ from . import infinia_world as w
 from .infinia_base import InfiniaPayoutCase
 
 
-@override_settings(RELAY_API_KEY='')    # a manual send needs no key and no /requests/v3
+@override_settings(RELAY_API_KEY='')    # no /requests/v3 path (a real keyless setup could not even quote)
 class WalletFundedSendTests(InfiniaPayoutCase):
     def prepared(self):
         self.world.balances[(w.USDT, self.wallet)] = 100 * w.WAD

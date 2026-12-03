@@ -6,6 +6,7 @@ or the Hyper account. Home: HyperEVM USDC from the Hyper account to the Cuenta o
 account or the Cuenta."""
 from __future__ import annotations
 
+import re
 import time
 
 from cusd_plus import perps_relay
@@ -43,13 +44,22 @@ def _quote(origin, destination, origin_currency, destination_currency, amount, u
     body = {'user': user, 'recipient': recipient, 'refundTo': refund_to, 'originChainId': origin,
             'destinationChainId': destination, 'originCurrency': origin_currency,
             'destinationCurrency': destination_currency, 'amount': str(amount), 'tradeType': 'EXACT_INPUT',
-            'includeProtocolData': True, 'protocolVersion': 'v2'}
-    from payment_accounts.relay import RelayClient
-    result = (client or RelayClient())._request('POST', '/quote/v2', body=body)
-    try:
-        return {'v2': result['protocol']['v2'], 'request_id': str(result['requestId']).lower()}
-    except (KeyError, TypeError) as exc:
-        raise QuoteRefused('relay_quote_shape') from exc
+            'includeProtocolData': True}
+    from payment_accounts.relay import QUOTE_PATH, RelayClient
+    # Only protocol.v2 and requestId are read here, so the steps are not regrouped.
+    result = (client or RelayClient())._request('POST', QUOTE_PATH, body=body)
+    protocol = result.get('protocol') if isinstance(result, dict) else None
+    if not (isinstance(protocol, dict) and isinstance(protocol.get('v2'), dict)):
+        from payment_accounts.relay import ops_alert
+        ops_alert(f'{QUOTE_PATH} respondió sin protocol.v2 (la orden firmada) para Futuros.', 'protocol_v2_futuros')
+        raise QuoteRefused('relay_quote_shape')
+    request_id = result.get('requestId')
+    if not isinstance(request_id, str) or not re.fullmatch(r'0x[0-9a-fA-F]{64}', request_id):
+        # Never stored: status() could not follow it. Every Futuros quote would meet it.
+        from payment_accounts.relay import ops_alert
+        ops_alert(f'{QUOTE_PATH} respondió sin requestId válido para Futuros.', 'shape_futuros')
+        raise QuoteRefused('relay_quote_shape')
+    return {'v2': protocol['v2'], 'request_id': request_id.lower()}
 
 
 def _authenticated(v2: dict) -> dict:

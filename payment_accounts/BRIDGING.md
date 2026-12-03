@@ -2,9 +2,10 @@
 
 ## Relay rollout — September 15, 2026
 
-New estimates and durable quotes use Relay `/quote/v2` deposit addresses in
-both directions. Existing NEXT quotes/transfers continue with NEXT/NEAR Intents;
-never change an in-flight transfer's provider or deposit address.
+New estimates and durable quotes use Relay deposit addresses in both
+directions (`/quote/v2` at rollout; `/quote/v3` since 2026-12-02, below).
+Existing NEXT quotes/transfers continue with NEXT/NEAR Intents; never change an
+in-flight transfer's provider or deposit address.
 
 `relay.py` validates canonical tokens, base-unit amounts, recipient, refund
 terms, protocol output, the authorized deterioration ceiling, and exactly one
@@ -14,13 +15,29 @@ accepted. The deposit-address fee is included in the displayed quote. Confío's
 
 Julian explicitly selected the API-trusted deposit-address model. Relay does
 not yet expose independent derivation of a deposit address from order terms.
-Also, `/quote/v2` ignores `strict`; EXACT_INPUT addresses can reprice on deposit.
-(`strict` is documented as ignored, but it is still what unlocks `EXACT_OUTPUT`:
-without it `/quote/v2` returns 400 `INVALID_REQUEST_PARAMS`. We stay on
-`EXACT_INPUT` regardless — see the slippage section below.)
-Do not claim that our local minimum is independently enforced on chain. We
-retain the reviewed minimum and hold any shortfall for review after checking
-finalized destination receipts. We cap local authorization at ten minutes.
+Since 2026-12-02 quotes use `/quote/v3` (`/quote/v2` retires 2027-02-23). It
+names each address's type. Quotes that ask for `strict` (contract funding, and
+the EXACT_OUTPUT quotes of the Koywe Polygon off-ramp and Bolivia QR sends)
+refuse an answer without exactly one deposit address, an address v3 does not
+call `strict`, or one v3 reports as already paid into (`depositTxHash` or
+`depositor`); a quote that names a `recoveryAddress` (Infinia contract funding
+always; Pago ASAP's contract-funded send when its terms recorded one) also
+refuses one that does not echo it. Any quote, open or strict, also refuses a
+deposit address on which Relay recorded a `recoveryAddress` we did not ask for.
+Each refusal alerts ops under its reason (`terms_none`, `terms_strict`,
+`terms_used`, `terms_recovery`). Quotes without `strict` (manual bridge, Koywe
+on-ramp, Bolivia receive, wallet-funded VE sends) get an `open` address:
+reusable, and an EXACT_INPUT one can reprice on deposit. `relay.grouped_steps`
+regroups v3's flat steps into the v2 `items` shape that our validators, stored
+routes and released apps read. A 401 or 403 on a key-checked path (key missing
+or refused: v3 has no keyless mode) alerts ops, as do a 400 refusing the fields
+we send, an answer we cannot read or without its signed order, an answer whose
+steps name another request, and a 401 or 403 on `/execute/permits/v2` other
+than Relay's member-signature codes (`INVALID_SIGNATURE`,
+`UNSUPPORTED_SIGNATURE`). Do not claim that our local minimum is independently
+enforced on chain. We retain the reviewed minimum and hold any shortfall for
+review after checking finalized destination receipts. We cap local
+authorization at ten minutes.
 
 Relay's status locates transaction hashes; it cannot alone mark delivery or
 refund. Reconciliation checks source-hash inclusion, chain IDs, finalized
@@ -32,7 +49,7 @@ after the deposit deadline. Receive estimates price the actual reverse Relay
 route at the authorized FX lower bound, then apply the existing repricing
 cushion; fixed bridge costs are not approximated as a percentage.
 
-Sources: [quotes](https://docs.relay.link/references/api/get-quote-v2),
+Sources: [quotes](https://docs.relay.link/references/api/get-quote-v3),
 [deposit addresses](https://docs.relay.link/features/deposit-addresses),
 [validation limitations](https://docs.relay.link/references/api/api_core_concepts/input-validation),
 [status](https://docs.relay.link/references/api/get-intents-status-v3).

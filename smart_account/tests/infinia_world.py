@@ -9,6 +9,7 @@ from datetime import timedelta
 from decimal import ROUND_DOWN, Decimal
 
 import requests
+from django.conf import settings
 from django.utils import timezone
 from eth_abi import decode as abi_decode
 from eth_abi import encode as abi_encode
@@ -32,6 +33,11 @@ POL_URL = 'https://pol.example.invalid'
 BSC_URL = 'https://bsc.example.invalid'
 INFINIA_URL = 'https://infinia.example.invalid/api'
 RELAY_KEY = 'fake-relay-key'
+# The fields our callers send, all accepted live by /quote/v3 (2026-12-02). v3 answers 400 to
+# unknown or retired fields (protocolVersion, useExternalLiquidity, useFallbacks).
+V3_QUOTE_FIELDS = {'user', 'recipient', 'refundTo', 'originChainId', 'destinationChainId', 'originCurrency',
+                   'destinationCurrency', 'amount', 'tradeType', 'includeProtocolData', 'strict',
+                   'recoveryAddress', 'usePermit', 'useDepositAddress'}
 RATES = {'MXN': Decimal('18.50'), 'BRL': Decimal('5.40')}
 
 
@@ -93,6 +99,7 @@ class World:
         self.depositor = None
         self.quote_error = None     # (status, body)
         self.same_deposit = None
+        self.deposit_type = None    # else the type /quote/v3 names, whatever was asked
         self.relay_fixed = Decimal('0.043')
         self.relay_share = Decimal('0.0019')
         # Infinia
@@ -304,7 +311,14 @@ class World:
 
     def relay(self, method, path, body, params, headers):
         self.log.append(('relay', path))
-        if path == '/quote/v2':
+        if path == '/quote/v3':
+            # v3 answers 401 without a key and 400 to fields it no longer takes.
+            # (Cases that model a keyless setup keep quoting: they test what
+            # happens without /requests/v3, not the quote's authentication.)
+            if settings.RELAY_API_KEY and headers.get('x-api-key') != RELAY_KEY:
+                return Response({'message': 'Unauthorized', 'errorCode': 'UNAUTHORIZED_QUOTE'}, 401)
+            if set(body) - V3_QUOTE_FIELDS:
+                return Response({'message': 'Invalid params', 'errorCode': 'INVALID_REQUEST_PARAMS'}, 400)
             if self.quote_error:
                 return Response(self.quote_error[1], self.quote_error[0])
             return Response(self.relay_quote(body))
@@ -348,11 +362,14 @@ class World:
                 'currencyIn': {'currency': source, 'amount': body['amount']},
                 'currencyOut': {'currency': currency(137, USDC, 6), 'amount': str(out), 'minimumAmount': str(minimum)},
                 'refundCurrency': {'currency': source}},
-            'steps': [{'id': 'deposit', 'kind': 'transaction', 'requestId': request_id, 'depositAddress': deposit,
-                       'items': [{'data': {'from': body['user'], 'to': USDT, 'value': '0', 'chainId': 56,
-                                           'data': '0xa9059cbb' + deposit[2:].rjust(64, '0') + f'{amount:064x}'},
-                                  'check': {'method': 'GET',
-                                            'endpoint': '/intents/status/v3?requestId=' + request_id}}]}],
+            # /quote/v3's flat step: no items, no step requestId, the address as an object.
+            'steps': [{'id': 'deposit', 'kind': 'transaction', 'status': 'incomplete',
+                       'depositAddress': {'address': deposit, 'type': self.deposit_type or ('strict' if body.get('strict') else 'open'),
+                                          'depositor': None, 'depositTxHash': None,
+                                          'recoveryAddress': body.get('recoveryAddress')},
+                       'data': {'from': body['user'], 'to': USDT, 'value': '0', 'chainId': 56,
+                                'data': '0xa9059cbb' + deposit[2:].rjust(64, '0') + f'{amount:064x}'},
+                       'check': {'method': 'GET', 'endpoint': '/intents/status/v3?requestId=' + request_id}}],
             'protocol': {'v2': {
                 'paymentDetails': {'chainId': 'bnb', 'currency': USDT, 'amount': body['amount'],
                                    'depository': DEPOSITORY},

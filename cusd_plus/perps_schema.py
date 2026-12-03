@@ -314,8 +314,9 @@ class PerpStepType(graphene.ObjectType):
     action_json = graphene.String(required=True, description='Sign exactly this (fill "nonce" if null)')
 
 
-_RELAY_QUOTE_DOC = ("Relay's raw signed quote behind this plan: the app proves the order (its id is the "
-                    "hash of its terms, signed by Relay's solver) and signs only for that order")
+_RELAY_QUOTE_DOC = ("Relay's quote behind this plan (steps regrouped by the server; protocol.v2 as Relay sent it): "
+                    "the app proves the order (its id is the hash of its terms, signed by Relay's solver) and "
+                    "signs only for that order")
 
 
 class PerpPlanType(graphene.ObjectType):

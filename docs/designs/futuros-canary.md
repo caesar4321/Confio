@@ -43,6 +43,10 @@ and check `account.owner` is OWNER and `account.home` is HOME before any money i
 and `sweep` refuse an ACCOUNT whose owner is not the one given.)
 
 ## 3. Fund it through Relay (point 1 and point 5's first half)
+Relay's /quote/v3 needs the API key. The expected way: the script reads SSM
+`/confio/secrets/prod/relay-api-key` itself (run with `AWS_PROFILE` set), so the key is never typed. A
+`RELAY_API_KEY` already in the environment (e.g. put there by a secrets tool) is used instead.
+
     myvenv/bin/python scripts/ops/futuros_canary.py quote-open <ACCOUNT> 15 --payer <OWNER>
 
 It fetches Relay's quote (BSC USDT → HyperCore USDC, recipient ACCOUNT), checks it like ConfioFuturosSpender and

@@ -537,6 +537,27 @@ class LimitsAtRunTests(InfiniaPayoutCase):
         self.world.quote_error = None
         self.send_run()
 
+    def test_relay_ignoring_strict_waits_and_tells_ops(self):
+        self.make_rule()
+        self.world.deposit_type = 'open'
+        with mock.patch('payment_accounts.relay.ops_alert') as alert:
+            self.refused('bridge_unavailable', 'waiting')
+        self.assertEqual(alert.call_args.args[1], 'terms_strict')
+        self.world.deposit_type = None
+        self.send_run()
+
+    def test_relay_refusing_a_field_waits_and_tells_ops_the_names(self):
+        self.make_rule()
+        real = contract_funding.OneTimeDepositRelay.quote_body
+        with mock.patch.object(contract_funding.OneTimeDepositRelay, 'quote_body',
+                               lambda client, body: dict(real(client, body), useFallbacks=True)), \
+             mock.patch('payment_accounts.relay.ops_alert') as alert:
+            self.refused('bridge_unavailable', 'waiting')
+        text, key = alert.call_args.args
+        self.assertTrue(key.startswith('http_400_quote_v3_params_56_137_'))
+        self.assertIn('useFallbacks', text)
+        self.assertNotRegex(text, r'0x[0-9a-fA-F]{40}')       # names only: no address, no amount
+
     def test_fx_outage_waits(self):
         self.make_rule()
         self.world.fx_error = (503, {'message': 'down'})

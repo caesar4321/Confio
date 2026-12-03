@@ -14,6 +14,7 @@ from eth_account import Account
 from eth_account.messages import encode_typed_data
 
 from cusd_plus import hl_signing, perps_flow, perps_relay
+from payment_accounts.relay import RelayClient
 
 FIXTURE = json.loads((Path(__file__).parent / 'fixtures' / 'relay_hyperliquid_quotes.json').read_text())
 QUOTE_WALLET = '0x1111111111111111111111111111111111111111'
@@ -32,8 +33,18 @@ OPEN_SETTINGS = dict(
 )
 
 
-class FakeRelay:
-    """RelayClient stand-in answering with the recorded quotes."""
+def _flat(recorded):
+    """A recorded /quote/v2 answer as /quote/v3 sends it: one step per item."""
+    steps = []
+    for step in recorded['steps']:
+        outer = {k: v for k, v in step.items() if k not in ('items', 'requestId', 'depositAddress')}
+        for item in step['items']:
+            steps.append({**outer, **item, 'depositAddress': None})
+    return dict(recorded, steps=steps)
+
+
+class FakeRelay(RelayClient):
+    """The real client, answering with the recorded quotes."""
 
     def __init__(self, out=None, back=None):
         self.out = out or copy.deepcopy(FIXTURE['out'])
@@ -42,8 +53,9 @@ class FakeRelay:
 
     def _request(self, method, path, *, body=None, params=None):
         self.posted.append((method, path, body, params))
-        if path == '/quote/v2':
-            return copy.deepcopy(self.out if body['originChainId'] == 56 else self.back)
+        if path == '/quote/v3':
+            assert 'protocolVersion' not in body, 'v3 refuses protocolVersion'
+            return _flat(copy.deepcopy(self.out if body['originChainId'] == 56 else self.back))
         if path == '/authorize':
             return {'message': 'ok'}
         raise AssertionError(path)
@@ -209,7 +221,7 @@ class OpenFlowTests(TestCase):
         plan = self._prepare()
         calls = plan['calls']
         self.assertEqual(len(calls), 3)
-        # Relay's raw signed quote travels with the plan: the app proves the order itself.
+        # Relay's quote travels with the plan (steps regrouped, protocol.v2 untouched): the app proves the order itself.
         v2 = plan['relay_quote']['protocol']['v2']
         self.assertEqual(perps_relay.authenticate_order(v2), v2['orderId'])
         self.assertTrue(calls[2]['data'].endswith(v2['orderId'][2:]))

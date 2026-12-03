@@ -86,11 +86,17 @@ class RelayTests(SimpleTestCase):
             lambda p: p['protocol']['v2']['orderData']['output'].update(deadline=1),
         ]
         for mutate in mutations:
-            with self.subTest(mutation=mutate):
-                payload = deepcopy(self.payload)
-                mutate(payload)
-                with self.assertRaises(NextError):
-                    self.route(payload)
+            for shape in ('grouped', 'v3'):          # recorded v2 shape, and as /quote/v3 sends it
+                with self.subTest(mutation=mutate, shape=shape):
+                    payload = deepcopy(self.payload)
+                    mutate(payload)
+                    if shape == 'v3':
+                        payload = as_v3(payload, 'open')
+                    with self.assertRaises(NextError):
+                        self.route(payload)
+
+    def test_an_untampered_v3_answer_routes(self):
+        self.assertEqual(self.route(as_v3(deepcopy(self.payload), 'open'))['relay']['steps'][0]['depositAddressType'], 'open')
 
     def shaped(self, amount, out, minimum, source='BSC:USDT', destination='POL:USDC'):
         """A quote whose input and output are consistent with each other."""
@@ -441,14 +447,26 @@ class RelayIntegrationTests(TestCase):
             old.assert_not_called()
 
 
-def exact_output_response(output='198200000', paid='199206843004229380792'):
+def as_v3(payload, deposit_type='strict'):
+    """A grouped answer as /quote/v3 sends it: flat steps, the address as an object."""
+    steps = []
+    for step in payload['steps']:
+        outer = {k: v for k, v in step.items() if k not in ('items', 'requestId', 'depositAddress')}
+        deposit = step.get('depositAddress')
+        for item in step['items']:
+            steps.append({**outer, **item, 'depositAddress': deposit and {
+                'address': deposit, 'type': deposit_type, 'recoveryAddress': None}})
+    return dict(payload, steps=steps)
+
+
+def exact_output_response(output='198200000', paid='199206843004229380792', deposit_type='strict'):
     """Relay's EXACT_OUTPUT shape (live 2026-11-13): the output is fixed,
     minimum == expected, and Relay names the input."""
     payload = response(amount=paid)
     payload['details']['currencyOut'].update(amount=output, minimumAmount=output)
     payload['protocol']['v2']['orderData']['output']['payments'][0].update(
         minimumAmount=output, expectedAmount=output)
-    return payload
+    return as_v3(payload, deposit_type)
 
 
 class RelayExactOutputTests(SimpleTestCase):
@@ -459,6 +477,10 @@ class RelayExactOutputTests(SimpleTestCase):
     def route(self, payload):
         self.session.request.return_value = mock.Mock(status_code=200, json=lambda: payload)
         return self.client.routes('BSC:USDT', 'POL:USDC', '198200000', SENDER, RECIPIENT, exact_output=True)[0]
+
+    def test_an_open_address_is_refused_for_an_exact_output(self):
+        with self.assertRaisesRegex(RelayError, 'reusable'):
+            self.route(exact_output_response(deposit_type='open'))
 
     def test_deposit_is_relays_input_for_the_exact_output(self):
         route = self.route(exact_output_response())
@@ -506,3 +528,708 @@ class RelayExactOutputTests(SimpleTestCase):
         with self.assertRaises(RelayError):
             self.client.quote('BSC:USDT', 'POL:USDC', '198200000', source_address=SENDER,
                               destination_address=RECIPIENT, exact_output=True)
+
+
+class QuoteV3Tests(SimpleTestCase):
+    """/quote/v3 answers are regrouped into the shape validators and released apps read."""
+
+    @staticmethod
+    def flat():
+        return {'requestId': REQUEST, 'steps': [
+            {'id': 'approve', 'kind': 'transaction', 'status': 'incomplete', 'data': {'to': '0x1'}},
+            {'id': 'approve', 'kind': 'transaction', 'status': 'incomplete', 'data': {'to': '0x2'}},
+            {'id': 'deposit', 'kind': 'transaction', 'status': 'incomplete', 'data': {'to': '0x3'},
+             'depositAddress': {'address': DEPOSIT, 'type': 'strict', 'recoveryAddress': None},
+             'depositAddressId': 'id-1', 'check': {'method': 'GET', 'endpoint': '/intents/status/v3?requestId=' + REQUEST}},
+        ]}
+
+    def test_flat_steps_are_grouped(self):
+        from payment_accounts.relay import grouped_steps
+        steps = grouped_steps(self.flat())['steps']
+        self.assertEqual([s['id'] for s in steps], ['approve', 'deposit'])
+        self.assertEqual([i['data']['to'] for i in steps[0]['items']], ['0x1', '0x2'])
+        deposit = steps[1]
+        self.assertEqual((deposit['requestId'], deposit['depositAddress'], deposit['depositAddressType']),
+                         (REQUEST, DEPOSIT, 'strict'))
+        self.assertEqual(deposit['items'], [{'status': 'incomplete', 'data': {'to': '0x3'},
+                                             'check': {'method': 'GET', 'endpoint': '/intents/status/v3?requestId=' + REQUEST}}])
+
+    def test_grouped_answer_passes_through(self):
+        from payment_accounts.relay import grouped_steps
+        grouped = response()
+        self.assertIs(grouped_steps(grouped), grouped)
+
+    def test_quote_posts_v3_and_validates_the_grouped_answer(self):
+        flat = deepcopy(response())
+        step = flat['steps'][0]
+        item = step.pop('items')[0]
+        step.pop('requestId')
+        step.update(item, depositAddress={'address': DEPOSIT, 'type': 'open'})
+        client = RelayClient()
+        with mock.patch.object(client, '_request', return_value=flat) as request:
+            result = client.quote('BSC:USDT', 'POL:USDC', '1982000000000000000', source_address=SENDER,
+                                  destination_address=RECIPIENT, deposit_address=True)
+        self.assertEqual(request.call_args.args[:2], ('POST', '/quote/v3'))
+        self.assertNotIn('protocolVersion', request.call_args.kwargs['body'])
+        self.assertEqual(result['steps'][0]['depositAddress'], DEPOSIT)
+
+    def test_contract_funding_refuses_an_open_address(self):
+        from payment_accounts.contract_funding import OneTimeDepositRelay
+        open_answer = self.flat()
+        open_answer['steps'][2]['depositAddress']['type'] = 'open'
+        client = OneTimeDepositRelay()
+        with mock.patch('payment_accounts.relay.RelayClient._request', return_value=open_answer) as request:
+            with self.assertRaisesRegex(RelayError, 'reusable'):
+                client.post_quote({'amount': '1'})
+        self.assertTrue(request.call_args.kwargs['body']['strict'])
+        with mock.patch('payment_accounts.relay.RelayClient._request', return_value=self.flat()):
+            self.assertEqual(client.post_quote({'amount': '1'})['steps'][1]['depositAddressType'], 'strict')
+
+    def test_contract_funding_refuses_a_deposit_address_without_its_type(self):
+        from payment_accounts.contract_funding import OneTimeDepositRelay
+        untyped = self.flat()
+        del untyped['steps'][2]['depositAddress']['type']
+        with mock.patch('payment_accounts.relay.RelayClient._request', return_value=untyped):
+            with self.assertRaisesRegex(RelayError, 'reusable'):
+                OneTimeDepositRelay().post_quote({'amount': '1'})
+
+    def test_two_deposit_addresses_are_refused(self):
+        from payment_accounts.relay import RelayTermsRefused
+        answer = self.flat()
+        second = deepcopy(answer['steps'][2])
+        second['depositAddress']['address'] = RECIPIENT
+        second['depositAddressId'] = 'id-2'
+        answer['steps'].append(second)
+        with mock.patch('payment_accounts.relay.RelayClient._request', return_value=answer), \
+             mock.patch('payment_accounts.relay.ops_alert'):
+            with self.assertRaises(RelayTermsRefused) as refused:
+                RelayClient().post_quote({'amount': '1', 'strict': True})
+        self.assertEqual(refused.exception.reason, 'none')
+
+    def test_a_null_deposit_address_id_does_not_stop_a_merge(self):
+        from payment_accounts.relay import grouped_steps
+        answer = self.flat()
+        answer['steps'][0]['depositAddressId'] = answer['steps'][1]['depositAddressId'] = None
+        self.assertEqual([len(s['items']) for s in grouped_steps(answer)['steps']], [2, 1])
+
+    def test_strict_without_a_deposit_address_is_refused(self):
+        from payment_accounts.relay import RelayTermsRefused
+        answer = self.flat()
+        del answer['steps'][2]
+        with mock.patch('payment_accounts.relay.RelayClient._request', return_value=answer):
+            with self.assertRaises(RelayTermsRefused) as refused:
+                RelayClient().post_quote({'amount': '1', 'strict': True})
+        self.assertEqual(refused.exception.reason, 'none')
+
+    def test_a_strict_address_already_paid_into_is_refused(self):
+        from payment_accounts.relay import RelayTermsRefused
+        for field in ('depositTxHash', 'depositor'):
+            answer = self.flat()
+            answer['steps'][2]['depositAddress'][field] = '0x' + '77' * (32 if field == 'depositTxHash' else 20)
+            with mock.patch('payment_accounts.relay.RelayClient._request', return_value=answer):
+                with self.assertRaises(RelayTermsRefused) as refused:
+                    RelayClient().post_quote({'amount': '1', 'strict': True})
+            self.assertEqual(refused.exception.reason, 'used')
+
+    def test_a_grouped_answer_with_another_request_id_is_refused(self):
+        from payment_accounts.relay import grouped_steps
+        grouped = response()
+        grouped['steps'][0]['requestId'] = '0x' + '99' * 32
+        with self.assertRaisesRegex(RelayError, 'request IDs differ'):
+            grouped_steps(grouped)
+
+    def test_a_grouped_answer_never_meets_strict_or_recovery(self):
+        from payment_accounts.contract_funding import OneTimeDepositRelay, RecoverableRelay
+        from payment_accounts.relay import RelayTermsRefused
+        for client, reason in ((OneTimeDepositRelay(), 'strict'), (RecoverableRelay(recovery=SENDER), 'recovery')):
+            with mock.patch('payment_accounts.relay.RelayClient._request', return_value=response()), \
+                 mock.patch('payment_accounts.relay.ops_alert'):
+                with self.assertRaises(RelayTermsRefused) as refused:
+                    client.post_quote({'amount': '1'})
+            self.assertEqual(refused.exception.reason, reason)
+
+    def test_an_open_address_already_paid_into_is_kept_but_never_for_strict(self):
+        from payment_accounts.relay import RelayTermsRefused
+        answer = self.flat()
+        answer['steps'][2]['depositAddress'].update(type='open', depositor='0x' + '77' * 20)
+        with mock.patch('payment_accounts.relay.RelayClient._request', return_value=deepcopy(answer)):
+            with self.assertLogs('payment_accounts.relay', 'INFO') as logs:
+                result = RelayClient().post_quote({'amount': '1'})
+        self.assertTrue(result['steps'][1]['depositAddressUsed'])
+        self.assertIn('already paid into', logs.output[0])
+        answer['steps'][2]['depositAddress']['type'] = 'strict'
+        with mock.patch('payment_accounts.relay.RelayClient._request', return_value=answer), \
+             mock.patch('payment_accounts.relay.ops_alert'):
+            with self.assertRaises(RelayTermsRefused) as refused:
+                RelayClient().post_quote({'amount': '1', 'strict': True})
+        self.assertEqual(refused.exception.reason, 'used')
+
+    def test_an_answer_without_its_signed_order_alerts(self):
+        for protocol in (None, 'x', ['v2'], {'v2': 'x'}):
+            answer = self.flat()
+            if protocol is not None:
+                answer['protocol'] = protocol
+            with mock.patch('payment_accounts.relay.RelayClient._request', return_value=answer), \
+                 mock.patch('payment_accounts.relay.ops_alert') as alert:
+                with self.assertRaisesRegex(RelayError, 'no signed order'):
+                    RelayClient().post_quote({'amount': '1', 'includeProtocolData': True})
+            self.assertEqual(alert.call_args.args[1], 'protocol_v2')
+
+    def test_a_recovery_address_nobody_asked_for_is_refused(self):
+        from payment_accounts.relay import RelayTermsRefused
+        for strict in (True, False):
+            answer = self.flat()
+            answer['steps'][2]['depositAddress'].update(type='strict' if strict else 'open', recoveryAddress=RECIPIENT)
+            with mock.patch('payment_accounts.relay.RelayClient._request', return_value=answer), \
+                 mock.patch('payment_accounts.relay.ops_alert'):
+                with self.assertRaises(RelayTermsRefused) as refused:
+                    RelayClient().post_quote({'amount': '1', 'strict': strict})
+            self.assertEqual(refused.exception.reason, 'recovery')
+
+    def test_a_step_with_its_own_deposit_address_id_is_never_merged(self):
+        from payment_accounts.relay import grouped_steps
+        for carrier in (0, 1):                           # on the later step, or on the earlier one
+            answer = self.flat()
+            answer['steps'][carrier]['depositAddressId'] = 'id-2'
+            steps = grouped_steps(answer)['steps']
+            self.assertEqual([(s['id'], len(s['items'])) for s in steps],
+                             [('approve', 1), ('approve', 1), ('deposit', 1)])
+
+    def test_a_step_after_a_deposit_address_is_never_merged_into_it(self):
+        from payment_accounts.relay import grouped_steps
+        answer = self.flat()
+        answer['steps'].append(dict(answer['steps'][2], depositAddress=None, data={'to': '0x4'}))
+        steps = grouped_steps(answer)['steps']
+        self.assertEqual([(s['id'], len(s['items'])) for s in steps], [('approve', 2), ('deposit', 1), ('deposit', 1)])
+
+    def test_members_never_see_relays_internals(self):
+        from payment_accounts.relay import RelayRequestMismatch, RelayShapeError, RelayTermsRefused
+        from payment_accounts.schema import _public_error
+        for exc in (RelayShapeError('Relay returned an invalid step'), RelayRequestMismatch('x'),
+                    RelayTermsRefused('Relay gave a reusable deposit address', reason='strict'),
+                    RelayError('Relay request failed (UNAUTHORIZED_QUOTE)', code='UNAUTHORIZED_QUOTE', status_code=401),
+                    RelayError('Relay request failed', status_code=403),
+                    RelayError('Relay request failed (INVALID_REQUEST_PARAMS)', code='INVALID_REQUEST_PARAMS',
+                               status_code=400)):
+            self.assertEqual(_public_error(exc), 'El puente no está disponible en este momento. Inténtalo de nuevo en unos minutos.')
+        from payment_accounts.relay import RelayAmountTooSmall
+        for exc in (RelayAmountTooSmall('Este monto es muy pequeño para enviar en este momento.'),
+                    RelayError('Relay has insufficient liquidity for this route', code='INSUFFICIENT_LIQUIDITY',
+                               status_code=400)):
+            self.assertEqual(_public_error(exc), str(exc))     # ordinary refusals keep their own words
+
+    def test_a_bare_string_deposit_address_is_refused(self):
+        from payment_accounts.relay import grouped_steps
+        bare = self.flat()
+        bare['steps'][2]['depositAddress'] = DEPOSIT
+        with self.assertRaisesRegex(RelayError, 'deposit address'):
+            grouped_steps(bare)
+
+    def test_recovery_address_must_be_echoed(self):
+        from payment_accounts.contract_funding import RecoverableRelay
+        client = RecoverableRelay(recovery=SENDER)
+        for echoed in (None, RECIPIENT):
+            answer = self.flat()
+            answer['steps'][2]['depositAddress']['recoveryAddress'] = echoed
+            with mock.patch('payment_accounts.relay.RelayClient._request', return_value=answer):
+                with self.assertRaisesRegex(RelayError, 'recovery'):
+                    client.post_quote({'amount': '1'})
+        answer = self.flat()
+        answer['steps'][2]['depositAddress']['recoveryAddress'] = SENDER.upper().replace('0X', '0x')
+        with mock.patch('payment_accounts.relay.RelayClient._request', return_value=answer) as request:
+            client.post_quote({'amount': '1'})
+        self.assertEqual(request.call_args.kwargs['body']['recoveryAddress'], SENDER)
+
+    def test_terms_refusals_are_their_own_error(self):
+        from payment_accounts.contract_funding import OneTimeDepositRelay
+        from payment_accounts.relay import RelayTermsRefused
+        open_answer = self.flat()
+        open_answer['steps'][2]['depositAddress']['type'] = 'open'
+        with mock.patch('payment_accounts.relay.RelayClient._request', return_value=open_answer):
+            with self.assertRaises(RelayTermsRefused):
+                OneTimeDepositRelay().post_quote({'amount': '1'})
+
+    def test_a_malformed_step_request_id_is_a_shape_change(self):
+        from payment_accounts.relay import RelayRequestMismatch, grouped_steps
+        for bad in (None, '0x12', 7):
+            for answer in (self.flat(), response()):
+                answer['steps'][-1]['requestId'] = bad
+                with self.assertRaisesRegex(RelayError, 'invalid step') as raised:
+                    grouped_steps(answer)
+                self.assertNotIsInstance(raised.exception, RelayRequestMismatch)
+
+    def test_a_step_request_id_unlike_the_quotes_is_refused(self):
+        from payment_accounts.relay import grouped_steps
+        answer = self.flat()
+        answer['steps'][2]['requestId'] = '0x' + '99' * 32
+        with self.assertRaisesRegex(RelayError, 'request IDs differ'):
+            grouped_steps(answer)
+
+    def test_relay_cannot_name_our_deposit_terms(self):
+        from payment_accounts.relay import RelayTermsRefused
+        answer = self.flat()
+        del answer['steps'][2]['depositAddress']
+        answer['steps'][2].update(depositAddressType='strict', depositAddressRecovery=SENDER)
+        with mock.patch('payment_accounts.relay.RelayClient._request', return_value=answer), \
+             mock.patch('payment_accounts.relay.ops_alert'):
+            with self.assertRaises(RelayTermsRefused) as refused:
+                RelayClient().post_quote({'amount': '1', 'strict': True})
+        self.assertEqual(refused.exception.reason, 'none')
+
+    def test_a_grouped_answer_cannot_name_our_deposit_terms(self):
+        from payment_accounts.relay import grouped_steps
+        grouped = response()
+        grouped['steps'][0]['depositAddressType'] = 'strict'
+        with self.assertRaisesRegex(RelayError, 'invalid step'):
+            grouped_steps(grouped)
+
+    def test_an_answer_without_a_request_id_is_refused(self):
+        from payment_accounts.relay import grouped_steps
+        for bad in (None, '0x12', 42):
+            answer = self.flat()
+            answer['requestId'] = bad
+            with self.assertRaisesRegex(RelayError, 'no request ID'):
+                grouped_steps(answer)
+
+    def test_a_step_checking_another_request_is_refused(self):
+        from payment_accounts.relay import RelayRequestMismatch, grouped_steps
+        answer = self.flat()
+        answer['steps'][2]['check']['endpoint'] = '/intents/status/v3?requestId=0x' + '99' * 32
+        with self.assertRaises(RelayRequestMismatch):
+            grouped_steps(answer)
+
+    def test_a_check_in_another_format_is_a_shape_change(self):
+        from payment_accounts.relay import RelayRequestMismatch, grouped_steps
+        good = '/intents/status/v3?requestId=' + REQUEST
+        for check in ('/intents/status/v3', {'endpoint': '/intents/status/v4?requestId=' + REQUEST},
+                      {'method': 'GET', 'endpoint': good, 'retryAfter': 5}, {'method': 'POST', 'endpoint': good},
+                      {'endpoint': '/intents/status/v3?requestId=' + REQUEST + '&chainId=56'}, {'method': 'GET'}):
+            answer = self.flat()
+            answer['steps'][2]['check'] = check
+            with self.assertRaisesRegex(RelayError, 'invalid step') as raised:
+                grouped_steps(answer)
+            self.assertNotIsInstance(raised.exception, RelayRequestMismatch)
+
+    def test_a_step_without_id_or_kind_is_a_relay_error(self):
+        from payment_accounts.relay import grouped_steps
+        for missing in ('id', 'kind'):
+            answer = self.flat()
+            del answer['steps'][0][missing]
+            with self.assertRaisesRegex(RelayError, 'invalid step'):
+                grouped_steps(answer)
+
+    def test_a_deposit_address_object_without_an_address_is_refused(self):
+        from payment_accounts.relay import grouped_steps
+        answer = self.flat()
+        answer['steps'][2]['depositAddress']['address'] = None
+        with self.assertRaisesRegex(RelayError, 'deposit address'):
+            grouped_steps(answer)
+
+    def test_steps_of_one_id_but_another_kind_stay_apart(self):
+        from payment_accounts.relay import grouped_steps
+        answer = self.flat()
+        answer['steps'][1]['kind'] = 'signature'
+        self.assertEqual([len(s['items']) for s in grouped_steps(answer)['steps']], [1, 1, 1])
+
+    def test_a_partly_grouped_answer_is_refused(self):
+        from payment_accounts.relay import grouped_steps
+        answer = self.flat()
+        answer['steps'][0]['items'] = None
+        with self.assertRaisesRegex(RelayError, 'invalid step'):
+            grouped_steps(answer)
+
+
+_RECORDED_V3 = {}
+
+
+def recorded_v3():
+    """payment_accounts/tests/fixtures/relay_quote_v3.json, read once; callers get a copy."""
+    if not _RECORDED_V3:
+        import json
+        import pathlib
+        _RECORDED_V3.update(json.loads((pathlib.Path(__file__).parent / 'fixtures' / 'relay_quote_v3.json').read_text()))
+    return deepcopy(_RECORDED_V3)
+
+
+class RecordedQuoteV3Tests(SimpleTestCase):
+    """Real /quote/v3 answers (recorded 2026-12-02) through the real validators. Our addresses are
+    placeholders (0x1111…, 0x2222…) and Relay's deposit addresses were replaced (0xd0d0…–0xd4d4…,
+    in the step and in the transfer calldata), as were the depositAddressIds and the requestIds
+    (0xa0a0…–0xaaaa…, one per case, wherever they appear). The signed orders (protocol.v2:
+    orderId, salt, signature) are Relay's own, over those placeholder parties."""
+
+    W = '0x1111111111111111111111111111111111111111'
+    R = '0x2222222222222222222222222222222222222222'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.recorded = recorded_v3()
+
+    def answer(self, name):
+        case = self.recorded[name]
+        return deepcopy(case['response']), case['recorded_at'], case['request']
+
+    def relay_client(self, cls, response, **kwargs):
+        client = cls(**kwargs)
+        client._request = mock.Mock(return_value=response)
+        return client
+
+    def test_bridge_deposit_address_route_builds(self):
+        from payment_accounts.contract_funding import OneTimeDepositRelay
+        response, at, sent = self.answer('bridge_deposit')
+        client = self.relay_client(OneTimeDepositRelay, response, recovery=self.W)
+        with mock.patch('time.time', return_value=at + 5):
+            route = client.routes('BSC:USDT', 'POL:USDC', sent['amount'], self.W, self.R)[0]
+            build = client.build(route, source_address=self.W, destination_address=self.R)
+        body = client._request.call_args.kwargs['body']
+        self.assertEqual(client._request.call_args.args, ('POST', '/quote/v3'))
+        self.assertEqual(body, sent)
+        step = route['relay']['steps'][0]
+        self.assertEqual((step['depositAddressType'], step['requestId']), ('strict', response['requestId']))
+        self.assertEqual(build['relay']['request_id'], response['requestId'])
+
+    def test_bridge_open_deposit_route_builds(self):
+        # The manual bridge, Koywe on-ramp, Bolivia receive and wallet-funded VE sends: no strict, an open address.
+        response, at, sent = self.answer('bridge_open_deposit')
+        client = self.relay_client(RelayClient, response)
+        with mock.patch('time.time', return_value=at + 5):
+            route = client.routes('BSC:USDT', 'POL:USDC', sent['amount'], self.W, self.R)[0]
+            build = client.build(route, source_address=self.W, destination_address=self.R)
+        self.assertEqual(client._request.call_args.kwargs['body'], sent)
+        self.assertEqual(route['relay']['steps'][0]['depositAddressType'], 'open')
+        self.assertEqual(build['relay']['request_id'], response['requestId'])
+
+    def test_polygon_open_deposit_route_builds(self):
+        # Bolivia QR receive and the Koywe on-ramp: Polygon USDC in, an open address.
+        response, at, sent = self.answer('polygon_open_deposit')
+        client = self.relay_client(RelayClient, response)
+        with mock.patch('time.time', return_value=at + 5):
+            route = client.routes('POL:USDC', 'BSC:USDT', sent['amount'], self.W, self.R)[0]
+            build = client.build(route, source_address=self.W, destination_address=self.R)
+        self.assertEqual(client._request.call_args.kwargs['body'], sent)
+        self.assertEqual(route['relay']['steps'][0]['depositAddressType'], 'open')
+        self.assertEqual(build['relay']['request_id'], response['requestId'])
+
+    def test_pago_asap_contract_funded_send_takes_a_strict_address(self):
+        # ramps.pagoasap_send.funding_target as an Infinia-style run: one-time address, with and
+        # without a recovery address in its terms.
+        from ramps import pagoasap_send, ve_send
+        for recovery in (self.W, ''):
+            response, at, sent = self.answer('bridge_deposit')
+            if not recovery:
+                response['steps'][0]['depositAddress']['recoveryAddress'] = None
+            ramp = SimpleNamespace(pk=1, actor_address=self.W, metadata={ve_send.SECTION: {
+                'deposit_wei': sent['amount'], 'funding_sender': '0x' + '33' * 20,
+                'funding_terms': {'recovery': recovery}}})
+            with override_settings(PAGOASAP_DEPOSIT_ADDRESS_POLYGON=self.R), \
+                 mock.patch.object(RelayClient, '_request', return_value=response) as request, \
+                 mock.patch.object(pagoasap_send, '_client'), mock.patch.object(pagoasap_send, '_require_payable'), \
+                 mock.patch('time.time', return_value=at + 5):
+                target = pagoasap_send.funding_target(ramp)
+            body = request.call_args.kwargs['body']
+            self.assertTrue(body['strict'])
+            self.assertEqual(body.get('recoveryAddress'), recovery or None)
+            self.assertEqual(target['deposit_address'].lower(), response['steps'][0]['depositAddress']['address'].lower())
+
+    def test_bridge_exact_output_route_builds(self):
+        response, at, sent = self.answer('bridge_exact_output')
+        client = self.relay_client(RelayClient, response)
+        with mock.patch('time.time', return_value=at + 5):
+            route = client.routes('BSC:USDT', 'POL:USDC', sent['amount'], self.W, self.R, exact_output=True)[0]
+        self.assertEqual(client._request.call_args.kwargs['body'], sent)
+        self.assertEqual(route['exactOutput'], sent['amount'])
+        self.assertEqual(route['amount'], response['details']['currencyIn']['amount'])
+        self.assertEqual(route['relay']['steps'][0]['depositAddressType'], 'strict')
+
+    def test_polygon_permit_step_validates(self):
+        from payment_accounts import polygon_return as pr
+        response, at, sent = self.answer('polygon_permit')
+        client = self.relay_client(RelayClient, response)
+        with mock.patch('time.time', return_value=at + 5):
+            result = client.quote('POL:USDC', 'BSC:USDT', sent['amount'], source_address=self.W,
+                                  destination_address=self.W, permit=True)
+            terms = pr._permit_step(result, self.W, int(sent['amount']), at + 5)
+        self.assertEqual(terms['post_body'], {'kind': 'eip3009', 'requestId': response['requestId'], 'api': 'swap'})
+        result['steps'][0]['items'][0]['check']['endpoint'] += '0'
+        with self.assertRaisesRegex(NextError, 'status check'):
+            pr._permit_step(result, self.W, int(sent['amount']), at + 5)
+
+    def test_perps_open_and_return_bind(self):
+        from cusd_plus import perps_relay
+        response, at, sent = self.answer('perps_open')
+        with mock.patch('time.time', return_value=at + 5):
+            client = self.relay_client(RelayClient, response)
+            opened = perps_relay.quote_open(self.W, int(sent['amount']), client=client)
+        self.assertEqual(client._request.call_args.kwargs['body'], sent)
+        self.assertEqual(opened['request_id'], response['requestId'])
+        # The quote the app authenticates (bound['raw']: steps regrouped) keeps what it reads.
+        self.assertEqual((opened['raw']['requestId'], opened['raw']['protocol'], opened['raw']['details']),
+                         (response['requestId'], response['protocol'], response['details']))
+        response, at, sent = self.answer('perps_return')
+        client = self.relay_client(RelayClient, response)
+        with mock.patch('time.time', return_value=at + 5):
+            back = perps_relay.quote_return(self.W, int(sent['amount']), client=client)
+        self.assertEqual(client._request.call_args.kwargs['body'], sent)
+        # Released apps read the forwarded quote's grouped items.
+        steps = {s['id']: s for s in back['raw']['steps']}
+        self.assertIn('sign', steps['authorize']['items'][0]['data'])
+        self.assertIn('action', steps['deposit']['items'][0]['data'])
+
+    def test_the_app_fixture_is_what_the_server_sends(self):
+        # apps/src/services/__tests__/fixtures/relayQuotesV3.json feeds the released app's own
+        # checks (relayQuotesV3.test.ts): it must stay the server's real output for these answers.
+        import json
+        import pathlib
+        from cusd_plus import perps_relay
+        app = json.loads((pathlib.Path(__file__).resolve().parents[2] / 'apps' / 'src' / 'services' / '__tests__'
+                          / 'fixtures' / 'relayQuotesV3.json').read_text())
+        for name, quote in (('perps_open', perps_relay.quote_open), ('perps_return', perps_relay.quote_return)):
+            response, at, sent = self.answer(name)
+            with mock.patch('time.time', return_value=at + 5):
+                bound = quote(self.W, int(sent['amount']), client=self.relay_client(RelayClient, response))
+            self.assertEqual(bound['raw'], app[name]['raw'], name)
+            self.assertEqual((app[name]['recordedAt'], app[name]['amount']), (at, sent['amount']))
+
+    def test_futuros_out_quote_passes_the_spenders_rules(self):
+        # BSC → HyperCore with the hyper account as recipient (not the user), as quote_out asks.
+        from futuros_agent import relay as futuros
+        response, at, sent = self.answer('futuros_out')
+        client = self.relay_client(RelayClient, response)
+        with mock.patch('time.time', return_value=at + 5):
+            quote = futuros.quote_out(self.W, self.R, int(sent['amount']), True, client=client)
+        self.assertEqual(client._request.call_args.kwargs['body'], sent)
+        self.assertEqual(quote['request_id'], response['requestId'].lower())
+
+    def test_futuros_home_quote_authenticates(self):
+        from futuros_agent import relay as futuros
+        response, at, sent = self.answer('futuros_home')
+        client = self.relay_client(RelayClient, response)
+        with mock.patch('time.time', return_value=at + 5):
+            quote = futuros.quote_home(self.W, self.R, int(sent['amount']), client=client)
+        self.assertEqual(client._request.call_args.args, ('POST', '/quote/v3'))
+        self.assertEqual(client._request.call_args.kwargs['body'], sent)
+        self.assertEqual(quote['request_id'], response['requestId'].lower())
+
+    def test_plain_quote_regroups(self):
+        # The VE send estimate: no deposit address, no permit (approve + deposit steps).
+        response, at, sent = self.answer('bridge_plain')
+        client = self.relay_client(RelayClient, response)
+        with mock.patch('time.time', return_value=at + 5):
+            result = client.quote('BSC:USDT', 'POL:USDC', sent['amount'], source_address=self.W,
+                                  destination_address=self.R)
+        self.assertEqual(client._request.call_args.kwargs['body'], sent)
+        self.assertEqual([(s['id'], len(s['items']), s['requestId']) for s in result['steps']],
+                         [('approve', 1, response['requestId']), ('deposit', 1, response['requestId'])])
+
+
+class RelayOpsAlertTests(SimpleTestCase):
+    def answer(self, status, payload):
+        session = mock.Mock()
+        session.request.return_value = mock.Mock(status_code=status, json=lambda: payload)
+        return RelayClient(session)
+
+    def test_a_401_or_403_alerts_on_mainnet_and_still_raises(self):
+        for status, key, case in ((401, 'k', 'http_401_quote_v3_rejected'), (401, '', 'http_401_quote_v3_missing'),
+                                  (403, 'k', 'http_403_quote_v3_rejected'), (401, 'k', 'http_401_requests_v3_rejected')):
+            client = self.answer(status, {'message': 'no', 'errorCode': 'UNAUTHORIZED_QUOTE'})
+            with override_settings(CONFIO_ENV='mainnet', RELAY_API_KEY=key), \
+                 mock.patch('payment_accounts.relay._RUNNING_TESTS', False), \
+                 mock.patch.dict('payment_accounts.relay._ALERTED', clear=True), \
+                 mock.patch('payment_accounts.relay._in_background', side_effect=lambda fn: fn()), \
+                 mock.patch('config.ops_alerts.send_ops_alert', side_effect=RuntimeError('telegram down')) as send:
+                with self.assertRaises(RelayError) as raised:
+                    if 'requests' in case:
+                        client._request('GET', '/requests/v3', params={'depositAddress': SENDER})
+                    else:
+                        client.post_quote({'amount': '1'})
+            self.assertEqual((raised.exception.status_code, raised.exception.code), (status, 'UNAUTHORIZED_QUOTE'))
+            self.assertEqual(send.call_args.kwargs, {'dedupe_key': 'relay:' + case, 'dedupe_seconds': 3600})
+
+    def test_relays_refusal_message_is_logged_masked(self):
+        client = self.answer(400, {'message': '"protocolVersion" is not allowed <x>\n', 'errorCode': 'INVALID_REQUEST_PARAMS'})
+        with mock.patch('payment_accounts.relay.ops_alert'), self.assertLogs('payment_accounts.relay', 'WARNING') as logs:
+            with self.assertRaises(RelayError):
+                client.post_quote({'amount': '1'})
+        self.assertTrue(any('"protocolVersion" is not allowed ?x??' in line for line in logs.output), logs.output)
+
+    def test_refused_quote_fields_alert_without_values(self):
+        client = self.answer(400, {'message': 'Invalid params', 'errorCode': 'INVALID_REQUEST_PARAMS'})
+        with mock.patch('payment_accounts.relay.ops_alert') as alert:
+            with self.assertRaises(RelayError):
+                client.post_quote({'amount': '123456', 'user': SENDER, 'originChainId': 56,
+                                   'destinationChainId': 137, 'tradeType': 'EXACT_OUTPUT'})
+        text, key = alert.call_args.args
+        self.assertEqual(key, 'http_400_quote_v3_params_56_137_EXACT_OUTPUT_amount-destinationChainId-originChainId'
+                              '-tradeType-user')
+        self.assertIn('56→137 EXACT_OUTPUT', text)
+        self.assertIn('amount, destinationChainId, originChainId, tradeType, user', text)
+        self.assertNotIn('123456', text)
+        self.assertNotIn(SENDER, text)
+
+    def test_alerts_only_on_mainnet_and_never_under_tests(self):
+        for env, testing in (('testnet', False), ('mainnet', True)):
+            client = self.answer(401, {'errorCode': 'UNAUTHORIZED_QUOTE'})
+            with override_settings(CONFIO_ENV=env, RELAY_API_KEY='k'), \
+                 mock.patch('payment_accounts.relay._RUNNING_TESTS', testing), \
+                 mock.patch('payment_accounts.relay._in_background') as spawn:
+                with self.assertRaises(RelayError):
+                    client.post_quote({'amount': '1'})
+            spawn.assert_not_called()
+
+    def test_a_terms_refusal_survives_pickling(self):
+        import pickle
+        from payment_accounts.relay import RelayTermsRefused
+        again = pickle.loads(pickle.dumps(RelayTermsRefused('Relay gave a reusable deposit address', reason='strict')))
+        self.assertEqual((type(again), str(again), again.reason),
+                         (RelayTermsRefused, 'Relay gave a reusable deposit address', 'strict'))
+
+    def test_a_permit_refusal_that_does_not_blame_the_signature_alerts(self):
+        for code in ('UNAUTHORIZED', 'MISSING_AUTHORIZATION', 'PERMIT_API_KEY_REQUIRED'):
+            client = self.answer(401, {'errorCode': code})
+            with mock.patch('payment_accounts.relay.ops_alert') as alert:
+                with self.assertRaises(RelayError):
+                    client.execute_permit({'kind': 'eip3009', 'requestId': REQUEST}, '0x' + '1' * 130)
+            self.assertEqual(alert.call_args.args[1], 'http_401_permits', code)
+
+    def test_a_signature_refusal_in_any_case_is_the_members(self):
+        for code in ('INVALID_SIGNATURE', 'invalid_signature', 'Unsupported_Signature'):
+            client = self.answer(401, {'errorCode': code})
+            with mock.patch('payment_accounts.relay.ops_alert') as alert:
+                with self.assertRaises(RelayError):
+                    client.execute_permit({'kind': 'eip3009', 'requestId': REQUEST}, '0x' + '1' * 130)
+            alert.assert_not_called()
+
+    def test_a_member_permit_refusal_is_not_a_key_alert(self):
+        client = self.answer(401, {'errorCode': 'INVALID_SIGNATURE'})
+        with override_settings(CONFIO_ENV='mainnet', RELAY_API_KEY='k'), \
+             mock.patch('payment_accounts.relay._RUNNING_TESTS', False), \
+             mock.patch('payment_accounts.relay.ops_alert') as alert:
+            with self.assertRaises(RelayError):
+                client.execute_permit({'kind': 'eip3009', 'requestId': REQUEST}, '0x' + '1' * 130)
+            self.assertEqual(client.session.request.call_args.args[1], 'https://api.relay.link/execute/permits/v2')
+            with self.assertRaises(RelayError):
+                client.status(REQUEST)                      # /intents/status/v3 is not key-checked either
+        alert.assert_not_called()
+
+    def test_an_undelivered_alert_is_retried_within_minutes(self):
+        from payment_accounts import relay
+        with override_settings(CONFIO_ENV='mainnet'), mock.patch.object(relay, '_RUNNING_TESTS', False), \
+             mock.patch.dict(relay._ALERTED, clear=True), \
+             mock.patch.object(relay, '_in_background', side_effect=lambda fn: fn()), \
+             mock.patch('config.ops_alerts.send_ops_alert', side_effect=[RuntimeError('telegram down'), True]) as send:
+            relay.ops_alert('down', 'k1')
+            relay.ops_alert('down', 'k1')                    # within the retry wait: not again
+            with mock.patch.object(relay.time, 'monotonic', return_value=time.monotonic() + 301):
+                relay.ops_alert('down', 'k1')
+        self.assertEqual(send.call_count, 2)
+
+    def test_a_thread_that_cannot_start_is_retried_within_minutes(self):
+        from payment_accounts import relay
+        with override_settings(CONFIO_ENV='mainnet'), mock.patch.object(relay, '_RUNNING_TESTS', False), \
+             mock.patch.dict(relay._ALERTED, clear=True), \
+             mock.patch.object(relay, '_in_background', side_effect=[RuntimeError("can't start new thread"), None]) as spawn:
+            relay.ops_alert('down', 'k1')
+            with mock.patch.object(relay.time, 'monotonic', return_value=time.monotonic() + 301):
+                relay.ops_alert('down', 'k1')
+        self.assertEqual(spawn.call_count, 2)
+
+    def test_one_thread_per_key_per_hour_in_a_process(self):
+        from payment_accounts import relay
+        with override_settings(CONFIO_ENV='mainnet'), mock.patch.object(relay, '_RUNNING_TESTS', False), \
+             mock.patch.dict(relay._ALERTED, clear=True), mock.patch.object(relay, '_in_background') as spawn:
+            for _ in range(3):
+                relay.ops_alert('down', 'k1')
+            relay.ops_alert('down', 'k2')
+            with mock.patch.object(relay.time, 'monotonic', return_value=time.monotonic() + 3601):
+                relay.ops_alert('down', 'k1')
+        self.assertEqual(spawn.call_count, 3)
+
+    def test_a_shape_change_alerts(self):
+        with mock.patch.object(RelayClient, '_request', return_value={'requestId': REQUEST, 'steps': [{'id': 'x'}]}), \
+             mock.patch('payment_accounts.relay.ops_alert') as alert:
+            with self.assertRaisesRegex(RelayError, 'invalid step'):
+                RelayClient().post_quote({'amount': '1'})
+        self.assertEqual(alert.call_args.args[1], 'shape')
+
+    def test_a_request_id_mismatch_has_its_own_alert(self):
+        flat = QuoteV3Tests.flat()
+        flat['steps'][2]['requestId'] = '0x' + '99' * 32
+        with mock.patch.object(RelayClient, '_request', return_value=flat), \
+             mock.patch('payment_accounts.relay.ops_alert') as alert:
+            with self.assertRaisesRegex(RelayError, 'request IDs differ'):
+                RelayClient().post_quote({'amount': '1'})
+        self.assertEqual(alert.call_args.args[1], 'request_id')
+
+    def test_a_terms_refusal_alerts_once_per_reason(self):
+        from payment_accounts.relay import RelayTermsRefused
+        flat = QuoteV3Tests.flat()
+        flat['steps'][2]['depositAddress']['type'] = 'open'
+        with mock.patch.object(RelayClient, '_request', return_value=flat), \
+             mock.patch('payment_accounts.relay.ops_alert') as alert:
+            with self.assertRaises(RelayTermsRefused):
+                RelayClient().post_quote({'amount': '1', 'strict': True, 'originChainId': 56,
+                                          'destinationChainId': 137, 'tradeType': 'EXACT_OUTPUT'})
+        self.assertEqual(alert.call_args.args[1], 'terms_strict')
+        self.assertIn('56→137 EXACT_OUTPUT', alert.call_args.args[0])
+
+
+class ExactOutputCallerTests(SimpleTestCase):
+    """Koywe's off-ramp and Bolivia's QR send ask for strict: an open address reaches the person as their error."""
+
+    W = '0x1111111111111111111111111111111111111111'
+
+    def exact_output(self, deposit_type='strict'):
+        # Recorded live with sender = recipient, as both callers price it.
+        case = recorded_v3()['bridge_exact_output_self']
+        response = deepcopy(case['response'])
+        response['steps'][0]['depositAddress']['type'] = deposit_type
+        return response, case['recorded_at'], int(case['request']['amount'])
+
+    def recorded_request(self):
+        return recorded_v3()['bridge_exact_output_self']['request']
+
+    def open_exact_output(self):
+        return self.exact_output('open')[0]
+
+    @override_settings(BSC_SPONSOR_ADDRESS=W)
+    def test_koywe_off_ramp_pricing_on_a_strict_answer(self):
+        from decimal import Decimal
+        from ramps import koywe_polygon
+        response, at, units = self.exact_output()
+        sent = self.recorded_request()
+        with mock.patch.object(RelayClient, '_request', return_value=response) as _request, \
+             mock.patch('time.time', return_value=at + 5):
+            paid = koywe_polygon._exact_output_input(Decimal(units) / 10 ** 6)
+        self.assertEqual(_request.call_args.kwargs['body'], sent)
+        self.assertEqual(paid, Decimal(int(response['details']['currencyIn']['amount'])) / 10 ** 18)
+
+    def test_bolivia_qr_send_sizing_on_a_strict_answer(self):
+        from ramps import bolivia_qr_send
+        response, at, units = self.exact_output()
+        sent = self.recorded_request()
+        with mock.patch.object(RelayClient, '_request', return_value=response) as _request, \
+             mock.patch('time.time', return_value=at + 5):
+            paid = bolivia_qr_send._relay_input(units, self.W)
+        self.assertEqual(_request.call_args.kwargs['body'], sent)
+        self.assertEqual(paid, int(response['details']['currencyIn']['amount']))
+
+    @override_settings(BSC_SPONSOR_ADDRESS='0x' + '22' * 20)
+    def test_koywe_off_ramp_refuses_an_open_address(self):
+        from ramps import koywe_polygon
+        from decimal import Decimal
+        with mock.patch.object(RelayClient, '_request', return_value=self.open_exact_output()), \
+             mock.patch('payment_accounts.relay.ops_alert') as alert:
+            with self.assertRaises(koywe_polygon.KoywePolygonError) as refused:
+                koywe_polygon._exact_output_input(Decimal('20'))
+        self.assertEqual(str(refused.exception), koywe_polygon.ROUTE_UNAVAILABLE)
+        self.assertEqual(alert.call_args.args[1], 'terms_strict')
+
+    def test_bolivia_qr_send_refuses_an_open_address(self):
+        from ramps import bolivia_qr_send
+        with mock.patch.object(RelayClient, '_request', return_value=self.open_exact_output()), \
+             mock.patch('payment_accounts.relay.ops_alert') as alert:
+            with self.assertRaises(bolivia_qr_send.BoliviaQrError) as refused:
+                bolivia_qr_send._relay_input(20_000_000, self.W)
+        self.assertEqual(str(refused.exception), bolivia_qr_send.GENERIC)
+        self.assertEqual(alert.call_args.args[1], 'terms_strict')

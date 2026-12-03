@@ -321,6 +321,7 @@ class BridgeRecoveryTests(BridgeExecutionTests):
         quote = permit_quote(amount=int(t.quote.amount_units), sender=t.quote.source_address)
         quote['requestId'] = quote['steps'][0]['requestId'] = '0x' + 'ee' * 32
         quote['steps'][0]['items'][0]['data']['post']['body']['requestId'] = '0x' + 'ee' * 32
+        quote['steps'][0]['items'][0]['check']['endpoint'] = '/intents/status/v3?requestId=' + quote['requestId']
         self.permit_client.quote.return_value = quote
         with mock.patch.object(pr, 'submit', return_value=SimpleNamespace(status='failed', failure_code='relay_rejected_400')), \
              mock.patch('payment_accounts.bridge_execution._permit_client', return_value=self.permit_client), \
@@ -391,6 +392,7 @@ class BridgeRecoveryTests(BridgeExecutionTests):
         quote = permit_quote(amount=int(t.quote.amount_units), sender=t.quote.source_address)
         quote['requestId'] = quote['steps'][0]['requestId'] = '0x' + 'ef' * 32
         quote['steps'][0]['items'][0]['data']['post']['body']['requestId'] = '0x' + 'ef' * 32
+        quote['steps'][0]['items'][0]['check']['endpoint'] = '/intents/status/v3?requestId=' + quote['requestId']
         self.permit_client.quote.return_value = quote
         with mock.patch.object(pr, 'submit', side_effect=submit), \
              mock.patch('payment_accounts.bridge_execution._permit_client', return_value=self.permit_client), \
@@ -416,6 +418,7 @@ class BridgeRecoveryTests(BridgeExecutionTests):
         quote = permit_quote(amount=int(t.quote.amount_units), sender=t.quote.source_address)
         quote['requestId'] = quote['steps'][0]['requestId'] = '0x' + 'ed' * 32
         quote['steps'][0]['items'][0]['data']['post']['body']['requestId'] = '0x' + 'ed' * 32
+        quote['steps'][0]['items'][0]['check']['endpoint'] = '/intents/status/v3?requestId=' + quote['requestId']
         self.permit_client.quote.side_effect = None
         self.permit_client.quote.return_value = quote
         with mock.patch('payment_accounts.bridge_execution._permit_client', return_value=self.permit_client), \
@@ -449,6 +452,7 @@ class BridgeRecoveryTests(BridgeExecutionTests):
         quote = permit_quote(amount=int(t.quote.amount_units), sender=t.quote.source_address)
         quote['requestId'] = quote['steps'][0]['requestId'] = '0x' + 'ec' * 32
         quote['steps'][0]['items'][0]['data']['post']['body']['requestId'] = '0x' + 'ec' * 32
+        quote['steps'][0]['items'][0]['check']['endpoint'] = '/intents/status/v3?requestId=' + quote['requestId']
         self.permit_client.quote.return_value = quote
         real = pr.create_for_bridge
         def create(*args, **kwargs):
@@ -503,6 +507,7 @@ class BridgeRecoveryTests(BridgeExecutionTests):
         quote = permit_quote(amount=int(t.quote.amount_units), sender=t.quote.source_address)
         quote['requestId'] = quote['steps'][0]['requestId'] = '0x' + 'eb' * 32
         quote['steps'][0]['items'][0]['data']['post']['body']['requestId'] = '0x' + 'eb' * 32
+        quote['steps'][0]['items'][0]['check']['endpoint'] = '/intents/status/v3?requestId=' + quote['requestId']
         self.permit_client.quote.return_value = quote
         pr.create_for_bridge(self.owner, t.quote.source_address, int(t.quote.amount_units),
                              accepted_min=1, client=self.permit_client)

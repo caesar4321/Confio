@@ -140,17 +140,16 @@ class Refused(PaymentAccountError):
 class RecoverableRelay(RelayClient):
     """Names who may withdraw a refund Relay could not send. refundTo stays
     the account contract, which cannot sign that withdrawal (no key and no
-    ERC-1271); recoveryAddress is documented on /quote/v2 for deposit
+    ERC-1271); recoveryAddress is documented on /quote/v3 for deposit
     addresses and never receives a refund by itself."""
 
     def __init__(self, recovery='', session=None):
         super().__init__(session=session)
         self.recovery = address(recovery) if recovery else ''
 
-    def _request(self, method, path, *, body=None, params=None):
-        if path == '/quote/v2' and body is not None and self.recovery:
-            body = dict(body, recoveryAddress=self.recovery)
-        return super()._request(method, path, body=body, params=params)
+    def quote_body(self, body):
+        body = super().quote_body(body)
+        return dict(body, recoveryAddress=self.recovery) if self.recovery else body
 
 
 class OneTimeDepositRelay(RecoverableRelay):
@@ -159,14 +158,14 @@ class OneTimeDepositRelay(RecoverableRelay):
     Relay's changelog of 2026-10-05: with strict=true an EXACT_INPUT deposit
     address fills its first deposit only and refunds any later one to
     refundTo. Without it the address is open and reusable, so two runs of
-    one account could share it. Documented, not observed: persist() still
-    refuses an address that was used before.
+    one account could share it. /quote/v3 names the type and post_quote
+    refuses anything but strict; that is still Relay's word, not an on-chain
+    guarantee, so persist() still refuses an address that was used before.
     """
 
-    def _request(self, method, path, *, body=None, params=None):
-        if path == '/quote/v2' and body is not None:
-            body = dict(body, strict=True)
-        return super()._request(method, path, body=body, params=params)
+    def quote_body(self, body):
+        # post_quote then refuses any address v3 does not call strict.
+        return dict(super().quote_body(body), strict=True)
 
 
 def fee_usd(fee: dict | None) -> Decimal:
@@ -271,8 +270,8 @@ def require_owner(owner) -> None:
 
 
 def relay_key_set() -> bool:
-    """GET /requests/v3 (settlement_request) refuses a keyless caller:
-    without a key no delivery could ever be recognised."""
+    """Relay answers a keyless caller 401 on /quote/v3 (no quote at all)
+    and on GET /requests/v3 (settlement_request: no delivery recognised)."""
     return bool(str(getattr(settings, 'RELAY_API_KEY', '') or '').strip())
 
 
@@ -1376,8 +1375,9 @@ def lookup_held(transfer) -> None:
 
 
 def _note_recovery(transfer, row: dict) -> None:
-    """The quote does not echo recoveryAddress; Relay's request of our
-    deposit does, with the depositor who could sign a withdrawal."""
+    """The quote's echo is checked before funding (RelayClient.post_quote);
+    this re-reads what Relay's request of our deposit recorded, with the
+    depositor who could sign a withdrawal."""
     binding = getattr(transfer, 'binding', None) or {}
     data = binding.get(KEY) or {}
     sent = str(data.get('recovery') or '').lower()

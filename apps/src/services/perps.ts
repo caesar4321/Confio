@@ -794,7 +794,8 @@ const dollarAddresses = async () => {
 };
 
 /** A batch plan with the Relay order it pays into, proven by the app: the
- *  server's raw quote is authenticated here (the order id is the hash of its
+ *  server's quote (steps regrouped by the server, protocol.v2 as Relay sent
+ *  it) is authenticated here (the order id is the hash of its
  *  terms, signed by Relay's solver; the member is sender, recipient and
  *  refund address), and the deposit must be exactly that order's call. */
 const withRelayOrder = async <T>(

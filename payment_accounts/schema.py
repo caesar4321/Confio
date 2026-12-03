@@ -50,6 +50,12 @@ def _public_error(exc):
         from .local_money import IDENTITY_BLOCKED_REASONS, REGION_UNSUPPORTED_MESSAGE
         if any(reason in str(exc) for reason in IDENTITY_BLOCKED_REASONS):
             return REGION_UNSUPPORTED_MESSAGE
+    from .relay import RelayError, RelayRequestMismatch, RelayShapeError, RelayTermsRefused
+    relay_outage = isinstance(exc, RelayError) and (
+        getattr(exc, 'status_code', None) in (401, 403) or getattr(exc, 'code', '') == 'INVALID_REQUEST_PARAMS')
+    if relay_outage or isinstance(exc, (RelayShapeError, RelayRequestMismatch, RelayTermsRefused)):
+        # Relay answered something we refuse to act on (ops are alerted): no internals for the person.
+        return 'El puente no está disponible en este momento. Inténtalo de nuevo en unos minutos.'
     if isinstance(exc, (
         PaymentAccountError, ComplianceHandoffError, NextError, FeePricingError,
         EligibilityDenied, EligibilityPolicyNotConfigured,

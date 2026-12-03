@@ -25,7 +25,9 @@ Fixed inputs (not reopened by this spec):
 ## 2. Measured facts (2026-10-25)
 
 All quotes are live `POST /quote/v2` responses, `EXACT_INPUT`, user = recipient (same EVM
-address on both sides). Raw responses kept outside the repo.
+address on both sides). Raw responses kept outside the repo. (Since 2026-12-02 the code
+quotes `/quote/v3`; the same routes were re-quoted live then, without `protocolVersion`, and
+those answers are in `payment_accounts/tests/fixtures/relay_quote_v3.json`, placeholder addresses.)
 
 ### 2.1 Relay delivers straight into the HyperCore account
 
@@ -288,8 +290,8 @@ The server issues every plan; the app re-checks it and refuses to sign anything 
   entered.
 
 - **The Relay order:** Relay decides where a deposit or a return pays out from the order
-  its quote creates. The server fetches the quote and passes Relay's raw signed quote with
-  the plan. The app proves the order itself:
+  its quote creates. The server fetches the quote and passes it with the plan (steps
+  regrouped by the server, `protocol.v2` as Relay sent it). The app proves the order itself:
   - the order ID must equal Relay's EIP-712 hash of the order terms (its `getOrderId`,
     verified against recorded quotes in both directions);
   - the order signature must come from Relay's solver, whose address is pinned in the app
@@ -660,11 +662,11 @@ Settled 2026-10-25:
 - **One live position per member** at launch (§3.1).
 - **Account mode:** standard at launch; unified after the canary (§3.1).
 
-Open:
+Settled 2026-12-02:
 
-- **Relay API key:** Relay's docs say `/quote/v2` needs an `x-api-key`. Keyless quotes
-  still worked on 2026-10-26. The client sends `RELAY_API_KEY` whenever it's configured;
-  creating the key is an ops step (dashboard.relay.link → Apps).
+- **Relay API key:** required. `/quote/v3` answers 401 without an `x-api-key`; the client
+  sends `RELAY_API_KEY` (prod: SSM `/confio/secrets/prod/relay-api-key`) and ops are
+  alerted when the key is missing or Relay refuses it.
 
 The impact and slippage thresholds above are starting values in settings, so they can be
 tuned without a deploy.

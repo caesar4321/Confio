@@ -10,7 +10,7 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from eth_account import Account as EthAccount
 from eth_account.messages import encode_typed_data
@@ -620,3 +620,29 @@ class SimulationValueTests(TestCase):
             with self.assertRaises(hyperevm.HyperEvmError):
                 hyperevm.send('futuros_core_gas', 'x', HYPER, abi.fund_core_gas_call(), gas=100_000, value=10 ** 16)
         self.assertEqual(seen['value'], 10 ** 16)
+
+
+class QuoteRequestIdTests(SimpleTestCase):
+    """A quote whose request ID status() could never follow is refused, never stored."""
+
+    def test_a_bad_request_id_is_refused(self):
+        from futuros_agent import relay as futuros
+        for bad in ({'requestId': None}, {'requestId': '0x12'}, {'requestId': 42}, {}):
+            client = mock.Mock()
+            client._request.return_value = dict(bad, protocol={'v2': {}})
+            with mock.patch('payment_accounts.relay.ops_alert') as alert, \
+                 self.assertRaises(futuros.QuoteRefused) as refused:
+                futuros._quote(999, 56, '0x' + '11' * 20, '0x' + '22' * 20, 1, '0x' + '33' * 20,
+                               '0x' + '44' * 20, '0x' + '33' * 20, client=client)
+            self.assertEqual(refused.exception.code, 'relay_quote_shape')
+            self.assertEqual(alert.call_args.args[1], 'shape_futuros')
+
+    def test_an_answer_without_its_signed_order_alerts(self):
+        from futuros_agent import relay as futuros
+        for protocol in (None, 'x', ['v2'], {'v2': 'x'}):
+            client = mock.Mock()
+            client._request.return_value = {'requestId': '0x' + 'ab' * 32, 'protocol': protocol}
+            with mock.patch('payment_accounts.relay.ops_alert') as alert, self.assertRaises(futuros.QuoteRefused):
+                futuros._quote(999, 56, '0x' + '11' * 20, '0x' + '22' * 20, 1, '0x' + '33' * 20,
+                               '0x' + '44' * 20, '0x' + '33' * 20, client=client)
+            self.assertEqual(alert.call_args.args[1], 'protocol_v2_futuros')

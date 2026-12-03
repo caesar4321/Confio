@@ -1,7 +1,8 @@
 // Relay orders behind Futuros plans, proven by the app (Futuros).
 //
 // Relay decides where a deposit or a withdrawal pays out from the ORDER the
-// quote creates. The server passes Relay's raw signed quote with each plan;
+// quote creates. The server passes Relay's quote with each plan (its steps
+// regrouped by the server, protocol.v2 exactly as Relay sent it);
 // the app proves the order itself — its id is the EIP-712 hash of its
 // terms, signed by Relay's solver — checks that the member is sender,
 // recipient and refund address, and signs only the deposit or withdrawal

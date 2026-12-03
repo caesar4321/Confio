@@ -235,9 +235,11 @@ def _approve_call(spender: str, amount: int) -> dict:
 
 
 def _bridge_out(wallet: str, deposit: int) -> tuple[dict, list, dict]:
-    """(facts kept on the position, the calls, Relay's raw signed quote). The
-    raw quote goes to the app, which authenticates the order (its id is the
-    hash of its terms, signed by Relay's solver) before signing the deposit."""
+    """(facts kept on the position, the calls, Relay's quote). The quote goes
+    to the app with its steps regrouped (payment_accounts.relay.grouped_steps)
+    and protocol.v2 as Relay sent it: the app authenticates that order (its id
+    is the hash of its terms, signed by Relay's solver) before signing the
+    deposit."""
     quote = perps_relay.quote_open(wallet, deposit)
     calls = [_approve_call(quote['depository'], deposit),
              {'to': quote['depository'], 'value': '0', 'data': quote['deposit_data']}]

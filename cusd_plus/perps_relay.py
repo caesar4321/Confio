@@ -174,10 +174,8 @@ def _request_quote(origin: int, destination: int, amount: int, wallet: str, clie
         'originCurrency': origin_currency, 'destinationCurrency': destination_currency,
         'amount': str(amount), 'tradeType': 'EXACT_INPUT',
         'includeProtocolData': True,
-        # Mandatory for HyperCore withdrawals; harmless for deposits.
-        'protocolVersion': 'v2',
     }
-    return (client or RelayClient())._request('POST', '/quote/v2', body=body)
+    return (client or RelayClient()).post_quote(body)
 
 def bsc_depository() -> str:
     return (getattr(settings, 'PERPS_RELAY_BSC_DEPOSITORY', '')
@@ -220,7 +218,8 @@ def usdc_units_to_str(units: int) -> str:
 
 
 def validate_quote(result: dict, origin: int, destination: int, amount: int, wallet: str) -> dict:
-    """Bind a raw quote to our terms. Returns the normalized facts."""
+    """Bind a quote (steps regrouped, protocol.v2 as Relay sent it) to our terms.
+    Returns the normalized facts."""
     try:
         details = result['details']
         if _addr(details['sender']) != wallet or _addr(details['recipient']) != wallet:
@@ -322,7 +321,8 @@ def decode_deposit(data: str) -> tuple[str, str, int, str]:
 
 def quote_open(wallet: str, usdt_wei: int, *, client=None) -> dict:
     """BSC USDT (the exit's net) -> the member's HyperCore perps balance.
-    The raw quote goes to the app too: it authenticates the order itself."""
+    The quote goes to the app too (steps regrouped, protocol.v2 untouched):
+    it authenticates the order itself."""
     wallet = _addr(wallet)
     raw = _request_quote(BSC_CHAIN_ID, HL_CHAIN_ID, usdt_wei, wallet, client)
     bound = validate_quote(raw, BSC_CHAIN_ID, HL_CHAIN_ID, usdt_wei, wallet)
@@ -345,7 +345,8 @@ def quote_open(wallet: str, usdt_wei: int, *, client=None) -> dict:
 
 def quote_return(wallet: str, usdc_units: int, *, client=None) -> dict:
     """The member's HyperCore perps USDC -> BSC USDT at the member's address.
-    The raw quote goes to the app too: it authenticates the order itself."""
+    The quote goes to the app too (steps regrouped, protocol.v2 untouched):
+    it authenticates the order itself."""
     wallet = _addr(wallet)
     raw = _request_quote(HL_CHAIN_ID, BSC_CHAIN_ID, usdc_units, wallet, client)
     bound = validate_quote(raw, HL_CHAIN_ID, BSC_CHAIN_ID, usdc_units, wallet)

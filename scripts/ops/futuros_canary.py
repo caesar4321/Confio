@@ -14,11 +14,15 @@ switch, already signed by the founder (`big-blocks submit`).
     myvenv/bin/python scripts/ops/futuros_canary.py close <ACCOUNT> <OWNER> --asset 0
     myvenv/bin/python scripts/ops/futuros_canary.py sweep <ACCOUNT> <OWNER>
     myvenv/bin/python scripts/ops/futuros_canary.py quote-return <ACCOUNT>
+
+Relay quotes (quote-open, quote-return) need the Relay API key: read from
+SSM /confio/secrets/prod/relay-api-key (with AWS_PROFILE set) unless RELAY_API_KEY is set.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import sys
 import time
@@ -33,7 +37,7 @@ HYPEREVM_RPC = 'https://rpc.hyperliquid.xyz/evm'
 BSC_RPC = 'https://bsc-dataseed.bnbchain.org'
 HL_INFO = 'https://api.hyperliquid.xyz/info'
 HL_EXCHANGE = 'https://api.hyperliquid.xyz/exchange'
-RELAY_QUOTE = 'https://api.relay.link/quote/v2'
+RELAY_QUOTE = 'https://api.relay.link/quote/v3'
 
 SOLVER = '0xf70da97812cb96acdf810712aa562db8dfa3dbef'
 DEPOSITORY = '0x4cd00e387622c35bddb9b4c962c136462338bc31'  # same address on BSC and HyperEVM
@@ -239,8 +243,18 @@ def check_return_order(v2, account: str, home: str, amount: int):
 
 
 def relay_quote(body) -> dict:
-    return _post(RELAY_QUOTE, {**body, 'tradeType': 'EXACT_INPUT', 'includeProtocolData': True,
-                               'protocolVersion': 'v2'})['protocol']['v2']
+    key = os.environ.get('RELAY_API_KEY', '').strip()
+    if not key:
+        try:  # the founder's AWS profile reads it; never typed, never in shell history
+            import boto3
+            key = boto3.client('ssm', region_name='eu-central-2').get_parameter(
+                Name='/confio/secrets/prod/relay-api-key', WithDecryption=True)['Parameter']['Value'].strip()
+        except Exception as exc:  # noqa: BLE001
+            raise SystemExit(f'No Relay API key (/quote/v3 answers 401 without one): {exc}') from exc
+        if not key:
+            raise SystemExit('No Relay API key (/quote/v3 answers 401 without one): the SSM value is empty.')
+    return _post(RELAY_QUOTE, {**body, 'tradeType': 'EXACT_INPUT', 'includeProtocolData': True},
+                 {'x-api-key': key})['protocol']['v2']
 
 
 ORDER_ABI = ('(string,string,address,uint256,((string,bytes,uint256,uint256),(string,bytes,bytes,uint256,uint32,'

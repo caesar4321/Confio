@@ -1,0 +1,736 @@
+{
+ "perps_open": {
+  "amount": "20000000000000000000",
+  "raw": {
+   "details": {
+    "currencyIn": {
+     "amount": "20000000000000000000",
+     "amountFormatted": "20.0",
+     "amountUsd": "19.976580",
+     "currency": {
+      "address": "0x55d398326f99059ff775485246999027b3197955",
+      "chainId": 56,
+      "decimals": 18,
+      "metadata": {
+       "logoURI": "https://coin-images.coingecko.com/coins/images/39963/large/usdt.png?1724952731",
+       "verified": true
+      },
+      "name": "Tether USD",
+      "symbol": "USDT"
+     },
+     "minimumAmount": "20000000000000000000"
+    },
+    "currencyOut": {
+     "amount": "1993687800",
+     "amountFormatted": "19.936878",
+     "amountUsd": "19.932392",
+     "currency": {
+      "address": "0x00000000000000000000000000000000",
+      "chainId": 1337,
+      "decimals": 8,
+      "metadata": {
+       "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+       "verified": true
+      },
+      "name": "USDC (Perps)",
+      "symbol": "USDC"
+     },
+     "minimumAmount": "1953814000"
+    },
+    "isFixedRate": false,
+    "operation": "swap",
+    "rate": "0.9968439",
+    "recipient": "0x1111111111111111111111111111111111111111",
+    "refundCurrency": {
+     "amount": "20000000000000000000",
+     "amountFormatted": "20.0",
+     "amountUsd": "19.976580",
+     "currency": {
+      "address": "0x55d398326f99059ff775485246999027b3197955",
+      "chainId": 56,
+      "decimals": 18,
+      "metadata": {
+       "logoURI": "https://coin-images.coingecko.com/coins/images/39963/large/usdt.png?1724952731",
+       "verified": true
+      },
+      "name": "Tether USD",
+      "symbol": "USDT"
+     },
+     "minimumAmount": "20000000000000000000"
+    },
+    "route": {
+     "destination": {
+      "inputCurrency": {
+       "amount": "1993687800",
+       "amountFormatted": "19.936878",
+       "amountUsd": "19.932392",
+       "currency": {
+        "address": "0x00000000000000000000000000000000",
+        "chainId": 1337,
+        "decimals": 8,
+        "metadata": {
+         "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+         "verified": true
+        },
+        "name": "USDC (Perps)",
+        "symbol": "USDC"
+       },
+       "minimumAmount": "1953814000"
+      },
+      "outputCurrency": {
+       "amount": "1993687800",
+       "amountFormatted": "19.936878",
+       "amountUsd": "19.932392",
+       "currency": {
+        "address": "0x00000000000000000000000000000000",
+        "chainId": 1337,
+        "decimals": 8,
+        "metadata": {
+         "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+         "verified": true
+        },
+        "name": "USDC (Perps)",
+        "symbol": "USDC"
+       },
+       "minimumAmount": "1953814000"
+      },
+      "router": "relay"
+     },
+     "origin": {
+      "inputCurrency": {
+       "amount": "20000000000000000000",
+       "amountFormatted": "20.0",
+       "amountUsd": "19.976580",
+       "currency": {
+        "address": "0x55d398326f99059ff775485246999027b3197955",
+        "chainId": 56,
+        "decimals": 18,
+        "metadata": {
+         "logoURI": "https://coin-images.coingecko.com/coins/images/39963/large/usdt.png?1724952731",
+         "verified": true
+        },
+        "name": "Tether USD",
+        "symbol": "USDT"
+       },
+       "minimumAmount": "20000000000000000000"
+      },
+      "outputCurrency": {
+       "amount": "20000000000000000000",
+       "amountFormatted": "20.0",
+       "amountUsd": "19.976580",
+       "currency": {
+        "address": "0x55d398326f99059ff775485246999027b3197955",
+        "chainId": 56,
+        "decimals": 18,
+        "metadata": {
+         "logoURI": "https://coin-images.coingecko.com/coins/images/39963/large/usdt.png?1724952731",
+         "verified": true
+        },
+        "name": "Tether USD",
+        "symbol": "USDT"
+       },
+       "minimumAmount": "20000000000000000000"
+      },
+      "router": "relay"
+     }
+    },
+    "sender": "0x1111111111111111111111111111111111111111",
+    "slippageTolerance": {
+     "destination": {
+      "percent": "2.00",
+      "usd": "0.398648",
+      "value": "39873800"
+     },
+     "origin": {
+      "percent": "0.00",
+      "usd": "0.000000",
+      "value": "0"
+     },
+     "total": "200"
+    },
+    "swapImpact": {
+     "percent": "-0.01",
+     "usd": "-0.002216"
+    },
+    "timeEstimate": 1,
+    "totalImpact": {
+     "percent": "-0.22",
+     "usd": "-0.044188"
+    },
+    "userBalance": "0"
+   },
+   "fees": {
+    "app": {
+     "amount": "0",
+     "amountFormatted": "0",
+     "usd": "0"
+    },
+    "currency": {
+     "address": "0x55d398326f99059ff775485246999027b3197955",
+     "chainId": 56,
+     "decimals": 18,
+     "metadata": {
+      "logoURI": "https://coin-images.coingecko.com/coins/images/39963/large/usdt.png?1724952731",
+      "verified": true
+     },
+     "name": "Tether USD",
+     "symbol": "USDT"
+    },
+    "execution": {
+     "amount": "20023447456972114",
+     "amountFormatted": "0.020023447456972114",
+     "usd": "-0.020000"
+    },
+    "platform": {
+     "amount": "1999341228578665",
+     "amountFormatted": "0.001999341228578665",
+     "usd": "-0.001997"
+    },
+    "sponsored": {
+     "amount": "0",
+     "amountFormatted": "0",
+     "usd": "0"
+    },
+    "swap": {
+     "amount": "22216759204033223",
+     "amountFormatted": "0.022216759204033223",
+     "usd": "-0.022191"
+    }
+   },
+   "originGas": {
+    "amount": "3253975365000",
+    "amountFormatted": "0.000003253975365",
+    "amountUsd": "0.001837",
+    "currency": {
+     "address": "0x0000000000000000000000000000000000000000",
+     "chainId": 56,
+     "decimals": 18,
+     "metadata": {
+      "logoURI": "https://assets.relay.link/icons/currencies/bnb.png",
+      "verified": true
+     },
+     "name": "Binance Coin",
+     "symbol": "BNB"
+    },
+    "minimumAmount": "3253975365000"
+   },
+   "protocol": {
+    "v2": {
+     "hubType": "onchain",
+     "orderData": {
+      "fees": [],
+      "inputs": [
+       {
+        "payment": {
+         "amount": "20000000000000000000",
+         "chainId": "bnb",
+         "currency": "0x55d398326f99059ff775485246999027b3197955",
+         "weight": "1"
+        },
+        "refunds": [
+         {
+          "chainId": "bnb",
+          "currency": "0x55d398326f99059ff775485246999027b3197955",
+          "deadline": 1796844996,
+          "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7",
+          "minimumAmount": "0",
+          "recipient": "0x1111111111111111111111111111111111111111"
+         },
+         {
+          "chainId": "hyperliquid",
+          "currency": "0x00000000000000000000000000000000",
+          "deadline": 1796844996,
+          "extraData": "0x",
+          "minimumAmount": "0",
+          "recipient": "0x1111111111111111111111111111111111111111"
+         }
+        ]
+       }
+      ],
+      "output": {
+       "calls": [],
+       "chainId": "hyperliquid",
+       "deadline": 1796844996,
+       "extraData": "0x",
+       "payments": [
+        {
+         "currency": "0x00000000000000000000000000000000",
+         "expectedAmount": "1993687800",
+         "minimumAmount": "1953814000",
+         "recipient": "0x1111111111111111111111111111111111111111"
+        }
+       ]
+      },
+      "salt": "0x8048e03d627ca2b8885e447cfef9bf6bac27fa1c86688b44fbe4de8fcb1f2977",
+      "solver": "0xf70da97812cb96acdf810712aa562db8dfa3dbef",
+      "solverChainId": "base",
+      "version": "v1"
+     },
+     "orderId": "0xb30c2a170bbc89d5f67df926caa42fd97c8a52c729c4cc6ca19c6670af2319df",
+     "orderSignature": "0x53297d10734b15d1c32fd63b87264ead983d1085e7a28c8a93f7f771026b91d029a58868cfe2a719653692e3a6bf1beb343fe40d431549af628f622845ef02981c",
+     "paymentDetails": {
+      "amount": "20000000000000000000",
+      "chainId": "bnb",
+      "currency": "0x55d398326f99059ff775485246999027b3197955",
+      "depository": "0x4cd00e387622c35bddb9b4c962c136462338bc31"
+     }
+    }
+   },
+   "requestId": "0xa6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6",
+   "steps": [
+    {
+     "action": "Confirm transaction in your wallet",
+     "description": "Sign an approval for USDT",
+     "id": "approve",
+     "items": [
+      {
+       "data": {
+        "chainId": 56,
+        "data": "0x095ea7b30000000000000000000000004cd00e387622c35bddb9b4c962c136462338bc31000000000000000000000000000000000000000000000001158e460913d00000",
+        "from": "0x1111111111111111111111111111111111111111",
+        "gas": "60565",
+        "maxFeePerGas": "50005000",
+        "maxPriorityFeePerGas": "50005000",
+        "to": "0x55d398326f99059ff775485246999027b3197955",
+        "value": "0"
+       },
+       "status": "incomplete"
+      }
+     ],
+     "kind": "transaction",
+     "requestId": "0xa6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6"
+    },
+    {
+     "action": "Confirm transaction in your wallet",
+     "description": "Depositing funds to the relayer to execute the swap for USDC",
+     "id": "deposit",
+     "items": [
+      {
+       "check": {
+        "endpoint": "/intents/status/v3?requestId=0xa6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6",
+        "method": "GET"
+       },
+       "data": {
+        "chainId": 56,
+        "data": "0xe8017952000000000000000000000000111111111111111111111111111111111111111100000000000000000000000055d398326f99059ff775485246999027b3197955000000000000000000000000000000000000000000000001158e460913d00000b30c2a170bbc89d5f67df926caa42fd97c8a52c729c4cc6ca19c6670af2319df",
+        "from": "0x1111111111111111111111111111111111111111",
+        "gas": "65073",
+        "maxFeePerGas": "50005000",
+        "maxPriorityFeePerGas": "50005000",
+        "to": "0x4cd00e387622c35bddb9b4c962c136462338bc31",
+        "value": "0"
+       },
+       "status": "incomplete"
+      }
+     ],
+     "kind": "transaction",
+     "requestId": "0xa6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6"
+    }
+   ]
+  },
+  "recordedAt": 1796240196
+ },
+ "perps_return": {
+  "amount": "2000000000",
+  "raw": {
+   "details": {
+    "currencyIn": {
+     "amount": "2000000000",
+     "amountFormatted": "20.0",
+     "amountUsd": "19.995500",
+     "currency": {
+      "address": "0x00000000000000000000000000000000",
+      "chainId": 1337,
+      "decimals": 8,
+      "metadata": {
+       "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+       "verified": true
+      },
+      "name": "USDC (Perps)",
+      "symbol": "USDC"
+     },
+     "minimumAmount": "2000000000"
+    },
+    "currencyOut": {
+     "amount": "19965153236060586423",
+     "amountFormatted": "19.965153236060586423",
+     "amountUsd": "19.941774",
+     "currency": {
+      "address": "0x55d398326f99059ff775485246999027b3197955",
+      "chainId": 56,
+      "decimals": 18,
+      "metadata": {
+       "logoURI": "https://coin-images.coingecko.com/coins/images/39963/large/usdt.png?1724952731",
+       "verified": true
+      },
+      "name": "Tether USD",
+      "symbol": "USDT"
+     },
+     "minimumAmount": "19565850171339374695"
+    },
+    "isFixedRate": false,
+    "operation": "swap",
+    "rate": "0.9982576618030293",
+    "recipient": "0x1111111111111111111111111111111111111111",
+    "refundCurrency": {
+     "amount": "2000000000",
+     "amountFormatted": "20.0",
+     "amountUsd": "19.995500",
+     "currency": {
+      "address": "0x00000000000000000000000000000000",
+      "chainId": 1337,
+      "decimals": 8,
+      "metadata": {
+       "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+       "verified": true
+      },
+      "name": "USDC (Perps)",
+      "symbol": "USDC"
+     },
+     "minimumAmount": "2000000000"
+    },
+    "route": {
+     "destination": {
+      "inputCurrency": {
+       "amount": "19965153236060586423",
+       "amountFormatted": "19.965153236060586423",
+       "amountUsd": "19.941774",
+       "currency": {
+        "address": "0x55d398326f99059ff775485246999027b3197955",
+        "chainId": 56,
+        "decimals": 18,
+        "metadata": {
+         "logoURI": "https://coin-images.coingecko.com/coins/images/39963/large/usdt.png?1724952731",
+         "verified": true
+        },
+        "name": "Tether USD",
+        "symbol": "USDT"
+       },
+       "minimumAmount": "19565850171339374695"
+      },
+      "outputCurrency": {
+       "amount": "19965153236060586423",
+       "amountFormatted": "19.965153236060586423",
+       "amountUsd": "19.941774",
+       "currency": {
+        "address": "0x55d398326f99059ff775485246999027b3197955",
+        "chainId": 56,
+        "decimals": 18,
+        "metadata": {
+         "logoURI": "https://coin-images.coingecko.com/coins/images/39963/large/usdt.png?1724952731",
+         "verified": true
+        },
+        "name": "Tether USD",
+        "symbol": "USDT"
+       },
+       "minimumAmount": "19565850171339374695"
+      },
+      "router": "relay"
+     },
+     "origin": {
+      "inputCurrency": {
+       "amount": "2000000000",
+       "amountFormatted": "20.0",
+       "amountUsd": "19.995500",
+       "currency": {
+        "address": "0x00000000000000000000000000000000",
+        "chainId": 1337,
+        "decimals": 8,
+        "metadata": {
+         "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+         "verified": true
+        },
+        "name": "USDC (Perps)",
+        "symbol": "USDC"
+       },
+       "minimumAmount": "2000000000"
+      },
+      "outputCurrency": {
+       "amount": "2000000000",
+       "amountFormatted": "20.0",
+       "amountUsd": "19.995500",
+       "currency": {
+        "address": "0x00000000000000000000000000000000",
+        "chainId": 1337,
+        "decimals": 8,
+        "metadata": {
+         "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+         "verified": true
+        },
+        "name": "USDC (Perps)",
+        "symbol": "USDC"
+       },
+       "minimumAmount": "2000000000"
+      },
+      "router": "relay"
+     }
+    },
+    "sender": "0x1111111111111111111111111111111111111111",
+    "slippageTolerance": {
+     "destination": {
+      "percent": "1.99",
+      "usd": "0.396841",
+      "value": "399303064721211728"
+     },
+     "origin": {
+      "percent": "0.00",
+      "usd": "0.000000",
+      "value": "0"
+     },
+     "total": "200"
+    },
+    "swapImpact": {
+     "percent": "-0.01",
+     "usd": "-0.002286"
+    },
+    "timeEstimate": 1,
+    "totalImpact": {
+     "percent": "-0.27",
+     "usd": "-0.053726"
+    },
+    "userBalance": "10000"
+   },
+   "fees": {
+    "app": {
+     "amount": "0",
+     "amountFormatted": "0",
+     "usd": "0"
+    },
+    "currency": {
+     "address": "0x00000000000000000000000000000000",
+     "chainId": 1337,
+     "decimals": 8,
+     "metadata": {
+      "logoURI": "https://ethereum-optimism.github.io/data/USDC/logo.png",
+      "verified": true
+     },
+     "name": "USDC (Perps)",
+     "symbol": "USDC"
+    },
+    "execution": {
+     "amount": "2145683",
+     "amountFormatted": "0.02145683",
+     "usd": "-0.021452"
+    },
+    "platform": {
+     "amount": "199944",
+     "amountFormatted": "0.00199944",
+     "usd": "-0.001999"
+    },
+    "sponsored": {
+     "amount": "0",
+     "amountFormatted": "0",
+     "usd": "0"
+    },
+    "swap": {
+     "amount": "3028196",
+     "amountFormatted": "0.03028196",
+     "usd": "-0.030275"
+    }
+   },
+   "protocol": {
+    "v2": {
+     "hubType": "onchain",
+     "orderData": {
+      "fees": [],
+      "inputs": [
+       {
+        "payment": {
+         "amount": "2000000000",
+         "chainId": "hyperliquid",
+         "currency": "0x00000000000000000000000000000000",
+         "weight": "1"
+        },
+        "refunds": [
+         {
+          "chainId": "hyperliquid",
+          "currency": "0x00000000000000000000000000000000",
+          "deadline": 1796844997,
+          "extraData": "0x",
+          "minimumAmount": "0",
+          "recipient": "0x1111111111111111111111111111111111111111"
+         },
+         {
+          "chainId": "bnb",
+          "currency": "0x55d398326f99059ff775485246999027b3197955",
+          "deadline": 1796844997,
+          "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7",
+          "minimumAmount": "0",
+          "recipient": "0x1111111111111111111111111111111111111111"
+         }
+        ]
+       }
+      ],
+      "output": {
+       "calls": [],
+       "chainId": "bnb",
+       "deadline": 1796844997,
+       "extraData": "0x0000000000000000000000000729e2a4716d9f7dd17858d5d504426d228697f7",
+       "payments": [
+        {
+         "currency": "0x55d398326f99059ff775485246999027b3197955",
+         "expectedAmount": "19965153236060586423",
+         "minimumAmount": "19565850171339374695",
+         "recipient": "0x1111111111111111111111111111111111111111"
+        }
+       ]
+      },
+      "salt": "0x24e76465db98fe81e2e8e92f31824b9db23c1e859020ba3bd0bb980a3609e921",
+      "solver": "0xf70da97812cb96acdf810712aa562db8dfa3dbef",
+      "solverChainId": "base",
+      "version": "v1"
+     },
+     "orderId": "0xa8a56be3ac87196c69ccd7c7fd6c18732e18da75bf366849d6de7abd6e5f20b5",
+     "orderSignature": "0x0d5c888db7c626d68a19d2c96a6689621c7a87ec7c2222875eae9d3a22a972f52234a78eca7bf8527a4b139c41a3991c3b206ee8e6158c7fa1346f2a866690f01c",
+     "paymentDetails": {
+      "amount": "2000000000",
+      "chainId": "hyperliquid",
+      "currency": "0x00000000000000000000000000000000",
+      "depository": "0x66cf0aace1b4e562593bec10ec7868fba9932224"
+     }
+    }
+   },
+   "requestId": "0xa7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7",
+   "steps": [
+    {
+     "action": "Sign nonce-mapping for the deposit",
+     "description": "Sign the message that maps the deposit to the order",
+     "id": "authorize",
+     "items": [
+      {
+       "data": {
+        "post": {
+         "body": {
+          "depositor": "0x1111111111111111111111111111111111111111",
+          "id": "0xa8a56be3ac87196c69ccd7c7fd6c18732e18da75bf366849d6de7abd6e5f20b5",
+          "nonce": 1796240196962,
+          "signatureChainId": 1,
+          "type": "nonce-mapping",
+          "wallet": "0x1111111111111111111111111111111111111111",
+          "walletChainId": 1337
+         },
+         "endpoint": "/authorize",
+         "method": "POST"
+        },
+        "sign": {
+         "domain": {
+          "chainId": 1,
+          "name": "RelayNonceMapping",
+          "verifyingContract": "0x0000000000000000000000000000000000000000",
+          "version": "2"
+         },
+         "primaryType": "NonceMapping",
+         "signatureKind": "eip712",
+         "types": {
+          "NonceMapping": [
+           {
+            "name": "chainId",
+            "type": "string"
+           },
+           {
+            "name": "wallet",
+            "type": "address"
+           },
+           {
+            "name": "depositor",
+            "type": "address"
+           },
+           {
+            "name": "id",
+            "type": "bytes32"
+           },
+           {
+            "name": "nonce",
+            "type": "uint256"
+           }
+          ]
+         },
+         "value": {
+          "chainId": "hyperliquid",
+          "depositor": "0x1111111111111111111111111111111111111111",
+          "id": "0xa8a56be3ac87196c69ccd7c7fd6c18732e18da75bf366849d6de7abd6e5f20b5",
+          "nonce": 1796240196962,
+          "wallet": "0x1111111111111111111111111111111111111111"
+         }
+        }
+       },
+       "status": "incomplete"
+      }
+     ],
+     "kind": "signature",
+     "requestId": "0xa7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7"
+    },
+    {
+     "action": "Confirm transaction in your wallet",
+     "description": "Depositing funds to the relayer to execute the swap for USDT",
+     "id": "deposit",
+     "items": [
+      {
+       "check": {
+        "endpoint": "/intents/status/v3?requestId=0xa7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7",
+        "method": "GET"
+       },
+       "data": {
+        "action": {
+         "parameters": {
+          "amount": "20.000000",
+          "destination": "0x66cf0aace1b4e562593bec10ec7868fba9932224",
+          "destinationDex": "",
+          "fromSubAccount": "",
+          "hyperliquidChain": "Mainnet",
+          "nonce": 1796240196962,
+          "sourceDex": "",
+          "token": "USDC:0x6d1e7cde53ba9467b783cb7c530ce054"
+         },
+         "type": "sendAsset"
+        },
+        "eip712PrimaryType": "HyperliquidTransaction:SendAsset",
+        "eip712Types": {
+         "HyperliquidTransaction:SendAsset": [
+          {
+           "name": "hyperliquidChain",
+           "type": "string"
+          },
+          {
+           "name": "destination",
+           "type": "string"
+          },
+          {
+           "name": "sourceDex",
+           "type": "string"
+          },
+          {
+           "name": "destinationDex",
+           "type": "string"
+          },
+          {
+           "name": "token",
+           "type": "string"
+          },
+          {
+           "name": "amount",
+           "type": "string"
+          },
+          {
+           "name": "fromSubAccount",
+           "type": "string"
+          },
+          {
+           "name": "nonce",
+           "type": "uint64"
+          }
+         ]
+        },
+        "nonce": 1796240196962
+       },
+       "status": "incomplete"
+      }
+     ],
+     "kind": "transaction",
+     "requestId": "0xa7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7"
+    }
+   ]
+  },
+  "recordedAt": 1796240196
+ }
+}

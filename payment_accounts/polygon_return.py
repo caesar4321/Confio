@@ -198,6 +198,7 @@ def state(owner) -> dict:
 def _permit_step(result: dict, addr: str, amount: int, now: int) -> dict:
     """The single signature step of a permit quote, checked field by field
     against our own terms. Raises on anything else."""
+    from .relay import PERMITS_PATH
     try:
         steps = result['steps']
         if len(steps) != 1:
@@ -208,7 +209,10 @@ def _permit_step(result: dict, addr: str, amount: int, now: int) -> dict:
         request_id = step['requestId']
         if not isinstance(request_id, str) or len(request_id) != 66 or result.get('requestId', request_id) != request_id:
             raise NextError('Relay permit request ID mismatch')
-        data = step['items'][0]['data']
+        item = step['items'][0]
+        if item.get('check') != {'method': 'GET', 'endpoint': '/intents/status/v3?requestId=' + request_id}:
+            raise NextError('Relay permit status check mismatch')
+        data = item['data']
         sign, post = data['sign'], data['post']
         if sign.get('signatureKind') != 'eip712' or sign.get('primaryType') != 'ReceiveWithAuthorization':
             raise NextError('Relay permit is not ReceiveWithAuthorization')
@@ -231,7 +235,7 @@ def _permit_step(result: dict, addr: str, amount: int, now: int) -> dict:
         if not isinstance(nonce, str) or len(nonce) != 66 or int(nonce, 16) < 0:
             raise NextError('Relay permit nonce invalid')
         body = post['body']
-        if (post.get('endpoint') != '/execute/permits' or post.get('method') != 'POST'
+        if (post.get('endpoint') != PERMITS_PATH or post.get('method') != 'POST'
                 or body.get('kind') != 'eip3009' or body.get('requestId') != request_id):
             raise NextError('Relay permit post mismatch')
         post_body = {'kind': 'eip3009', 'requestId': request_id}

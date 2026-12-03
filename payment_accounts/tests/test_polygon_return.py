@@ -32,7 +32,9 @@ def permit_quote(amount=26_000_000, *, sender=ADDR, receiver=RECEIVER, valid_bef
         'requestId': REQ,
         'steps': [{
             'id': 'authorize1', 'kind': 'signature', 'requestId': REQ,
-            'items': [{'status': 'incomplete', 'data': {
+            'items': [{'status': 'incomplete',
+                       'check': {'method': 'GET', 'endpoint': '/intents/status/v3?requestId=' + REQ},
+                       'data': {
                 'sign': {
                     'signatureKind': 'eip712', 'primaryType': 'ReceiveWithAuthorization',
                     'types': {'ReceiveWithAuthorization': copy.deepcopy(pr.PERMIT_TYPE)},
@@ -40,7 +42,7 @@ def permit_quote(amount=26_000_000, *, sender=ADDR, receiver=RECEIVER, valid_bef
                     'value': {'from': sender, 'to': receiver, 'value': str(amount), 'validAfter': 0,
                               'validBefore': valid_before, 'nonce': NONCE},
                 },
-                'post': {'endpoint': '/execute/permits', 'method': 'POST',
+                'post': {'endpoint': '/execute/permits/v2', 'method': 'POST',
                          'body': {'kind': 'eip3009', 'requestId': REQ, 'api': 'swap'}},
             }}],
         }],
