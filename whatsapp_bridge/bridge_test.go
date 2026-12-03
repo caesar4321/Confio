@@ -569,3 +569,47 @@ func TestMayRefreshOnlyTheWaitingPairingWithTimeLeft(t *testing.T) {
 		}
 	}
 }
+
+func TestNameIsTheSavedOneEvenWhenTheChatIsALid(t *testing.T) {
+	lid := types.NewJID("111", types.HiddenUserServer)
+	pn := types.NewJID("5491100000000", types.DefaultUserServer)
+	me := types.NewJID("5491199999999", types.DefaultUserServer)
+	store := map[types.JID]types.ContactInfo{
+		lid: {Found: true, PushName: "Su apodo"},
+		pn:  {Found: true, FullName: "Carlos Trabajo", PushName: "Su apodo"},
+		me:  {Found: true, FullName: "Yo"},
+	}
+	contact := func(jid types.JID) (types.ContactInfo, bool) { c, ok := store[jid]; return c, ok }
+	toPN := func(jid types.JID) types.JID {
+		if jid == lid {
+			return pn
+		}
+		return types.EmptyJID
+	}
+	noPN := func(types.JID) types.JID { return types.EmptyJID }
+	info := func(fromMe bool, senderAlt, recipientAlt types.JID) types.MessageInfo {
+		return types.MessageInfo{MessageSource: types.MessageSource{Chat: lid, IsFromMe: fromMe, SenderAlt: senderAlt,
+			RecipientAlt: recipientAlt}, PushName: "Su apodo"}
+	}
+	cases := []struct {
+		name string
+		info types.MessageInfo
+		pn   func(types.JID) types.JID
+		want string
+	}{
+		{"their message, number in SenderAlt", info(false, pn, types.EmptyJID), noPN, "Carlos Trabajo"},
+		{"their message, number only from the LID map", info(false, types.EmptyJID, types.EmptyJID), toPN, "Carlos Trabajo"},
+		{"her own message: never her own name", info(true, me, types.EmptyJID), toPN, "Carlos Trabajo"},
+		{"no saved name anywhere: their own name", info(false, types.EmptyJID, types.EmptyJID), noPN, "Su apodo"},
+	}
+	for _, c := range cases {
+		if got := nameFrom(contact, c.pn, c.info); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+	// Her own message with nothing saved: the number, never her own push name.
+	own := types.MessageInfo{MessageSource: types.MessageSource{Chat: pn, IsFromMe: true}, PushName: "Yo"}
+	if got := nameFrom(func(types.JID) (types.ContactInfo, bool) { return types.ContactInfo{}, false }, noPN, own); got != "+5491100000000" {
+		t.Errorf("own message, nothing saved: got %q", got)
+	}
+}

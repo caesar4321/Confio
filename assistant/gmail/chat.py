@@ -72,8 +72,42 @@ PUSH_WORDS = {
 }
 
 
-def _push(connection, need):
-    """Fixed words only: a lock screen never shows who wrote or what. The need counts as noticed."""
+WEEKDAYS = ('el lunes', 'el martes', 'el miércoles', 'el jueves', 'el viernes', 'el sábado', 'el domingo')
+MONTHS = ('ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sept', 'oct', 'nov', 'dic')
+
+
+def when_words(due, today) -> str:
+    """'Hoy', 'Mañana', 'El viernes', 'El 12 de dic', or ''."""
+    if not due:
+        return ''
+    days = (due - today).days
+    if days < 0:
+        return ''
+    words = 'hoy' if days == 0 else 'mañana' if days == 1 else (
+        WEEKDAYS[due.weekday()] if days < 7 else f'el {due.day} de {MONTHS[due.month - 1]}')
+    return words[0].upper() + words[1:]
+
+
+def push_words(need, data, today) -> tuple:
+    """(title, words) for a need: who wrote and what it is about, as WhatsApp's push says who and what (founder
+    2026-12-03: "Tu Gmail trae algo de un viaje" is not opened). Only words already cleaned for the app: the
+    sender's chosen name and the reader's summary, which carries no number, link or address (reader._summary)."""
+    sender, about = _who_and_what(need, data, today)
+    return (f'{sender} · Gmail' if sender else 'Gmail'), about
+
+
+def _who_and_what(need, data, today) -> tuple:
+    sender = _unquoted(data.get('shown_sender') or data.get('sender') or '')
+    # The mail's own words, between «» and never in Confío's name: a planted mail can steer its summary.
+    about = re.sub(r'conf[ií]o', '', _unquoted(data.get('summary') or ''), flags=re.I)
+    about = ' '.join(about.split()).rstrip(' .…')[:150]
+    about = f'«{about}»' if about else f"Trae {PUSH_WORDS.get(need.kind, 'algo importante')}"
+    when = when_words(need.due_date, today)
+    return sender, (f'{when}: {about}' if when else about)
+
+
+def _push(connection, need, data=None):
+    """Who wrote and what about (push_words). The need counts as noticed."""
     from django.core.cache import cache
     from .oauth import NOTICE_TYPE
     try:
@@ -84,9 +118,9 @@ def _push(connection, need):
             return  # one went out this hour: what it says is in the conversation
         from notifications.models import NotificationType
         from notifications.utils import create_notification
-        words = PUSH_WORDS.get(need.kind, 'algo importante')
-        create_notification(user=connection.user, notification_type=NotificationType.SYSTEM, title='Confío IA',
-                            message=f'Tu Gmail trae {words}. Te lo cuento en Confío IA.', data={'type': NOTICE_TYPE})
+        title, words = push_words(need, data if data is not None else crypto.unseal(need.sealed), local.date())
+        create_notification(user=connection.user, notification_type=NotificationType.SYSTEM, title=title,
+                            message=words, data={'type': NOTICE_TYPE})
         MailNeed.objects.filter(pk=need.pk).update(notified_at=timezone.now())
     except Exception as exc:  # noqa: BLE001
         logger.warning('Gmail push failed: %s', type(exc).__name__)
@@ -184,7 +218,7 @@ def tell(connection, need, mail):
             MailNeed.objects.filter(pk=need.pk, told_at__isnull=True).update(
                 told_at=timezone.now(), sealed=crypto.seal({**data, 'shown_subject': subject,
                                                             'shown_sender': shown, 'thread': mail.thread_id or ''}))
-            _push(connection, need)
+            _push(connection, need, {**data, 'shown_sender': shown})
     except Exception as exc:  # noqa: BLE001 - the need is kept either way; logged by type only
         logger.warning('Gmail need %s not told in the chat: %s', need.pk, type(exc).__name__)
 
@@ -231,10 +265,10 @@ def follow_up(connection, items):
     return _post(connection.user, '\n'.join(lines), tag[:200], actions, connection=connection, existing_ok=True)
 
 
-def push_follow_up(connection, count):
-    """A follow-up's push: fixed words only (never who wrote or what), read as a reminder, never as a new mail.
-    In her daytime and at most one Gmail push an hour, as _push; a need's notified_at (the morning count) is left
-    alone."""
+def push_follow_up(connection, count, first=None):
+    """A follow-up's push, read as a reminder, never as a new mail: what the first one is about and who sent it, as
+    the first push said it (push_words). In her daytime and at most one Gmail push an hour, as _push; a need's
+    notified_at (the morning count) is left alone."""
     from django.core.cache import cache
     from .oauth import NOTICE_TYPE
     try:
@@ -245,8 +279,17 @@ def push_follow_up(connection, count):
         from notifications.models import NotificationType
         from notifications.utils import create_notification
         words = 'Un correo sigue pendiente' if count == 1 else f'{count} correos siguen pendientes'
+        words = f'{words}. Te lo recuerdo en Confío IA.'
+        try:
+            data = crypto.unseal(first.sealed) if first is not None else {}
+            if data.get('summary'):  # named only by what the reader wrote about it
+                sender, about = _who_and_what(first, data, local.date())
+                words = f'Sigue pendiente · {about}' + (f' ({sender})' if sender else '')
+                words += f' y {count - 1} más' if count > 1 else ''
+        except Exception:  # noqa: BLE001 - the plain count instead
+            pass
         create_notification(user=connection.user, notification_type=NotificationType.SYSTEM, title='Pendiente · Gmail',
-                            message=f'{words}. Te lo recuerdo en Confío IA.', data={'type': NOTICE_TYPE})
+                            message=words, data={'type': NOTICE_TYPE})
         return True
     except Exception as exc:  # noqa: BLE001
         logger.warning('Gmail follow-up push failed: %s', type(exc).__name__)

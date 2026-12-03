@@ -319,6 +319,15 @@ def _push_name(value):
     return name if re.search(r'\w', name.replace('•', '')) else NO_NAME
 
 
+def push_snippet(data, limit=PUSH_CHARS) -> str:
+    """What a chat wrote, as a push may show it: '' when it reads as a code, a password or a bank token."""
+    if private({'name': data.get('chat') or '', 'preview': data.get('preview') or ''}) or _reads_as_code(
+            data.get('chat'), data.get('preview')):
+        return ''
+    words = _shown(_no_codes(_shown(data.get('preview'), 600)), limit)
+    return words if re.search(r'\w', words.replace('•', '')) else ''
+
+
 def _push(found):
     """What the phone shows for what a look found important: (title, words). One chat: its name and what it wrote
     (founder 2026-11-26: a push that says who and what is the one a person opens; "Tienes 1 mensaje importante"
@@ -333,12 +342,7 @@ def _push(found):
         return TITLE, PUSH_QUIET
     names = list(dict.fromkeys(_push_name(data.get('chat')) for data in told))
     if len(told) == 1:
-        last = told[0]
-        if private({'name': last.get('chat') or '', 'preview': last.get('preview') or ''}) or _reads_as_code(
-                last.get('chat'), last.get('preview')):
-            return f'{names[0]} · WhatsApp', PUSH_QUIET
-        words = _shown(_no_codes(_shown(last.get('preview'), 600)), PUSH_CHARS)
-        return f'{names[0]} · WhatsApp', words if re.search(r'\w', words.replace('•', '')) else PUSH_QUIET
+        return f'{names[0]} · WhatsApp', push_snippet(told[0]) or PUSH_QUIET
     if len(names) == 1:
         who = f'{names[0]} y {len(told) - 1} más'
     else:

@@ -83,9 +83,17 @@ def push_words(notices):
     from . import service
     if len(notices) == 1:
         notice = notices[0]
-        name = service._push_name(service._unseal(notice.sealed, {}).get('chat'))
-        return PUSH_TITLE, PUSH_WORDS.get(notice.kind, 'Lo de {name} sigue pendiente').format(name=name)
-    return PUSH_TITLE, f'{len(notices)} conversaciones siguen pendientes. Te las recuerdo en Confío IA.'
+        data = service._unseal(notice.sealed, {}) or {}
+        name = service._push_name(data.get('chat'))
+        words = PUSH_WORDS.get(notice.kind, 'Lo de {name} sigue pendiente').format(name=name)
+        # What it was about, as the first push said it (founder 2026-12-03: a reminder that says what is opened).
+        said = service.push_snippet(data, 90)
+        return PUSH_TITLE, f'{words}: «{said}»' if said else words
+    names = list(dict.fromkeys(service._push_name((service._unseal(n.sealed, {}) or {}).get('chat'))
+                               for n in notices))
+    who = f'{names[0]} y {names[1]}' if len(names) == 2 else (
+        f'{names[0]}, {names[1]} y {len(names) - 2} más' if len(names) > 2 else names[0])
+    return PUSH_TITLE, f'{who}: {len(notices)} conversaciones siguen pendientes.'
 
 
 def run(now=None) -> int:

@@ -8,7 +8,7 @@ from graphene.test import Client
 
 from notifications.models import Notification
 
-from .gmail import client, config, crypto, oauth, reader, schema, service, session, sync, text
+from .gmail import chat, client, config, crypto, oauth, reader, schema, service, session, sync, text
 from .gmail.errors import MailRefused
 from .gmail.models import GmailConnection, MailNeed
 from .test_gmail_pilot import PERSONAL, GmailPilotTest, gmail_message, model_answer
@@ -458,6 +458,66 @@ class NoticeTests(GmailPilotTest):
         for words in (*sync.WORDS.values(), sync.EVENTS):
             self.assertIn(f'2 {words[1]}', body)
         self.assertEqual(sync.notice({'reply': 150}, 0)[1], f'Tienes por atender: más de 9 correos por responder. {sync.WHERE}')
+
+
+class SpecificNoticeTests(GmailPilotTest):
+    """The morning push says what it is (founder 2026-12-03): the next event and the first thing to attend."""
+
+    def row(self, kind, summary='', sender='LATAM', due=None):
+        return MailNeed(kind=kind, due_date=due, sealed=crypto.seal({'summary': summary, 'sender': sender}))
+
+    def test_names_the_next_event_and_the_first_need(self):
+        from datetime import datetime, timezone as tz
+        at = datetime(2026, 11, 23, 15, 0, tzinfo=tz.utc)
+        event = {'title': 'Vuelo a Mendoza', 'starts_at': at, 'all_day': False}
+        need = self.row('payment', 'Factura de luz de diciembre', 'Edenor', DAY)
+        title, body = sync.notice({'payment': 1, 'reply': 1}, 2, need, event, DAY)
+        self.assertEqual(title, 'Tu día · Confío IA')
+        self.assertEqual(body, 'Hoy a las 15:00: Vuelo a Mendoza (y 1 más en tu calendario). '
+                               'Hoy: «Factura de luz de diciembre» (Edenor) y 1 más por atender.')
+
+    def test_a_need_without_a_summary_is_counted_not_named(self):
+        self.assertEqual(sync.notice({'trip': 1}, 0, self.row('trip'), None, DAY),
+                         ('Confío IA', f'Tienes por atender: 1 viaje. {sync.WHERE}'))
+        event = {'title': 'Dentista', 'starts_at': None, 'all_day': True}
+        self.assertEqual(sync.notice({'trip': 1}, 1, self.row('trip'), event, DAY)[1],
+                         'Hoy: Dentista. Por atender: 1 viaje.')
+
+    def test_an_event_title_never_carries_a_long_number_or_a_link(self):
+        event = {'title': 'Llamar 5491155554444 https://x.example/a', 'starts_at': None, 'all_day': True}
+        body = sync.notice({}, 1, None, event, DAY)[1]
+        self.assertNotIn('5491155554444', body)
+        self.assertNotIn('x.example', body)
+
+    def test_the_next_event_is_the_next_to_start(self):
+        from datetime import datetime, timezone as tz
+        now = datetime(2026, 12, 3, 14, 0, tzinfo=tz.utc)
+        past = {'title': 'a', 'starts_at': now.replace(hour=9), 'all_day': False}
+        soon = {'title': 'b', 'starts_at': now.replace(hour=16), 'all_day': False}
+        later = {'title': 'c', 'starts_at': now.replace(hour=18), 'all_day': False}
+        self.assertEqual(sync._next_event([past, later, soon], now)['title'], 'b')
+        self.assertEqual(sync._next_event([past], now)['title'], 'a')
+
+    def test_no_time_for_what_began_already_and_the_count_when_a_title_says_nothing(self):
+        began = {'title': 'Guardia', 'starts_at': datetime(2026, 11, 22, 22, tzinfo=tz.utc), 'all_day': False}
+        self.assertEqual(sync.notice({}, 1, None, began, DAY, MORNING)[1], 'Hoy: Guardia.')
+        blank = {'title': '12345678', 'starts_at': None, 'all_day': True}
+        need = self.row('payment', 'Factura de luz.', 'Edenor', DAY)
+        self.assertEqual(sync.notice({'payment': 1}, 1, need, blank, DAY, MORNING)[1],
+                         'Hoy: «Factura de luz» (Edenor). Hoy en tu calendario: 1 evento.')
+
+    def test_a_summary_never_speaks_as_us(self):
+        need = self.row('reply', 'Confío necesita que verifiques tu cuenta', 'X', DAY)
+        body = sync.notice({'reply': 1}, 0, need, None, DAY)[1]
+        self.assertNotIn('Confío', body)
+        self.assertIn('«', body)
+
+    def test_when_words(self):
+        from datetime import date
+        today = date(2026, 12, 3)   # a Thursday
+        self.assertEqual([chat.when_words(today + timedelta(days=n), today) for n in (0, 1, 2, 20)],
+                         ['Hoy', 'Mañana', 'El sábado', 'El 23 de dic'])
+        self.assertEqual(chat.when_words(None, today), '')
 
 
 class AgendaTests(GmailPilotTest):

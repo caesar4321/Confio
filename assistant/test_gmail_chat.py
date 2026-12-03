@@ -222,7 +222,8 @@ class ReviewFixTests(GmailChatTest):
             chat.tell(connection, self.need(connection, kind='reply'), mail)  # within the hour: no second push
         pushes = Notification.objects.filter(user=self.user, data__type='assistant_mail')
         self.assertEqual(pushes.count(), 1)
-        self.assertEqual(pushes.get().message, 'Tu Gmail trae un pago pendiente. Te lo cuento en Confío IA.')
+        # Who wrote and what about, as the reader summed it up (founder 2026-12-03): not "Tu Gmail trae un pago".
+        self.assertEqual((pushes.get().title, pushes.get().message), ('Ana · Gmail', '«Pregunta si vienes el viernes»'))
         need.refresh_from_db()
         self.assertIsNotNone(need.notified_at)  # the morning notice does not count it again
 

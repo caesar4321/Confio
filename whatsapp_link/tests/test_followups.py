@@ -49,7 +49,7 @@ class FollowupTests(LinkTestBase):
         self.assertEqual(self.pushes.call_count, 2)
         # The push reads as a reminder, never as a new message.
         self.assertEqual(self.pushes.call_args.kwargs['title'], 'Pendiente · WhatsApp')
-        self.assertEqual(self.pushes.call_args.args[1], 'Ana sigue esperando tu respuesta')
+        self.assertEqual(self.pushes.call_args.args[1], 'Ana sigue esperando tu respuesta: «¿Vienes el sábado?»')
 
     def test_only_buttons_that_draw_the_text_never_the_original_card(self):
         notice = self.notice()

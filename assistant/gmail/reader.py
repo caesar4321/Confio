@@ -146,7 +146,7 @@ def _replies(value, kind) -> list:
 
 
 def _summary(value) -> str:
-    """One line for the app only, never a push: no link, address or number can ride in it."""
+    """One line for the app and its push: no link, address or number can ride in it."""
     return text.strict_line(value[:400], MAX_SUMMARY) if isinstance(value, str) else ''
 
 

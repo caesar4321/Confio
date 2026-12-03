@@ -43,7 +43,8 @@ CALENDAR_SECONDS = 60
 CALENDAR_TRIES = 3
 MANY = 9
 TITLE, WHERE = 'Confío IA', 'Te lo cuento en Confío IA.'
-# Fixed words and counts: a lock screen never shows anything from a mail or an event.
+# The counts, when the morning push cannot name what it is (notice). Since 2026-12-03 it names the first thing
+# to attend and the next event: their cleaned words only (summary, sender, title), never a number from a mail.
 WORDS = {'payment': ('pago', 'pagos'), 'deadline': ('vencimiento', 'vencimientos'),
          'reply': ('correo por responder', 'correos por responder'), 'appointment': ('cita', 'citas'),
          'trip': ('viaje', 'viajes'), 'ticket': ('pasaje o entrada', 'pasajes o entradas'),
@@ -221,7 +222,7 @@ def _notify(user, copy):
     try:
         from notifications.models import NotificationType
         from notifications.utils import create_notification
-        # Fixed copy: a lock screen and our logs never show anything from the mail.
+        # Our logs never show anything from the mail; the push says what it is (notice).
         create_notification(user=user, notification_type=NotificationType.SYSTEM, title=copy[0], message=copy[1],
                             data={'type': oauth.NOTICE_TYPE})
     except SoftTimeLimitExceeded:
@@ -235,8 +236,17 @@ def _counted(count, words) -> str:
     return f'más de {MANY} {words[1]}' if count > MANY else f'{count} {words[0] if count == 1 else words[1]}'
 
 
-def notice(kinds, events) -> tuple:
-    """The whole push: counts by fixed kind, then today's calendar."""
+def notice(kinds, events, first_need=None, first_event=None, today=None, now=None) -> tuple:
+    """The whole push. With the first thing to attend and today's next event: what they are (founder 2026-12-03:
+    "you have a flight to Mendoza today", not "1 viaje"). Without them: counts by fixed kind, then today's
+    calendar."""
+    try:
+        specific = _specific(kinds, events, first_need, first_event, today, now)
+    except Exception as exc:  # noqa: BLE001 - the counts instead: the push is never lost to its wording
+        logger.warning('Gmail morning wording failed: %s', type(exc).__name__)
+        specific = ''
+    if specific:
+        return 'Tu día · Confío IA', specific
     parts = [_counted(kinds[kind], WORDS[kind]) for kind in WORDS if kinds.get(kind)]
     lines = []
     if parts:
@@ -247,15 +257,70 @@ def notice(kinds, events) -> tuple:
     return TITLE, ' '.join([*lines, WHERE])
 
 
-def events_today(connection, now, offset) -> int:
-    """How many, and nothing else: no title leaves this call."""
-    return len(session.calendar(connection).events(now, 1, offset))
+def events_today(connection, now, offset, keep=None) -> int:
+    """How many; with `keep`, the events themselves are added to it for the morning push."""
+    found = session.calendar(connection).events(now, 1, offset)
+    if keep is not None:
+        keep.extend(found)
+    return len(found)
 
 
-def _count_calendar(connection, now, offset):
+def _next_event(events, now):
+    """The one the morning push names: the next to start today, else an all-day one, else the first."""
+    timed = sorted((e for e in events if e.get('starts_at') and e['starts_at'] >= now), key=lambda e: e['starts_at'])
+    if timed:
+        return timed[0]
+    return next((e for e in events if e.get('all_day')), events[0] if events else None)
+
+
+def _first_need(rows, today):
+    """Due today first, then the order the counts are told in."""
+    order = list(WORDS)
+    rows = sorted(rows, key=lambda r: (r.due_date != today, order.index(r.kind) if r.kind in order else 99))
+    return rows[0] if rows else None
+
+
+def _specific(kinds, events, first_need, first_event, today, now=None) -> str:
+    lines, named_event = [], False
+    if first_event:
+        title = text.strict_line(first_event.get('title') or '', 60, numbers=True).rstrip(' .…')
+        if title:
+            named_event = True
+            at = first_event.get('starts_at')
+            # A time only for what is still ahead today: never one that began yesterday or already started.
+            ahead = (at and not first_event.get('all_day') and (now is None or at >= now)
+                     and (today is None or at.date() == today))
+            line = f'Hoy a las {at:%H:%M}: {title}' if ahead else f'Hoy: {title}'
+            if events > 1:
+                line += f' (y {events - 1} más en tu calendario)'
+            lines.append(line)
+    if first_need is not None and today is not None:
+        try:
+            data = crypto.unseal(first_need.sealed)
+            # Named only by what the reader wrote about it: "Trae un pago" says no more than the count.
+            sender, about = chat._who_and_what(first_need, data, today) if data.get('summary') else ('', '')
+        except Exception:  # noqa: BLE001 - counts instead
+            sender, about = '', ''
+        if about:
+            line = about + (f' ({sender})' if sender else '')
+            more = sum(kinds.values()) - 1
+            if more > 0:
+                line += f' y {more} más por atender' if more < 10 else ' y muchas cosas más por atender'
+            lines.append(line)
+    if not lines:
+        return ''
+    if named_event and len(lines) == 1 and kinds:
+        parts = [_counted(kinds[kind], WORDS[kind]) for kind in WORDS if kinds.get(kind)]
+        lines.append('Por atender: ' + (parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} y {parts[-1]}"))
+    if not named_event and events:
+        lines.append(f'Hoy en tu calendario: {_counted(events, EVENTS)}')
+    return '. '.join(lines) + '.'
+
+
+def _count_calendar(connection, now, offset, keep=None):
     """A number, or None when it could not be counted now."""
     try:
-        events = events_today(connection, now, offset)
+        events = events_today(connection, now, offset, keep)
     except SoftTimeLimitExceeded:
         raise
     except MailRefused as exc:
@@ -311,14 +376,16 @@ def nudge(now=None):
                                  | Q(due_date__isnull=True, created_at__gte=since))
         else:
             needs = needs.filter(due_date=today)
-        found = list(needs.values_list('pk', 'kind'))
-        events, checked = 0, {}
+        rows = list(needs.only('pk', 'kind', 'due_date', 'sealed'))
+        found = [(row.pk, row.kind) for row in rows]
+        events, checked, shown = 0, {}, []
         if (first and local.hour in MORNING and connection.can_calendar
                 and connection.calendar_checked_on != today):
             counted, gave_up = None, _calendar_failures(connection, today) >= CALENDAR_TRIES
             if not gave_up and spent < CALENDAR_SECONDS:
                 began = time.monotonic()
-                counted = _count_calendar(connection, now, offset)
+                del shown[:]
+                counted = _count_calendar(connection, now, offset, shown)
                 spent += time.monotonic() - began
                 if counted is None:
                     gave_up = _calendar_failures(connection, today, add=1) >= CALENDAR_TRIES
@@ -341,7 +408,8 @@ def nudge(now=None):
             kinds = {}
             for _pk, kind in found:
                 kinds[kind] = kinds.get(kind, 0) + 1
-            _notify(connection.user, notice(kinds, events))
+            _notify(connection.user, notice(kinds, events, _first_need(rows, today),
+                                            _next_event(shown, now) if events else None, today, now))
             sent += 1
     return sent
 

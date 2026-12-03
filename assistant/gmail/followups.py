@@ -268,5 +268,5 @@ def _person(connection, due_for, now) -> int:
                                                                              followed_at=need.followed_at)
     if posted is None:
         return 0
-    chat.push_follow_up(connection, len(claimed))
+    chat.push_follow_up(connection, len(claimed), claimed[0][0])
     return 1

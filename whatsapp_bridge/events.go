@@ -347,23 +347,67 @@ func textOf(m *waE2E.Message) string {
 
 // nameOf: the chat's name as the person saved it, else the sender's own WhatsApp name, else the number.
 func nameOf(ctx context.Context, client *whatsmeow.Client, info types.MessageInfo) string {
-	for _, jid := range []types.JID{info.Chat, info.SenderAlt} {
-		if jid.IsEmpty() {
+	contact := func(jid types.JID) (types.ContactInfo, bool) {
+		found, err := client.Store.Contacts.GetContact(ctx, jid)
+		return found, err == nil && found.Found
+	}
+	number := func(lid types.JID) types.JID {
+		pn, err := client.Store.LIDs.GetPNForLID(ctx, lid)
+		if err != nil {
+			return types.EmptyJID
+		}
+		return pn
+	}
+	return nameFrom(contact, number, info)
+}
+
+// nameFrom: every id the chat goes by (its LID and its number) is asked for a saved name before any is asked for
+// the sender's own WhatsApp name. WhatsApp keeps the person's saved names on the number and only the sender's own
+// name on the LID, so asking the LID first named the chat as the sender calls himself, not as she saved him.
+func nameFrom(contact func(types.JID) (types.ContactInfo, bool), number func(types.JID) types.JID,
+	info types.MessageInfo) string {
+	ids := []types.JID{info.Chat}
+	if !info.IsFromMe {
+		ids = append(ids, info.SenderAlt) // on her own message the sender is her
+	}
+	ids = append(ids, info.RecipientAlt)
+	for _, jid := range append([]types.JID(nil), ids...) {
+		if jid.Server == types.HiddenUserServer {
+			ids = append(ids, number(jid.ToNonAD()))
+		}
+	}
+	var found []types.ContactInfo
+	seen := map[types.JID]bool{}
+	for _, jid := range ids {
+		if jid.IsEmpty() || seen[jid.ToNonAD()] {
 			continue
 		}
-		if contact, err := client.Store.Contacts.GetContact(ctx, jid.ToNonAD()); err == nil && contact.Found {
-			for _, name := range []string{contact.FullName, contact.FirstName, contact.BusinessName, contact.PushName} {
-				if name != "" {
-					return name
-				}
+		seen[jid.ToNonAD()] = true
+		if c, ok := contact(jid.ToNonAD()); ok {
+			found = append(found, c)
+		}
+	}
+	for _, c := range found {
+		for _, name := range []string{c.FullName, c.FirstName, c.BusinessName} {
+			if name != "" {
+				return name
 			}
 		}
 	}
-	if info.PushName != "" && !info.IsFromMe { // on her own message the push name is hers, not the chat's
-		return info.PushName
+	if !info.IsFromMe { // on her own message the push name is hers, not the chat's
+		for _, c := range found {
+			if c.PushName != "" {
+				return c.PushName
+			}
+		}
+		if info.PushName != "" {
+			return info.PushName
+		}
 	}
-	if info.Chat.Server == types.DefaultUserServer {
-		return "+" + info.Chat.User
+	for _, jid := range ids {
+		if jid.Server == types.DefaultUserServer {
+			return "+" + jid.User
+		}
 	}
 	return "Contacto"
 }
