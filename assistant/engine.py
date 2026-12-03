@@ -3235,6 +3235,26 @@ CARD_PASS_NOTE = (
     'cual:\n«{reply}»\nTu único trabajo es decidir si junto a ella va la tarjeta de una pantalla de la app que la '
     'ayude a hacer lo que se habló. Si sirve una, llama `navigate` una vez. Si no hace falta ninguna (un saludo, una '
     'tarea general, algo que no se hace en la app), no llames nada. No escribas texto: nadie lo leerá.\n')
+# The loose pass: the reply only hints at something under it. It decides whether anything was promised at all.
+LOOSE_PASS_NOTE = (
+    '\n# Solo lo que la respuesta promete\nEl asistente ya contestó el último mensaje con esta respuesta, que la '
+    'persona verá tal cual:\n«{reply}»\nTu único trabajo: si la respuesta dice o da a entender que debajo de ella '
+    'hay una tarjeta, un botón o un formulario, pon eso. Un formulario para escribir datos (el monto de una '
+    'recarga, por ejemplo) va con `ask_details` si lo tienes; la tarjeta de una pantalla de la app, con `navigate`. '
+    'Llama una sola herramienta, una vez. Si la respuesta no promete nada debajo (habla de una tarjeta bancaria, '
+    'da pasos para otra app, solo explica), no llames nada. No escribas texto: nadie lo leerá.\n')
+# Words that may promise something under the reply in a way the exact checks above don't know yet
+# ("Aquí tienes el formulario para crear tu recarga. Escribe el monto…" with nothing under it, Noel 2026-12-02).
+# Loose on purpose: the card model decides, and only these turns wait for it.
+_LOOSE_PROMISE = re.compile(
+    # Never a bank, boarding or gift card, nor paying "con tarjeta": those are no card of the app.
+    r'(?i)\bformul[aá]rios?\b|(?<!\bcon )\btarjetas?\b(?!\s+(?:de\s+)?(?:cr[eé]dito|d[eé]bito|embarque|regalo|'
+    r'bancarias?|prepagos?|virtual|f[ií]sicas?|sim|presentaci[oó]n|identidad|coordenadas)\b)'
+    # "Ya está la tarjeta arriba": the card of an earlier reply, nothing promised under this one.
+    r'(?![^.!?\n]{0,30}\barriba\b)'
+    r'|\b(?:aqu[ií]|m[aá]s|de)\s+abajo\b'
+    r'|\bescrib\w*\s+(?:el|la|tu)\s+(?:monto|cantidad)\b'
+    r'|\bcart(?:ão|ao|ões|oes)\b|\b(?:abaixo|aqui\s+embaixo)\b|\bbelow\b')
 
 
 # "Toca la tarjeta de abajo", "te dejo la tarjeta de Recibir": a card the reply
@@ -3549,20 +3569,27 @@ def _keep_form_promise(belt, result):
         result.reply = kept_reply
 
 
-def _add_cards(belt, result):
+def _add_cards(belt, result, loose=False):
     """The card a Gemini answer promised when code can't tell which screen:
-    one short pass of the card model, whose only tool is navigate."""
+    one short pass of the card model, whose only tool is navigate. `loose`:
+    the reply only may promise something (_LOOSE_PROMISE); then a form is
+    offered too, and the model may decide nothing was promised."""
     spec = getattr(belt, 'card_spec', None)
-    if not spec or not result.reply or belt.force_tool:
+    # The smaller retry answers in words only (context.before_tools): no card after it either.
+    if (not spec or not result.reply or belt.force_tool or getattr(belt, 'card_pass_ran', False)
+            or getattr(belt, 'shrunk', False)):
         return
+    belt.card_pass_ran = True  # one pass per turn: the loose check never asks again after the exact one
+    # A form is acting, not reading (context.SAFE_WITH_CONTEXT): never from a reply stored context shaped.
+    form_spec = getattr(belt, 'form_spec', None) if loose and not getattr(belt, 'context_live', False) else None
     # Words from the web, a chat or her mail never steer a tool: then the pass sees only the person.
     untrusted = belt.saw_web or getattr(belt, 'saw_whatsapp', False) or getattr(belt, 'saw_mail', False)
     reply = '(respuesta con información de afuera de Confío)' if untrusted else result.reply[:3000]
     payload = {
         'model': conf.get('CONFIO_ASSISTANT_CARD_MODEL'),
-        'instructions': belt.card_system + CARD_PASS_NOTE.format(reply=reply),
+        'instructions': belt.card_system + (LOOSE_PASS_NOTE if loose else CARD_PASS_NOTE).format(reply=reply),
         'input': list(getattr(belt, 'card_input', None) or []),
-        'tools': [spec],
+        'tools': [spec] + ([form_spec] if form_spec else []),
         'max_output_tokens': 400,
         'store': False,
         'reasoning': {'effort': 'low'},
@@ -3573,14 +3600,34 @@ def _add_cards(belt, result):
         logger.warning('Confio Assistant: card pass failed', exc_info=True)
         return  # the answer stands without a card
     result.add_usage(data.get('_provider_model') or payload['model'], data.get('usage'))
+    allowed = {'navigate', 'ask_details'} if form_spec else {'navigate'}
     for call in [item for item in data.get('output') or []
-                 if item.get('type') == 'function_call' and item.get('name') == 'navigate'][:1]:
+                 if item.get('type') == 'function_call' and item.get('name') in allowed][:1]:
         try:
             args = json.loads(call.get('arguments') or '{}')
         except (TypeError, ValueError):
             continue
-        args['open_now'] = False  # the reply promised a card to tap, never a screen opened over it
-        _run_tool(belt, result, 'navigate', args)
+        if call['name'] == 'navigate':
+            args['open_now'] = False  # the reply promised a card to tap, never a screen opened over it
+        _run_tool(belt, result, call['name'], args)
+
+
+def _keep_loose_promise(belt, result):
+    """A Gemini reply that still has nothing under it but may promise something
+    (_LOOSE_PROMISE): the card model decides, with a form on offer too. Runs
+    after the exact checks, so a promise they already kept or took out costs
+    no extra wait."""
+    from .confirm import busy
+
+    reply = result.reply or ''
+    if (not getattr(belt, 'card_spec', None) or result.actions or busy(result, count_writes=False)
+            or getattr(result, 'payment_refusal', None) or getattr(belt, 'waiting_for_team', False)
+            or not conversation_home(belt.viewer.request_meta) or not _LOOSE_PROMISE.search(reply)):
+        return
+    # Words from the web, a chat or her mail: the card model would not see the reply, so it can't judge a hint.
+    if belt.saw_web or getattr(belt, 'saw_whatsapp', False) or getattr(belt, 'saw_mail', False):
+        return
+    _add_cards(belt, result, loose=True)
 
 
 def _open_claimed_screen(belt, result):
@@ -3655,6 +3702,7 @@ def run_turn(viewer: Viewer, history, *, first_name, account_label, country, ana
         _keep_form_promise(belt, done)
         _keep_button_promise(belt, done)
         _keep_card_promise(belt, done)
+        _keep_loose_promise(belt, done)
         _keep_show_me_promise(done)
         return done
     except AssistantUnavailable as exc:
@@ -3871,6 +3919,7 @@ def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, 
     # makes it, and only when code can't tell which, this spec goes to the card model.
     belt.card_spec = (next((spec for spec in specs if spec.get('name') == 'navigate'), None)
                       if model.startswith('gemini-') else None)
+    belt.form_spec = next((spec for spec in specs if spec.get('name') == 'ask_details'), None)
     belt.card_system = system
     payload = {
         'model': model,
