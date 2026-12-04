@@ -226,8 +226,10 @@ def tell(connection, need, mail):
 FOLLOW_WORDS = {
     'reply': '«{name}» sigue esperando tu respuesta a «{subject}»',
     'appointment': 'La cita o reunión de «{name}»: «{subject}»',
-    'payment': '«{subject}» de «{name}» vence hoy',
-    'deadline': '«{subject}» de «{name}» vence hoy',
+    # Said of what the mail asks, never of the mail: «¡Recibimos tu pago!» that names the next instalment is no
+    # receipt "due today" (Luis, Cashea, 2026-12-04).
+    'payment': 'Hoy vence el pago que menciona «{subject}» de «{name}»',
+    'deadline': 'Hoy vence lo que pide «{subject}» de «{name}»',
 }
 
 
@@ -247,7 +249,10 @@ def follow_up(connection, items):
     first = items[0][0]
     if len(items) == 1:
         need = first
-        lines = [('Recordatorio: ' if need.kind in ('payment', 'deadline') else '') + _follow_line(need) + '.']
+        line = _follow_line(need)
+        if need.kind in ('payment', 'deadline'):
+            line = 'Recordatorio: ' + line[:1].lower() + line[1:]
+        lines = [line + '.']
         summary = crypto.unseal(need.sealed).get('summary')
         if summary:
             lines.append(f'Según el correo: {_unquoted(summary)}')

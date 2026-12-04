@@ -167,9 +167,27 @@ class FollowupTests(FollowupBase):
         self.assertEqual(self.sweep(datetime(2026, 11, 28, 8, tzinfo=tz.utc)), 1)
         self.assertEqual(self.sweep(datetime(2026, 11, 28, 9, tzinfo=tz.utc)), 0)  # once
         [post] = self.posts()
-        self.assertTrue(post.body.startswith('Recordatorio: «¿Nos vemos el sábado?» de «Ana» vence hoy.'))
+        self.assertTrue(post.body.startswith(
+            'Recordatorio: hoy vence el pago que menciona «¿Nos vemos el sábado?» de «Ana».'))
         self.assertEqual(post.metadata['actions'], [])
         self.box.thread_marks.assert_not_called()  # a payment reads that mail only
+
+    def test_a_receipt_naming_the_next_payment_is_never_said_to_be_due(self):
+        # «¡Recibimos tu pago!» kept for the next instalment (Luis, Cashea, 2026-12-04): what is due is that payment.
+        need = self.need(kind='payment', told=TOLD - timedelta(days=1), due=date(2026, 11, 28))
+        MailNeed.objects.filter(pk=need.pk).update(sealed=crypto.seal({
+            'id': 'abc123', 'sender': 'Equipo Cashea', 'shown_sender': 'Equipo Cashea', 'thread': '',
+            'shown_subject': '¡Recibimos tu pago! ✅', 'summary': 'Queda una cuota por pagar.'}))
+        self.assertEqual(self.sweep(datetime(2026, 11, 28, 8, tzinfo=tz.utc)), 1)
+        [post] = self.posts()
+        self.assertTrue(post.body.startswith(
+            'Recordatorio: hoy vence el pago que menciona «¡Recibimos tu pago! ✅» de «Equipo Cashea».'))
+        self.assertNotIn('✅» de «Equipo Cashea» vence hoy', post.body)
+
+    def test_in_a_list_each_due_one_says_what_is_due(self):
+        need = self.need(kind='deadline', due=date(2026, 11, 28))
+        self.assertEqual(chat._follow_line(MailNeed.objects.get(pk=need.pk)),
+                         'Hoy vence lo que pide «¿Nos vemos el sábado?» de «Ana»')
 
     def test_a_payment_told_this_morning_is_not_told_again(self):
         self.need(kind='deadline', told=datetime(2026, 11, 28, 7, tzinfo=tz.utc), due=date(2026, 11, 28))
