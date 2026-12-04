@@ -196,6 +196,52 @@ func TestPastKeepsOnlyRecentOneToOneText(t *testing.T) {
 	}
 }
 
+func TestBusinessSendersAreMarked(t *testing.T) {
+	ctx := context.Background()
+	shop, bot, hosted := person("51900000001"), person("51900000002"), person("51900000003")
+	shop.VerifiedName = &types.VerifiedName{VerifiedLevel: "low"}
+	bot.VerifiedName = &types.VerifiedName{VerifiedLevel: "high", ActualActors: 1}
+	hosted.VerifiedName = &types.VerifiedName{HostStorage: 2}
+	for want, info := range map[string]types.MessageInfo{"": person("51900000004"), "app": shop, "api": bot} {
+		if data, ok := incoming(ctx, named, message(info, "hola"), ""); !ok || data["business"] != want {
+			t.Fatalf("want %q: %v %v", want, ok, data)
+		}
+	}
+	if data, _ := incoming(ctx, named, message(hosted, "hola"), ""); data["business"] != "api" {
+		t.Fatalf("hosted by Meta: %v", data)
+	}
+	// Her own message is never marked, even when she is a business herself.
+	mine := shop
+	mine.IsFromMe = true
+	mine.Sender = types.NewJID("59170000009", types.DefaultUserServer)
+	if data, _ := incoming(ctx, named, message(mine, "ya voy"), ""); data["business"] != "" {
+		t.Fatalf("her own message marked: %v", data)
+	}
+
+	now := time.Unix(1800000000, 0)
+	recent := now.Add(-time.Hour)
+	botMsg, shopMsg := webText("B1", recent, false, "Para continuar indícame tu DNI"), webText("C1", recent, false, "Su pedido")
+	botMsg.GetMessage().VerifiedBizName = proto.String("BCP")
+	botMsg.GetMessage().BizPrivacyStatus = waWeb.WebMessageInfo_BSP.Enum()
+	shopMsg.GetMessage().VerifiedBizName = proto.String("Farmacia")
+	blob := &waHistorySync.HistorySync{
+		SyncType: waHistorySync.HistorySync_INITIAL_BOOTSTRAP.Enum(),
+		Conversations: []*waHistorySync.Conversation{
+			{ID: proto.String("51900000002@s.whatsapp.net"), Messages: []*waHistorySync.HistorySyncMsg{botMsg}},
+			{ID: proto.String("51900000001@s.whatsapp.net"), Messages: []*waHistorySync.HistorySyncMsg{shopMsg}},
+			{ID: proto.String("51900000004@s.whatsapp.net"), Messages: []*waHistorySync.HistorySyncMsg{
+				webText("P1", recent, false, "hola")}},
+		},
+	}
+	got := map[string]any{}
+	for _, row := range past(ctx, parseWeb, named, blob, now) {
+		got[row["id"].(string)] = row["business"]
+	}
+	if got["B1"] != "api" || got["C1"] != "app" || got["P1"] != "" {
+		t.Fatalf("history marks %v", got)
+	}
+}
+
 // ---- with a database (BRIDGE_TEST_DSN, e.g. postgres://postgres@localhost/whatsapp_bridge_test?sslmode=disable)
 
 func testDB(t *testing.T) *sql.DB {

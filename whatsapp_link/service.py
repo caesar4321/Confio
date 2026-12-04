@@ -692,12 +692,20 @@ def _arrived(link, data):
     _row, made = WhatsAppInbox.objects.get_or_create(link=link, source_key=key, defaults={
         'chat_key': _chat_key(link, chat_id), 'from_me': from_me, 'looked_at': timezone.now() if from_me else None,
         'sealed': _seal({'chat': chat_id, 'name': row['name'], 'phone': str(data.get('phone') or ''),
-                         'text': row['preview'], 'at': int(data.get('at') or 0)})})
+                         'text': row['preview'], 'at': int(data.get('at') or 0),
+                         'business': _business(data)})})
     if made and not from_me:
         _queue_sync(link.pk)
 
 
 HISTORY_PER_EVENT = 500
+
+
+def _business(data) -> str:
+    """How WhatsApp marks the sender (the bridge's businessOf): 'api' (a provider or Meta writes for the business:
+    a support bot), 'app' (a verified business on the WhatsApp Business app), '' (a person, or not known)."""
+    value = data.get('business') if isinstance(data, dict) else None
+    return value if value in ('api', 'app') else ''
 
 
 def _past(link, data):
@@ -738,7 +746,7 @@ def _past(link, data):
             link=link, source_key=key, chat_key=_chat_key(link, chat_id), from_me=from_me,
             looked_at=None if new else now,
             sealed=_seal({'chat': chat_id, 'name': row['name'], 'phone': str(item.get('phone') or ''),
-                          'text': row['preview'], 'at': at}))
+                          'text': row['preview'], 'at': at, 'business': _business(item)}))
         times[key] = when
     if not rows:
         # History came with nothing to keep (or only a marker that a chunk came): it still came.
@@ -1146,6 +1154,10 @@ def _store(link, taken) -> list:
             # Rows from before chat keys (or the window cut them): the new lines themselves are the conversation.
             lines = [{'de': 'contacto', 'texto': data['text'][:500], 'nuevo': True} for _pk, data in rows][-CONTEXT_LINES:]
         looked.append({'chat': chat_id, 'name': last.get('name') or '', 'phone': last.get('phone') or '',
+                       # The strongest mark of any new message: one unmarked line (an older bridge, a history copy)
+                       # never makes a company's chat a person's.
+                       'business': next((mark for mark in ('api', 'app')
+                                         if any(_business(data) == mark for _pk, data in rows)), ''),
                        'preview': preview, 'at': last.get('at') or 0, 'conversation': lines,
                        'rows': ','.join(str(pk) for pk, _data in rows)})
     verdicts = classify.important([{'chat': row['name'], 'conversation': row['conversation']} for row in looked])
@@ -1156,6 +1168,11 @@ def _store(link, taken) -> list:
         for row, verdict in zip(looked, verdicts):
             if not verdict:
                 continue
+            # A company's bot (BCP, Entel Perú, 2026-12-03) is never told: nothing it writes waits for her. Any
+            # other business (a shop) still tells a payment, an order or a date, but never "espera tu respuesta",
+            # and nothing of a business is followed up (whatsapp_link.followups only settles it).
+            if row['business'] == 'api' or (row['business'] and verdict['kind'] == 'reply'):
+                continue
             # The messages of this look, not their words: the same words in a later message are told again.
             key = _key(str(link.user_id), str(link.grant), row['chat'], 'rows', row['rows'])
             when = timezone.localtime(datetime.fromtimestamp(row['at'], tz=dt_timezone.utc)) if row['at'] else None
@@ -1163,6 +1180,7 @@ def _store(link, taken) -> list:
                 'kind': verdict['kind'], 'notified_at': timezone.now(),
                 'sealed': _seal({'chat': row['name'], 'jid': row['chat'], 'phone': row['phone'],
                                  'preview': row['preview'], 'summary': verdict['summary'],
+                                 'business': row['business'],
                                  # The newest message's own time: a reply of hers after it settles a follow-up.
                                  'at': int(row['at'] or 0),
                                  'time': when.strftime('%H:%M') if when else ''})})

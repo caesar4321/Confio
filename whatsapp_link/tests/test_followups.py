@@ -22,12 +22,13 @@ class FollowupTests(LinkTestBase):
         self.zone = self.patch('whatsapp_link.followups.zone_of', return_value=tz.utc)
         self.link = self.linked()
 
-    def notice(self, kind='reply', jid=JID, told=TOLD, name='Ana', told_in_chat=True, phone='59170000001'):
+    def notice(self, kind='reply', jid=JID, told=TOLD, name='Ana', told_in_chat=True, phone='59170000001',
+               business=''):
         notice = WhatsAppNotice.objects.create(
             link=self.link, source_key=f'k{WhatsAppNotice.objects.count()}', kind=kind, notified_at=told,
             told_at=told if told_in_chat else None,
             sealed=service._seal({'chat': name, 'jid': jid, 'phone': phone, 'preview': '¿Vienes el sábado?',
-                                  'at': int(told.timestamp()) - 60}))
+                                  'at': int(told.timestamp()) - 60, 'business': business}))
         WhatsAppNotice.objects.filter(pk=notice.pk).update(created_at=told)
         notice.refresh_from_db()
         return notice
@@ -129,6 +130,47 @@ class FollowupTests(LinkTestBase):
         notice.refresh_from_db()
         self.assertIsNotNone(notice.resolved_at)
         self.assertEqual(followups.run(TOLD + timedelta(hours=22)), 0)
+
+    def test_a_business_is_never_reminded_but_still_settles(self):
+        # A shop's payment (Carlos's BCP and Entel Perú bots never get a notice at all, service._store).
+        notice = self.notice(kind='payment', business='app')
+        self.assertEqual(followups.run(TOLD + timedelta(hours=4)), 0)
+        self.assertEqual(self.posts(), [])
+        notice.refresh_from_db()
+        self.assertEqual((notice.followups, notice.resolved_at), (0, None))
+        WhatsAppInbox.objects.create(link=self.link, source_key='paid', chat_key=service._chat_key(self.link, JID),
+                                     from_me=True, sealed=service._seal({'text': 'listo, pagado'}))
+        WhatsAppInbox.objects.filter(source_key='paid').update(created_at=TOLD + timedelta(hours=5))
+        self.assertEqual(followups.run(TOLD + timedelta(hours=6)), 0)
+        notice.refresh_from_db()
+        self.assertIsNotNone(notice.resolved_at)  # «Tu día» no longer lists it as pending
+
+    def test_a_business_alone_takes_no_place_and_is_checked_hourly(self):
+        from unittest import mock
+        notice = self.notice(kind='payment', business='app')
+        with mock.patch('whatsapp_link.followups._person') as person, \
+                mock.patch('whatsapp_link.followups.answered', return_value=False) as answered:
+            followups.run(TOLD + timedelta(hours=4))
+            followups.run(TOLD + timedelta(hours=4, minutes=10))  # the same hour: not checked again
+            followups.run(TOLD + timedelta(hours=5))
+        person.assert_not_called()
+        self.assertEqual(answered.call_count, 2)
+        notice.refresh_from_db()
+        self.assertEqual((notice.followups, notice.followed_at), (0, TOLD + timedelta(hours=5)))  # back of the line
+
+    def test_a_failed_business_check_never_holds_her_reminders(self):
+        from unittest import mock
+        self.notice(kind='payment', business='app', jid='51900000001@s.whatsapp.net')
+        self.notice()
+        with mock.patch('whatsapp_link.followups._settle_business', side_effect=RuntimeError('cache down')):
+            self.assertEqual(followups.run(TOLD + timedelta(hours=4)), 1)
+
+    def test_a_business_beside_a_person_leaves_the_person_reminded(self):
+        self.notice(kind='payment', business='app', jid='51900000001@s.whatsapp.net')
+        self.notice()
+        self.assertEqual(followups.run(TOLD + timedelta(hours=4)), 1)
+        [post] = self.posts()
+        self.assertEqual(post.body.count('Ana'), 1)
 
     def test_her_message_before_it_does_not(self):
         self.notice()

@@ -260,7 +260,23 @@ func incoming(ctx context.Context, nameFn func(types.MessageInfo) string, evt *e
 	return map[string]any{
 		"chat": chat.String(), "name": name, "phone": phone, "text": text,
 		"id": string(info.ID), "at": info.Timestamp.Unix(), "from_me": info.IsFromMe,
+		"business": businessOf(info),
 	}, true
+}
+
+// businessOf: how WhatsApp marks the sender, for Django. "api" when the messages are written by a provider or
+// by Meta for the business (the Cloud API, a support bot like a bank's or a phone company's), "app" for any other
+// verified business account (a shop on the WhatsApp Business app), "" for a person or her own message. Django
+// keeps "espera tu respuesta" and follow-ups for people (BCP's and Entel Perú's bots, Carlos, 2026-12-03).
+func businessOf(info types.MessageInfo) string {
+	v := info.VerifiedName
+	if info.IsFromMe || v == nil {
+		return ""
+	}
+	if v.ActualActors != 0 || v.HostStorage == 2 {
+		return "api"
+	}
+	return "app"
 }
 
 const (
@@ -305,6 +321,11 @@ func past(ctx context.Context, parse webParser, nameFn func(types.MessageInfo) s
 			evt, err := parse(chat, web)
 			if err != nil || evt == nil {
 				continue
+			}
+			// A history message carries the business mark on the web message itself (ParseWebMessage leaves it out):
+			// the same mark a new message carries, so businessOf reads both alike.
+			if evt.Info.VerifiedName == nil && web.GetVerifiedBizName() != "" {
+				evt.Info.VerifiedName = &types.VerifiedName{ActualActors: int(web.GetBizPrivacyStatus())}
 			}
 			if chat.Server == types.HiddenUserServer && !number.IsEmpty() {
 				evt.Info.RecipientAlt = number

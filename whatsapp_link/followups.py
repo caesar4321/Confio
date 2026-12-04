@@ -14,6 +14,7 @@ import time as clock
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from celery.exceptions import SoftTimeLimitExceeded
+from django.core.cache import cache
 from django.db.models import F
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -135,11 +136,37 @@ def _due_for(pending, now):
     if link.consent_version < service.CONSENT_VERSION or service.note_pending(link):
         return None
     zone = zone_of(link.user)
-    due = [(notice, number) for notice in pending
-           if (number := step(notice.told_at, notice.followups, notice.followed_at, now, zone))]
+    due = []
+    for notice in pending:
+        number = step(notice.told_at, notice.followups, notice.followed_at, now, zone)
+        if not number:
+            continue
+        data = service._unseal(notice.sealed, {})
+        data = data if isinstance(data, dict) else {}
+        if data.get('business'):
+            try:
+                _settle_business(link, notice, data, now)  # never due: takes no place and no post
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as exc:  # noqa: BLE001 - her reminders never wait on a business's check
+                logger.warning('WhatsApp business notice %s not settled: %s', notice.pk, type(exc).__name__)
+            continue
+        due.append((notice, number))
     if not due or posted_today(link.user, 'whatsapp-followup:', now, zone) >= PER_DAY:
         return None  # waits for the next window, or expires: never a burst
     return zone, due
+
+
+def _settle_business(link, notice, data, now):
+    """A business's notice is never reminded (service._store), only settled once she answers, so «Tu día» stops
+    listing it. Checked at most once an hour, then sent to the back of the line (the sweep takes the longest
+    waiting first): it never holds a place a person's reminder needs."""
+    if not cache.add(f'wa-business-check:{notice.pk}:{now:%Y%m%d%H}', 1, 2 * 3600):
+        return
+    if answered(link, notice, data):
+        WhatsAppNotice.objects.filter(pk=notice.pk, resolved_at__isnull=True).update(resolved_at=now)
+    else:
+        WhatsAppNotice.objects.filter(pk=notice.pk, followups=0).update(followed_at=now)
 
 
 def _person(link, due_for, now) -> int:
@@ -150,9 +177,12 @@ def _person(link, due_for, now) -> int:
         if len(ready) == MAX_NAMED:
             break  # the rest are named later, each after its own check
         data = service._unseal(notice.sealed, {})
-        if answered(link, notice, data if isinstance(data, dict) else {}):
+        data = data if isinstance(data, dict) else {}
+        if answered(link, notice, data):
             WhatsAppNotice.objects.filter(pk=notice.pk, resolved_at__isnull=True).update(resolved_at=now)
             continue
+        if data.get('business'):
+            continue  # never due (_due_for settles it): only a safety net, a business is never reminded
         ready.append((notice, number))
     claimed, posted = [], None
     try:
