@@ -24,9 +24,10 @@ pragma solidity ^0.8.24;
  *   below, and every value an account reads from here is clamped by limits
  *   hard-coded in the account, because this contract is upgradeable and an
  *   account is not.
- * - Prices change only through scheduleFee, at least FEE_CHANGE_DELAY ahead,
- *   so every subscriber can be told before a renewal at the new price
- *   (decision 24).
+ * - Prices change only through scheduleFee. A rise takes effect at least
+ *   FEE_CHANGE_DELAY ahead, so every subscriber can be told before a renewal
+ *   at the new price (decision 24); a price at or below the one in force may
+ *   take effect at once, and may be zero (free, decision 43).
  * - The relayer (not the Safe) records one-hour approvals for a designation
  *   or an acceptance after the server's checks; an account refuses either
  *   step without one (decision 26, invariant 18).
@@ -363,25 +364,35 @@ contract ConfioSmartAccountFactory is
     }
 
     /// Replaces any change still waiting; a change already in force becomes
-    /// the current price first.
+    /// the current price first. A rise over the price in force needs
+    /// FEE_CHANGE_DELAY of notice; a price at or below it may take effect at
+    /// once (decision 43). For such a price an `effectiveAt` already past is
+    /// taken as now, so a Safe batch signed ahead of execution still lands.
     function scheduleFee(uint8 plan, uint256 newFeeUsd, uint64 effectiveAt) external onlyOwner {
         _requireFeeInRange(plan, newFeeUsd);
-        require(effectiveAt >= block.timestamp + FEE_CHANGE_DELAY, "notice too short");
+        uint256 inForce = feeUsd(plan);
+        if (newFeeUsd > inForce) {
+            require(effectiveAt >= block.timestamp + FEE_CHANGE_DELAY, "notice too short");
+        } else if (effectiveAt < block.timestamp) {
+            effectiveAt = uint64(block.timestamp);
+        }
         FeeSchedule storage s = _fees[plan];
-        s.current = feeUsd(plan);
+        s.current = inForce;
         s.next = newFeeUsd;
         s.effectiveAt = effectiveAt;
         emit FeeScheduled(plan, newFeeUsd, effectiveAt);
     }
 
     /// An account clamps to its hard-coded maximum anyway; refusing a higher
-    /// price here keeps the price shown equal to the price charged.
+    /// price here keeps the price shown equal to the price charged. Zero is
+    /// a price (free, decision 43): a charge of zero moves nothing and still
+    /// starts the next period.
     function _requireFeeInRange(uint8 plan, uint256 fee) private view {
         require(plan == PLAN_MONTHLY || plan == PLAN_ANNUAL, "bad plan");
         uint256 max = plan == PLAN_MONTHLY
             ? ISmartAccountImplementation(implementation).MAX_MONTHLY_FEE_USD()
             : ISmartAccountImplementation(implementation).MAX_ANNUAL_FEE_USD();
-        require(fee > 0 && fee <= max, "fee out of range");
+        require(fee <= max, "fee out of range");
     }
 
     // ═════════════════════════ Inheritance settings ═════════════════════

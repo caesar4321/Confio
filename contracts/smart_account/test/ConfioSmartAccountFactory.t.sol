@@ -173,8 +173,6 @@ contract ConfioSmartAccountFactoryTest is SmartAccountBase {
         factory.scheduleFee(0, 19.99e18, ok);
         vm.expectRevert(bytes("bad plan"));
         factory.scheduleFee(3, 19.99e18, ok);
-        vm.expectRevert(bytes("fee out of range"));
-        factory.scheduleFee(1, 0, ok);
         // Above the account's hard maximum.
         vm.expectRevert(bytes("fee out of range"));
         factory.scheduleFee(1, 29.99e18 + 1, ok);
@@ -203,11 +201,15 @@ contract ConfioSmartAccountFactoryTest is SmartAccountBase {
         vm.prank(safe);
         factory.scheduleFee(1, 24.99e18, uint64(vm.getBlockTimestamp() + 40 days));
         assertEq(factory.feeUsd(1), 19.99e18);
-        // Rescheduling replaces a change still waiting; never sooner than 30 days.
+        // Rescheduling replaces a change still waiting; a rise never sooner
+        // than 30 days.
         vm.prank(safe);
-        factory.scheduleFee(1, 9.99e18, uint64(vm.getBlockTimestamp() + 30 days));
+        vm.expectRevert(bytes("notice too short"));
+        factory.scheduleFee(1, 24.99e18, uint64(vm.getBlockTimestamp() + 30 days - 1));
+        vm.prank(safe);
+        factory.scheduleFee(1, 22.99e18, uint64(vm.getBlockTimestamp() + 30 days));
         vm.warp(vm.getBlockTimestamp() + 30 days);
-        assertEq(factory.feeUsd(1), 9.99e18);
+        assertEq(factory.feeUsd(1), 22.99e18);
     }
 
     // ── setters ─────────────────────────────────────────────────────────
