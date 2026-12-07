@@ -293,9 +293,14 @@ def notify_referral_joined(referral: UserReferral) -> None:
 
 def _notify_referral_joined(referral: UserReferral) -> None:
     """Create joined notifications only after the referral commits."""
-    from cusd_plus.fee_referral import confio_bonus_ended
-    if confio_bonus_ended():
+    from cusd_plus.fee_referral import confio_bonus_ended, enabled as commission_enabled
+    if commission_enabled():
         _notify_commission_referral_joined(referral)
+        return
+    if confio_bonus_ended():
+        # Neither the US$5 bonus nor the commission runs (decision 46): the
+        # referrer only hears that their friend joined; no reward is named.
+        _notify_plain_referral_joined(referral)
         return
     referred_name = _user_label(referral.referred_user)
     if referral.referrer_user:
@@ -323,6 +328,21 @@ def _notify_referral_joined(referral: UserReferral) -> None:
             },
             action_url=f"confio://referrals/action?step=pending&referral_id={referral.id}",
         )
+
+
+def _notify_plain_referral_joined(referral: UserReferral) -> None:
+    friend = referral.referred_user
+    if not referral.referrer_user:
+        return
+    handle = f"@{friend.username}" if friend and friend.username else "Tu amigo"
+    create_notification(
+        user=referral.referrer_user,
+        notification_type=NotificationTypeChoices.REFERRAL_FRIEND_JOINED,
+        title="Tu invitado ya está en Confío",
+        message=f"{handle} se registró con tu invitación.",
+        data={'referral_id': referral.id, 'referred_user_id': referral.referred_user_id},
+        action_url="confio://achievements",
+    )
 
 
 def _notify_commission_referral_joined(referral: UserReferral) -> None:
@@ -421,10 +441,10 @@ def sync_referral_reward_for_event(user, event_ctx: EventContext) -> Optional[Us
 
     Returns the updated referral when eligibility was triggered, otherwise None.
     """
-    # The US$5 $CONFIO bonus ends when the fee-referral commission launches
+    # The US$5 $CONFIO bonus ended when the fee-referral commission launched
+    # and stays ended now that the commission has stopped too
     # (cusd_plus/fee_referral.py). Bonuses already earned stay; no new one
-    # is granted, pending ones included. The referral itself is untouched:
-    # it keeps earning commission.
+    # is granted, pending ones included.
     from cusd_plus.fee_referral import confio_bonus_ended
     if confio_bonus_ended():
         return None

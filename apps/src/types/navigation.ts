@@ -585,7 +585,7 @@ export type MainStackParamList = {
   } | undefined;
   Achievements: undefined;
   FeeReferralCommissions: undefined;
-  /** "Invitar y ganar": the referral programme (menu row, and a line in Perfil). */
+  /** "Invitar": the invite link and code (menu row, and a line in Perfil). */
   Invite: undefined;
   Founder: undefined;
   ConfioTokenInfo: undefined;

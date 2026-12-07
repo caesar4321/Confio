@@ -1,5 +1,5 @@
 // Sharing the person's own invitation and @usuario, from wherever it is
-// offered (Invitar y ganar, a card in the chat).
+// offered (Invitar, a card in the chat).
 import { Linking, Share } from 'react-native';
 import { buildInviteLink, buildReferralShareMessage, normalizeInviteUsername } from '../utils/inviteLinks';
 import { AnalyticsService } from './analyticsService';

@@ -1,4 +1,4 @@
-// "Invitar y ganar": the referral programme on a screen of its own, opened
+// "Invitar": the invite link and code on a screen of its own, opened
 // from the last row of the menu and from Perfil.
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
@@ -11,7 +11,7 @@ export default function InviteScreen() {
   const navigation = useNavigation();
   return (
     <View style={styles.screen}>
-      <Header navigation={navigation as any} title="Invitar y ganar" backgroundColor={colors.heroField} isLight showBackButton />
+      <Header navigation={navigation as any} title="Invitar" backgroundColor={colors.heroField} isLight showBackButton />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <ReferralProgramCard surface="invite" />
       </ScrollView>

@@ -713,7 +713,7 @@ def _fee_commission_stats(w):
     return {
         'enabled': fee_referral.enabled(),
         'launched_at': launched,
-        'share_pct': fee_referral.share_bps() / 100,
+        'share_pct': 0 if fee_referral.SHARE_STOPPED else fee_referral.share_bps() / 100,
         'paid_usd': Decimal(agg['all'] or 0) / wad,
         'paid_7d_usd': Decimal(agg['d7'] or 0) / wad,
         'paid_30d_usd': Decimal(agg['d30'] or 0) / wad,

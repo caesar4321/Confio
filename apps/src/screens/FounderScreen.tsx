@@ -1,6 +1,6 @@
 // "El fundador": who is behind Confío, where he writes to the people who
 // use it, and where to follow him. Opened from the menu, right under
-// "Invitar y ganar" (it used to be a block at the foot of Perfil).
+// "Invitar" (it used to be a block at the foot of Perfil).
 import React from 'react';
 import { Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';

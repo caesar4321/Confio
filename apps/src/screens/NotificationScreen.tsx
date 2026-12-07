@@ -428,10 +428,8 @@ export const NotificationScreen = () => {
       const normalizedUrl = url.toLowerCase();
 
       if (normalizedUrl.includes('referrals/friend-joined')) {
-        const params = parseParams(url);
-        navigation.navigate('ReferralFriendJoined', {
-          friendName: params.friend_name || undefined,
-        });
+        // Old notifications: the bonus screen is gone (see below).
+        navigation.navigate('Invite' as never);
         return;
       }
       if (normalizedUrl.includes('referrals/action')) {
@@ -1013,9 +1011,9 @@ export const NotificationScreen = () => {
     }
 
     if (notification.notificationType === 'REFERRAL_FRIEND_JOINED') {
-      navigation.navigate('ReferralFriendJoined', {
-        friendName: notification.data?.friend_name || undefined,
-      });
+      // No reward for inviting any more: the old screen's US$5 copy would
+      // flash before it redirects. Open Invitar directly.
+      navigation.navigate('Invite' as never);
       return;
     }
 

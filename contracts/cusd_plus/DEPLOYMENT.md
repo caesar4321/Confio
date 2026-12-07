@@ -1,5 +1,62 @@
 # cUSD+ deployment record — BSC mainnet
 
+## Referral fee share stop — PREPARED 2026-12-06, not signed
+
+Cuenta inteligente spec decision 46 / open point I5: the referrer's 50% of
+the 0.9% fee stops for everyone, existing relationships included, and the
+US$5 $CONFIO bonus it replaced stays ended.
+
+Go-live order (each step needs the founder's go):
+
+1. **Server first.** Deploy the code that hard-codes the stop
+   (`cusd_plus/fee_referral.py` `SHARE_STOPPED`; `confio_bonus_ended()` always
+   True), the copy changes and Terms 1.11.0 (§15). Do **not** set
+   `FEE_REFERRAL_ENABLED=False` on prod before this code is live: on the old
+   code that restarts the US$5 bonus for every new referral. After the deploy
+   the setting no longer matters; leave it. Check prod does not set
+   `SMART_ACCOUNT_RELAYER_REFERRAL_ENABLED` (default off; even on, no arm is
+   issued now).
+   Post-checks: `feeReferralArm` answers null; `feeReferralSummary` answers
+   `enabled false`, `shareBps 0`, `friendCount 0`; the admin dashboard shows
+   fee referral off.
+2. **Then the Safe transaction** `cUSD.setReferralShareCapBps(0)`: from then
+   on any arm is a no-op on chain, including sends prepared before step 1
+   whose signed batch still carries one (the server cannot drop a signed
+   call). Run it soon after step 1: until then such a send can still pay one
+   commission, which is recorded and pushed like any other. Prepared,
+   unsigned:
+   `.kms-local/kms_evm_multisig/safe_tx_bsc_nonce36_referral_cap_zero.json`.
+   - to `0x6101cC370635cF2c7f2725EaB010aC407A8d543F` (cUSD proxy), operation 0
+     (CALL), value 0, data
+     `0x6cda03d70000000000000000000000000000000000000000000000000000000000000000`
+   - nonce 36, SafeTxHash
+     `0x24ff939f1aeb65ae03417108567000dd2cd7ac016325a13b74564c0790aa2fb7`
+     (read from `Safe.getTransactionHash`). Rebuilt 2026-12-06 after nonce 35
+     went to the free-factory batch; the nonce-35 file is superseded and must
+     not be signed. If another Safe transaction executes first, rebuild with
+     the new nonce.
+   - Simulated 2026-12-06: `eth_call` from the Safe to the cUSD proxy
+     succeeds (owner = Safe, cap 5000), re-run after nonce 35 executed.
+   - Sign and execute: `venv/bin/python sign_safe_transaction.py --network bsc
+     --to 0x6101cC370635cF2c7f2725EaB010aC407A8d543F --data <data> --operation 0
+     --nonce <N> --kms-signers 1 3 5 --output
+     safe_tx_bsc_nonce<N>_referral_cap_zero_signed.json --execute`, then type
+     `execute bsc`.
+   - Post-checks: `referralShareCapBps()` = 0, Safe nonce +1, and no new
+     `ReferralPaid` events (FeeReferralPayout rows stop growing).
+3. **App build.** The invite screens, Mis comisiones (history only) and the
+   share messages lose the reward in the next build. Released builds draw the
+   program from the server's summary until people update: they show "0%",
+   "Dura 0 años", no invitees and no "verify to start earning" prompt. Text
+   built into those builds stays until people update: the WhatsApp share
+   text (the inviter gets part of the fee), the chat cards "Invitar y ganar"
+   / "Invita y gana en dólares", and a 50% fallback while the summary loads,
+   fails, or for business accounts.
+
+Order rationale: server first, so no setting can bring the US$5 bonus back
+and apps stop being offered arms; the cap then closes what the server cannot
+withdraw (arms inside already-signed batches).
+
 ## Cuenta inteligente — DEPLOYED 2026-11-21 (cUSD upgrade EXECUTED, Safe nonce 30)
 
 **Inheritance ENABLED 2026-11-22** at Safe nonce 31: `factory.enableInheritance()`

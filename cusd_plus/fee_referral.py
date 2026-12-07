@@ -18,6 +18,13 @@ How it works end to end:
   or paid later.
 - The finalized fee scanner records each ReferralPaid as a
   conversion.FeeReferralPayout and pushes the referrer.
+
+STOPPED 2026-12-06 (Cuenta inteligente spec, decision 46): the share stopped
+for everyone, existing relationships included, and no setting brings it back.
+The US$5 $CONFIO bonus it replaced stays ended too. What remains is history:
+payouts already recorded stay readable, and a ReferralPaid that still lands
+(a send prepared before the stop) is recorded like any other. On chain,
+CusdVault.setReferralShareCapBps(0) (Safe) makes any arm a no-op.
 """
 from __future__ import annotations
 
@@ -60,13 +67,24 @@ def _setting_bool(value) -> bool:
     return bool(value)
 
 
+# Decision 46: hard-coded, not a setting. Turning FEE_REFERRAL_ENABLED off
+# used to restart the US$5 bonus (confio_bonus_ended read it); now nothing
+# reads that setting to decide anything. Tests flip this to exercise the
+# old code paths.
+SHARE_STOPPED = True
+
+
 def enabled() -> bool:
-    """Off until the CusdVault upgrade (armReferral) is live on this chain:
+    """False for good since decision 46 (SHARE_STOPPED).
+
+    Before that: off until the CusdVault upgrade (armReferral) is live on this chain:
     an arm call against the old implementation would revert the batch.
 
     Requires a valid FEE_REFERRAL_LAUNCH_AT too: switching it on without a
     launch date would pay both the commission and the US$5 bonus, and count
     old referrals' year from sign-up. That misconfiguration stays OFF, loudly."""
+    if SHARE_STOPPED:
+        return False
     if not _setting_bool(getattr(settings, 'FEE_REFERRAL_ENABLED', False)):
         return False
     launched = launch_at()
@@ -116,10 +134,12 @@ def launch_at():
 
 
 def confio_bonus_ended(at=None) -> bool:
-    """The US$5 $CONFIO referral bonus is replaced by the commission: no new
-    bonus is granted once the program is live (enabled and past launch)."""
-    launched = launch_at()
-    return bool(enabled() and launched is not None and (at or timezone.now()) >= launched)
+    """The US$5 $CONFIO referral bonus ended when the commission launched
+    (2026-11-09) and stays ended now that the commission has stopped too:
+    always True. It must never follow enabled() or a setting again: either
+    one switching off would grant the bonus to every new referral. Bonuses
+    already earned are kept."""
+    return True
 
 
 def window_start(referral):
@@ -715,7 +735,9 @@ def friend_statuses(referrer, referrals=None) -> list:
         friend = referral.referred_user
         # `reason` is for staff (admin) only; members see `status`.
         reason = ''
-        if not referral_window_open(referral):
+        if SHARE_STOPPED:
+            status, reason = FRIEND_ENDED, 'program_stopped'
+        elif not referral_window_open(referral):
             not_started = timezone.now() < window_start(referral)
             status, reason = FRIEND_ENDED, ('window_not_started' if not_started else 'window_ended')
         elif referrer_blocked or friend.pk in banned:
@@ -757,6 +779,7 @@ ADMIN_STATUS_LABELS = {
     ('unavailable', 'referrer_suspended'): 'Suspended: referrer',
     ('ended', 'window_ended'): 'Ended (1-year window)',
     ('ended', 'window_not_started'): 'Not started (before launch)',
+    ('ended', 'program_stopped'): 'Ended (fee share stopped 2026-12-06)',
     ('inactive', 'friend_inactive'): 'Friend account inactive',
 }
 ADMIN_FILTER_KEYS = {
@@ -769,6 +792,7 @@ ADMIN_FILTER_KEYS = {
     'referrer_suspended': ('unavailable', 'referrer_suspended'),
     'ended': ('ended', 'window_ended'),
     'not_started': ('ended', 'window_not_started'),
+    'stopped': ('ended', 'program_stopped'),
 }
 
 
@@ -926,6 +950,11 @@ def friends_page(referrer, *, group: str = '', search: str = '', limit: int = 30
     one status group and an @usuario search. Every invitation is reachable
     however many there are (statuses are bulk-computed in a fixed number of
     queries, cached briefly; filtering and paging happen in memory)."""
+    if SHARE_STOPPED:
+        # Released "Mis comisiones" screens list invitees with a status; with
+        # nothing to earn there is nothing to list (the summary answers
+        # friendCount 0 too). History is the payouts, not this list.
+        return 0, []
     statuses = cached_friend_statuses(referrer)
     if group in FRIEND_GROUPS:
         statuses = [f for f in statuses if f['status'] in FRIEND_GROUPS[group]]

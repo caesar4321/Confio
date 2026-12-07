@@ -92,8 +92,6 @@ export default function ReceiveScreen() {
             '',
             '¿Aún no tienes Confío? Crea tu cuenta acá:',
             buildInviteLink({ username: userProfile.username, source: 'receive' }),
-            '',
-            '🤝 Si te unes con este link, Confío me comparte parte de su comisión. A ti no te cuesta nada extra.',
           ];
           Share.share({ message: lines.join('\n') }).catch(() => {});
         },

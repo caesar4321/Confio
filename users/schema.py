@@ -4912,7 +4912,7 @@ class ClaimAchievementReward(graphene.Mutation):
 		if not getattr(settings, 'ACHIEVEMENT_CLAIMS_ENABLED', False):
 			return ClaimAchievementReward(
 				success=False,
-				error="Los logros ya no otorgan $CONFIO. Ahora ganas invitando amigos.",
+				error="Los logros ya no otorgan $CONFIO.",
 			)
 
 		# Check if user is using a business account - achievements are only for personal accounts
@@ -5525,7 +5525,7 @@ class CreateInfluencerReferral(graphene.Mutation):
 		if not getattr(settings, 'INFLUENCER_REFERRALS_ENABLED', False):
 			return CreateInfluencerReferral(
 				success=False,
-				error="El programa de influencers está descontinuado. Ahora ganas invitando amigos.",
+				error="El programa de influencers está descontinuado.",
 			)
 
 		try:

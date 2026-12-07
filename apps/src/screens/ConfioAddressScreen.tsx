@@ -21,8 +21,6 @@ import { AnalyticsService } from '../services/analyticsService';
 import WhatsAppLogo from '../assets/svg/WhatsApp.svg';
 import { colors } from '../config/theme';
 import { InlineBanner } from '../components/common/InlineBanner';
-import { DEFAULT_TERMS, commissionPercents, useFeeReferralSummary } from '../hooks/useFeeReferralSummary';
-import { useAccount } from '../contexts/AccountContext';
 
 // Focused share utility: ONE job — put your @usuario in a friend's hands.
 // The program explainer (steps, rewards) lives on AchievementsScreen; this
@@ -43,8 +41,6 @@ export const ConfioAddressScreen: React.FC = () => {
   const [banner, setBanner] = React.useState<{ message: string; variant: 'error' | 'success' } | null>(null);
   const dismissBanner = React.useCallback(() => setBanner(null), []);
 
-  const { activeAccount } = useAccount();
-  const commission = useFeeReferralSummary(activeAccount?.type?.toLowerCase() === 'business');
   const shareMessage = React.useMemo(() => {
     return buildReferralShareMessage(username || 'tuUsuario');
   }, [username]);
@@ -181,15 +177,15 @@ export const ConfioAddressScreen: React.FC = () => {
             style={styles.rowCard}
             onPress={() => navigation.navigate('Achievements')}
             accessibilityRole="button"
-            accessibilityLabel="Ver el programa de referidos"
+            accessibilityLabel="Invitar"
           >
             <View style={styles.rowIconWrap}>
-              <Icon name="gift" size={18} color={colors.secondary} />
+              <Icon name="user-plus" size={18} color={colors.secondary} />
             </View>
             <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>Ver el programa de referidos</Text>
+              <Text style={styles.rowTitle}>Invitar</Text>
               <Text style={styles.rowSubtitle}>
-                {`Tu ${commissionPercents(commission ?? DEFAULT_TERMS).sharePct} de la comisión de tus invitados`}
+                Comparte tu link con quienes confías
               </Text>
             </View>
             <Icon name="chevron-right" size={18} color={colors.text.light} />
@@ -207,7 +203,7 @@ export const ConfioAddressScreen: React.FC = () => {
             <View style={styles.rowText}>
               <Text style={styles.rowTitle}>¿Te invitó alguien?</Text>
               <Text style={styles.rowSubtitle}>
-                Pon su @usuario para que reciba su comisión
+                Pon su @usuario
               </Text>
             </View>
             <Icon name="chevron-right" size={18} color={colors.text.light} />

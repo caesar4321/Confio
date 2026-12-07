@@ -404,13 +404,13 @@ describe('the screens', () => {
     await act(async () => tree.unmount());
   });
 
-  it('"Invitar y ganar" and "El fundador" close the menu, apart from the product screens, each with its own screen', async () => {
+  it('"Invitar" and "El fundador" close the menu, apart from the product screens, each with its own screen', async () => {
     publishHomeMoney(money());
     let tree = await openDrawer(await mount());
     const rows = texts(tree);
-    expect(rows.indexOf('Invitar y ganar')).toBeGreaterThan(rows.indexOf('Mensajes'));
-    expect(rows.indexOf('El fundador')).toBe(rows.indexOf('Invitar y ganar') + 1);
-    await press(tree, 'Invitar y ganar');
+    expect(rows.indexOf('Invitar')).toBeGreaterThan(rows.indexOf('Mensajes'));
+    expect(rows.indexOf('El fundador')).toBe(rows.indexOf('Invitar') + 1);
+    await press(tree, 'Invitar');
     expect(lastNavigation()).toEqual(['Main', { screen: 'Invite' }]);
     expect(drawer.isOpen).toBe(false);
     expect(mockLogHomeNav).toHaveBeenLastCalledWith('drawer', 'invite');
@@ -423,7 +423,7 @@ describe('the screens', () => {
     // A business has no invitations of its own; the founder is everyone's.
     mockAccount = { id: 'business_1_0', type: 'business', business: { name: 'Panadería' } };
     const business = await openDrawer(await mount());
-    expect(texts(business)).not.toContain('Invitar y ganar');
+    expect(texts(business)).not.toContain('Invitar');
     expect(texts(business)).toContain('El fundador');
     await act(async () => business.unmount());
   });

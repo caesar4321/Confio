@@ -191,9 +191,9 @@ export const ReferralInputModal: React.FC<ReferralInputModalProps> = ({
               <Text style={styles.subtitle}>
                 Escribe el @usuario de la persona que te invitó. Lo encuentras en su perfil de Confío. Puedes registrarlo en cualquier momento.
               </Text>
-              {/* Before linking: what the inviter will and won't see. */}
+              {/* Before linking: what the inviter will see. */}
               <Text style={styles.subtitle}>
-                Quien te invitó recibe parte de la comisión de Confío cuando recargas, retiras, inviertes o envías fuera de Confío, también desde tus negocios. A ti no te cuesta nada extra. En la app ve tu @usuario, si verificaste tu identidad y cuánto gana con cada comisión y cuándo, de lo que puede deducir el monto y el momento de tus operaciones; no le mostramos qué operación haces.
+                Quien te invitó ve tu @usuario. No ve tu saldo ni tus operaciones, y no gana nada por ellas.
               </Text>
 
               <View style={styles.usernameInputContainer}>

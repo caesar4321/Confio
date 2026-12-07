@@ -24,7 +24,7 @@ import { InlineBanner } from '../components/common/InlineBanner';
 import { Header } from '../navigation/Header';
 import { CommissionsEntryRow } from '../components/CommissionsEntryRow';
 import { useAccount } from '../contexts/AccountContext';
-import { DEFAULT_TERMS, commissionPercents, useFeeReferralSummary } from '../hooks/useFeeReferralSummary';
+import { useFeeReferralSummary } from '../hooks/useFeeReferralSummary';
 
 type Step = {
   title: string;
@@ -46,12 +46,11 @@ export const AchievementsScreen: React.FC = () => {
   const [banner, setBanner] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
   const dismissBanner = React.useCallback(() => setBanner(null), []);
 
-  // Referral commission (50% of an invited friend's fee): only once the
-  // server has it live; until then the screen is the US$5 bonus program.
+  // Inviting pays nothing since 2026-12-06 (the fee share stopped; the US$5
+  // bonus ended 2026-11-09). The summary only feeds the history row, drawn
+  // for people who received a commission. Personal only.
   const { activeAccount } = useAccount();
-  // Personal program: a business context never sees personal commissions.
   const commission = useFeeReferralSummary(activeAccount?.type?.toLowerCase() === 'business');
-  const sharePct = commissionPercents(commission ?? DEFAULT_TERMS).sharePct;
 
   const shareMessage = useMemo(() => {
     return buildReferralShareMessage(username || 'tuUsuario');
@@ -68,20 +67,11 @@ export const AchievementsScreen: React.FC = () => {
         description: 'Al crear su cuenta usando tu enlace, queda asociado a tu invitación.',
       },
       {
-        title: 'Ambos verifican su identidad',
-        description: 'La comisión empieza cuando tú y tu amigo están verificados en la app; lo que tu amigo mueva antes no cuenta.',
-      },
-      {
-        title: `Recibes el ${sharePct} de su comisión`,
-        description:
-          'Cuando tu amigo recarga, retira, invierte o envía a una billetera fuera de Confío, te llega al instante tu parte de su comisión en dólares (cUSD).',
-      },
-      {
-        title: 'Sigue tus comisiones',
-        description: 'En "Mis comisiones" ves cuánto ganaste y qué amigos faltan por verificar. Puedes recordarles.',
+        title: 'O escribe tu @usuario',
+        description: 'Si se crea la cuenta sin tu link, puede escribir tu @usuario en "¿Quién te invitó?".',
       },
     ],
-    [sharePct]
+    []
   );
 
   const handleShare = async () => {
@@ -155,14 +145,13 @@ export const AchievementsScreen: React.FC = () => {
           </Svg>
           <View style={styles.fieldInner}>
             <Text style={styles.fieldEyebrow}>
-              {`GANA EL ${sharePct} DE LA COMISIÓN`}
+              TU RED DE CONFIANZA
             </Text>
             <Text style={styles.fieldTitle}>
-              Tu red de confianza ahora te paga
+              Invita a quienes confías
             </Text>
             <Text style={styles.fieldSubtitle}>
-              <Text style={styles.fieldSubtitleAccent}>Invita a quienes confías</Text>
-              {` y comparte la historia de Julian. Cuando mueven su dinero, Confío te comparte el ${sharePct} de su comisión, en dólares y al instante.`}
+              Comparte tu link por WhatsApp con la historia de Julian.
             </Text>
 
             <View style={styles.usernameRow}>
@@ -243,7 +232,7 @@ export const AchievementsScreen: React.FC = () => {
             <View style={styles.claimCardText}>
               <Text style={styles.claimCardTitle}>¿Te invitó alguien?</Text>
               <Text style={styles.claimCardSubtitle}>
-                Pon su @usuario para que reciba su comisión
+                Pon su @usuario
               </Text>
             </View>
             <Icon name="chevron-right" size={18} color={colors.text.light} />
@@ -266,7 +255,7 @@ export const AchievementsScreen: React.FC = () => {
             <View style={styles.criteriaNoteRow}>
               <Icon name="info" size={13} color={colors.text.secondary} />
               <Text style={styles.criteriaNote}>
-                {'No aplica a envíos entre usuarios de Confío, Confío Pay ni Comprar. En la app no te mostramos qué hizo cada invitado. Confío puede cambiar estas condiciones.'}
+                {'Invitar no paga comisiones ni bonos. Lo que ya recibiste por invitar sigue siendo tuyo.'}
               </Text>
             </View>
           </View>
@@ -314,11 +303,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: colors.white,
     lineHeight: 30,
-  },
-  // On the violet field: white and bold (an accent color would fight the brand field).
-  fieldSubtitleAccent: {
-    fontWeight: '700',
-    color: colors.white,
   },
   fieldSubtitle: {
     fontSize: 14,

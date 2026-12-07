@@ -37,19 +37,15 @@ export const buildReferralShareMessage = (username?: string | null): string => {
     username: username || 'tuUsuario',
     source: 'whatsapp',
   });
-  // Referral commission live (the US$5 $CONFIO bonus ended with it): the
-  // friend's reason to join is Confío itself (an assistant that prepares
-  // payments in local money and asks before each one; the message is the
-  // inviter's own voice, so it stays in tú), and because Confío is built on
-  // trust, the inviter says plainly that they earn a share of Confío's own
-  // fee, at no extra cost to the friend.
+  // No reward for inviting (the US$5 $CONFIO bonus ended 2026-11-09 and the
+  // fee share 2026-12-06): the friend's reason to join is Confío itself (an
+  // assistant that prepares payments in local money and asks before each
+  // one; the message is the inviter's own voice, so it stays in tú).
   // WhatsApp renders *bold* and _italic_; other apps show the marks as-is,
   // which reads fine. Never wrap a URL: it must stay tappable.
-  const commissionLines = [
+  const verifyLines = [
     '',
     '🔐 Crea tu cuenta con mi link y *verifica tu identidad* en la app: así queda protegida y puedes usar todo Confío.',
-    '',
-    '🤝 _Para que haya confianza, te lo digo claro:_ Confío me comparte parte de su comisión cuando recargas, retiras o inviertes. *A ti no te cuesta nada extra.*',
   ];
 
   return [
@@ -67,7 +63,7 @@ export const buildReferralShareMessage = (username?: string | null): string => {
     '',
     '👇 *Pruébalo con mi link:*',
     inviteLink,
-    ...commissionLines,
+    ...verifyLines,
     '',
     '*Conoce a Julian, el fundador, y por qué creó Confío:*',
     '',
@@ -104,7 +100,5 @@ export const buildSendAndInviteShareMessage = ({
     inviteLink,
     '',
     'El dinero se acredita en segundos.',
-    '',
-    '🤝 _Para que haya confianza:_ si te unes con este link, Confío me comparte parte de su comisión cuando recargas, retiras o inviertes. A ti no te cuesta nada extra.',
   ].join('\n');
 };

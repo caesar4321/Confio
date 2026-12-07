@@ -89,7 +89,7 @@ const FEATURES = {
   rewards: {
     icon: 'gift',
     title: 'Recompensas',
-    body: 'Reclama los $CONFIO que ganas al invitar amigos y con tus logros.',
+    body: 'Reclama los $CONFIO que ya ganaste.',
   },
   ramps: {
     icon: 'repeat',

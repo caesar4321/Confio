@@ -1,5 +1,6 @@
-// "Invitar y ganar": invite by WhatsApp, the commissions it pays, bonuses
-// already earned, the person's code and how the programme works. It lived at
+// "Invitar": invite by WhatsApp, the person's code, and the history of
+// rewards already earned (commissions until 2026-12-06, $CONFIO bonuses
+// until 2026-11-09). Inviting pays nothing now. It lived at
 // the top of Perfil; it is a product of its own, so it has its own screen
 // (InviteScreen), opened from the menu and from one line in Perfil.
 import React from 'react';
@@ -13,7 +14,7 @@ import { GET_MY_REFERRALS } from '../apollo/queries';
 import { colors } from '../config/theme';
 import { useAccount } from '../contexts/AccountContext';
 import { useAuth } from '../contexts/AuthContext';
-import { DEFAULT_TERMS, commissionPercents, useFeeReferralSummary, windowRule } from '../hooks/useFeeReferralSummary';
+import { useFeeReferralSummary } from '../hooks/useFeeReferralSummary';
 import { shareReferralOnWhatsApp } from '../services/referralShare';
 import { MainStackParamList } from '../types/navigation';
 import { formatDecimal } from '../utils/numberLocale';
@@ -34,10 +35,8 @@ export function ReferralProgramCard({ surface = 'invite' }: { surface?: string }
     if (/^[a-z0-9]{10,}$/.test(rawUsername)) return true;
     return false;
   }, [rawUsername]);
-  // Referral commission: 50% of an invited friend's fee (the referral program).
+  // Only for the commission history row (the fee share stopped 2026-12-06).
   const commission = useFeeReferralSummary(activeAccount?.type?.toLowerCase() === 'business');
-  const commissionTerms = commission ?? DEFAULT_TERMS;
-  const commissionSharePct = commissionPercents(commissionTerms).sharePct;
 
   const handleShareReferral = React.useCallback(
     () => shareReferralOnWhatsApp(userProfile?.username, surface),
@@ -91,15 +90,14 @@ export function ReferralProgramCard({ surface = 'invite' }: { surface?: string }
     <View style={styles.referralCard}>
       <View style={styles.referralHeader}>
         <View style={styles.referralIconBadge}>
-          <Icon name="gift" size={20} color={colors.white} />
+          <Icon name="user-plus" size={20} color={colors.white} />
         </View>
         <View style={styles.referralHeaderText}>
           <Text style={styles.referralTitle}>
-            Tu red de confianza ahora te paga
+            Invita a quienes confías
           </Text>
           <Text style={styles.referralSubtitle}>
-            <Text style={styles.referralSubtitleAccent}>Invita a quienes confías.</Text>
-            {` Cuando mueven su dinero, Confío te comparte el ${commissionSharePct} de su comisión, en dólares y al instante.`}
+            Comparte tu link por WhatsApp con la historia del fundador.
           </Text>
         </View>
       </View>
@@ -116,33 +114,15 @@ export function ReferralProgramCard({ surface = 'invite' }: { surface?: string }
         </TouchableOpacity>
       </View>
 
-      {commission && commission.friendCount > 0 && (
-        // Existing invitations count from launch: tell dormant
-        // referrers their old invites can start paying now.
-        <Text style={[styles.referralCriteriaNote, { marginTop: 10 }]}>
-          {commission.friendCount === 1 ? 'Ya tienes 1 invitado.' : `Ya tienes ${commission.friendCount} invitados.`}
-          {' '}Cuando ambos estén verificados, empiezas a ganar.
-        </Text>
+      {/* History only: drawn just for people who received a commission. */}
+      {Number(commission?.totalEarnedUsd) > 0 && (
+        <View style={{ marginBottom: 16 }}>
+          <CommissionsEntryRow
+            summary={commission}
+            onPress={() => navigation.navigate('FeeReferralCommissions')}
+          />
+        </View>
       )}
-
-      {commission && !commission.viewerVerified && (
-        <TouchableOpacity
-          style={[styles.referralUpdateUsername, { marginTop: 10 }]}
-          onPress={() => navigation.navigate('Verification' as never)}
-        >
-          <Icon name="shield" size={16} color={colors.primaryDark} />
-          <Text style={styles.referralUpdateUsernameText}>Verifica tu identidad para empezar a ganar</Text>
-          <Icon name="chevron-right" size={16} color={colors.primaryDark} />
-        </TouchableOpacity>
-      )}
-
-      {/* The permanent entry: never waits for the summary to load. */}
-      <View style={{ marginTop: 12 }}>
-        <CommissionsEntryRow
-          summary={commission}
-          onPress={() => navigation.navigate('FeeReferralCommissions')}
-        />
-      </View>
 
       {/* $CONFIO bonuses ended with the commission launch: the row stays
           only for people holding bonuses they already earned. */}
@@ -215,7 +195,7 @@ export function ReferralProgramCard({ surface = 'invite' }: { surface?: string }
         <Text style={styles.referralCriteriaTitle}>¿Cómo funciona?</Text>
         <Text style={styles.referralCriteriaItem}>1. Comparte tu link por WhatsApp con la historia del fundador.</Text>
         <Text style={styles.referralCriteriaItem}>2. Tu amigo se crea la cuenta y descubre Confío.</Text>
-        <Text style={styles.referralCriteriaItem}>3. Cuando ambos verifican su identidad, recibes al instante el {commissionSharePct} de la comisión que tu amigo paga al recargar, retirar, invertir o enviar fuera de Confío, en dólares (cUSD). {windowRule(commissionTerms.windowDays)}.</Text>
+        <Text style={styles.referralCriteriaItem}>3. Si se crea la cuenta sin tu link, puede escribir tu @usuario en "¿Quién te invitó?".</Text>
       </View>
 
       {/* Tier ladder in one line; the badge itself still shows next to names. */}
@@ -277,10 +257,6 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '700',
     color: colors.text.primary,
-  },
-  referralSubtitleAccent: {
-    fontWeight: '700',
-    color: colors.accent,
   },
   referralSubtitle: {
     fontSize: 13,

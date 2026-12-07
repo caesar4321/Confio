@@ -3,6 +3,11 @@
 Covers who gets an arm (eligible_arm), how the sponsor checks it
 (strip_arm / strip_stored_arm), and how finalized ReferralPaid logs become
 FeeReferralPayout rows plus one push each.
+
+The share stopped for good on 2026-12-06 (fee_referral.SHARE_STOPPED). The
+fixture turns the stop off so these tests keep covering the machinery that
+still runs for history and in-flight batches; StoppedProgramTests covers the
+stopped program as it runs in production.
 """
 from datetime import date, timedelta
 from decimal import Decimal
@@ -38,6 +43,8 @@ MINT = {'to': CUSD, 'value': '0', 'data': '0x' + SEL_CUSD_MINT + _word(10 ** 20)
 @override_settings(**ON)
 class FeeReferralFixture(TestCase):
     _n = 0
+    # False: the program as it ran before decision 46. None: as it is now.
+    STOPPED = False
 
     def make_user(self, address, verified=True):
         from security.models import IdentityVerification
@@ -70,6 +77,8 @@ class FeeReferralFixture(TestCase):
         self.addCleanup(patcher.stop)
         self.ready_patcher = mock.patch('cusd_plus.fee_referral.onchain_ready', return_value=True)
         self.ready = self.ready_patcher.start()
+        if self.STOPPED is not None:
+            mock.patch.object(fee_referral, 'SHARE_STOPPED', self.STOPPED).start()
         self.addCleanup(mock.patch.stopall)
 
 
@@ -489,17 +498,15 @@ class LaunchTests(FeeReferralFixture):
         with override_settings(FEE_REFERRAL_LAUNCH_AT=launch.isoformat()):
             self.assertEqual(fee_referral.window_start(self.referral), self.referral.created_at)
 
-    def test_confio_bonus_stops_at_launch_only_when_live(self):
+    def test_confio_bonus_stays_ended_whatever_the_settings(self):
+        # Decision 46: the US$5 bonus never follows the commission switch
+        # again (turning FEE_REFERRAL_ENABLED off used to restart it).
         past = (timezone.now() - timedelta(minutes=1)).isoformat()
         future = (timezone.now() + timedelta(days=1)).isoformat()
-        with override_settings(FEE_REFERRAL_LAUNCH_AT=None):
-            self.assertFalse(fee_referral.confio_bonus_ended())  # no launch date: program off
-        with override_settings(FEE_REFERRAL_LAUNCH_AT=future):
-            self.assertFalse(fee_referral.confio_bonus_ended())
-        with override_settings(FEE_REFERRAL_LAUNCH_AT=past):
-            self.assertTrue(fee_referral.confio_bonus_ended())
-        with override_settings(FEE_REFERRAL_LAUNCH_AT=past, FEE_REFERRAL_ENABLED=False):
-            self.assertFalse(fee_referral.confio_bonus_ended())
+        for launch in (None, future, past):
+            for on in (True, False):
+                with override_settings(FEE_REFERRAL_LAUNCH_AT=launch, FEE_REFERRAL_ENABLED=on):
+                    self.assertTrue(fee_referral.confio_bonus_ended(), (launch, on))
 
     def test_no_new_bonus_after_launch(self):
         from achievements.models import ReferralRewardEvent
@@ -622,9 +629,10 @@ class ConfigurationTests(FeeReferralFixture):
         with override_settings(FEE_REFERRAL_LAUNCH_AT=(timezone.now() - timedelta(minutes=1)).isoformat()):
             pending, _earned = _referral_reward_totals(self.referee)
         self.assertEqual(pending, Decimal('0'))
-        with override_settings(FEE_REFERRAL_LAUNCH_AT=None):
+        # Decision 46: not even without a launch date (it used to come back).
+        with override_settings(FEE_REFERRAL_LAUNCH_AT=None, FEE_REFERRAL_ENABLED=False):
             pending, _earned = _referral_reward_totals(self.referee)
-        self.assertEqual(pending, Decimal('20'))
+        self.assertEqual(pending, Decimal('0'))
 
 
 class BadgeCountTests(FeeReferralFixture):
@@ -650,7 +658,7 @@ class FinalAuditTests(FeeReferralFixture):
         future = (timezone.now() + timedelta(days=1)).isoformat()
         with override_settings(FEE_REFERRAL_LAUNCH_AT=future):
             self.assertFalse(fee_referral.enabled())
-            self.assertFalse(fee_referral.confio_bonus_ended())
+            self.assertTrue(fee_referral.confio_bonus_ended())  # decision 46: ended for good
             self.assertIsNone(fee_referral.eligible_arm(self.referee, REFEREE_ADDR))
 
     def test_naive_launch_timestamp_is_utc(self):
@@ -904,3 +912,135 @@ class DashboardCommissionTests(FeeReferralFixture):
         html = render_to_string('admin/dash/_fee_revenue.html', {'fee_ledger': ledger})
         self.assertIn('Shared with referrers', html)
         self.assertIn('Net fee revenue (kept)', html)
+
+
+class StoppedProgramTests(FeeReferralFixture):
+    """Decision 46 (2026-12-06), as production runs it: nothing pays, the
+    US$5 bonus stays ended, apps are told there is no reward, and history
+    stays readable. Both values of FEE_REFERRAL_ENABLED behave the same."""
+    STOPPED = None  # the real module value
+
+    SUMMARY = ('{ feeReferralSummary { enabled shareBps feeBps windowDays viewerVerified friendCount '
+               'waitingCount earningCount monthTotalUsd totalEarnedUsd friends { status } } }')
+
+    def run_query(self, query, user):
+        from types import SimpleNamespace
+
+        from config.schema import schema
+
+        return schema.execute(query, context_value=SimpleNamespace(user=user, META={}))
+
+    def test_the_stop_is_in_code_not_a_setting(self):
+        self.assertTrue(fee_referral.SHARE_STOPPED)
+        for on in (True, False, 'true'):
+            with self.subTest(on=on), override_settings(FEE_REFERRAL_ENABLED=on):
+                self.assertFalse(fee_referral.enabled())
+                self.assertTrue(fee_referral.confio_bonus_ended())
+
+    def test_no_arm_is_ever_issued_or_accepted(self):
+        for on in (True, False):
+            with self.subTest(on=on), override_settings(FEE_REFERRAL_ENABLED=on), \
+                    mock.patch('cusd_plus.sponsor_7702.is_delegated', return_value=True):
+                self.assertIsNone(fee_referral.eligible_arm(self.referee, REFEREE_ADDR))
+                self.assertEqual(fee_referral.arm_calls_for(self.referee, REFEREE_ADDR), [])
+                # A released app holding an old arm gets referral_not_allowed and
+                # resends without it (sponsored7702.isReferralArmRejection).
+                with self.assertRaises(PolicyError) as ctx:
+                    fee_referral.strip_arm([_arm(), MINT], self.referee, REFEREE_ADDR)
+                self.assertEqual(str(ctx.exception), 'referral_not_allowed')
+
+    def test_a_send_prepared_before_the_stop_still_goes_through(self):
+        # Its user signed the arm; the server cannot drop a signed call. After
+        # setReferralShareCapBps(0) the contract makes that arm a no-op.
+        self.assertEqual(fee_referral.strip_stored_arm([_arm(), MINT]), [MINT])
+
+    def test_relayer_calls_carry_no_referrer_even_if_switched_on(self):
+        from types import SimpleNamespace
+
+        from smart_account import automation
+
+        account = SimpleNamespace(owner_user=self.referee,
+                                  owner_account=SimpleNamespace(bsc_address=REFEREE_ADDR))
+        with override_settings(SMART_ACCOUNT_RELAYER_REFERRAL_ENABLED=True):
+            self.assertEqual(automation._referrer(account)[1], 0)
+
+    def test_relayer_referral_is_off_by_default(self):
+        from django.conf import settings as dj
+
+        self.assertFalse(dj.SMART_ACCOUNT_RELAYER_REFERRAL_ENABLED)
+
+    def test_arm_query_answers_null(self):
+        with mock.patch('users.jwt_context.get_jwt_business_context_with_validation',
+                        return_value={'account_type': 'personal'}), \
+                mock.patch('cusd_plus.schema._active_bsc_address', return_value=REFEREE_ADDR):
+            result = self.run_query('{ feeReferralArm { to data shareBps } }', self.referee)
+        self.assertIsNone(result.errors)
+        self.assertIsNone(result.data['feeReferralArm'])
+
+    def test_summary_tells_released_apps_there_is_no_reward_and_keeps_history(self):
+        from security.models import IdentityVerification
+
+        with mock.patch('notifications.utils.create_notification'):
+            fee_referral.record_referral_payouts('0xabc', [_paid_log()], {})
+        IdentityVerification.all_documents.filter(user=self.referrer).update(status='pending')
+        result = self.run_query(self.SUMMARY, self.referrer)
+        self.assertIsNone(result.errors)
+        data = result.data['feeReferralSummary']
+        self.assertFalse(data['enabled'])
+        # Released builds render the program from these numbers whatever
+        # `enabled` says: 0%, no window, no invitees to chase, no "verify
+        # to start earning" prompt.
+        self.assertEqual((data['shareBps'], data['windowDays']), (0, 0))
+        self.assertTrue(data['viewerVerified'])
+        self.assertEqual((data['friendCount'], data['waitingCount'], data['earningCount']), (0, 0, 0))
+        self.assertEqual(data['friends'], [])
+        self.assertEqual(Decimal(data['totalEarnedUsd']), Decimal('0.45'))  # history stays
+
+    def test_released_apps_get_no_invitee_list(self):
+        self.assertEqual(fee_referral.friends_page(self.referrer), (0, []))
+        result = self.run_query('{ feeReferralFriends { totalCount friends { status } } }', self.referrer)
+        self.assertIsNone(result.errors)
+        self.assertEqual(result.data['feeReferralFriends'], {'totalCount': 0, 'friends': []})
+
+    def test_invitees_all_show_ended_and_cannot_be_reminded(self):
+        from security.models import IdentityVerification
+
+        IdentityVerification.all_documents.filter(user=self.referee).update(status='pending')
+        [friend] = fee_referral.friend_statuses(self.referrer)
+        self.assertEqual((friend['status'], friend['reason'], friend['can_remind']),
+                         ('ended', 'program_stopped', False))
+        self.assertEqual(fee_referral.admin_status_label(friend), 'Ended (fee share stopped 2026-12-06)')
+        with self.assertRaises(fee_referral.ReminderError) as ctx:
+            fee_referral.remind_friend(self.referrer, self.referral.pk)
+        self.assertEqual(ctx.exception.code, 'not_allowed')
+
+    def test_a_payout_that_still_lands_is_recorded(self):
+        from conversion.models import FeeReferralPayout
+
+        with mock.patch('notifications.utils.create_notification'):
+            rows = fee_referral.record_referral_payouts('0xdef', [_paid_log()], {})
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(FeeReferralPayout.objects.count(), 1)
+
+    def test_no_us5_bonus_with_the_switch_off(self):
+        from achievements.models import ReferralRewardEvent
+        from achievements.services.referral_rewards import EventContext, sync_referral_reward_for_event
+
+        before = ReferralRewardEvent.objects.count()
+        with override_settings(FEE_REFERRAL_ENABLED=False, FEE_REFERRAL_LAUNCH_AT=None):
+            result = sync_referral_reward_for_event(
+                self.referee, EventContext(event='top_up', amount=Decimal('50'), metadata={}))
+        self.assertIsNone(result)
+        self.assertEqual(ReferralRewardEvent.objects.count(), before)
+
+    def test_friend_joined_names_no_reward(self):
+        from achievements.services.referral_rewards import _notify_referral_joined
+
+        for on in (True, False):
+            with self.subTest(on=on), override_settings(FEE_REFERRAL_ENABLED=on), \
+                    mock.patch('achievements.services.referral_rewards.create_notification') as push:
+                _notify_referral_joined(self.referral)
+            push.assert_called_once()
+            self.assertEqual(push.call_args.kwargs['user'], self.referrer)
+            text = push.call_args.kwargs['title'] + ' ' + push.call_args.kwargs['message']
+            self.assertNotRegex(text, r'(?i)comisi|%|US\$5|CONFIO|gan')

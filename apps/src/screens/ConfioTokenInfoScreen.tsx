@@ -275,8 +275,7 @@ export const ConfioTokenInfoScreen = () => {
         <View style={styles.ctaSection}>
           <Text style={styles.ctaTitle}>Súmate desde el principio</Text>
           <Text style={styles.ctaSubtitle}>
-            $CONFIO es la moneda de la comunidad que construye Confío. Conoce la preventa o gana
-            $CONFIO invitando a tus amigos.
+            $CONFIO es la moneda de la comunidad que construye Confío. Conoce la preventa.
           </Text>
           <Button
             title="Ver la preventa"
@@ -284,16 +283,6 @@ export const ConfioTokenInfoScreen = () => {
             icon={<Icon name="star" size={20} color={colors.white} />}
             style={{ backgroundColor: colors.secondary, borderRadius: 24, paddingHorizontal: 24, marginBottom: 12, alignSelf: 'stretch' }}
           />
-          <TouchableOpacity
-            style={styles.secondaryButton}
-            onPress={() => navigation.navigate('Achievements')}
-          >
-            <Icon name="gift" size={16} color={colors.secondary} />
-            <Text style={styles.secondaryButtonText}>Programa de referidos</Text>
-          </TouchableOpacity>
-          <Text style={styles.ctaFinePrint}>
-            Las recompensas se registran hoy y se reclaman cuando $CONFIO salga al mercado.
-          </Text>
         </View>
 
         <View style={styles.bottomPadding} />
@@ -554,30 +543,6 @@ const styles = StyleSheet.create({
     marginBottom: 20,
     textAlign: 'center',
     lineHeight: 22,
-  },
-  secondaryButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    borderWidth: 1,
-    borderColor: colors.secondary,
-    borderRadius: 24,
-    alignSelf: 'stretch',
-  },
-  secondaryButtonText: {
-    fontSize: 15,
-    color: colors.secondary,
-    fontWeight: '600',
-  },
-  ctaFinePrint: {
-    fontSize: 12,
-    color: colors.text.light,
-    textAlign: 'center',
-    lineHeight: 18,
-    marginTop: 16,
   },
   bottomPadding: {
     height: 40,

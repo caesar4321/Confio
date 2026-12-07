@@ -306,7 +306,7 @@ export const ConfioPresaleScreen = () => {
           <View style={styles.isCard}>
             {[
               'La moneda de la comunidad Confío',
-              'Recompensas por invitar y usar Confío',
+              'Recompensas de la comunidad Confío',
               'Utilidades futuras, cuando se publiquen',
             ].map(item => (
               <View key={item} style={styles.isRow}>

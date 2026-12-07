@@ -1346,7 +1346,7 @@ class ConversationHomeNavigateTests(TestCase):
                     local_now='2026-11-22 10:00', destinations=['home', 'invite', 'send'])
         chat = build_system_prompt(**base, conversation=True)
         self.assertIn('# Todo se hace desde este chat', chat)
-        self.assertIn('- `invite`: Invitar y ganar', chat)
+        self.assertIn('- `invite`: Invitar: invitar por WhatsApp', chat)
         self.assertIn('- `profile`: Perfil y ajustes', build_system_prompt(
             **{**base, 'destinations': ['profile']}, conversation=True))
         self.assertNotIn('# Todo se hace desde este chat', build_system_prompt(**base))
@@ -2894,10 +2894,10 @@ class FaqTextTests(TestCase):
             self.assertIn(shared, conversation)
         # Both maps combine with the iOS variant.
         # Inviting has its own screen there; on five tabs it is still at the top of Perfil.
-        self.assertIn('Invitar y ganar (la última fila del menú', conversation)
-        self.assertNotIn('Invitar y ganar', tabs)
-        self.assertIn('están arriba en Perfil', tabs)
-        self.assertNotIn('están arriba en Perfil', conversation)
+        self.assertIn('Invitar (la última fila del menú', conversation)
+        self.assertNotIn('Invitar (la última fila del menú', tabs)
+        self.assertIn('("Invitar por WhatsApp") está arriba en Perfil', tabs)
+        self.assertNotIn('("Invitar por WhatsApp") está arriba en Perfil', conversation)
         self.assertNotIn('[[', faq_text(dex=False, conversation=True))
         self.assertIn('No hay pestañas abajo', faq_text(dex=False, conversation=True))
 

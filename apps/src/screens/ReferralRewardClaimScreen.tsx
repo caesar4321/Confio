@@ -246,9 +246,7 @@ export const ReferralRewardClaimScreen: React.FC = () => {
           <EmptyState
             icon="gift"
             title="Aún no tienes bonos"
-            subtitle="Los bonos $CONFIO terminaron. Ahora ganas el 50% de la comisión de tus invitados."
-            actionLabel="Ver tus comisiones"
-            onAction={() => navigation.navigate('FeeReferralCommissions')}
+            subtitle="Los bonos $CONFIO por invitar terminaron el 9 de noviembre de 2026."
           />
         );
       }

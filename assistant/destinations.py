@@ -42,9 +42,9 @@ DESTINATIONS = {
     # Doors the menu and Perfil have, so that everything can be done from the
     # chat (2026-11-22). Each has a FALLBACK for builds that predate it.
     'charge': 'Cobrar: un QR de cobro de Confío con el monto que pongas, para que otro usuario de Confío te pague.',
-    'invite': 'Invitar y ganar: invitar por WhatsApp, tu código de invitación y cómo funciona el programa.',
+    'invite': 'Invitar: invitar por WhatsApp y tu código de invitación. Invitar no paga nada.',
     'founder': 'El fundador: quién es Julian Moon, sus mensajes en la app y dónde seguirlo (TikTok, Instagram, YouTube, Facebook, WhatsApp).',
-    'commissions': 'Mis comisiones: lo que has ganado por las personas que invitaste.',
+    'commissions': 'Mis comisiones: el historial de las comisiones que ya recibiste por invitar (el programa terminó en diciembre de 2026; no se suma nada nuevo).',
     'agenda': 'Agenda: tus cuentas bancarias guardadas y las de las personas a quienes envías.',
     'ramp_history': 'Historial de tus recargas y retiros con el banco.',
     'wallet_dollar': 'Tu dólar (Confío Dollar o Confío Dollar+): su saldo y su historial de movimientos.',

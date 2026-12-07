@@ -366,7 +366,7 @@ export const ProfileScreen = () => {
           </View>
         </View>
 
-        {/* Invitar y ganar has its own screen (and its own row in the menu):
+        {/* Invitar has its own screen (and its own row in the menu):
             here, one line that opens it. */}
         {activeAccount?.type.toLowerCase() !== 'business' && (
           <TouchableOpacity
@@ -377,15 +377,15 @@ export const ProfileScreen = () => {
               navigation.navigate('Invite');
             }}
             accessibilityRole="button"
-            accessibilityLabel="Invitar y ganar"
+            accessibilityLabel="Invitar"
           >
             <View style={styles.inviteDoorBadge}>
-              <Icon name="gift" size={20} color={colors.white} />
+              <Icon name="user-plus" size={20} color={colors.white} />
             </View>
             <View style={styles.inviteDoorText}>
-              <Text style={styles.inviteDoorTitle}>Invitar y ganar</Text>
+              <Text style={styles.inviteDoorTitle}>Invitar</Text>
               <Text style={styles.inviteDoorSub} numberOfLines={2}>
-                Cuando tus invitados mueven su dinero, tú ganas en dólares.
+                Comparte tu link con quienes confías.
               </Text>
             </View>
             <Icon name="chevron-right" size={20} color={colors.primaryDark} />
@@ -620,7 +620,7 @@ export const ProfileScreen = () => {
           </View>
         </View>
 
-        {/* The founder has a screen of his own, under "Invitar y ganar" in the
+        {/* The founder has a screen of his own, under "Invitar" in the
             menu. Where there is no menu (the five-tab app), one line opens it. */}
         {!CONVERSATION_HOME_ENABLED ? (
           <TouchableOpacity

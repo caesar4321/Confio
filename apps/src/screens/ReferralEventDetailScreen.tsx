@@ -29,7 +29,7 @@ const EVENT_COPY = {
     referee: {
       title: 'Tus CONFIO están reservados',
       description: 'Ya eres oficialmente elegible. Comparte tu enlace para que un nuevo amigo reciba el mismo beneficio.',
-      tip: 'Abre “Invita y gana” para obtener tu enlace personal.',
+      tip: 'Abre “Invitar” para obtener tu enlace personal.',
     },
     referrer: {
       title: 'Tu amigo ya convirtió a cUSD',

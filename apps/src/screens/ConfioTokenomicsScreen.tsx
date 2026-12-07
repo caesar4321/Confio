@@ -77,7 +77,7 @@ export const ConfioTokenomicsScreen = () => {
     {
       category: 'Referidos y uso',
       tokens: rewardsTokens,
-      description: 'Recompensas por invitar y usar Confío, según las reglas del programa vigente.',
+      description: 'Reserva para recompensas de la comunidad. El bono por invitar terminó en noviembre de 2026.',
       release: 'Se reclama al salir al mercado',
       color: colors.primaryDeep,
       icon: 'gift',

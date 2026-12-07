@@ -6,18 +6,15 @@ import { colors } from '../config/theme';
 import { formatSmallAmount } from '../utils/savingsFormat';
 import { FeeReferralSummary } from '../hooks/useFeeReferralSummary';
 
-/** The permanent way into "Mis comisiones": always shown (it does not wait
- *  for the summary), with this month's total once it is known. */
+/** The way into "Mis comisiones", now history only: the fee share stopped
+ *  on 2026-12-06 (cusd_plus/fee_referral.py). Shown only to people who
+ *  received at least one commission, with their all-time total. */
 export const CommissionsEntryRow: React.FC<{
   summary: FeeReferralSummary | null;
   onPress: () => void;
 }> = ({ summary, onPress }) => {
-  const waiting = summary?.waitingCount ?? 0;
-  const subtitle = !summary
-    ? 'Cuánto ganas y quién falta por verificar'
-    : waiting > 0
-      ? `${waiting} ${waiting === 1 ? 'invitado falta' : 'invitados faltan'} por verificar`
-      : `${summary.friendCount} ${summary.friendCount === 1 ? 'invitado' : 'invitados'}`;
+  const total = Number(summary?.totalEarnedUsd) || 0;
+  if (!summary || total <= 0) return null;
   return (
     <TouchableOpacity
       style={styles.row}
@@ -30,14 +27,12 @@ export const CommissionsEntryRow: React.FC<{
       </View>
       <View style={styles.text}>
         <Text style={styles.title}>Mis comisiones</Text>
-        <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text>
+        <Text style={styles.subtitle} numberOfLines={1}>Historial de lo que recibiste</Text>
       </View>
-      {summary && (
-        <View style={styles.amountBlock}>
-          <Text style={styles.amount}>US${formatSmallAmount(Number(summary.monthTotalUsd) || 0)}</Text>
-          <Text style={styles.subtitle}>este mes</Text>
-        </View>
-      )}
+      <View style={styles.amountBlock}>
+        <Text style={styles.amount}>US${formatSmallAmount(total)}</Text>
+        <Text style={styles.subtitle}>en total</Text>
+      </View>
       <Icon name="chevron-right" size={18} color={colors.primaryDark} />
     </TouchableOpacity>
   );

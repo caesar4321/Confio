@@ -54,7 +54,7 @@ const FriendlyAssets = () => {
       color: '#8b5cf6',
       details: [
         { label: t('¿Qué es?', 'What is it?', '무엇인가요?'), value: t('La moneda de la comunidad Confío.', 'The Confío community token.', 'Confío 커뮤니티의 토큰입니다.') },
-        { label: t('Uso principal', 'Main use', '주요 용도'), value: t('Recompensas por invitar y usar Confío. Otras utilidades, solo cuando se publiquen.', 'Rewards for inviting and using Confío. Other utility only once it is published.', 'Confío 초대·사용 리워드. 다른 용도는 공개된 이후에만 적용됩니다.') },
+        { label: t('Uso principal', 'Main use', '주요 용도'), value: t('Recompensas de la comunidad Confío. Otras utilidades, solo cuando se publiquen.', 'Confío community rewards. Other utility only once it is published.', 'Confío 커뮤니티 리워드. 다른 용도는 공개된 이후에만 적용됩니다.') },
         { label: t('Qué no es', 'What it isn\'t', '아닌 것'), value: t('No son acciones de Confío, no respalda tus dólares y no promete ganancias.', 'Not Confío shares, not backing for your dollars, and no promise of gains.', 'Confío의 주식이 아니며, 당신의 달러를 담보하지 않고, 수익을 약속하지 않습니다.') },
         { label: t('Suministro', 'Supply', '공급량'), value: t('1,000,000,000, fijo', '1,000,000,000, fixed', '1,000,000,000 (고정)') },
         { label: t('Valor', 'Value', '가치'), value: t('Variable', 'Variable', '변동') },

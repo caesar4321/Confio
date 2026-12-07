@@ -26,7 +26,16 @@ from users.models import Account
 
 @override_settings(BSC_REWARD_ENABLED=False)
 class ReferralRewardServiceTests(TestCase):
+    """The legacy US$5 $CONFIO bonus engine. The bonus ended 2026-11-09 and
+    confio_bonus_ended() is now always True (decision 46), so production
+    never runs it; these tests patch it back to False to keep the engine
+    (and bonuses already earned) correct. cusd_plus StoppedProgramTests proves it
+    never restarts."""
+
     def setUp(self):
+        legacy = patch('cusd_plus.fee_referral.confio_bonus_ended', return_value=False)
+        legacy.start()
+        self.addCleanup(legacy.stop)
         user_model = get_user_model()
         self.referrer = user_model.objects.create_user(
             username="referrer",

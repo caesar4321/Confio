@@ -790,14 +790,26 @@ class Query(graphene.ObjectType):
         # perimeter fee, not a per-load RPC read of CusdVault.feeBps().
         from django.conf import settings
         perimeter_bps = int(getattr(settings, 'CUSD_PERIMETER_FEE_BPS', 90))
-        statuses = fr.cached_friend_statuses(user)
-        counts = fr.group_counts(statuses)
+        if fr.SHARE_STOPPED:
+            # Decision 46: the share stopped for everyone. Released builds
+            # (<= the stop) ignore `enabled` and always draw the program from
+            # these numbers, and a null summary makes them fall back to 50%.
+            # So answer with what is true now: a 0% share, no window, no
+            # invitations to count and nothing to verify for. They then say
+            # "0%" and drop the "verify to start earning" and "you already
+            # have N invitees" nudges. History (totals, months) stays.
+            statuses, counts = [], fr.group_counts([])
+            share, window, viewer_verified = 0, 0, True
+        else:
+            statuses = fr.cached_friend_statuses(user)
+            counts = fr.group_counts(statuses)
+            share, window, viewer_verified = fr.share_bps(), fr.window_days(), is_identity_verified(user)
         return FeeReferralSummaryType(
             enabled=fr.enabled(),
-            share_bps=fr.share_bps(),
+            share_bps=share,
             fee_bps=perimeter_bps,
-            window_days=fr.window_days(),
-            viewer_verified=is_identity_verified(user),
+            window_days=window,
+            viewer_verified=viewer_verified,
             month_total_usd=str(fr.month_total(user).quantize(Decimal('0.000001'))),
             total_earned_usd=str(fr.total_earned(user).quantize(Decimal('0.000001'))),
             friends=[FeeReferralFriendType(

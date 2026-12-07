@@ -1,4 +1,4 @@
-// "Invitar y ganar": the referral programme, on its own screen.
+// "Invitar": the invite link and code, on its own screen. Inviting pays nothing.
 import React from 'react';
 import { Linking, Text as RNText } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
@@ -21,10 +21,7 @@ jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate:
 jest.mock('../../contexts/AccountContext', () => ({ useAccount: () => ({ activeAccount: mockAccount }) }));
 jest.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ userProfile: mockProfile }) }));
 jest.mock('../../hooks/useFeeReferralSummary', () => ({
-  DEFAULT_TERMS: { windowDays: 365 },
-  commissionPercents: () => ({ sharePct: '50%' }),
   useFeeReferralSummary: () => mockSummary,
-  windowRule: () => 'Durante un año',
 }));
 jest.mock('../../services/analyticsService', () => ({
   AnalyticsService: { logFunnelEvent: (...args: unknown[]) => mockLogFunnel(...args) },
@@ -63,7 +60,10 @@ beforeEach(() => {
 
 it('invites by WhatsApp with the person\'s own link, and says which screen the tap came from', async () => {
   const tree = await mount('invite');
-  expect(texts(tree)).toEqual(expect.arrayContaining(['Tu red de confianza ahora te paga', 'Invitar por WhatsApp', '¿Cómo funciona?']));
+  expect(texts(tree)).toEqual(expect.arrayContaining(['Invita a quienes confías', 'Invitar por WhatsApp', '¿Cómo funciona?']));
+  // The fee share stopped 2026-12-06: no reward is promised anywhere.
+  expect(texts(tree).join(' ')).not.toMatch(/comisi|%|te paga|ganar|US\$5/i);
+  expect(tree.root.findAllByType('CommissionsEntryRow' as any)).toHaveLength(0);
   await pressText(tree, 'Invitar por WhatsApp');
   expect(Linking.openURL).toHaveBeenCalledWith(`whatsapp://send?text=${encodeURIComponent('Únete con @ana')}`);
   expect(mockLogFunnel).toHaveBeenCalledWith('referral_whatsapp_share_tapped',
@@ -72,12 +72,11 @@ it('invites by WhatsApp with the person\'s own link, and says which screen the t
 });
 
 it('its rows open what they name', async () => {
-  mockSummary = { friendCount: 2, viewerVerified: false };
+  // Someone who received commissions keeps a way into their history.
+  mockSummary = { friendCount: 2, viewerVerified: false, totalEarnedUsd: '1.250000' };
   mockProfile = { id: 7, username: 'user_8f3k2', referralCount: 0 };
   const tree = await mount();
-  expect(texts(tree).join(' ')).toContain('Ya tienes 2 invitados.');
-  await pressText(tree, 'Verifica tu identidad para empezar a ganar');
-  expect(mockNavigate).toHaveBeenLastCalledWith('Verification');
+  expect(texts(tree).join(' ')).not.toMatch(/Ya tienes|empezar a ganar/);
   // An auto-generated handle makes a poor code: offer to change it.
   await pressText(tree, 'Personalizar mi código');
   expect(mockNavigate).toHaveBeenLastCalledWith('UpdateUsername');

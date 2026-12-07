@@ -507,8 +507,8 @@ function DrawerPanel({
           <View style={[styles.section, styles.sectionApart]}>
             {!isBusiness ? (
               <Row
-                icon="gift"
-                label="Invitar y ganar"
+                icon="user-plus"
+                label="Invitar"
                 onPress={leave('invite', () => (navigationRef as any).navigate('Main', { screen: 'Invite' }))}
               />
             ) : null}
