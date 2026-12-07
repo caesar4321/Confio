@@ -1,6 +1,6 @@
 # cUSD+ deployment record — BSC mainnet
 
-## Referral fee share stop — PREPARED 2026-12-06, not signed
+## Referral fee share stop — LIVE (server 57f3fc66f 2026-12-06, Safe nonce 36 executed 2026-12-07)
 
 Cuenta inteligente spec decision 46 / open point I5: the referrer's 50% of
 the 0.9% fee stops for everyone, existing relationships included, and the
@@ -23,8 +23,11 @@ Go-live order (each step needs the founder's go):
    on any arm is a no-op on chain, including sends prepared before step 1
    whose signed batch still carries one (the server cannot drop a signed
    call). Run it soon after step 1: until then such a send can still pay one
-   commission, which is recorded and pushed like any other. Prepared,
-   unsigned:
+   commission, which is recorded and pushed like any other. **Executed
+   2026-12-07** by KMS owners 1/3/5, tx
+   `0xdb7f19e274dab03437de553f90e64363d23abc1d665f23993a331f5bb9e6165f`
+   (block 137911606, ExecutionSuccess): `referralShareCapBps()` = 0, Safe
+   nonce 37. Signed file:
    `.kms-local/kms_evm_multisig/safe_tx_bsc_nonce36_referral_cap_zero.json`.
    - to `0x6101cC370635cF2c7f2725EaB010aC407A8d543F` (cUSD proxy), operation 0
      (CALL), value 0, data
