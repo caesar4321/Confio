@@ -67,8 +67,10 @@ contract DeploySmartAccount is Script {
     address constant BTC_USD_FEED = 0x264990fbd0A4796A3E3d8E37C4d5F87a3aCa5Ebf;
     address constant XAU_USD_FEED = 0x86896fEB19D8A607c3b11f2aF50A0f239Bd71CD0;
 
-    uint256 constant MONTHLY_FEE_USD = 14.99e18;
-    uint256 constant ANNUAL_FEE_USD = 149.99e18;
+    // Free (decision 43, spec 5.6). The live factory was deployed at
+    // 14.99 / 149.99 and set to zero by the Safe on 2026-12-06 (nonce 35).
+    uint256 constant MONTHLY_FEE_USD = 0;
+    uint256 constant ANNUAL_FEE_USD = 0;
 
     function run() external {
         require(block.chainid == 56, "BSC mainnet only");

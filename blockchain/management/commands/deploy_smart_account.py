@@ -8,7 +8,7 @@ four creations, same order, same constructor arguments and constants:
   2. ConfioSmartAccount implementation, built against the factory proxy's
      PREDICTED address (its FACTORY is an immutable)
   3. ConfioSmartAccountFactory logic (CUSD_PLUS, STOCK_ROUTER)
-  4. ERC1967Proxy(logic, initialize(SAFE, implementation, 14.99e18, 149.99e18))
+  4. ERC1967Proxy(logic, initialize(SAFE, implementation, 0, 0))  (free, decision 43)
 
 The production relay signs from the same KMS account, so the proxy's address
 is only predictable if 2-4 take three CONSECUTIVE sponsor nonces. They are
@@ -71,8 +71,10 @@ XAU_USD_FEED = "0x86896fEB19D8A607c3b11f2aF50A0f239Bd71CD0"
 # The account's own max ages (ConfioSmartAccount BTC/XAU_FEED_MAX_AGE).
 FEED_MAX_AGE = {BTC_USD_FEED: 3600, XAU_USD_FEED: 2 * 3600}
 
-MONTHLY_FEE_USD = 14_990_000_000_000_000_000  # 14.99e18
-ANNUAL_FEE_USD = 149_990_000_000_000_000_000  # 149.99e18
+# Free (decision 43, spec 5.6). The live factory was initialized at 14.99 / 149.99
+# and set to zero by the Safe on 2026-12-06 (nonce 35); a new package starts free.
+MONTHLY_FEE_USD = 0
+ANNUAL_FEE_USD = 0
 DAY = 86_400
 
 ERC1967_IMPL_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc"
@@ -541,6 +543,15 @@ class Command(BaseCommand):
             for s in spans:
                 masked_code[s["start"]:s["start"] + s["length"]] = b"\0" * s["length"]
                 masked_ref[s["start"]:s["start"] + s["length"]] = b"\0" * s["length"]
+        # The CBOR metadata trailer (its length is the last two bytes) hashes the
+        # compiler settings too, so a later foundry.toml change (libs,
+        # allow_paths) moves it without touching the code. The sources
+        # themselves are checked against the artifact's metadata on load.
+        meta = int.from_bytes(ref[-2:], "big") + 2
+        if meta >= len(ref) or code[-2:] != ref[-2:]:
+            raise CommandError(f"{step} at {address}: metadata trailer differs in length from the artifact")
+        masked_code[-meta:] = b"\0" * meta
+        masked_ref[-meta:] = b"\0" * meta
         if masked_code != masked_ref:
             raise CommandError(f"{step} at {address}: runtime bytecode does not match the artifact")
         return [values[k] for k in sorted(values)]
@@ -599,6 +610,13 @@ class Command(BaseCommand):
         logic = self.record["factory_logic"]["address"]
         proxy = self.record["factory_proxy"]["address"]
         f = proxy
+        slot = _rpc(self.rpc_url, "eth_getStorageAt", [proxy, ERC1967_IMPL_SLOT, "latest"])
+        installed = self.cs("0x" + slot[-40:])
+        if self.mode == "check" and installed != self.cs(logic):
+            # The Safe upgraded the proxy since (hands-off 11-25, free price 12-06): check the logic in
+            # force now against this checkout's artifact; the recorded one is history.
+            self.stdout.write(f"factory logic upgraded since the deploy: checking the installed {installed}")
+            logic = installed
         clone_hash = self.keccak(bytes.fromhex("363d3d373d3d3d363d73") + bytes.fromhex(impl[2:])
                                  + bytes.fromhex("5af43d82803e903d91602b57fd5bf3"))
 
@@ -610,7 +628,6 @@ class Command(BaseCommand):
         coll_values = self._check_runtime("collector", collector)
         logic_values = self._check_runtime("factory_logic", logic)
         self._check_runtime("factory_proxy", proxy)
-        slot = _rpc(self.rpc_url, "eth_getStorageAt", [proxy, ERC1967_IMPL_SLOT, "latest"])
         checks = [
             (impl_values == expected_impl, "implementation immutables (declaration order) match the constructor args"),
             (sorted(coll_values) == sorted(word(a) for a in (CUSD, CUSD_PLUS, SAFE)), "collector immutables"),
@@ -624,14 +641,18 @@ class Command(BaseCommand):
             (self._addr(impl, "owner()") == self.cs("0x" + "00" * 20), "implementation is inert (owner 0)"),
             (self._addr(f, "owner()") == self.cs(SAFE), "factory.owner == Safe"),
             (self._addr(f, "pendingOwner()") == self.cs("0x" + "00" * 20), "factory.pendingOwner == 0"),
-            (self._addr(f, "implementation()") == self.cs(impl), "factory.implementation == implementation"),
-            (self._uint(f, "feeUsd(uint8)", ["uint8"], [1]) == MONTHLY_FEE_USD, "factory.feeUsd(1) == 14.99"),
-            (self._uint(f, "feeUsd(uint8)", ["uint8"], [2]) == ANNUAL_FEE_USD, "factory.feeUsd(2) == 149.99"),
-            (self._uint(f, "monthlyFeeUsd()") == MONTHLY_FEE_USD, "factory.monthlyFeeUsd == 14.99"),
-            (self._uint(f, "annualFeeUsd()") == ANNUAL_FEE_USD, "factory.annualFeeUsd == 149.99"),
+            (self._addr(f, "implementationAt(uint256)", ["uint256"], [0]) == self.cs(impl),
+             "factory.implementationAt(0) == implementation"),
+            (self._uint(f, "feeUsd(uint8)", ["uint8"], [1]) == MONTHLY_FEE_USD, "factory.feeUsd(1) == 0 (free)"),
+            (self._uint(f, "feeUsd(uint8)", ["uint8"], [2]) == ANNUAL_FEE_USD, "factory.feeUsd(2) == 0 (free)"),
+            (self._uint(f, "monthlyFeeUsd()") == MONTHLY_FEE_USD, "factory.monthlyFeeUsd == 0"),
+            (self._uint(f, "annualFeeUsd()") == ANNUAL_FEE_USD, "factory.annualFeeUsd == 0"),
             (self._addr(f, "CUSD_PLUS()") == self.cs(CUSD_PLUS), "factory.CUSD_PLUS == cUSD+"),
             (self._addr(f, "STOCK_ROUTER()") == self.cs(STOCK_ROUTER), "factory.STOCK_ROUTER == stock router"),
-            (self._uint(f, "inheritanceEnabled()") == 0, "inheritance starts off"),
+            # One-way, switched on by the Safe (nonce 31) after the deploy: only a fresh deploy must start off.
+            (self.mode == "check" or self._uint(f, "inheritanceEnabled()") == 0,
+             "inheritance starts off" if self.mode != "check"
+             else f"inheritance {'enabled by the Safe' if self._uint(f, 'inheritanceEnabled()') else 'off'}"),
             (self._uint(f, "relayerPaused()") == 0, "relayer not paused"),
             (self._uint(f, "paused()") == 0, "creation not paused"),
             (self._uint(f, "cardPaused()") == 0, "cards not paused"),
