@@ -3080,6 +3080,13 @@ _SCREEN_WORDS = {
 _CLAIMED_SCREEN = re.compile(
     r'(?i:(te )?(abro|abrir[eé]|llevo) (a |la pantalla( de)? |la secci[oó]n( de)? |la pestaña( de)? )?)["“]?'
     r'(?P<screen>' + '|'.join(re.escape(k) for k in _SCREEN_WORDS) + r')\b')
+# "Mi dinero, que te acabo de abrir" with nothing opened (Alexander, 2026-12-07): a claim that it already
+# happened, in this turn's words. Open the one screen the sentence names, so the words come true.
+# Only "acabo de": "Ya te abrí Invertir hace un momento" is an earlier turn, and opens nothing.
+_PAST_OPEN = re.compile(r'(?i)\bte (?:lo |la )?acabo de abrir\b')
+_DENIED = re.compile(r'(?i)\b(?:no|nunca|jam[aá]s|todav[ií]a)\b')
+# "Te lo abro ahora mismo" names no screen: it is the one just mentioned.
+_PRONOUN_OPEN = re.compile(r'(?i)^(?:listo,? |ya |ahora )?te (?:lo|la) (?:abro|abrir[eé])\b')
 _NOT_NOW = re.compile(r'\?|\b(si|cuando|cuanto|una vez que|despu[eé]s|luego|mañana|antes|arriba|anterior|o|'
                       r'apenas|en un rato|m[aá]s tarde|siempre que|a menos que|en caso de|tambi[eé]n)\b|mejor no',
                       re.I)
@@ -3672,12 +3679,27 @@ def _open_claimed_screen(belt, result):
     if re.search(r'mejor no', reply, re.I):
         return
     named = set()
+    home_chat = conversation_home(belt.viewer.request_meta)
+    previous = ''
     for sentence in re.split(r'(?<=[.!?:;])\s+', reply):
         sentence = _SCREEN_VERB.sub(lambda m: f'pantalla de {m.group(1).capitalize()}', sentence.strip())
-        if not re.search(r'(?i)\b(abro|abrir[eé]|llevo)\b', sentence):
+        before, previous = previous, sentence
+        past = _PAST_OPEN.search(sentence)
+        if not (past or re.search(r'(?i)\b(abro|abrir[eé]|llevo)\b', sentence)):
             continue
         screens = set(_ANY_SCREEN.findall(sentence))
-        if _NOT_NOW.search(sentence) or len(screens) != 1 or not _CLAIMED_SCREEN.match(sentence):
+        if _NOT_NOW.search(sentence) or (past and _DENIED.search(sentence)):
+            return  # any doubtful claim in the reply: open nothing ("No te acabo de abrir Mi dinero")
+        if past and home_chat and len(screens) > 1:
+            screens.discard('Inicio')  # "Inicio es este chat; tu saldo está en Mi dinero, que te acabo de abrir"
+        if not screens and _PRONOUN_OPEN.match(sentence):
+            # "…ahora es el menú «Mi dinero». Te lo abro ahora mismo." (Federico, 2026-12-05): the screen is the
+            # last one the sentence before named.
+            earlier = [word for word in _ANY_SCREEN.findall(before) if not (home_chat and word == 'Inicio')]
+            if not earlier:
+                return
+            screens = {earlier[-1]}
+        elif len(screens) != 1 or not (past or _CLAIMED_SCREEN.match(sentence)):
             return  # any doubtful claim in the reply: open nothing
         word = screens.pop()
         if word == 'Inicio' and conversation_home(belt.viewer.request_meta):

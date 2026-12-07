@@ -23,12 +23,15 @@ import unicodedata
 
 LANGUAGE, LENGTH, LEVEL, ADDRESS = 'reply_language', 'reply_length', 'explanations', 'address'
 GOAL, WORK, FAMILY, INTEREST = 'goal', 'occupation', 'family_in', 'interest'
+# Fewer words from Confío IA: no closing questions or offers, and no «Tu día» (Federico, 2026-12-07).
+QUIET = 'proactivity'
 
 # kind -> value -> how it is shown to the person.
 VALUES = {
     LANGUAGE: {'es': 'Responderte en español', 'pt': 'Responderte en portugués', 'en': 'Responderte en inglés'},
     LENGTH: {'short': 'Darte respuestas cortas', 'detailed': 'Darte respuestas detalladas'},
     LEVEL: {'beginner': 'Explicarte desde lo básico', 'experienced': 'Explicarte como a alguien con experiencia'},
+    QUIET: {'quiet': 'Responderte directo, sin preguntas ni propuestas, y sin «Tu día»'},
     ADDRESS: {'tu': 'Tratarte de tú', 'usted': 'Tratarte de usted', 'vos': 'Tratarte de vos',
               'voce': 'Tratarte de você'},
     GOAL: {
@@ -74,6 +77,9 @@ STYLE = {
     (LENGTH, 'detailed'): 'Responde con detalle.',
     (LEVEL, 'beginner'): 'Explica desde lo básico, sin tecnicismos.',
     (LEVEL, 'experienced'): 'Explica como a alguien con experiencia, sin lo básico.',
+    (QUIET, 'quiet'): 'Responde solo lo que pidió, claro y directo, sin ambigüedades. No termines con una pregunta '
+                      '(salvo que falte un dato para hacer lo que pidió) ni ofrezcas ideas, propuestas o próximos pasos que no pidió, y sin frases de empatía de relleno '
+                      '(«entiendo tu frustración»).',
     (ADDRESS, 'tu'): 'Trata a la persona de tú.',
     (ADDRESS, 'usted'): 'Trata a la persona de usted.',
     (ADDRESS, 'vos'): 'Trata a la persona de vos.',
@@ -204,7 +210,7 @@ NOT_THEIR_STATEMENT = _any(
     r'te', r'ti', r'tu', r'tus', r'contigo', r'usted', r'ustedes', r'voce', r'voces', r'vc', r'vos',
 )
 # "cuenta" that is no account.
-_IDIOMS = _any(r'por mi cuenta', r'por conta propria', r'(?:ten|tenga|tener|tomar) en cuenta')
+_IDIOMS = _any(r'por (?:mi|tu|su) cuenta', r'por conta propria', r'(?:ten|tene|tenga|tener|tomar) en cuenta')
 _PLAIN_CHARS = re.compile(r"[a-z0-9 ,.!¡'\"()-]*")
 _SPELLED_OUT = re.compile(r'(?:\b[a-z]\b[ .,-]*){4,}')
 
@@ -287,6 +293,11 @@ _PLEASE = (r'^(?:(?:por favor|porfa|porfavor|oye|oi|ola|hola|confio|confi|bueno|
            r'entao|ya|e|y|please) )*')
 _REMEMBER = re.compile(_PLEASE + r'(?:' + '|'.join((
     r'recuerda(?: siempre)? (?:que|q|mi|mis|tratarme|hablarme|responderme|explicarme)',
+    # Voseo: «Recordá que…», «Acordate que…», «Tené en cuenta que…» (Federico, 2026-12-07, saved nothing).
+    r'recorda(?: siempre)? (?:que|q|mi|mis)', r'acordate (?:de )?(?:que|q)', r'tene (?:en cuenta|presente) (?:que|q)',
+    # Asking for fewer words from Confío IA: the model reads whether it is that (proactivity).
+    r'(?:no|nunca|ya no) me (?:hagas|haga|mandes|mande|envies|envie) (?:mas )?(?:preguntas|propuestas|notificaciones|mensajes)',
+    r'(?:no|nunca|ya no) me (?:escribas|escriba) (?:por tu cuenta|si no te (?:escribo|pregunto))',
     r'recuerde que', r'acuerdate (?:de )?(?:que|q)', r'memoriza', r'no (?:te )?olvides (?:de )?(?:que|q)',
     r'ten (?:en cuenta|presente) (?:que|q)', r'tenga (?:en cuenta|presente) (?:que|q)', r'anota que',
     r'guarda (?:que|en (?:tu )?memoria)',

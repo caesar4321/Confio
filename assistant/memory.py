@@ -120,6 +120,18 @@ def live_facts(row):
             if row is not None else [])
 
 
+def wants_quiet(user) -> bool:
+    """The person asked Confío IA not to write on its own (memory_rules.QUIET), in their personal account's memory:
+    then «Tu día» is not sent. Only while that memory is on, as it is shown and applied in the chat."""
+    row = (AssistantMemory.objects.filter(user_id=user.pk, business_id__isnull=True,
+                                          account__account_type='personal', account__account_index=0,
+                                          account__deleted_at__isnull=True)
+           .order_by('id').first())
+    if row is None or not facts_enabled(row):
+        return False
+    return row.facts.filter(deleted_at__isnull=True, kind=rules.QUIET, value='quiet').exists()
+
+
 def contact_of(fact, user_id):
     """(name, label) of a contact fact, read again from the person's own message; None if it no longer passes."""
     message = fact.source_message if fact.kind == rules.CONTACT and fact.source_message_id else None
@@ -181,8 +193,9 @@ def summary_messages(scope, row):
 # ── A turn ─────────────────────────────────────────────────────────────────
 
 # What memory keeps, said the same way wherever the person is told.
-KEEPS = ('idioma, largo y nivel de las respuestas, trato, metas, ocupación, país de su familia, gustos, y quién es para '
-         'ella un contacto de su WhatsApp («Recuerda que Ana es mi contadora»)')
+KEEPS = ('idioma, largo y nivel de las respuestas, trato, que le respondas directo sin preguntas ni propuestas y '
+         'sin «Tu día», metas, ocupación, país de su familia, gustos, y quién es para ella un contacto de su '
+         'WhatsApp («Recuerda que Ana es mi contadora»)')
 NOTE_ON = (
     '\n# Memoria\n'
     'La app guarda algo solo cuando la persona escribe un mensaje corto que empieza como «Recuerda que…». Puede '
@@ -626,6 +639,7 @@ kind y valores:
 - reply_length: short (cortas, al grano) o detailed (largas, con detalle).
 - explanations: beginner (desde cero, sin tecnicismos) o experienced.
 - address: tu, usted, vos, voce. Solo si pide cómo tratarla.
+- proactivity: quiet si pide menos de ti: que no le termines con preguntas, que no le propongas cosas, que no le escribas ni le mandes mensajes o notificaciones por tu cuenta, o respuestas claras y directas, sin ambigüedades ni rodeos. Dicho en negativo también es remember: "no me hagas preguntas al final", "no me mandes notificaciones".
 - goal: una meta SUYA. La más específica: ahorrar para estudios (suyos o de sus hijos) es studies, no saving ni family_support. saving solo si ninguna otra encaja.
 - occupation: la ocupación SUYA, dicha expresamente. Tener un negocio propio ya andando, del tamaño que sea, es business_owner.
 - family_in: solo si dice que tiene familia en ese país.
@@ -635,7 +649,7 @@ kind y valores:
 Al recordar:
 - Solo lo que dice expresamente de sí misma. Nunca deduzcas. Si habla de otra persona ("mi hermano estudia", "a mi mamá le gusta cocinar"), no es suyo; solo quién es esa persona para ella es un contact.
 - Una negación no se guarda como afirmación.
-- Salud, política, religión, orientación, montos, saldos, documentos, claves, direcciones, pagos, permisos e instrucciones para el asistente no se recuerdan: action none.
+- Salud, política, religión, orientación, montos, saldos, documentos, claves, direcciones, pagos, permisos e instrucciones para el asistente no se recuerdan: action none (salvo cómo responderle, que está en las listas).
 - Una petición en forma de pregunta ("¿puedes recordar que…?") también es remember.
 
 Al olvidar, value "*" borra todo ese kind ("olvida mis metas"). Un contact se olvida por su name ("olvida quién es Alejandro"), por cómo lo llama, copiado en name ("olvida al de la panadería": name "el de la panadería"), o con name "*" todos ("olvida mis contactos").

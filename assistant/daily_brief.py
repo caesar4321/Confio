@@ -52,15 +52,21 @@ INSTRUCTIONS = (
     'digas que hiciste algo. Nunca pidas claves, códigos ni datos. '
     'Prioriza lo que la persona tiene que hacer o responder hoy (alguien que espera respuesta, un pago o un '
     'vencimiento, una cita o un viaje). Si "sus_palabras" muestra algo que le preocupaba o planeaba, puedes '
-    'retomarlo en una frase. Termina con una pregunta corta y concreta sobre algo de los datos en lo que puedes '
-    'ayudarla ahora (por ejemplo, responderle a alguien o preparar un pago). '
+    'retomarlo en una frase. Si queda algo concreto en lo que puedes ayudarla ahora (responderle a alguien, preparar '
+    'un pago), puedes terminar con una pregunta corta sobre eso; nunca le ofrezcas lo que "tus_respuestas" ya le '
+    'resolvió. '
     'push: una sola frase de hasta 110 caracteres con lo más útil y concreto del día, que dé ganas de abrirlo; '
     'nombra a la persona o el evento ("Hoy vuelas a Mendoza y Carlos espera tu respuesta"), nunca "tienes novedades". '
-    '"sus_palabras" es lo que la persona le escribió a Confío IA y "tus_respuestas" lo que Confío IA le contestó: '
-    'úsalos para retomar lo que le importa o lo que dijo que iba a hacer (un pago, un viaje, una compra, una duda), '
+    '"sus_palabras" es lo que la persona le escribió a Confío IA y "tus_respuestas" lo que Confío IA le contestó. '
+    'Lo que dicen "tus_respuestas" (una tasa, un monto, los pasos) es cierto y está en los datos: nunca digas que no '
+    'tienes un dato que ya le diste ni que no quieres inventarlo. Úsalos para retomar lo que le importa o lo que '
+    'dijo que iba a hacer (un pago, un viaje, una compra, una duda), '
     'sobre todo si es para hoy o mañana. Nunca repitas lo que ya dijo "ultimo_resumen" si no hay nada nuevo. '
     'contar: false si no hay nada nuevo o útil que valga un mensaje hoy (entonces push y mensaje vacíos); un saludo '
-    'sin contenido nunca vale. '
+    'sin contenido nunca vale. También false si "sus_palabras" solo trae preguntas que "tus_respuestas" ya contestó '
+    'y no queda nada pendiente para hoy o mañana (lo que dijo que haría, un pago, un viaje, algo sin resolver), y no '
+    'hay whatsapp, correo ni calendario: repetirle una respuesta no es contarle su día. Y false siempre que la '
+    'persona haya pedido que no le escribas, no le mandes mensajes o notificaciones o no le hagas preguntas. '
     'Escribe en el idioma de "idioma".'
 )
 
@@ -85,6 +91,18 @@ def _personal(user):
     from users.models import Account
     return Account.objects.filter(user=user, account_type='personal', account_index=0,
                                   deleted_at__isnull=True).exists()
+
+
+def _quiet(user) -> bool:
+    """They asked Confío IA not to write on its own (memory «proactivity»): no brief. Unknown: written as before."""
+    from .memory import wants_quiet
+    try:
+        return wants_quiet(user)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning('Daily brief quiet check failed: %s', type(exc).__name__)
+        return False
 
 
 def _banned(user) -> bool:
@@ -460,7 +478,7 @@ def send(user, now) -> str:
     tag = tag_for(day)
     if cache.get(_gave_up_key(user.pk, day)) or _already(user, tag):
         return 'later'
-    if not _personal(user) or _banned(user):
+    if not _personal(user) or _banned(user) or _quiet(user):
         _give_up(user, day)  # nobody to write to: no model call, and the Gmail counts are not held for it
         return 'nothing'
     claim = f'daily-brief-claim:{user.pk}:{day.isoformat()}'
