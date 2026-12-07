@@ -664,7 +664,11 @@ def convert_usdt() -> dict:
         return {'skipped': 'usdt_not_configured'}
     if chain.relayer_paused():
         return {'skipped': 'relayer_paused'}
+    from . import invitations
+    # No sponsored conversion for an account opened without an invitation
+    # (decision 44): its USDT stays withdrawable.
     accounts = (SmartAccount.objects.filter(status__in=('active', 'cancel_pending'))
+                .filter(invitations.allowed_owner_q('owner_user'))
                 .select_related('owner_user', 'owner_account'))
     for account in accounts:
         try:
@@ -971,7 +975,12 @@ def due_rules():
     # Only rules of the account's current subscription epoch: an earlier
     # one's executeRule reverts BadRule (spec 4.4, invariant 22).
     from django.db.models import F
+
+    from . import invitations
+    # An account opened without an invitation once the gate is on gets no
+    # rules run by Confío (spec decision 44).
     return (SmartAccountRule.objects
+            .filter(invitations.allowed_owner_q())
             .filter(active=True, state='onchain', onchain_id__isnull=False, kind__in=abi.EXECUTABLE_RULE_KINDS,
                     epoch=F('smart_account__subscription_epoch'),
                     scheduled_for__lte=now, next_run_at__lte=now,
@@ -1569,6 +1578,8 @@ def _renewal_price_reminders(now) -> int:
     """A scheduled price change is announced again before each subscriber's
     own renewal (spec 7.7)."""
     from . import offer
+    if offer.is_free():
+        return 0
     prices = offer.factory_prices(fresh=True)
     if not prices:
         return 0
@@ -1626,6 +1637,18 @@ def check_price_settings() -> bool:
     prices = offer.factory_prices(fresh=True)
     if not prices:
         return True
+    if offer.is_free():
+        # Settings keep the old prices as history; the factory must say zero.
+        # The gate on with a price above zero means renewals still charge
+        # while every screen says free: the Safe's zero-fee batch is missing.
+        charging = [plan for plan in offer.PLANS
+                    if int(prices[plan]['price_wei']) > 0 or int(prices[plan]['next_wei'] or 0) > 0]
+        if charging:
+            from config.ops_alerts import send_ops_alert
+            send_ops_alert('Cuenta inteligente: invitaciones activas pero la fábrica aún cobra '
+                           f'({", ".join(charging)}). Las renovaciones se cobran mientras la app dice gratis.',
+                           dedupe_key='smart_account_free_but_charging', dedupe_seconds=3600)
+        return not charging
     differ = [plan for plan in offer.PLANS
               if offer._usd_text(prices[plan]['price_wei']) != offer.settings_price(plan)
               and not prices[plan]['next_wei']]

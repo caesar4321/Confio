@@ -131,7 +131,7 @@ describe('Comprar hands-off cards', () => {
     const onOpen = jest.fn();
     const tree = await mount([{ type: 'purchase_offer', target: 'chat_purchase', destination: 'MarketProduct',
       ticker: '42' }], onOpen);
-    tree.root.findByProps({ testID: 'btn-Activa Cuenta inteligente' }).props.onPress();
+    tree.root.findByProps({ testID: 'btn-Abre tu Cuenta inteligente' }).props.onPress();
     expect(onOpen).toHaveBeenCalledWith('SmartAccountOffer', { door: 'chip', trigger: 'chat_purchase' });
     tree.root.findByProps({ testID: 'purchase-offer-diy' }).props.onPress();
     expect(onOpen).toHaveBeenCalledWith('MarketProduct', { productId: '42' });
@@ -139,7 +139,7 @@ describe('Comprar hands-off cards', () => {
 
   it('Hazlo tú alone when the account cannot pay it', async () => {
     const tree = await mount([{ type: 'purchase_offer', target: '', destination: 'MarketProduct', ticker: '42' }]);
-    expect(tree.root.findAllByProps({ testID: 'btn-Activa Cuenta inteligente' })).toHaveLength(0);
+    expect(tree.root.findAllByProps({ testID: 'btn-Abre tu Cuenta inteligente' })).toHaveLength(0);
     expect(tree.root.findAllByProps({ testID: 'purchase-offer-diy' }).length).toBeGreaterThan(0);
   });
 });

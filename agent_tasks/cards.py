@@ -77,8 +77,8 @@ def _order_card(task, reserve):
         lines.append(_line('Envío a', order['address']))
     actions = []
     if task.reason == 'subscribe':
-        actions += [_action('open_smart_account', 'Activar Cuenta inteligente', screen='SmartAccountOffer'),
-                    _action('approve', 'Ya la activé: seguir', 'link')]
+        actions += [_action('open_smart_account', 'Abrir Cuenta inteligente', screen='SmartAccountOffer'),
+                    _action('approve', 'Ya la abrí: seguir', 'link')]
     else:
         actions.append(_action('approve', 'Confirmar reserva' if reserve else 'Confirmar pedido'))
         if order.get('address') and not reserve:

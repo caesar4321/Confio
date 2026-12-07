@@ -327,13 +327,13 @@ export function PurchaseCard({ taskId, onStores, onOpen }: {
       {legacy && waiting && task.reason === 'subscribe' && task.order ? (
         <View style={styles.stepRow}>
           {onOpen ? (
-            <Button title="Activar Cuenta inteligente"
+            <Button title="Abrir Cuenta inteligente"
               onPress={() => onOpen('SmartAccountOffer', { door: 'chip', trigger: 'agent_purchase' })} />
           ) : null}
-          <Pressable accessibilityRole="button" accessibilityLabel="Ya la activé: seguir" style={styles.link}
+          <Pressable accessibilityRole="button" accessibilityLabel="Ya la abrí: seguir" style={styles.link}
             disabled={tapping !== null}
             onPress={() => { act('approve', APPROVE_AGENT_ORDER, approval(task.order!), 'approveAgentOrder'); }}>
-            <Text style={styles.linkText}>Ya la activé: seguir</Text>
+            <Text style={styles.linkText}>Ya la abrí: seguir</Text>
           </Pressable>
         </View>
       ) : null}

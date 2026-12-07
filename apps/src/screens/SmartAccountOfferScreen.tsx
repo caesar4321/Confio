@@ -27,16 +27,18 @@ import { Text } from '../components/common/AppText';
 import CuentaInteligenteMark from '../components/svg/CuentaInteligenteMark';
 import { Rise } from '../components/tuMes/motion';
 import {
-  AcceptRow, ActionButton, Card, HelpButton, IconDisc, LoadError, Notice, NumberedList, ScreenSkeleton, kitStyles,
+  AcceptRow, ActionButton, Card, HelpButton, IconDisc, LoadError, Notice, NumberedList, ScreenSkeleton, Tag, kitStyles,
 } from '../components/smartAccount/kit';
 import { DeepField, HerenciaArt } from '../components/smartAccount/HerenciaArt';
 import { PlanPicker, defaultPlanKey, orderPlans, planSummary } from '../components/smartAccount/PlanPicker';
+import { InviterField, invitationsToGiveText } from '../components/smartAccount/Invitations';
 import { SA, HIT, cardShadow } from '../components/smartAccount/tokens';
 import { helpAccount } from '../components/smartAccount/help';
 import { cryptoBuyAllowed } from '../components/smartAccount/format';
 import { useSmartRead } from '../components/smartAccount/useSmartRead';
 import {
-  fetchBeneficiaryDesignations, fetchSmartAccountEntry, fetchSmartAccountOffer, isSmartAccountOpen, isSmartAccountOpening,
+  fetchBeneficiaryDesignations, fetchSmartAccountEntry, fetchSmartAccountInvitations, fetchSmartAccountOffer,
+  isSmartAccountOpen, isSmartAccountOpening,
   type SmartAccountBenefit, type SmartAccountOffer,
 } from '../services/smartAccount';
 import { DEX_TRADING_UI_ENABLED } from '../config/features';
@@ -102,6 +104,14 @@ const STOCKS_ONLY_INVESTING = 'Compra acciones automáticamente, cada día, sema
 const BOT_CLAUSE = ', o deja que tu propio bot opere por ti, dentro de los límites que tú firmas.';
 
 const CTA_LABEL = 'Abrir mi Cuenta inteligente';
+// Needs an invitation (D3): the bar's button takes them to the field instead of a dead disabled button.
+export const INVITER_CTA = 'Escribir quién me invita';
+// The hero's tag when the server says free (D5). Never a price.
+export const FREE_TAG = 'Gratis · por invitación';
+const INVITATION_BLOCKS = new Set(['invitation_needed', 'invitation_full']);
+// Free with an invitation (decision 43): no plan to choose and nothing charged.
+export const FREE_SUMMARY = 'Gratis';
+export const FREE_NOTE = 'No se cobra ningún plan.';
 // The one thing between an unverified person and the account: the button takes them there.
 const VERIFY_LABEL = 'Verificar mi identidad';
 
@@ -144,6 +154,19 @@ export function SmartAccountOfferScreen() {
   const offer = useSmartRead(fetchSmartAccountOffer);
   const entry = useSmartRead(fetchSmartAccountEntry);
   const designations = useSmartRead(fetchBeneficiaryDesignations);
+  // Null on a server without it: the screen is then as before.
+  const invitations = useSmartRead(fetchSmartAccountInvitations);
+  const free = !!invitations.data?.isFree;
+  const inv = invitations.data ?? null;
+  // The offer says it is blocked for want of an invitation: the field's slot
+  // shows even while the invitations read loads or fails (D9).
+  const blockedForInvite = INVITATION_BLOCKS.has(offer.data?.blockedCode ?? '');
+  const invUnread = invitations.data === undefined;
+  const needsInviter = !!inv?.reason || (blockedForInvite && invUnread);
+  const inviterSlotLoading = needsInviter && invUnread && !invitations.failed;
+  const inviterSlotFailed = needsInviter && invUnread && invitations.failed;
+  const inviterInput = useRef<any>(null);
+  const inviterY = useRef(0);
 
   const plans = useMemo(() => orderPlans(offer.data?.plans ?? []), [offer.data]);
   const [picked, setPicked] = useState<string | null>(null);
@@ -189,9 +212,10 @@ export function SmartAccountOfferScreen() {
     if (returned.current) {
       stayed.current = false;
       void offer.reload();
+      void invitations.reload();
     }
     returned.current = true;
-  }), [navigation, offer.reload]);
+  }), [navigation, offer.reload, invitations.reload]);
 
   // "What made you wait?" once this screen closes, unless they went on or went to verify.
   // Only someone who could act (sign, or verify first): a screen that blocked them for another
@@ -214,7 +238,13 @@ export function SmartAccountOfferScreen() {
       return;
     }
     stayed.current = true;
-    navigation.navigate('SmartAccountFund', { plan: selected });
+    // The door travels on (D12): opened from a chat order, the done button goes back to it.
+    navigation.navigate('SmartAccountFund', { plan: selected, trigger: trigger || undefined });
+  };
+
+  const onWriteInviter = () => {
+    scroll.current?.scrollTo({ y: Math.max(0, inviterY.current - 80), animated: true });
+    setTimeout(() => inviterInput.current?.focus?.(), 250);
   };
 
   const onVerify = () => {
@@ -236,7 +266,7 @@ export function SmartAccountOfferScreen() {
         >
           <Icon name="arrow-left" size={22} color={SA.onDeep} />
         </Pressable>
-        <HelpButton help={helpAccount(!!data?.beneficiaryEnabled)} onDark />
+        <HelpButton help={helpAccount(!!data?.beneficiaryEnabled, free && inv ? { perPerson: inv.perPerson } : null)} onDark />
       </View>
 
       <ScrollView ref={scroll} contentContainerStyle={styles.scrollContent} bounces={false}>
@@ -249,6 +279,7 @@ export function SmartAccountOfferScreen() {
               </View>
               <Text style={styles.brandName} accessibilityRole="header">Cuenta inteligente</Text>
             </View>
+            {free ? <Tag label={FREE_TAG} tone="onDeep" style={styles.freeTag} testID="offer-free-tag" /> : null}
             {pitch.eyebrow ? (
               <View style={styles.eyebrow}>
                 <Text style={styles.eyebrowText}>{pitch.eyebrow}</Text>
@@ -271,8 +302,44 @@ export function SmartAccountOfferScreen() {
           </View>
         ) : (
           <>
-            {pendingInvite ? (
+            {needsInviter ? (
+              <View
+                style={[styles.side, styles.lift]}
+                onLayout={(e) => { inviterY.current = e.nativeEvent.layout.y; }}
+                testID="inviter-slot"
+              >
+                <Card style={styles.inviterCard}>
+                  {inv?.reason === 'invitation_full' && inv.inviterUsername ? (
+                    <Notice
+                      tone="neutral"
+                      icon="user"
+                      body={`@${inv.inviterUsername} ya usó sus ${inv.perPerson} invitaciones. Pide una a otra persona.`}
+                      style={styles.inviterNote}
+                      testID="offer-inviter-full"
+                    />
+                  ) : null}
+                  <InviterField
+                    inputRef={inviterInput}
+                    loading={inviterSlotLoading}
+                    failed={inviterSlotFailed}
+                    onRetry={() => { void invitations.reload(); }}
+                    onChosen={() => { void invitations.reload(); void offer.reload(); }}
+                  />
+                </Card>
+              </View>
+            ) : inv?.inviterUsername && free ? (
               <View style={[styles.side, styles.lift]}>
+                <Notice
+                  icon="user-check"
+                  body={`@${inv.inviterUsername} te invitó. Es gratis para ti.`}
+                  style={cardShadow}
+                  testID="offer-inviter"
+                />
+              </View>
+            ) : null}
+
+            {pendingInvite ? (
+              <View style={[styles.side, needsInviter || (inv?.inviterUsername && free) ? styles.gap : styles.lift]}>
                 <Notice
                   icon="user-check"
                   title={`${pendingInvite.ownerName} te eligió como beneficiario`}
@@ -286,7 +353,7 @@ export function SmartAccountOfferScreen() {
 
             {pitch.benefits.length > 0 ? (
               <>
-                <Rise index={1} style={[styles.side, pendingInvite ? styles.gap : styles.lift]}>
+                <Rise index={1} style={[styles.side, pendingInvite || needsInviter || (inv?.inviterUsername && free) ? styles.gap : styles.lift]}>
                   <Card style={styles.benefits}>
                     {pitch.benefits.map((b, i) => (
                       <View
@@ -336,7 +403,15 @@ export function SmartAccountOfferScreen() {
               </Rise>
             ) : null}
 
-            {plans.length > 0 ? (
+            {free && inv?.canInvite && inv.left > 0 && !needsInviter ? (
+              <View style={[styles.side, styles.gap]}>
+                <Notice icon="user-plus" tone="neutral" body={invitationsToGiveText(inv.left)}
+                  onPress={() => { stayed.current = true; navigation.navigate('Invite'); }}
+                  actionLabel="Invitar" testID="offer-invites-left" />
+              </View>
+            ) : null}
+
+            {plans.length > 0 && !free ? (
               <>
                 <Text style={styles.section} accessibilityRole="header">Elige tu plan</Text>
                 <View style={styles.side}>
@@ -378,7 +453,7 @@ export function SmartAccountOfferScreen() {
 
       {data ? (
         <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-          {canSubscribe ? null : (
+          {canSubscribe || needsInviter ? null : (
             <Notice
               tone="neutral"
               body={data.blockedReason || BLOCKED_FALLBACK}
@@ -387,14 +462,18 @@ export function SmartAccountOfferScreen() {
             />
           )}
           {canSubscribe && selectedPlan ? (
-            <Text style={styles.barSummary} testID="offer-summary">{planSummary(selectedPlan)}</Text>
+            <Text style={styles.barSummary} testID="offer-summary">{free ? FREE_SUMMARY : planSummary(selectedPlan)}</Text>
           ) : null}
           {needsVerify ? (
             <ActionButton label={VERIFY_LABEL} onPress={onVerify} testID="offer-verify" />
+          ) : needsInviter ? (
+            <ActionButton label={INVITER_CTA} onPress={onWriteInviter} testID="offer-write-inviter" />
           ) : (
             <ActionButton label={CTA_LABEL} onPress={onContinue} disabled={!canSubscribe} testID="offer-continue" />
           )}
-          {canSubscribe ? <Text style={styles.barNote}>No se cobra nada hasta que firmes.</Text> : null}
+          {canSubscribe ? (
+            <Text style={styles.barNote}>{free ? FREE_NOTE : 'No se cobra nada hasta que firmes.'}</Text>
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -424,6 +503,9 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start', marginTop: 12, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12,
     backgroundColor: 'rgba(255,255,255,0.14)',
   },
+  freeTag: { marginTop: 12 },
+  inviterCard: { paddingVertical: 16 },
+  inviterNote: { marginBottom: 14 },
   eyebrowText: { fontSize: 13, fontWeight: '700', color: SA.onDeepMuted, letterSpacing: 0.3 },
   headline: { fontSize: 30, lineHeight: 36, fontWeight: '700', color: SA.onDeep, marginTop: 12 },
   supporting: { fontSize: 17, lineHeight: 25, color: SA.onDeepMuted, marginTop: 8 },

@@ -107,11 +107,30 @@ jest.mock('../../../services/smartAccount', () => {
   const actual = jest.requireActual('../../../services/smartAccount');
   const mocked: Record<string, unknown> = { ...actual };
   Object.keys(actual).forEach((key) => {
-    if (/^(fetch|prepare|decline|delete|save|signAndSubmit)/.test(key)) {
+    if (/^(fetch|prepare|decline|delete|save|signAndSubmit|choose)/.test(key)) {
       mocked[key] = jest.fn();
     }
   });
   return mocked;
+});
+
+// "Desde hoy tu Cuenta inteligente es gratis": the device's × in the keychain.
+let freeNoticeClosedValue = false;
+export const setFreeNoticeClosed = (v: boolean) => {
+  freeNoticeClosedValue = v;
+};
+export const closeFreeNoticeMock = jest.fn(async () => { freeNoticeClosedValue = true; });
+jest.mock('../freeNotice', () => {
+  const m = require('./mocks');
+  return { freeNoticeClosed: async () => m.currentFreeNoticeClosed(), closeFreeNotice: m.closeFreeNoticeMock };
+});
+export const currentFreeNoticeClosed = () => freeNoticeClosedValue;
+
+// Back to the chat after opening from a chat order (decision D12).
+export const assistantOpen = jest.fn();
+jest.mock('../../../assistant/AssistantContext', () => {
+  const m = require('./mocks');
+  return { useOptionalAssistant: () => ({ open: m.assistantOpen }) };
 });
 
 // The Home eye toggle ("ocultar saldo").
@@ -127,7 +146,18 @@ jest.mock('../../../utils/balanceVisibility', () => {
 
 export function resetMocks() {
   balanceHidden = false;
+  freeNoticeClosedValue = false;
   jest.clearAllMocks();
+  // Free with an invitation: a server without the query reads as null (the screens as before).
+  (require('../../../services/smartAccount').fetchSmartAccountInvitations as jest.Mock)
+    .mockResolvedValue({ ok: true, data: null });
+  (require('../../../services/smartAccount').fetchSmartAccountInvitees as jest.Mock)
+    .mockResolvedValue({ ok: true, data: null });
+  (require('../../../services/smartAccount').fetchSmartAccountPaidBefore as jest.Mock)
+    .mockResolvedValue({ ok: true, data: null });
+  // A server without the preview: the choice is saved directly.
+  (require('../../../services/smartAccount').fetchSmartAccountInviterPreview as jest.Mock)
+    .mockResolvedValue('unsupported');
   rememberedDirect.length = 0;
   nav.addListener.mockImplementation(() => () => {});
   routeParams = undefined;

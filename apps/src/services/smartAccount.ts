@@ -563,6 +563,24 @@ export const SMART_ACCOUNT_OFFER_GATE = gql`
   }
 `;
 
+/**
+ * A read of a field an older server may not have: a schema mismatch is an
+ * answer (`data: null`, the screens as before), not a failed read that
+ * would offer a retry forever.
+ */
+async function readOptional<T>(
+  query: DocumentNode,
+  pick: (data: any) => T | null,
+): Promise<SmartRead<T | null>> {
+  try {
+    const { apolloClient } = await import('../apollo/client');
+    const { data } = await apolloClient.query({ query, fetchPolicy: 'network-only' });
+    return { ok: true, data: pick(data) };
+  } catch (e) {
+    return isSchemaMismatch(e as any) ? { ok: true, data: null } : { ok: false };
+  }
+}
+
 async function read<T>(
   query: DocumentNode,
   pick: (data: any) => T,
@@ -1436,5 +1454,111 @@ export const saveSmartAccountClabeDestination = async (
       return failed('unsupported', 'Esta opción todavía no está disponible. No se guardó nada.');
     }
     return failed('network', 'No pudimos guardar la CLABE. Revisa tu conexión e inténtalo de nuevo.');
+  }
+};
+
+// ── Free with an invitation (spec decisions 43 to 45) ────────────────────
+// Its own query: an older server without it answers an error, read as null
+// (the screen then shows what it showed before).
+
+export interface SmartAccountInvitations {
+  isFree: boolean;
+  /** This person needs an invitation (registered after the launch). */
+  required: boolean;
+  /** 'invitation_needed' | 'invitation_full' while they may not open the account yet. */
+  reason: string | null;
+  reasonMessage: string | null;
+  inviterUsername: string | null;
+  canInvite: boolean;
+  left: number;
+  perPerson: number;
+  /** The viewer's own @usuario: their invite link. */
+  username: string | null;
+}
+
+export const SMART_ACCOUNT_INVITATIONS = gql`
+  query SmartAccountInvitations {
+    smartAccountInvitations {
+      isFree required reason reasonMessage inviterUsername canInvite left perPerson username
+    }
+  }
+`;
+
+export const fetchSmartAccountInvitations = (): Promise<SmartRead<SmartAccountInvitations | null>> =>
+  readOptional(SMART_ACCOUNT_INVITATIONS, (d) => (d?.smartAccountInvitations ?? null) as SmartAccountInvitations | null);
+
+/** Someone who used one of this person's invitations (decision D10). */
+export interface SmartAccountInvitee {
+  username: string | null;
+  /** 'opening' while their account is opening, 'open' once it opened. */
+  state: 'opening' | 'open' | string;
+}
+
+// Its own query: a server without `invitees` fails only this read (null), never the invitations above.
+export const SMART_ACCOUNT_INVITEES = gql`
+  query SmartAccountInvitees {
+    smartAccountInvitations { invitees { username state } }
+  }
+`;
+
+export const fetchSmartAccountInvitees = (): Promise<SmartRead<SmartAccountInvitee[] | null>> =>
+  readOptional(SMART_ACCOUNT_INVITEES, (d) => (d?.smartAccountInvitations?.invitees ?? null) as SmartAccountInvitee[] | null);
+
+const SMART_ACCOUNT_PAID_BEFORE = gql`
+  query SmartAccountPaidBefore { smartAccountInvitations { paidBefore } }
+`;
+
+/** Did any Cuenta inteligente charge take money (D15). Its own query: null on an older server. */
+export const fetchSmartAccountPaidBefore = (): Promise<SmartRead<boolean | null>> =>
+  readOptional(SMART_ACCOUNT_PAID_BEFORE, (d) => (d?.smartAccountInvitations?.paidBefore ?? null) as boolean | null);
+
+/** What the server would answer to choosing this @usuario, without saving it (decision D8). */
+export interface SmartAccountInviterPreview {
+  ok: boolean;
+  username: string | null;
+  displayName: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+}
+
+const SMART_ACCOUNT_INVITER_PREVIEW = gql`
+  query SmartAccountInviterPreview($username: String!) {
+    smartAccountInviterPreview(username: $username) { ok username displayName errorCode errorMessage }
+  }
+`;
+
+/**
+ * 'unsupported' when the server has no preview (then the choice is saved
+ * directly, as before); 'network' when it could not be read.
+ */
+export const fetchSmartAccountInviterPreview = async (
+  username: string,
+): Promise<SmartAccountInviterPreview | 'unsupported' | 'network'> => {
+  try {
+    const { apolloClient } = await import('../apollo/client');
+    const { data } = await apolloClient.query({
+      query: SMART_ACCOUNT_INVITER_PREVIEW, variables: { username }, fetchPolicy: 'network-only',
+    });
+    const out = data?.smartAccountInviterPreview as SmartAccountInviterPreview | null | undefined;
+    return out ?? 'network';
+  } catch (e) {
+    return isSchemaMismatch(e as any) ? 'unsupported' : 'network';
+  }
+};
+
+const CHOOSE_SMART_ACCOUNT_INVITER = gql`
+  mutation ChooseSmartAccountInviter($username: String!) {
+    chooseSmartAccountInviter(username: $username) { success errorCode errorMessage }
+  }
+`;
+
+export const chooseSmartAccountInviter = async (username: string): Promise<SmartAccountSimpleResult> => {
+  try {
+    const { apolloClient } = await import('../apollo/client');
+    const { data } = await apolloClient.mutate({ mutation: CHOOSE_SMART_ACCOUNT_INVITER, variables: { username } });
+    const out = data?.chooseSmartAccountInviter as SmartAccountSimpleResult | null | undefined;
+    return out ?? { success: false, errorCode: 'no_response', errorMessage: 'No pudimos guardar tu invitación.' };
+  } catch {
+    return { success: false, errorCode: 'network', errorMessage: 'No pudimos guardar tu invitación. Revisa tu conexión.' };
   }
 };

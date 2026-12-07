@@ -235,8 +235,12 @@ def subscribed(user) -> bool:
     # deleted row never counts.
     from smart_account.context import own_account
 
+    from smart_account import invitations
+
     account = own_account(user)
-    return bool(account is not None and not account.is_inherited and account.subscription_current())
+    # An account opened without an invitation gets no Confío service (decision 44).
+    return bool(account is not None and not account.is_inherited and account.subscription_current()
+                and invitations.account_allowed(user))
 
 
 def holder_refusal(user) -> str:

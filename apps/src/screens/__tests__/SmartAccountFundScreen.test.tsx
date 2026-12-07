@@ -1,4 +1,4 @@
-import { nav, resetMocks, setRouteParams } from '../../components/smartAccount/testing/mocks';
+import { assistantOpen, nav, resetMocks, setRouteParams } from '../../components/smartAccount/testing/mocks';
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import * as service from '../../services/smartAccount';
@@ -135,6 +135,13 @@ it('offers a retry when the lists cannot be loaded', async () => {
   api.fetchSmartAccountMovePreview.mockResolvedValue(failedRead);
   await mount();
   expect(text(tree)).toContain('No pudimos cargar esto');
+});
+
+it('an unanswered "is it free?" read is a retry, never the paid minimum', async () => {
+  (api as any).fetchSmartAccountInvitations.mockResolvedValue(failedRead);
+  await mount();
+  expect(text(tree)).toContain('No pudimos cargar esto');
+  expect(text(tree)).not.toContain('El mínimo es');
 });
 
 it('an empty answer is a failed read, never "Hoy tienes US$0,00"', async () => {
@@ -306,4 +313,90 @@ it('Confío Dollar+ that only rounds to the minimum says it may not be enough', 
   })));
   await mount();
   expect(text(tree)).toContain('puede no alcanzar para el primer período');
+});
+
+describe('free with an invitation (decision 43)', () => {
+  const free = {
+    isFree: true, required: false, reason: null, reasonMessage: null, inviterUsername: null,
+    canInvite: true, left: 10, perPerson: 10, username: 'ana',
+  };
+  const freeOffer = () => offer({
+    minFirstDepositUsd: '0.01',
+    plans: [{ key: 'annual', priceUsd: '0.00', periodDays: 365, nextPriceUsd: null, nextPriceEffectiveAt: null, isDefault: true }],
+  });
+
+  it('opens with nothing moved, says free and never asks for a minimum', async () => {
+    api.fetchSmartAccountInvitations.mockResolvedValue(ok(free));
+    api.fetchSmartAccountOffer.mockResolvedValue(ok(freeOffer()));
+    await mount();
+    const out = text(tree);
+    expect(out).toContain('Gratis');
+    expect(out).not.toContain('Necesitas');
+    expect(out).not.toContain('Se cobra del dinero');
+    expect(out).not.toContain('Mínimo');
+    await tap(tree, 'fund-review');
+    await flush();
+    expect(api.prepareSmartAccountSubscribe).toHaveBeenCalledWith('annual', [], true);
+  });
+
+  it('opens with no dollars at all', async () => {
+    api.fetchSmartAccountInvitations.mockResolvedValue(ok(free));
+    api.fetchSmartAccountOffer.mockResolvedValue(ok(freeOffer()));
+    api.fetchSmartAccountMovePreview.mockResolvedValue(ok(movePreview({ assets: [] } as any)));
+    await mount();
+    expect(hasTappable(tree, 'fund-review')).toBe(true);
+    expect(tree.root.findAll((n) => n.props.testID === 'fund-amount')).toHaveLength(0);
+  });
+
+  it('moves a typed amount when the person wants to', async () => {
+    api.fetchSmartAccountInvitations.mockResolvedValue(ok(free));
+    api.fetchSmartAccountOffer.mockResolvedValue(ok(freeOffer()));
+    await mount();
+    const field = tree.root.findAll((n) => n.props.testID === 'fund-amount' && typeof n.props.onChange === 'function')[0];
+    await act(async () => { field.props.onChange('10'); });
+    await tap(tree, 'fund-review');
+    await flush();
+    const [, deposits] = api.prepareSmartAccountSubscribe.mock.calls[0];
+    expect(deposits).toHaveLength(1);
+    expect(deposits[0].assetKey).toBe('cusd_plus');
+  });
+
+  const signFree = async () => {
+    await mount();
+    await tap(tree, 'fund-review');
+    await flush();
+    await tap(tree, 'sign-confirm');
+    await flush();
+  };
+
+  it('an invited person learns they now have invitations to give, with a way to Invitar (D13)', async () => {
+    api.fetchSmartAccountInvitations.mockResolvedValue(ok({ ...free, required: true, canInvite: false, left: 0 }));
+    api.fetchSmartAccountOffer.mockResolvedValue(ok(freeOffer()));
+    await signFree();
+    expect(text(tree)).toContain('Ahora tienes 10 invitaciones para dar.');
+    await tap(tree, 'sign-invite');
+    expect(nav.reset).toHaveBeenCalled();
+    expect(nav.navigate).toHaveBeenCalledWith('Invite');
+  });
+
+  it('an existing user is not told about new invitations', async () => {
+    api.fetchSmartAccountInvitations.mockResolvedValue(ok(free));
+    api.fetchSmartAccountOffer.mockResolvedValue(ok(freeOffer()));
+    await signFree();
+    expect(text(tree)).not.toContain('invitaciones para dar');
+    expect(hasTappable(tree, 'sign-invite')).toBe(false);
+  });
+
+  it('opened from a chat order, the done button goes back to the purchase (D12)', async () => {
+    setRouteParams({ plan: 'annual', trigger: 'chat_purchase' });
+    api.fetchSmartAccountInvitations.mockResolvedValue(ok({ ...free, required: true, canInvite: false, left: 0 }));
+    api.fetchSmartAccountOffer.mockResolvedValue(ok(freeOffer()));
+    await signFree();
+    expect(text(tree)).toContain('Volver a mi compra');
+    // The purchase comes first: no Invitar link beside it.
+    expect(hasTappable(tree, 'sign-invite')).toBe(false);
+    await tap(tree, 'sign-done');
+    expect(nav.reset).toHaveBeenCalled();
+    expect(assistantOpen).toHaveBeenCalledWith({ channel: 'ia' });
+  });
 });

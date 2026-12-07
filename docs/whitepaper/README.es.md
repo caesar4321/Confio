@@ -168,7 +168,7 @@ Cuenta inteligente es la forma en que funciona la ejecución pagada del asistent
 | Inversión automática | Compras periódicas de acciones, bitcoin y oro. |
 | Beneficiario (*Herencia Digital*) | Un beneficiario verificado por Didit puede tomar la titularidad tras un período de impugnación (por defecto 180 días, entre 90 y 1,825) durante el cual cualquier acción firmada por el titular cancela el reclamo. |
 
-**Precio:** US$149.99 al año (preseleccionado) o US$14.99 al mes, un solo nivel, sin reembolsos, cobrado desde dentro de la cuenta (primero de los dólares y luego, tras los avisos, mediante una venta forzosa por el monto de la tarifa de un período). La comisión de conversión del 0.9% no se exime. <sup>[18]</sup>
+**Precio:** gratis, por invitación. Quien ya tenía Confío cuando empezaron las invitaciones puede abrirla; los demás necesitan la invitación de alguien que la tenga. Cada persona puede invitar a 10, y una invitación cuenta cuando la persona invitada abre la cuenta. La comisión de conversión del 0.9% no se exime. <sup>[18]</sup>
 
 ### 5.2 Ejecución automática (activa desde el 25 de noviembre de 2026)
 
@@ -309,7 +309,7 @@ La ejecución pagada del asistente y la red de canales son las fuentes de ingres
 
 | Fuente de ingresos | Política actual |
 | --- | --- |
-| Cuenta inteligente | US$149.99 al año (predeterminado) o US$14.99 al mes, cobrados desde dentro de la cuenta; sin reembolsos. Incluye Confío IA+ (compras en tiendas, operaciones automáticas, cambios de reglas por chat), la automatización y el beneficiario. |
+| Cuenta inteligente | Gratis, por invitación (10 invitaciones por persona). Incluye Confío IA+ (compras en tiendas, operaciones automáticas, cambios de reglas por chat), la automatización y el beneficiario. |
 | Salida del sistema de dólares Confío | 0.9% cuando cUSD o cUSD+ se convierte en USDT externo, incluidos todos los pagos por canal local y todas las compras del asistente. |
 | Entrada al sistema de dólares Confío | 0.9% cuando el USDT se convierte en cUSD o cUSD+, desde una rampa o una transferencia on-chain. |
 | Transferencias y conversión interna | 0%; las comisiones de red están patrocinadas. |

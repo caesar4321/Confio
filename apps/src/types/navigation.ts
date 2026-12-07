@@ -353,7 +353,8 @@ export type MainStackParamList = {
   // No account id or address travels in a route: the JWT names the viewer, and
   // designationId / inheritedAccountId are opaque ids the server issued.
   SmartAccountOffer: { door?: 'billeteras' | 'assistant_header' | 'chip'; trigger?: string } | undefined;
-  SmartAccountFund: { plan: string };
+  // trigger: the offer's door (a chat order sends the person back to the chat when done, D12).
+  SmartAccountFund: { plan: string; trigger?: string };
   // justSubscribed: the subscribe was just signed; the account row appears
   // after async reconciliation, so the screen waits instead of re-offering.
   SmartAccountHome: { justSubscribed?: boolean } | undefined;

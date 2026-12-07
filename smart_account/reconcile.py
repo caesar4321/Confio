@@ -616,6 +616,9 @@ def _fee_scheduled(event) -> list:
     cache.delete('smart_account_factory_prices_v1')
     price = format((Decimal(event.args['newFeeUsd']) / Decimal(WAD)).quantize(Decimal('0.01')), 'f')
     effective = _dt(event.args['effectiveAt'])
+    if int(event.args['newFeeUsd']) == 0:
+        # Free (decision 43): announced with the invitations, not as a price change.
+        return []
     label = 'anual' if plan == 'annual' else 'mensual'
     effects = []
     for account in SmartAccount.objects.filter(status__in=('active', 'cancel_pending')):
@@ -684,9 +687,19 @@ def _subscribed(account, event):
     account.forced_sale_for_period = None
     account.returned_notified_at = None
     account.save()
-    from . import funnel
+    from . import invitations
+    # Its invitation is used now, and the owner may invite (decision 45).
+    inviters = invitations.mark_used(account.owner_user, event.block_time)
+    from . import entitlements, funnel, notifications
     user, plan, key = account.owner_user, account.plan, event.tx_hash
-    return [lambda: funnel.record(user, 'subscribed', plan=plan, key=key)]
+    # The FeeCollected of the same subscribe may have been applied first,
+    # before the invitation was used: IA+ is synced again here.
+    effects = [lambda: funnel.record(user, 'subscribed', plan=plan, key=key),
+               lambda: entitlements.sync_account(account)]
+    # The inviter hears about it only once the mirror committed (D11).
+    effects += [lambda inviter=inviter: notifications.invitation_used(inviter, user, invitations.left(inviter))
+                for inviter in inviters]
+    return effects
 
 
 def _plan_changed(account, event):
@@ -739,7 +752,8 @@ def _fee_collected(account, event):
         entitlements.sync_account(account)
         if paid_with == 'sale':
             notifications.forced_sale_done(account, charge)
-        else:
+        elif charge.fee_usd > 0:
+            # A renewal at price zero (decision 43) is not news.
             notifications.fee_collected(account, charge)
     return [_after]
 

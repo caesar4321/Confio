@@ -66,6 +66,9 @@ def price(product, plan='monthly'):
         return None
     if product == PRODUCT_SMART_ACCOUNT:
         from smart_account import chain, offer
+        if offer.is_free():
+            # Free (decision 43): no price row, never "US$0.00 al mes".
+            return None
         if chain.enabled():
             return offer.price_usd(plan)
     names = PRICES if plan == 'monthly' else ANNUAL_PRICES

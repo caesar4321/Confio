@@ -128,9 +128,9 @@ it('without Cuenta inteligente the priced order comes with the offer, never a co
     onOpen={(...args: unknown[]) => { opened.push(args); }} />);
   expect(texts(tree)).toEqual(expect.arrayContaining(['Turin Magno Chocolates', '$129.00']));
   expect(tree.root.findAll((n) => n.props.title === 'Confirmar pedido')).toHaveLength(0);
-  await act(async () => { tree.root.findAll((n) => n.props.title === 'Activar Cuenta inteligente')[0].props.onPress(); });
+  await act(async () => { tree.root.findAll((n) => n.props.title === 'Abrir Cuenta inteligente')[0].props.onPress(); });
   expect(opened).toEqual([['SmartAccountOffer', { door: 'chip', trigger: 'agent_purchase' }]]);
-  await act(async () => { labelled(tree, 'Ya la activé: seguir').props.onPress(); });
+  await act(async () => { labelled(tree, 'Ya la abrí: seguir').props.onPress(); });
   expect(mockMutate.mock.calls[0][0].variables).toEqual({ id: ID, total: '$129.00', address: '' });
 });
 

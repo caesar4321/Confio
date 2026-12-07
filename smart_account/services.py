@@ -267,12 +267,20 @@ def _register(viewer, kind: str, calls: list, *, target: str, smart_account=None
     return PreparedBatch(request_id=request_id, calls=calls, kind=kind, summary=summary or [], not_after=not_after)
 
 
-def _own_active(viewer, *, allow_payment_due: bool = True) -> SmartAccount:
+def _own_active(viewer, *, allow_payment_due: bool = True, served: bool = True) -> SmartAccount:
+    """`served=False` for what an owner may always do with their own
+    account (cancel, plan, beneficiary): everything else is a service Confío
+    runs and sponsors, refused to an owner who opened without an invitation
+    (decision 44): rules they make there would never run."""
     own = context.own_account(viewer.user)
     if own is None or own.status == 'none':
         raise PrepareError('no_account')
     if own.status not in ('active', 'cancel_pending'):
         raise PrepareError('account_not_active')
+    if served:
+        from . import invitations
+        if not invitations.account_allowed(viewer.user):
+            raise PrepareError('invitation_needed', invitations.BLOCKED['invitation_needed'])
     if not allow_payment_due and own.billing_status != 'current':
         raise PrepareError('payment_due')
     return own
@@ -361,6 +369,10 @@ def prepare_subscribe(viewer, plan: str, deposits, disclosures_accepted: bool) -
     block = offer.subscribe_block(viewer.user, personal_context=True, meta=viewer.meta)
     if block:
         raise PrepareError(block, offer.BLOCKED[block])
+    free = offer.is_free()
+    if free:
+        # Free (decision 43): one plan, whatever an older build sends.
+        plan = 'annual'
     if plan not in abi.PLAN_IDS:
         raise PrepareError('bad_plan')
     if not disclosures_accepted:
@@ -396,7 +408,12 @@ def prepare_subscribe(viewer, plan: str, deposits, disclosures_accepted: bool) -
                 raise PrepareError('chain_unavailable')
             calls.append(abi.call(chain.factory_address(), abi.encode_call('createAccount')))
     fee_wei = _chain(offer.signing_fee_wei, plan)
-    if fee_wei <= 0:
+    if free and fee_wei != 0:
+        # The gate is on but the factory still charges: never sign a price
+        # the screen called free.
+        logger.error('smart account: invitation gate on, factory %s price is %s wei', plan, fee_wei)
+        raise PrepareError('disabled', offer.BLOCKED['disabled'])
+    if fee_wei < 0 or (fee_wei == 0 and not free):
         raise PrepareError('chain_unavailable')
     deposit_calls, lines, deposited = _deposit_calls(viewer, deposits, target)
     already = Decimal(0)
@@ -407,16 +424,28 @@ def prepare_subscribe(viewer, plan: str, deposits, disclosures_accepted: bool) -
         raise PrepareError('first_fee_short')
     calls += deposit_calls
     calls.append(abi.call(target, abi.encode_call('subscribe', abi.PLAN_IDS[plan], fee_wei)))
-    label = 'Plan anual' if plan == 'annual' else 'Plan mensual'
-    summary = [f'{label} · {usd_text(fee)}'] + lines
+    if free:
+        summary = ['Abrir tu Cuenta inteligente · Gratis'] + lines
+    else:
+        label = 'Plan anual' if plan == 'annual' else 'Plan mensual'
+        summary = [f'{label} · {usd_text(fee)}'] + lines
     if own is not None and (own.status == 'expired' or int(own.subscription_epoch) > 0):
         # A new subscription epoch (spec 4.4): the old rules never run again
         # and the beneficiary and any designation are cleared.
         summary.append(RESUBSCRIBE_NOTE)
-    return _register(
-        viewer, 'smart_subscribe', calls, target=target, smart_account=own, summary=summary,
-        payload={'plan': plan, 'fee_usd_wei': str(fee_wei),
-                 'disclosures_accepted_at': timezone.now().isoformat()})
+    from . import invitations
+    with transaction.atomic():
+        try:
+            # Held for this opening, after every other check, so a refused
+            # preparation never holds an inviter's invitation and the last
+            # one is never given twice.
+            invitations.reserve(viewer.user)
+        except invitations.InvitationError as exc:
+            raise PrepareError(exc.code, exc.message)
+        return _register(
+            viewer, 'smart_subscribe', calls, target=target, smart_account=own, summary=summary,
+            payload={'plan': plan, 'fee_usd_wei': str(fee_wei),
+                     'disclosures_accepted_at': timezone.now().isoformat()})
 
 
 def prepare_deposit(viewer, deposits) -> PreparedBatch:
@@ -522,9 +551,15 @@ def prepare_withdraw(viewer, asset_key: str, units: str) -> PreparedBatch:
 
 # ── plan ────────────────────────────────────────────────────────────────
 
+FREE_NO_PLANS = 'Tu Cuenta inteligente es gratis: no hay planes que cambiar.'
+
+
 def prepare_plan_change(viewer, plan: str) -> PreparedBatch:
     _require_enabled()
-    own = _own_active(viewer, allow_payment_due=False)
+    own = _own_active(viewer, allow_payment_due=False, served=False)
+    if offer.is_free():
+        # One free plan (decision 43): nothing to change to.
+        raise PrepareError('free_no_plans', FREE_NO_PLANS)
     if plan not in abi.PLAN_IDS:
         raise PrepareError('bad_plan')
     price = offer.price_usd(plan)
@@ -537,7 +572,7 @@ def prepare_plan_change(viewer, plan: str) -> PreparedBatch:
 
 def prepare_cancel(viewer) -> PreparedBatch:
     _require_configured()
-    own = _own_active(viewer)
+    own = _own_active(viewer, served=False)
     when = timezone.localtime(own.paid_until).strftime('%d/%m/%Y') if own.paid_until else ''
     summary = ['Cancelar tu Cuenta inteligente',
                (f'Tus activos vuelven a tu cuenta personal el {when}.' if when and own.billing_status == 'current'
@@ -2117,9 +2152,14 @@ def prepare_migration(viewer, trade_cap=None) -> PreparedBatch:
         'trade', hands_off.FREQUENCY, plus, amount_usd_wei=int(cap * WAD)))))
     paid_carries = own.paid_until is not None and own.paid_until > timezone.now()
     if not paid_carries:
-        plan = own.plan or 'annual'
-        calls.append(abi.call(new, abi.encode_call('subscribe', abi.PLAN_IDS[plan],
-                                                   _chain(chain.factory_fee_usd_wei, plan))))
+        plan = 'annual' if offer.is_free() else (own.plan or 'annual')
+        fee_wei = _chain(chain.factory_fee_usd_wei, plan)
+        if offer.is_free() and fee_wei != 0:
+            # Free (decision 43) but the factory still charges: the migration
+            # summary names no price, so never sign one.
+            logger.error('smart account: invitation gate on, factory %s price is %s wei (migration)', plan, fee_wei)
+            raise PrepareError('disabled', offer.BLOCKED['disabled'])
+        calls.append(abi.call(new, abi.encode_call('subscribe', abi.PLAN_IDS[plan], fee_wei)))
     if len(calls) > abi.MIGRATION_MAX_CALLS:
         raise PrepareError('too_many_assets')
     digest = calls_hash(calls)
@@ -2189,7 +2229,7 @@ def prepare_designation(viewer, beneficiary_handle, window_days, disclosure_acce
     _require_enabled()
     if not offer.beneficiary_enabled(viewer.user.pk):
         raise PrepareError('beneficiary_disabled')
-    own = _own_active(viewer)
+    own = _own_active(viewer, served=False)
     _require_no_identity_hold(viewer.user)
     if not disclosure_accepted:
         raise PrepareError('disclosure_required')
@@ -2266,7 +2306,7 @@ def prepare_window_change(viewer, window_days) -> PreparedBatch:
     _require_enabled()
     if not offer.beneficiary_enabled(viewer.user.pk):
         raise PrepareError('beneficiary_disabled')
-    own = _own_active(viewer)
+    own = _own_active(viewer, served=False)
     current = (SmartAccountBeneficiary.objects.filter(smart_account=own, state='active')
                .select_related('beneficiary_user').order_by('-accepted_at').first())
     if current is None:

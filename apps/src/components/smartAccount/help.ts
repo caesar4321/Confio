@@ -3,8 +3,37 @@
 // from the server (the plan, the offer's own disclosures).
 import type { HelpContent } from './kit';
 
-/** The account's help; without the beneficiary feature it does not mention one. */
-export function helpAccount(beneficiary: boolean): HelpContent {
+/**
+ * Free with an invitation (decisions 43 to 45, D7). How many invitations each
+ * person has comes from the server (`perPerson`).
+ */
+export function invitationsParagraph(perPerson: number): string {
+  return `Es gratis y se abre por invitación. Quien ya tiene su Cuenta inteligente, o se registró en Confío antes de que existieran las invitaciones, puede invitar a ${perPerson} personas en total. Una invitación cuenta cuando la persona invitada abre su cuenta, y desde ese momento ella también tiene ${perPerson} para dar.`;
+}
+
+/**
+ * Cancelling a free account (D16). On chain the account closes when its
+ * current term ends (paidUntil): a new free opening runs in years, an
+ * account opened monthly before it became free keeps its month. With the
+ * account's date (`closesOn`, already formatted) the line names it;
+ * without one (the offer, nothing open yet) it is a new opening's year.
+ * Money can be moved out at any time.
+ */
+export function freeCancel(beneficiary: boolean, closesOn?: string | null): string {
+  const when = closesOn ? `el ${closesOn}` : 'al cumplir su año';
+  return beneficiary
+    ? `Puedes sacar tu dinero cuando quieras. Si cancelas, la cuenta se cierra ${when}, lo que quede vuelve a tu cuenta personal y termina la cobertura de tu beneficiario.`
+    : `Puedes sacar tu dinero cuando quieras. Si cancelas, la cuenta se cierra ${when} y lo que quede vuelve a tu cuenta personal.`;
+}
+export const FREE_CANCEL = freeCancel(true);
+const FREE_SELF_CUSTODY = 'Es una cuenta de autocustodia, no una cuenta bancaria: solo tu firma mueve tu dinero fuera de tus reglas.';
+
+/**
+ * The account's help; without the beneficiary feature it does not mention
+ * one. `free` (with the server's invitations per person): no charge line,
+ * and how invitations work.
+ */
+export function helpAccount(beneficiary: boolean, free?: { perPerson: number; closesOn?: string | null } | null): HelpContent {
   return {
     title: '¿Cómo funciona tu Cuenta inteligente?',
     paragraphs: [
@@ -16,7 +45,9 @@ export function helpAccount(beneficiary: boolean): HelpContent {
       beneficiary
         ? 'Solo lo que está dentro de la cuenta se automatiza y pasa a tu beneficiario. Tu billetera personal no cambia.'
         : 'Solo lo que está dentro de la cuenta se automatiza. Tu billetera personal no cambia.',
-      'El plan se cobra del dinero que tienes en la cuenta. Es una cuenta de autocustodia, no una cuenta bancaria: solo tu firma mueve tu dinero fuera de tus reglas.',
+      ...(free
+        ? [invitationsParagraph(free.perPerson), freeCancel(beneficiary, free.closesOn), FREE_SELF_CUSTODY]
+        : ['El plan se cobra del dinero que tienes en la cuenta. Es una cuenta de autocustodia, no una cuenta bancaria: solo tu firma mueve tu dinero fuera de tus reglas.']),
     ],
   };
 }
@@ -70,6 +101,25 @@ export const HELP_DESIGNATED: HelpContent = {
     'Al terminar el plazo puedes recibir la cuenta y mover lo que tenga a tu billetera.',
   ],
 };
+
+/**
+ * Billing's help when the account is free (D7, D15): nothing is charged.
+ * Someone who paid before it became free reads what happens to that here,
+ * never in an alarm on the screen.
+ */
+export function helpBillingFree(beneficiary: boolean, closesOn?: string | null): HelpContent {
+  return {
+    title: 'Tu Cuenta inteligente es gratis',
+    paragraphs: [
+      'No se cobra ningún plan: no hay cobros ni renovaciones.',
+      'Si pagaste un plan antes de que fuera gratis, ese pago ya se usó y no se cobra nada más.',
+      freeCancel(beneficiary, closesOn),
+      FREE_SELF_CUSTODY,
+    ],
+  };
+}
+
+export const HELP_BILLING_FREE: HelpContent = helpBillingFree(true);
 
 export const HELP_BILLING: HelpContent = {
   title: 'Tu plan y sus cobros',

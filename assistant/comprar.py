@@ -191,7 +191,7 @@ def propose(belt, product, quantity=None):
 
 def _offer_card(trigger, product):
     """'Activa Cuenta inteligente' (with a trigger) and/or 'Hazlo tú' (the product's screen)."""
-    card = {'type': 'purchase_offer', 'label': 'Activa Cuenta inteligente' if trigger else 'Hazlo tú',
+    card = {'type': 'purchase_offer', 'label': 'Abre tu Cuenta inteligente' if trigger else 'Hazlo tú',
             'target': trigger or '', 'destination': 'MarketProduct', 'ticker': str(product.pk)}
     if trigger:
         card['trigger'] = trigger

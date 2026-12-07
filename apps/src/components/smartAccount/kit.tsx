@@ -25,7 +25,7 @@ import {
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Feather';
-import { Text } from '../common/AppText';
+import { Text, TextInput } from '../common/AppText';
 import { SkeletonLoader } from '../SkeletonLoader';
 import { Header } from '../../navigation/Header';
 import { SA, HIT, cardShadow } from './tokens';
@@ -394,8 +394,10 @@ const buttonVariants = {
 // --------------------------------------------------------------- notices
 
 /** One calm block: what is true and, if needed, what to do. Never an alarm. */
-export function Notice({ icon = 'info', title, body, tone = 'mint', onPress, actionLabel, style, testID }: {
+export function Notice({ icon = 'info', title, body, tone = 'mint', onPress, actionLabel, onClose, style, testID }: {
   icon?: string;
+  /** An × that closes the notice (a one-time notice); not with onPress. */
+  onClose?: () => void;
   title?: string;
   body: string;
   tone?: 'mint' | 'notice' | 'neutral';
@@ -419,6 +421,25 @@ export function Notice({ icon = 'info', title, body, tone = 'mint', onPress, act
     </>
   );
   const box = [styles.notice, { backgroundColor: bg, borderColor: border }, style];
+  if (onClose && !onPress) {
+    return (
+      <View style={[box, styles.noticeClosable]} testID={testID}>
+        <View style={[styles.flexRow]} accessible accessibilityLabel={[title, body].filter(Boolean).join('. ')}>
+          {content}
+        </View>
+        <Pressable
+          onPress={onClose}
+          style={styles.noticeClose}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel="Cerrar aviso"
+          testID={testID ? `${testID}-close` : undefined}
+        >
+          <Icon name="x" size={18} color={fg} />
+        </Pressable>
+      </View>
+    );
+  }
   if (!onPress) {
     return <View style={box} accessible accessibilityLabel={[title, body].filter(Boolean).join('. ')} testID={testID}>{content}</View>;
   }
@@ -501,6 +522,74 @@ export function Chip({ label, selected, onPress, accessibilityLabel }: {
     </Pressable>
   );
 }
+
+/** A small label that is not a control ("Gratis · por invitación"). Chip is the tappable one. */
+export function Tag({ label, tone = 'mint', style, testID }: {
+  label: string; tone?: 'mint' | 'onDeep'; style?: StyleProp<ViewStyle>; testID?: string;
+}) {
+  const onDeep = tone === 'onDeep';
+  return (
+    <View
+      style={[styles.tag, onDeep ? styles.tagOnDeep : styles.tagMint, style]}
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel={label}
+      testID={testID}
+    >
+      <Text style={[styles.tagText, { color: onDeep ? SA.onDeepMuted : SA.mintText }]}>{label}</Text>
+    </View>
+  );
+}
+
+/**
+ * A text field with its label always visible above it, and one line under
+ * it: the error (red, announced) or else the hint. Same box as AmountField.
+ */
+export const TextField = React.forwardRef<any, {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  placeholder?: string;
+  hint?: string;
+  error?: string;
+  maxLength?: number;
+  onSubmit?: () => void;
+  autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+  accessibilityLabel?: string;
+  testID?: string;
+}>(function TextField({
+  label, value, onChange, placeholder, hint, error, maxLength, onSubmit, autoCapitalize = 'none',
+  accessibilityLabel, testID,
+}, ref) {
+  return (
+    <View>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <TextInput
+        ref={ref}
+        value={value}
+        onChangeText={onChange}
+        placeholder={placeholder}
+        placeholderTextColor={SA.faint}
+        autoCapitalize={autoCapitalize}
+        autoCorrect={false}
+        maxLength={maxLength}
+        returnKeyType={onSubmit ? 'done' : undefined}
+        onSubmitEditing={onSubmit}
+        style={[styles.fieldBox, error ? styles.fieldBoxError : null]}
+        accessibilityLabel={accessibilityLabel || label}
+        accessibilityHint={error || hint}
+        testID={testID}
+      />
+      {error ? (
+        <Text style={styles.fieldError} accessibilityLiveRegion="polite" testID={testID ? `${testID}-error` : undefined}>
+          {error}
+        </Text>
+      ) : hint ? (
+        <Text style={styles.fieldHint}>{hint}</Text>
+      ) : null}
+    </View>
+  );
+});
 
 // ---------------------------------------------------------------- states
 
@@ -619,6 +708,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'flex-start', borderRadius: 16, borderWidth: 1, padding: 14,
   },
   noticeIcon: { marginRight: 10, marginTop: 1 },
+  noticeClosable: { paddingRight: 4, paddingVertical: 4, alignItems: 'center' },
+  flexRow: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 10 },
+  noticeClose: { width: HIT, height: HIT, alignItems: 'center', justifyContent: 'center' },
   noticeTitle: { fontSize: 15, fontWeight: '700', marginBottom: 2 },
   noticeBody: { fontSize: 14, lineHeight: 20 },
   noticeAction: { fontSize: 14, fontWeight: '700', marginTop: 6 },
@@ -647,6 +739,18 @@ const styles = StyleSheet.create({
   },
   factLabel: { fontSize: 15, color: SA.muted, marginRight: 12 },
   factValue: { fontSize: 15, fontWeight: '600', color: SA.text, flexShrink: 1, textAlign: 'right' },
+  tag: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
+  tagMint: { backgroundColor: SA.mint },
+  tagOnDeep: { backgroundColor: 'rgba(255,255,255,0.14)' },
+  tagText: { fontSize: 13, fontWeight: '700', letterSpacing: 0.3 },
+  fieldLabel: { fontSize: 14, fontWeight: '600', color: SA.muted, marginBottom: 8 },
+  fieldBox: {
+    minHeight: 56, borderRadius: 16, borderWidth: 1.5, borderColor: SA.line, backgroundColor: SA.card,
+    paddingHorizontal: 16, fontSize: 17, color: SA.text,
+  },
+  fieldBoxError: { borderColor: SA.noticeText },
+  fieldHint: { fontSize: 13, lineHeight: 19, color: SA.muted, marginTop: 8 },
+  fieldError: { fontSize: 13, lineHeight: 19, color: SA.noticeText, marginTop: 8 },
   chip: {
     minHeight: HIT, paddingHorizontal: 16, borderRadius: 22, borderWidth: 1, borderColor: SA.line,
     backgroundColor: SA.card, alignItems: 'center', justifyContent: 'center', marginRight: 8, marginBottom: 8,

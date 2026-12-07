@@ -38,7 +38,7 @@ export interface SignFlowFailedAction {
   testID?: string;
 }
 
-export function SignFlowSheet({ flow, copy = {}, onDone, onUnknownDone, failedAction }: {
+export function SignFlowSheet({ flow, copy = {}, onDone, onUnknownDone, failedAction, successAction }: {
   flow: SignFlow;
   copy?: SignFlowCopy;
   /** After the user closes the success state. */
@@ -47,6 +47,8 @@ export function SignFlowSheet({ flow, copy = {}, onDone, onUnknownDone, failedAc
   onUnknownDone?: () => void;
   /** A way forward shown on the failed state (the sheet closes first). */
   failedAction?: SignFlowFailedAction | null;
+  /** A quieter second way on from the success state (onDone runs first, then this). */
+  successAction?: SignFlowFailedAction | null;
 }) {
   const { state, confirm, reset } = flow;
   const { phase } = state;
@@ -120,6 +122,10 @@ export function SignFlowSheet({ flow, copy = {}, onDone, onUnknownDone, failedAc
             <Text style={styles.title}>{copy.successTitle || 'Listo'}</Text>
             {copy.successBody ? <Text style={styles.body}>{copy.successBody}</Text> : null}
             <ActionButton label={copy.successLabel || 'Continuar'} onPress={close} style={styles.wide} testID="sign-done" />
+            {successAction ? (
+              <ActionButton label={successAction.label} variant="quiet" style={styles.wide}
+                onPress={() => { close(); successAction.onPress(); }} testID={successAction.testID} />
+            ) : null}
           </View>
         ) : null}
 

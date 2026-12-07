@@ -516,8 +516,71 @@ def _has_balance(viewer) -> bool:
 
 # ── queries ─────────────────────────────────────────────────────────────
 
+class SmartAccountInviteeType(graphene.ObjectType):
+    class Meta:
+        name = 'SmartAccountInvitee'
+    username = graphene.String()
+    # 'opening' while the opening holds the invitation, 'open' once used.
+    state = graphene.String(required=True)
+
+
+class SmartAccountInviterPreviewType(graphene.ObjectType):
+    """Who an @usuario is before it is chosen (decision D22). The name only
+    between people who have moved money with each other."""
+    class Meta:
+        name = 'SmartAccountInviterPreview'
+    ok = graphene.Boolean(required=True)
+    username = graphene.String()
+    display_name = graphene.String()
+    error_code = graphene.String()
+    error_message = graphene.String()
+
+
+class SmartAccountInvitationsType(graphene.ObjectType):
+    """Free with an invitation (spec decisions 43 to 45). Its own query, so
+    an older server's missing field never fails the offer query."""
+    class Meta:
+        name = 'SmartAccountInvitations'
+    is_free = graphene.Boolean(required=True)
+    # This person must be invited to open an account (registered after the launch).
+    required = graphene.Boolean(required=True)
+    # 'invitation_needed' | 'invitation_full' while they may not open one yet.
+    reason = graphene.String()
+    reason_message = graphene.String()
+    inviter_username = graphene.String()
+    can_invite = graphene.Boolean(required=True)
+    left = graphene.Int(required=True)
+    per_person = graphene.Int(required=True)
+    # The viewer's own @usuario: their invite link (decision I2).
+    username = graphene.String()
+    # Who holds the viewer's invitations (decision D10). Resolved only when
+    # asked: the app reads it in its own query.
+    invitees = graphene.List(graphene.NonNull(SmartAccountInviteeType))
+
+    # Did any of the viewer's Cuenta inteligente charges take money (D15: the
+    # one-time "Desde hoy es gratis" notice). Its own app query, like invitees.
+    paid_before = graphene.Boolean()
+
+    def resolve_paid_before(self, info):
+        user = getattr(info.context, 'user', None)
+        if not user or not getattr(user, 'is_authenticated', False):
+            return False
+        from .models import SmartAccountCharge
+        return SmartAccountCharge.objects.filter(smart_account__owner_user=user, fee_usd__gt=0).exists()
+
+    def resolve_invitees(self, info):
+        user = getattr(info.context, 'user', None)
+        if not user or not getattr(user, 'is_authenticated', False):
+            return []
+        from . import invitations
+        return [SmartAccountInviteeType(**row) for row in invitations.invitees(user)]
+
+
 class Query(graphene.ObjectType):
     smart_account_offer = graphene.Field(SmartAccountOfferType)
+    smart_account_invitations = graphene.Field(SmartAccountInvitationsType)
+    smart_account_inviter_preview = graphene.Field(
+        SmartAccountInviterPreviewType, username=graphene.String(required=True))
     # The "¿Qué te hizo esperar?" sheet after the subscribe screen closes (funnel.exit_question).
     smart_account_exit_question = graphene.Field(lambda: SmartAccountExitQuestionType)
     smart_account = graphene.Field(SmartAccountType)
@@ -584,6 +647,35 @@ class Query(graphene.ObjectType):
         return SmartAccountExitQuestionType(
             title=question['title'], options=[SmartAccountExitOptionType(**o) for o in question['options']])
 
+    def resolve_smart_account_invitations(self, info):
+        user = getattr(info.context, 'user', None)
+        if not user or not getattr(user, 'is_authenticated', False):
+            return None
+        from . import invitations
+        st = invitations.state(user)
+        return SmartAccountInvitationsType(
+            is_free=offer.is_free(), required=st['required'], reason=st['reason'],
+            reason_message=invitations.BLOCKED.get(st['reason']) if st['reason'] else None,
+            inviter_username=st['inviter_username'], can_invite=st['can_invite'], left=st['left'],
+            per_person=st['per_person'], username=getattr(user, 'username', None) or None)
+
+    def resolve_smart_account_inviter_preview(self, info, username):
+        user = getattr(info.context, 'user', None)
+        if not user or not getattr(user, 'is_authenticated', False):
+            return None
+        from users.abuse_prevention import AbusePreventionService
+        allowed, _wait = AbusePreventionService.check_rate_limit(user.id, 'smart_invite_preview')
+        if not allowed:
+            return SmartAccountInviterPreviewType(ok=False, error_code='rate_limited',
+                                                  error_message='Demasiados intentos. Inténtalo más tarde.')
+        from . import invitations
+        try:
+            found = invitations.preview(user, username)
+        except invitations.InvitationError as exc:
+            return SmartAccountInviterPreviewType(ok=False, error_code=exc.code, error_message=exc.message)
+        return SmartAccountInviterPreviewType(ok=True, username=found['username'],
+                                              display_name=found['display_name'])
+
     def resolve_smart_account_offer(self, info):
         user = getattr(info.context, 'user', None)
         if not user or not getattr(user, 'is_authenticated', False):
@@ -600,6 +692,11 @@ class Query(graphene.ObjectType):
         order = [k for k in offer.HEADLINE_ORDER[headline]]
         plans = offer.plans()
         cheapest = min(Decimal(p['price_usd']) for p in plans)
+        if offer.is_free():
+            # Released builds gate their fund screen on a minimum above zero
+            # (SmartAccountFundScreen `minCents > 0`): one cent keeps their
+            # "Revisar" reachable. New builds read isFree and need nothing.
+            cheapest = max(cheapest, Decimal('0.01'))
         # The full pitch for every personal, non-employee viewer on a build
         # that has the real screens, whatever SMART_ACCOUNT_ENABLED or the
         # factory say (founder, 2026-11-21): those gate signing only
@@ -624,7 +721,7 @@ class Query(graphene.ObjectType):
             headline=headline,
             benefits=[SmartAccountBenefitType(key=k, **dict(zip(('title', 'body'), offer.benefit(
                 k, crypto=offer.crypto_investing_enabled(user, meta), meta=meta)))) for k in order],
-            disclosures=list(offer.DISCLOSURES),
+            disclosures=offer.disclosures(),
             beneficiary_risk_disclosure=list(offer.BENEFICIARY_RISK_DISCLOSURE),
             beneficiary_enabled=beneficiary_on,
             investing_crypto_enabled=offer.crypto_investing_enabled(user, meta),
@@ -1091,7 +1188,34 @@ class RecordSmartAccountExitReason(graphene.Mutation):
             success=funnel.record_exit(user, (reason or '').strip().lower(), plan=(plan or '').strip().lower()))
 
 
+class ChooseSmartAccountInviter(graphene.Mutation):
+    """The person names who invites them to Cuenta inteligente (open point
+    I2), when their referrer cannot. Moves no money."""
+    class Arguments:
+        username = graphene.String(required=True)
+
+    Output = SmartAccountSimpleResultType
+
+    @classmethod
+    def mutate(cls, root, info, username):
+        user = getattr(info.context, 'user', None)
+        if not (user and getattr(user, 'is_authenticated', False)):
+            return SmartAccountSimpleResultType(success=False, error_code='auth', error_message='Inicia sesión.')
+        from users.abuse_prevention import AbusePreventionService
+        allowed, _wait = AbusePreventionService.check_rate_limit(user.id, 'smart_invite_choose')
+        if not allowed:
+            return SmartAccountSimpleResultType(success=False, error_code='rate_limited',
+                                                error_message='Demasiados intentos. Inténtalo más tarde.')
+        from . import invitations
+        try:
+            invitations.choose(user, username)
+        except invitations.InvitationError as exc:
+            return SmartAccountSimpleResultType(success=False, error_code=exc.code, error_message=exc.message)
+        return SmartAccountSimpleResultType(success=True)
+
+
 class Mutation(graphene.ObjectType):
+    choose_smart_account_inviter = ChooseSmartAccountInviter.Field()
     record_smart_account_exit_reason = RecordSmartAccountExitReason.Field()
     delete_smart_account_watch = DeleteSmartAccountWatch.Field()
     save_smart_account_pago_movil_destination = SaveSmartAccountPagoMovilDestination.Field()

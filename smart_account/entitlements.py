@@ -23,8 +23,9 @@ def sync_account(account) -> bool:
     from assistant.models import AssistantSubscription, SubscriptionStatus
     now = timezone.now()
     row = AssistantSubscription.objects.filter(platform=PLATFORM, store_key=_key(account)).first()
+    from . import invitations
     entitled = (not account.is_inherited and account.inherited_at is None
-                and account.subscription_current(now))
+                and account.subscription_current(now) and invitations.account_allowed(account.owner_user))
     if entitled:
         values = {
             'user': account.owner_user, 'product_id': PRODUCT_ID, 'status': SubscriptionStatus.ACTIVE,
@@ -70,6 +71,7 @@ def sync_all() -> int:
 
 def account_grants_plus(user) -> bool:
     """Read-only: does this user's own account entitle them right now?"""
+    from . import invitations
     from .context import own_account
     account = own_account(user)
-    return account is not None and account.subscription_current()
+    return account is not None and account.subscription_current() and invitations.account_allowed(user)

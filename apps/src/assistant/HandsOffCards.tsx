@@ -3,7 +3,7 @@
 //   relay_trade        the account is trading it: its state, until the result is posted in the chat
 //   trade_cap          the weekly cap, chosen once and signed with Confío Face (or raised); then the trade runs
 //   trade_move         dollars moved in from the personal wallet (after a top-up), with Face; then it runs
-//   trade_offer        "Activa Cuenta inteligente" (the offer, door chip) and/or "Hazlo tú" (the menu's screen)
+//   trade_offer        "Abre tu Cuenta inteligente" (the offer, door chip) and/or "Hazlo tú" (the menu's screen)
 //   account_migration  the one-Face update to the account version that trades for the person
 //   relay_purchase, purchase_cap, purchase_move, purchase_offer: the same for a Comprar purchase (ComprarCards.tsx)
 //
@@ -266,7 +266,7 @@ export function TradeOfferCard({ action, onOpen }: { action: AssistantAction; on
         <>
           <Text style={styles.title}>Con Cuenta inteligente lo hago por ti</Text>
           <Text style={styles.hint}>Sin firmar cada operación: me lo pides aquí y lo hago.</Text>
-          <Button title="Activa Cuenta inteligente"
+          <Button title="Abre tu Cuenta inteligente"
             onPress={() => onOpen('SmartAccountOffer', { door: 'chip', trigger: action.target })} />
         </>
       ) : null}

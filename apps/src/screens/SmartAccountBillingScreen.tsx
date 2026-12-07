@@ -16,12 +16,13 @@ import {
 import { SignFlowSheet } from '../components/smartAccount/SignFlowSheet';
 import { useSignFlow } from '../components/smartAccount/useSignFlow';
 import { useSmartRead } from '../components/smartAccount/useSmartRead';
-import { HELP_BILLING } from '../components/smartAccount/help';
+import { HELP_BILLING, helpBillingFree } from '../components/smartAccount/help';
 import { SA } from '../components/smartAccount/tokens';
 import { DEX_TRADING_UI_ENABLED } from '../config/features';
 import { planLabel, planName, planPeriod, shortDate, usd } from '../components/smartAccount/format';
 import {
-  fetchSmartAccount, fetchSmartAccountCharges, fetchSmartAccountOffer, prepareSmartAccountPlanChange,
+  fetchSmartAccount, fetchSmartAccountCharges, fetchSmartAccountInvitations, fetchSmartAccountOffer,
+  prepareSmartAccountPlanChange,
   type SmartAccountBilling, type SmartAccountCharge,
 } from '../services/smartAccount';
 
@@ -95,6 +96,10 @@ export function SmartAccountBillingScreen() {
   const account = useSmartRead(fetchSmartAccount);
   const offer = useSmartRead(fetchSmartAccountOffer);
   const charges = useSmartRead(() => fetchSmartAccountCharges(PREVIEW + 1));
+  // Free (decision 43): no plan to change, nothing charged. An older server
+  // answers null and the screen stays as it was.
+  const invitations = useSmartRead(fetchSmartAccountInvitations);
+  const free = invitations.data?.isFree === true;
   const flow = useSignFlow({ onExecuted: () => { void account.reload(); } });
   const [target, setTarget] = useState('');
 
@@ -107,7 +112,7 @@ export function SmartAccountBillingScreen() {
   const data = account.data ?? null;
   const billing = data?.billing ?? null;
   const problem = billing ? billingProblem(billing) : null;
-  const otherPlan = billing
+  const otherPlan = billing && !free
     ? (offer.data?.plans ?? []).find((p) => p.key !== billing.plan && p.key !== billing.nextPlan) ?? null
     : null;
   const items = charges.data?.items ?? [];
@@ -116,7 +121,7 @@ export function SmartAccountBillingScreen() {
   return (
     <SmartScreen
       title="Tu plan"
-      help={HELP_BILLING}
+      help={free ? helpBillingFree(true, shortDate(billing?.paidUntil) || null) : HELP_BILLING}
       onRefresh={() => { void account.reload(); void charges.reload(); }}
       refreshing={account.loading && !!data}
     >
@@ -143,6 +148,14 @@ export function SmartAccountBillingScreen() {
 
           <SectionTitle>Plan</SectionTitle>
           <Card>
+            {free ? (
+              <Row
+                left={<IconDisc icon="credit-card" />}
+                title="Gratis"
+                subtitle="No se cobra ningún plan."
+                testID="billing-plan"
+              />
+            ) : (
             <Row
               left={<IconDisc icon="credit-card" />}
               title={planLabel(billing.plan)}
@@ -153,14 +166,17 @@ export function SmartAccountBillingScreen() {
               valueNote="próximo cobro"
               testID="billing-plan"
             />
-            {billing.nextPlan && billing.nextPlan !== billing.plan ? (
+            )}
+            {!free && billing.nextPlan && billing.nextPlan !== billing.plan ? (
               <Fact divider label="Desde la próxima renovación" value={planLabel(billing.nextPlan)} />
             ) : null}
           </Card>
-          <Text style={[kitStyles.small, styles.under]}>
-            Se cobra de los dólares de tu cuenta y se renueva al precio vigente ese día.
-          </Text>
-          {billing.nextPlan && billing.nextPlan !== billing.plan && !billing.cancelRequested ? (
+          {free ? null : (
+            <Text style={[kitStyles.small, styles.under]}>
+              Se cobra de los dólares de tu cuenta y se renueva al precio vigente ese día.
+            </Text>
+          )}
+          {!free && billing.nextPlan && billing.nextPlan !== billing.plan && !billing.cancelRequested ? (
             // Naming the plan in force withdraws the pending change
             // (ConfioSmartAccount.changePlan).
             <ActionButton

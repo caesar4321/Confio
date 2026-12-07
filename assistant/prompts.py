@@ -230,7 +230,7 @@ PAID_OFFER_SECTIONS = {
     # same product, still a waitlist for them.
     'cuenta_inteligente': (
         '\n## Cuenta inteligente (lista de espera)\n'
-        '- Cuenta inteligente es una cuenta de pago dentro de Confío: pagos y transferencias automáticas'
+        '- Cuenta inteligente es {kind} dentro de Confío: pagos y transferencias automáticas'
         '{rails} (diarias, semanales, quincenales o mensuales), inversión automática en acciones, bitcoin y oro, y '
         'un beneficiario que recibe la cuenta si la persona deja de usarla{price}.{ia_plus} Para esta persona '
         'todavía no está disponible y no tiene fecha; si le interesa, toca "Sí, avísame".\n'
@@ -243,31 +243,47 @@ PAID_OFFER_SECTIONS = {
     # screen itself says why they cannot open it now.
     'cuenta_inteligente_real': (
         '\n## Cuenta inteligente\n'
-        '- Cuenta inteligente es una cuenta de pago dentro de Confío: pagos y transferencias automáticas'
+        '- Cuenta inteligente es {kind} dentro de Confío: pagos y transferencias automáticas'
         '{rails} (diarias, semanales, quincenales o mensuales), inversión automática en acciones, bitcoin y oro, y '
         'un beneficiario que recibe la cuenta si la persona deja de usarla{price}.{ia_plus} Solo lo que la persona '
-        'mueve dentro de la cuenta se automatiza y queda cubierto; su cuenta personal no cambia. Se cobra desde '
-        'adentro de la cuenta, no hay reembolsos y la comisión de conversión de 0.9% es la misma de siempre.\n'
+        'mueve dentro de la cuenta se automatiza y queda cubierto; su cuenta personal no cambia. {billing}\n'
         '- Si la persona cuenta que paga a mano cada mes (alquiler, familia, servicios), que quiere que su dinero se '
         'mueva solo, que quiere invertir un poco cada cierto tiempo, o que le preocupa qué pasa con su dinero si le '
         'ocurre algo, menciónala en una frase y abre `cuenta_inteligente`. Si pregunta por ella, responde con esto y '
-        'ábrela: la pantalla le muestra los planes y, si todavía no puede abrirla, por qué. No hay lista de espera: '
+        'ábrela: la pantalla le muestra cómo abrirla y, si todavía no puede, por qué. No hay lista de espera: '
         'nunca digas "Sí, avísame", nunca des una fecha y nunca digas que ya puede abrirla. Nunca prometas beneficios '
         'fuera de esta lista y nunca digas un precio distinto al de aquí.\n'),
     # For someone who can open it now (users/paid_offers.can_subscribe).
     'cuenta_inteligente_live': (
         '\n## Cuenta inteligente\n'
-        '- Cuenta inteligente es una cuenta de pago dentro de Confío que ya se puede abrir: pagos y transferencias '
+        '- Cuenta inteligente es {kind} dentro de Confío que ya se puede abrir: pagos y transferencias '
         'automáticas{rails} (diarias, semanales, quincenales o mensuales), inversión automática en acciones, bitcoin '
         'y oro, y un beneficiario que recibe la cuenta si la persona deja de usarla{price}.{ia_plus} Solo lo que la '
-        'persona mueve dentro de la cuenta se automatiza y queda cubierto; su cuenta personal no cambia. Se cobra '
-        'desde adentro de la cuenta, no hay reembolsos y la comisión de conversión de 0.9% es la misma de siempre.\n'
+        'persona mueve dentro de la cuenta se automatiza y queda cubierto; su cuenta personal no cambia. {billing}\n'
         '- Si la persona cuenta que paga a mano cada mes (alquiler, familia, servicios), que quiere que su dinero se '
         'mueva solo, que quiere invertir un poco cada cierto tiempo, o que le preocupa qué pasa con su dinero si le '
         'ocurre algo, menciónala en una frase y abre `cuenta_inteligente`. Si pregunta por ella, responde con esto y '
         'ábrela. Nunca prometas beneficios fuera de esta lista: no hay suscripciones con comercios, ni control de '
         'débitos, ni descuentos en comisiones, ni ahorro automático. Nunca digas un precio distinto al de aquí.\n'),
 }
+
+
+# Free with an invitation (spec decisions 43 to 45): what replaces the price.
+PAID_KIND = 'una cuenta de pago'
+PAID_BILLING = ('Se cobra desde adentro de la cuenta, no hay reembolsos y la comisión de conversión de 0.9% es la '
+                'misma de siempre.')
+FREE_KIND = 'una cuenta gratis para quien tiene una invitación'
+def _invites_per_person() -> int:
+    from smart_account import invitations
+    return invitations.per_person()
+
+
+FREE_BILLING = ('No se cobra ningún plan; la comisión de conversión de 0.9% es la misma de siempre. Quien se registró '
+                'en Confío antes del lanzamiento puede abrirla sin invitación; quien llegó después necesita la '
+                'invitación de alguien que ya la tenga. Cada persona tiene {per_person} invitaciones para toda la vida, y una '
+                'invitación cuenta solo cuando la persona invitada abre su cuenta. Se invita con el enlace personal '
+                'de invitación de Confío; quien no tiene invitación puede escribir en la pantalla el @usuario de '
+                'quien lo invita. Nunca digas un precio ni que hay planes.')
 
 
 # A person who opens the real screen but is not verified yet: the one thing
@@ -329,8 +345,11 @@ def _paid_offer_sections(destinations, ia_plus_bundled=False, smart_account_open
         product = PAID_OFFERS[key]
         monthly = paid_offers.price(product)
         if key == 'cuenta_inteligente':
-            # Both prices, from the server (never app copy); annual first.
-            annual = paid_offers.price(product, 'annual')
+            from smart_account import offer as smart_offer
+            free = smart_offer.is_free()
+            # Both prices, from the server (never app copy); annual first. None when free.
+            annual = None if free else paid_offers.price(product, 'annual')
+            monthly = None if free else monthly
             parts = [f'US${annual} al año' if annual else '', f'US${monthly} al mes' if monthly else '']
             parts = [p for p in parts if p]
             price = (', por ' + ' o '.join(parts)) if parts else ''
@@ -341,7 +360,9 @@ def _paid_offer_sections(destinations, ia_plus_bundled=False, smart_account_open
                                           else 'cuenta_inteligente_real' if smart_account_real else key]
             bundled = (smart_account_open or smart_account_real or ia_plus_bundled) and 'ia_plus' not in destinations
             out += section.format(price=price, rails=_smart_account_rails(),
-                                  ia_plus=IA_PLUS_IN_SMART_ACCOUNT if bundled else '')
+                                  ia_plus=IA_PLUS_IN_SMART_ACCOUNT if bundled else '',
+                                  kind=FREE_KIND if free else PAID_KIND,
+                                  billing=FREE_BILLING.format(per_person=_invites_per_person()) if free else PAID_BILLING)
             if (smart_account_real and not smart_account_open and smart_account_needs_identity
                     and 'verification' in destinations):
                 out += SMART_ACCOUNT_NEEDS_IDENTITY

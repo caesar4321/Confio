@@ -121,7 +121,7 @@ describe('cards', () => {
     const onOpen = jest.fn();
     const tree = await mount([{ type: 'trade_offer', target: 'chat_trade', destination: 'BuyCrypto', ticker: 'BTCB' }],
       onOpen);
-    tree.root.findByProps({ testID: 'btn-Activa Cuenta inteligente' }).props.onPress();
+    tree.root.findByProps({ testID: 'btn-Abre tu Cuenta inteligente' }).props.onPress();
     expect(onOpen).toHaveBeenCalledWith('SmartAccountOffer', { door: 'chip', trigger: 'chat_trade' });
     tree.root.findByProps({ testID: 'trade-offer-diy' }).props.onPress();
     expect(onOpen).toHaveBeenCalledWith('BuyCrypto', { symbol: 'BTCB' });

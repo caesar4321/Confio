@@ -758,5 +758,33 @@ class SmartRelayPurchase(models.Model):
         indexes = [models.Index(fields=['status', 'updated_at'], name='smart_relay_purch_status_idx')]
 
 
+
+class SmartAccountInvitation(models.Model):
+    """Who let this person open a Cuenta inteligente (spec decisions 44, 45).
+
+    One row per invited person, naming one inviter. The invitation counts
+    against the inviter's 10 only once it is used: when the invited person's
+    account opens (reconcile, Subscribed). A row is reserved while that
+    person's opening batch is in flight, so two people cannot take the
+    inviter's last invitation at once. A person registered before the launch
+    needs no row (invitations.is_existing)."""
+    STATUS_CHOICES = [('pending', 'Chosen, not used'), ('used', 'Used: the account opened')]
+
+    invitee = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                   related_name='smart_account_invitation')
+    inviter = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                related_name='smart_account_invitations_given')
+    status = models.CharField(max_length=8, choices=STATUS_CHOICES, default='pending')
+    # 'referral' (the person's existing referrer), 'send' (first sender of
+    # money they claimed) or 'chosen' (typed @usuario).
+    source = models.CharField(max_length=10, default='referral')
+    reserved_until = models.DateTimeField(null=True, blank=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['inviter', 'status'], name='smart_invite_inviter_idx')]
+
 pre_save.connect(_keep_bank_rejection, sender='payment_accounts.PayoutDestination',
                  dispatch_uid='smart_account.keep_bank_rejection')

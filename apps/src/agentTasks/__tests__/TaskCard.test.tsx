@@ -94,13 +94,13 @@ it('keeps the older drawing when the server has no card, fails, or sends a versi
 it('a screen button opens the app screen and never calls the server; an unknown screen is left out', async () => {
   mockTask = { ...TASK, reason: 'subscribe', order: { item: 'x', total: '$1', image: '' } };
   mockCard = { ...CARD, reason: 'subscribe', actions: [
-    { id: 'open_smart_account', label: 'Activar Cuenta inteligente', style: 'primary', screen: 'SmartAccountOffer' },
+    { id: 'open_smart_account', label: 'Abrir Cuenta inteligente', style: 'primary', screen: 'SmartAccountOffer' },
     { id: 'open_moon', label: 'Ir a la luna', style: 'primary', screen: 'MoonScreen' },
-    { id: 'approve', label: 'Ya la activé: seguir', style: 'link', screen: null }] };
+    { id: 'approve', label: 'Ya la abrí: seguir', style: 'link', screen: null }] };
   const onOpen = jest.fn();
   const tree = await mount(onOpen);
   expect(texts(tree)).not.toContain('Ir a la luna');
-  await act(async () => { pressable(tree, 'Activar Cuenta inteligente').props.onPress(); });
+  await act(async () => { pressable(tree, 'Abrir Cuenta inteligente').props.onPress(); });
   expect(onOpen).toHaveBeenCalledWith('SmartAccountOffer', { door: 'chip', trigger: 'agent_purchase' });
   expect(mockMutate).not.toHaveBeenCalled();
 });

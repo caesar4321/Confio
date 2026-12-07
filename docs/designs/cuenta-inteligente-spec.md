@@ -1,7 +1,9 @@
 # Cuenta inteligente: final specification
 
 Date: 2026-11-20
-Status: FINAL for the decisions in section 2 (rows 1 to 15 from the decision session, rows 16 to 32 from the founder's answers to the drafts, same day; rows 33 to 35 from 2026-11-21; rows 37 to 42, purchases by the assistant, from 2026-11-24). What is still open is listed in section 9.3.
+Status: FINAL for the decisions in section 2 (rows 1 to 15 from the decision session, rows 16 to 32 from the founder's answers to the drafts, same day; rows 33 to 35 from 2026-11-21; rows 37 to 42, purchases by the assistant, from 2026-11-24; rows 43 to 49, free with an invitation, from 2026-12-06). What is still open is listed in section 9.3.
+
+**Revised 2026-12-06: Cuenta inteligente is free, and only people with an invitation can open one.** The paid plan, the referral fee share and the paywall in front of purchases are withdrawn (decisions 43 to 49, section 0). Where an older line below speaks of a price, a subscriber or a paid plan, section 0 wins.
 Supersedes: the section "For Build B (launch only; nothing below is built for the probe)" and every other launch-only note in [`cuenta-inteligente-fake-door.md`](cuenta-inteligente-fake-door.md). That document remains the record of the waitlist probe (2026-10-11 to 2026-11-20). Where the two disagree, this document wins. In particular the probe's merchant subscriptions and debit control, its price (US$9.99), its "cUSD+ is unwrapped to cUSD to pay the charge" rule and its `ConfioPayrollVault`-style shared escrow are all replaced.
 
 The repository is public. This document contains no user identifiers, names, interview material, revenue or user counts, and none may be added.
@@ -10,11 +12,32 @@ Reading guide: sections 1 to 3 say what the product is; 4 to 6 are the contract;
 
 ---
 
+## 0. Free with an invitation (2026-12-06)
+
+The founder's decision of 2026-12-06 changes who can have the account and what it costs. Nothing else in the product changes: the contract, the rules, IA+, purchases, the beneficiary and the 0.9% fee stay as specified.
+
+| Before | Now |
+|---|---|
+| US$14.99 per month or US$149.99 per year, charged from inside the account | Free. The price of both plans is zero (5.6) |
+| Anyone eligible could subscribe | Only a person with an invitation can open an account. The wallet and the basic chat stay open to everyone |
+| No invitations | At launch every existing user can open one and has 10 invitations. Someone who joins later needs an invitation, and then also has 10. Invitations do not renew |
+| Referral: the referrer received 50% of the 0.9% fee their invited friend paid | Stopped for everyone, existing relationships included |
+| Purchases by the assistant needed a paid subscription | They need a Cuenta inteligente, which is free to anyone invited |
+| Revenue: the subscription plus the 0.9% fee | The 0.9% fee on transactions |
+
+"Subscriber" below now means a person whose account is open and current. "Subscribe" means opening the account: one signature, as before, at a price of zero.
+
+How free works on-chain (section 5.6): every account reads its price from the factory at each charge, and a charge of zero moves nothing and still starts the next period. The factory refuses a price of zero and asks for 30 days' notice, so a factory upgrade by the Safe allows a zero price and lets a lower price take effect at once. No account is replaced and no owner signs anything. The billing machinery (notices, forced sales) stays in the code and never runs, because zero is always covered.
+
+How the invitation is enforced: on Confío's server. Confío sponsors the transaction that opens the account and is the only relayer that runs its rules, so it refuses both for a person without an invitation. `createAccount` on the factory stays open to anyone; an account opened without Confío gets no rules run, no IA+ and no purchases.
+
+---
+
 ## 1. Summary
 
-**What it is.** Cuenta inteligente is a paid account inside Confío. Technically it is a separate smart contract, one per user, owned by the user's personal wallet. The user moves assets into it. Assets inside it can be moved by rules the user sets (automation) and can pass to one named beneficiary if the user stops using the account (inheritance, "Herencia Digital"). Assets in the personal wallet are not affected by either.
+**What it is.** Cuenta inteligente is a free account inside Confío for people with an invitation (section 0). Until 2026-12-06 it was paid. Technically it is a separate smart contract, one per user, owned by the user's personal wallet. The user moves assets into it. Assets inside it can be moved by rules the user sets (automation) and can pass to one named beneficiary if the user stops using the account (inheritance, "Herencia Digital"). Assets in the personal wallet are not affected by either.
 
-**Price.** US$149.99 per year (default selection) or US$14.99 per month. One tier. No refunds.
+**Price.** Free, for a person with an invitation (decision 43). Until 2026-12-06: US$149.99 per year or US$14.99 per month.
 
 **Included.**
 
@@ -37,7 +60,7 @@ Reading guide: sections 1 to 3 say what the product is; 4 to 6 are the contract;
 - No beneficiary coverage after the subscription lapses, and no settlement fee at claim.
 - No automatic "saving" and no cUSD/cUSD+ conversion inside the account. A user holds one Confío dollar, cUSD or cUSD+, according to Ondo eligibility, never both.
 - No merchant subscriptions.
-- No refunds, monthly or annual.
+- No invitations beyond the 10 each person has (decision 45).
 
 ---
 
@@ -45,8 +68,8 @@ Reading guide: sections 1 to 3 say what the product is; 4 to 6 are the contract;
 
 | # | Decision | Reason (one line) | Status |
 |---|---|---|---|
-| 1 | One tier, brand "Cuenta inteligente". No "Bóveda" brand. A second tier only after 50 paying users | One name and one price keep the offer readable; a second tier needs evidence first | FINAL |
-| 2 | US$14.99/month or US$149.99/year, annual preselected. The probe showed US$9.99. (Revised by the founder after the first draft: was US$149 with monthly preselected) | Payment, not a waitlist tap, is now the demand signal; the annual plan is the one to push | FINAL |
+| 1 | One tier, brand "Cuenta inteligente". No "Bóveda" brand. A second tier only after 50 paying users | One name and one price keep the offer readable; a second tier needs evidence first | SUPERSEDED by 43 (no paid tier) |
+| 2 | US$14.99/month or US$149.99/year, annual preselected. The probe showed US$9.99. (Revised by the founder after the first draft: was US$149 with monthly preselected) | Payment, not a waitlist tap, is now the demand signal; the annual plan is the one to push | SUPERSEDED by 43 |
 | 3 | The 0.9% entry/exit conversion fee stays. No waiver or discount for subscribers | The conversion fee is existing revenue and must not be discounted by a membership | FINAL |
 | 4 | Included: (a) contract automation: scheduled sends, automatic payments to bank destinations, DCA of stocks, bitcoin, gold (revised by rows 17 and 18: "saving" removed, bank payments added); (b) IA+ as part of the account service; (c) one family beneficiary ("beneficiario" in store and legal copy) | These three are the paid job; IA+ is part of the account service | FINAL |
 | 5 | A separate smart-contract account owned by the user's personal wallet (EOA with the EIP-7702 `ConfioBatchDelegate`, Confío's KMS sponsor as `tx.origin`). Only assets inside it are automated and inheritable. Rejected: ERC-20 approvals from the personal wallet; inheritance logic in the 7702 delegate | A separate contract bounds what automation and inheritance can touch; the delegate stays minimal and immutable | FINAL |
@@ -64,11 +87,11 @@ Reading guide: sections 1 to 3 say what the product is; 4 to 6 are the contract;
 | 17 | No automatic "saving" and no cUSD/cUSD+ conversion in the account. A user holds cUSD or cUSD+ by Ondo eligibility and sees one dollar balance, never both. Automation means payments, transfers and investing. One narrow exception: a cUSD+ `Payout` run unwraps 5 bps more than it redeems, so up to `grossCusd * 5 / 10000 + 2 wei` of cUSD dust can stay in a cUSD+ account; it is counted in the one dollar balance, used first by `collectFee`, withdrawable, and never makes the account's dollar cUSD | There is nothing to convert between; income cannot be pulled from the personal wallet under decision 5 (former conflict C3) | FINAL |
 | 18 | Automatic payments to a saved bank destination (CLABE, Pix, Bre-B) are included, daily, weekly, every two weeks or monthly. Merchant subscriptions are not | The probe promised automatic payments; that promise is kept. Merchant subscriptions need merchants (former conflict C5) | FINAL |
 | 19 | Stock tokens and cUSD+ in a Cuenta inteligente are held at the user's own account address, with the relayer limited as in decision 12. A new owner who is not eligible can only withdraw | Closes former open point O1 | FINAL |
-| 20 | The move from US$9.99 to US$14.99 is not announced separately to waitlist members | The launch price is simply the price shown (former O2) | FINAL |
-| 21 | The product is a financial account: payments, investing and a beneficiary. IA+ is a minor benefit inside it, not the product. No store billing | Closes former open point O3 | FINAL |
-| 22 | No refunds. A cancelled annual plan runs to its expiry | One rule for both plans (former O5) | FINAL |
+| 20 | The move from US$9.99 to US$14.99 is not announced separately to waitlist members | The launch price is simply the price shown (former O2) | SUPERSEDED by 43 |
+| 21 | The product is a financial account: payments, investing and a beneficiary. IA+ is a minor benefit inside it, not the product. No store billing | Closes former open point O3 | AMENDED by 43 (free; still a financial account) |
+| 22 | No refunds. A cancelled annual plan runs to its expiry | One rule for both plans (former O5) | MOOT under 43 |
 | 23 | Account instances are immutable. No upgrade path | An upgrade path would make a compromise of Confío's side a risk to every account (former S1) | FINAL |
-| 24 | A price change applies to an existing subscriber from the next renewal, as store subscriptions do | No snapshot is needed (former S3) | FINAL |
+| 24 | A price change applies to an existing subscriber from the next renewal, as store subscriptions do | No snapshot is needed (former S3) | MOOT under 43 |
 | 25 | While a claim is pending, rules keep executing, the fee keeps being charged and forced sales keep happening | Pausing any of them would open a loophole (former S4, S5) | FINAL |
 | 26 | A beneficiary can be designated only through Confío's sponsor gate; a direct on-chain designation is impossible. The beneficiary must accept, and the server records the time of designation and of acceptance | The KYC and residence checks must not be bypassable; acceptance gives the beneficiary knowledge and consent (former S6, S8) | FINAL |
 | 27 | Waitlist rows and answers are kept. The probe plan's "deleted 90 days after the decision" line is withdrawn | They are funnel data for later comparison | FINAL |
@@ -76,17 +99,24 @@ Reading guide: sections 1 to 3 say what the product is; 4 to 6 are the contract;
 | 29 | Bank payment rules are bound on-chain by the rule the owner signed (token, amount, frequency) and nothing else. No address allowlist, no extra monthly cap | The BSC-side recipient is a per-transfer bridge address; the exposure is what each owner chose to automate (former C7) | FINAL |
 | 30 | Presale CONFIO is not a fee source; it cannot be inside the account at all (decision 13), so the question does not arise for it. CONFIO that has been unlocked and moved into the account is an ordinary asset of the account: it passes with an ownership transfer and it is a fee source by forced sale like stocks, bitcoin and gold. CONFIO has no DEX market today, so v1 cannot sell it; the contract must be built so that CONFIO sales can be switched on later without replacing accounts (section 5.5). (Corrected by the founder: an earlier version of this row excluded all CONFIO from fees) | Unlocked CONFIO is the user's liquid asset like any other; only the locked allocation is outside | FINAL |
 | 31 | USDT that reaches the account is converted automatically into the owner's Confío dollar (cUSD+ if Ondo-eligible, cUSD otherwise), as in the personal wallet | A user never holds raw USDT in Confío; the same rule applies inside the account | FINAL |
-| 32 | `CusdVault` is changed so that a Cuenta inteligente can arm the fee referral for its owner. Automated activity (rules, forced sales, USDT conversion) then pays the referrer's share like owner-signed activity | The referral share should not depend on whether the owner or the relayer triggered the conversion (former C4) | FINAL |
+| 32 | `CusdVault` is changed so that a Cuenta inteligente can arm the fee referral for its owner. Automated activity (rules, forced sales, USDT conversion) then pays the referrer's share like owner-signed activity | The referral share should not depend on whether the owner or the relayer triggered the conversion (former C4) | WITHDRAWN by 46 |
 | 33 | An owner whose account passed to a beneficiary can open a new account from the same wallet; the factory keeps one current account per owner (generation in the CREATE2 salt) | A living owner who missed the window must be able to start again | FINAL |
 | 34 | Confío IA+ means "the assistant executes", not "more AI". Free Confío IA answers and advises. For a subscriber, the assistant proposes rule changes the owner asks for (create, change, stop; send, bank payment, buy), keeps an owner-set target split of investments by new buys only (never by selling), produces the monthly review (in the thread every month and on request), and keeps owner-set alerts on prices and exchange rates. Every rule change takes effect only after the owner reviews it on the rule screen and signs it through the existing prepare and sign flow; an alert only tells the owner. The assistant never moves money on its own judgement and never chooses what to buy, how much, a split or an alert level. No contract change (section 3.5) | The paid benefit is the account operated for the owner, with the owner's signature on every change; usage-based benefits read as an AI unlock | FINAL |
 | 35 | A Card rule (`RuleKind.Card`, appended) lets a future Confío Card issuer pull approved amounts from the account (founder, 2026-11-21: "Add the card allowance rule before deploy"). The owner creates and stops it like any rule: `payee` is the issuer's spender, `amountUsd` the most it may take per period, `frequency` the period, `tokenIn` the dollar spent. The spender must be allowlisted by the Safe in the factory at creation and on every pull; the Safe can also stop all cards at once (`cardPaused`). The spender calls `cardPull(ruleId, usdtOut)` and receives exactly `usdtOut` USDT, pushed in the same call through the normal 0.9% exit; the gross (USDT plus the exit fee) counts against the cap. Periods are fixed, one minimum gap of the frequency long (1, 7, 14, 28 days), from the rule's first run; many pulls per period up to the cap; no carry-over. Gates as a rule run: Active and Current; a pending claim does not block (decision 25); an executed claim ends every card for good. The relayer pause does not apply. No standing allowance is ever given. Card pulls pay no subscription fee | An issuer settles card spending by pulling; the owner's signed cap per period, not the issuer, bounds the exposure, and the Safe can cut a compromised issuer instantly | FINAL |
 | 36 | The processor's fixed Pix and CLABE fee is outside a rule's 1.5% cost limit (founder, 2026-11-22: "Outside"). The limit still measures Relay's whole cost, fixed part included; its value and the FX tolerance are unchanged. The owner sees the fee before signing (US dollars, per payment, how it is collected) and it is stored with the Face-bound standing authorization as a ceiling. A run never charges above it: a higher tariff skips the run, tells the owner and asks for a new signature; a lower one charges the lower. Maintenance and earlier debt are never part of a rule's per-payment fee. A payment must still cover its costs and the rail's minimum | A fixed fee inside a percentage limit refused ordinary amounts (CLABE under about US$42, Pix under about US$12); shown and capped by the owner's consent, it needs no percentage bound | FINAL |
-| 37 | Purchases by the assistant are a Cuenta inteligente benefit (founder, 2026-11-24). A purchase is the shopping agent buying at an online store and paying the store's order with a local rail (CLABE, Pix, QR). Everyone gets the search, the choice, the cart and the review (item, total with shipping, address). For a non-subscriber the order card shows "Para que lo compre y lo pague yo, activa Cuenta inteligente" with the offer instead of "Confirmar pedido". Asking about an order already made, cancelling, returning or asking for a refund stay free, and so do the assistant's actions that move no money (Calendar, Gmail, WhatsApp). There is no free first purchase | Buying and paying for the person is the paid "lo hago yo" job. Seeing it work up to the priced order sells it better than a refusal before anything happens. Physical goods are outside in-app purchase; the subscription remains the account service | FINAL |
+| 37 | Purchases by the assistant are a Cuenta inteligente benefit (founder, 2026-11-24). A purchase is the shopping agent buying at an online store and paying the store's order with a local rail (CLABE, Pix, QR). Everyone gets the search, the choice, the cart and the review (item, total with shipping, address). For a non-subscriber the order card shows "Para que lo compre y lo pague yo, activa Cuenta inteligente" with the offer instead of "Confirmar pedido". Asking about an order already made, cancelling, returning or asking for a refund stay free, and so do the assistant's actions that move no money (Calendar, Gmail, WhatsApp). There is no free first purchase | Buying and paying for the person is the paid "lo hago yo" job. Seeing it work up to the priced order sells it better than a refusal before anything happens. Physical goods are outside in-app purchase; the subscription remains the account service | AMENDED by 47 |
 | 38 | The account always pays a purchase. One Card rule (decision 35), "Compras con Confío IA", whose spender is Confío's purchase spender (allowlisted by the Safe), is signed once by the owner with Face when purchases are switched on. Default cap US$200 per period of 28 days, editable. Each purchase still needs the owner's tap on its order card, and the pull is the amount approved there. No Face per purchase | The point of the account: money for purchases lives in it, and the assistant spends it only inside a cap the owner signed. Exposure is bounded by that cap, with no contract change | FINAL |
 | 39 | When the account is short and the personal wallet has the money, the purchase first moves it: "Mueve US$X de tu cuenta personal a tu Cuenta inteligente", signed with Face like any move out of the personal wallet, with an offer to move more than this purchase. Then the account pays it. When neither has it, the existing top-up suggestion, into the account. A purchase is never paid directly from the personal wallet: when the account is short, the cap is reached or purchases are not switched on, the order WAITS (founder, 2026-11-25) for the person's move, raise or switch-on, up to 48 hours, then stops honestly, nothing paid. This applies where the account can pay the store's rail (a CLABE today); elsewhere the person's own payment card stays until that rail is supported | Face then means money entering the account, never the assistant paying. Paying from the personal wallet would make the account a detour | FINAL |
 | 40 | At the cap, the order card says the period's limit is reached and offers to change it (a new owner signature with Face). Nothing is pulled above the signed cap | The cap is the owner's; the way past it is the owner's signature | FINAL |
 | 41 | The 0.9% exit fee on a purchase pull stays (decision 35's normal exit), as revenue. It is the same 0.9% a payment from the personal wallet to a local rail pays. The order card's total in dollars includes it | One price whichever wallet the money came from | FINAL |
 | 42 | "Elegir" is the purchase's confirmation (founder, 2026-11-24). Each product offered shows a top total ("hasta $X con envío": its price plus a margin for shipping and taxes); choosing it approves that item, its quantity and that top total. A subscriber's order whose real total at the store's last page is at or under it is placed with no second tap and no Face, and paid from the account (decision 38). A higher total, a payer other than the account, or a price that could not be read brings the ordinary order card once, with the real breakdown. Several items and quantities may be chosen into one cart; the store's cart must then hold exactly those | One clear intention with the money's limit is enough for an autonomous account; the top total keeps "full information" true when the store adds shipping only at checkout | FINAL |
+| 43 | Cuenta inteligente is free (founder, 2026-12-06). The price of both plans is zero; there is no paid plan and no usage cap for now. The account, its rules, IA+, purchases and the beneficiary are unchanged. Implemented as a zero price in the factory (5.6), not as a new account version | The money is in transactions, not in a subscription; a paywall sat in front of a feature few had reached | FINAL |
+| 44 | Only a person with an invitation can open a Cuenta inteligente. Enforced by Confío's server: no sponsored opening and no relayer service without an invitation. The wallet and the basic chat stay open to everyone, with no gate | The invitation is the only condition | FINAL |
+| 45 | At launch every existing user can open an account and has 10 invitations. A person who joins later needs an invitation; once invited they also have 10. Invitations are for life and do not renew | Every user who is already here starts with it; growth after launch goes through people who vouch | FINAL |
+| 46 | The referral fee share (50% of the 0.9% fee to the referrer) stops for everyone, existing relationships included. Decision 32 is withdrawn. The US$5 CONFIO referral bonus that it replaced does not come back. No separate notice is sent | The fee is the revenue (decision 48) | FINAL |
+| 47 | Purchases by the assistant (37 to 42) need a Cuenta inteligente, which is now free. A person with an invitation and no account sees "open your account" on the order card (one signature, no price). A person without an invitation sees that an invitation is needed. Everything else in 37 to 42 stands | The paid wall becomes the invitation | FINAL |
+| 48 | Revenue is the 0.9% fee on transactions, including those the assistant makes (decision 3 unchanged, decision 41 unchanged) | Stated so that no fee is waived to make the account free | FINAL |
+| 49 | The invitation gate is a deliberate exception to "no waitlist, no tester list" and covers Cuenta inteligente only | The founder chose it knowing the rule | FINAL |
 
 ---
 
@@ -194,7 +224,8 @@ How requests map to what the contract has (no new contract capability):
 
 | Situation | What the person sees and signs |
 |---|---|
-| Not a subscriber | Search, choice, cart and the priced review as for anyone; the order card offers Cuenta inteligente instead of confirming. Nothing is bought |
+| No account, has an invitation | Search, choice, cart and the priced review as for anyone; the order card offers to open the account (free, one signature) instead of confirming. Nothing is bought until it is open (decision 47) |
+| No invitation | As above, but the order card says an invitation is needed. Nothing is bought |
 | Subscriber, purchases not switched on | The order card asks to switch them on: the "Compras con Confío IA" Card rule, cap US$200 per 28 days by default, signed once with Face |
 | Account has the amount, within the cap | Chosen with "Elegir" within its top total (decision 42), or confirmed on the order card: the store's button is pressed once, the payment data is read off the store's order page (`agent_tasks.runner.after_checkout`), and the spender pulls exactly the approved amount. No Face |
 | Account short, personal wallet has it | "Mueve US$X a tu Cuenta inteligente" first (Face), then as above |
@@ -554,6 +585,20 @@ Confirmed by the founder on 2026-11-20. This is the only place where an existing
 
 Until CONFIO sales are switched on, an account holding only CONFIO cannot pay, stays paused, and keeps its beneficiary. That gap closes when the slot is set.
 
+### 5.6 Price zero (decision 43)
+
+What the account already does with a price of zero, unchanged: `_feeFor` returns the factory's price; `_charge` with a fee of zero transfers nothing, sets `paidUntil` one period ahead and emits `FeeCollected` with zeros; `subscribe` accepts any `maxFeeUsd` at or above zero; `_covers` is always true, so `startPaymentNotice` and `forcedSale` always revert with `DollarsCover`. The same holds for the first implementation (`ConfioSmartAccount.sol`).
+
+What the factory needs, one upgrade by the Safe (the factory is UUPS and Safe-owned):
+
+1. `_requireFeeInRange` accepts zero.
+2. A lower price may take effect immediately: `scheduleFee` keeps the 30-day notice only for a higher price. A rise still needs the notice (decision 24 would apply again if a price ever returns).
+3. Nothing else changes. Then the Safe sets both plans to zero.
+
+What the backend keeps doing: `collect_due_fees` still calls `collectFee` when a period ends, at zero, so `paidUntil` stays current and IA+ entitlements keep following it. New accounts are opened on the annual period so renewals cost one sponsored transaction a year. The renewal price reminder, price-change notices and the forced-sale notifications never fire at zero and are switched off in code rather than left to chance.
+
+Before the upgrade is live the offer is not shown as free: the Safe transaction is the switch.
+
 ---
 
 ## 6. Inheritance
@@ -906,13 +951,13 @@ React Native, no Expo. Identifiers in English; every user-facing string in Spani
 - Screens describe financial functions only. "Inteligente" must not read as an AI unlock. No violet, sparkle or padlock marks (carried over from the probe's design review).
 - Nothing the product cannot deliver: no merchant subscriptions and no debit control in copy; a bank rail is named only where payment rules are live for it.
 - No "saving" benefit and no mention of converting between dollars. The user sees one dollar balance.
-- Prices come from the server, never hard-coded. The annual plan is shown first and preselected.
+- No price, plan picker or renewal copy on any screen (decision 43). Invitation copy names how many invitations are left, from the server.
 - Standard hashtags only if any sharing surface is added: #Confio #RetoConfio #LogroConfio #AppDeDolares #DolarDigital.
 
 Disclosures that must be on the sign-up screen before the signature:
 
-1. The price, the period, that it renews at the price in force at renewal, that it is charged from inside the account, and that there are no refunds.
-2. The order of payment: Confío Dollar, then Confío Dollar+, then, after notices, a sale of investments for one period's fee.
+1. That the account is free (decision 43). (Before 2026-12-06: the price, the period, renewal at the price in force, charged from inside the account, no refunds.)
+2. Withdrawn with the price: there is no fee to pay, so no order of payment and no forced sale to disclose.
 3. Only what is inside the account is automated and covered by the beneficiary. The personal wallet is not.
 4. The 0.9% conversion fee applies as everywhere else. There is no discount.
 5. Cancelling returns every asset to the personal wallet at the end of the paid period and ends the beneficiary coverage.
@@ -1030,13 +1075,18 @@ Still open:
 | C2 | Match the two feed addresses against Chainlink's published list before they are hard-coded | Design resolved (9.2); tolerance and feed age are in the numbers table | Engineering, in the contract audit |
 | C6 | A claim pending when a signed cancellation expires | Default kept: the return wins (9.2). Not answered by the founder | Founder, if he wants it otherwise |
 | P2 | The purchase spender (decision 38). Proposed: a small contract allowlisted by the Safe that calls `cardPull` and, in the same transaction, sends the USDT on to the payment provider's deposit for that one purchase, so Confío never holds it; audited; its relayer bound to purchases the owner approved. Alternatives and the bridge route to the provider are not designed yet | Proposal, not decided | Founder, after the design |
+| I1 | What counts as an existing user at launch (decision 45): every user registered before the launch time is the proposal; identity verification is still required to open the account, as before | Decided as proposed (founder, 2026-12-06) | Founder |
+| I2 | What an invitation is in the product. Proposal: the personal invite link that already exists, plus picking a contact in the app; the invited person is recorded once, by the existing referrer record, and the account opens only if the inviter still had invitations left. What a person without one sees: the Cuenta inteligente tile with "Necesitas una invitación de alguien que ya la tenga" | Decided as proposed (founder, 2026-12-06) | Founder |
+| I3 | When an invitation counts against the 10: when sent, when accepted, or when the invited person opens the account. Proposal: when the account is opened, so unused links cost nothing | Decided as proposed (founder, 2026-12-06) | Founder |
+| I4 | Released app builds still show the plan picker and the price. With a price of zero they would show US$0.00; the server must send copy those builds can show, or the offer must be closed to them until the new build | Engineering | Engineering, before launch |
+| I5 | The order of the Safe transaction and the server change so that the US$5 bonus never restarts: the server change first, then the Safe transaction | Engineering | Engineering |
 | P1 | Which rails are live for payment rules at launch. CLABE and Pix keys have an adapter (7.5, as built); Bre-B has none and stays off. Open: the provider's terms and limits (X9) and one founder-run live payment per rail | Built, not run with real money | Founder |
 
 Positioning for store review (decision 34), stated as facts about the product:
 
 - The free assistant answers questions and gives general guidance. It moves nothing.
-- Cuenta inteligente is a paid financial account. Its subscription is charged on-chain from inside the account (section 5), not through the stores. Nothing is sold in the app as a digital unlock and there is no in-app purchase.
-- What the subscription adds to the assistant is the execution of automated transactions on the subscriber's own account: rules the owner signs, a target split kept by new purchases, alerts the owner sets, a monthly review, and purchases of physical goods at online stores paid from the account within a cap the owner signed (decisions 37 to 41). Every transaction is authorised by the owner's signature or, for a purchase, by the owner's signed cap and their confirmation of that order.
+- Cuenta inteligente is a free financial account, opened by invitation (decisions 43 and 44). Nothing is sold in the app and there is no in-app purchase.
+- What the account adds to the assistant is the execution of automated transactions on the subscriber's own account: rules the owner signs, a target split kept by new purchases, alerts the owner sets, a monthly review, and purchases of physical goods at online stores paid from the account within a cap the owner signed (decisions 37 to 41). Every transaction is authorised by the owner's signature or, for a purchase, by the owner's signed cap and their confirmation of that order.
 
 Numbers (O6), all confirmed by the founder on 2026-11-20:
 

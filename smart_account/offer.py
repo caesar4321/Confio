@@ -32,6 +32,44 @@ DISCLOSURES = [
     'beneficiario.',
     'Es una cuenta de autocustodia, no una cuenta bancaria.',
 ]
+# Free with an invitation (decision 43): the two price lines give way to one.
+FREE_DISCLOSURE = 'Tu Cuenta inteligente es gratis. No se cobra ningún plan.'
+FREE_CANCEL = ('Puedes sacar tu dinero cuando quieras. Si cancelas, la cuenta se cierra al cumplir su año, '
+               'lo que quede vuelve a tu cuenta personal y termina la cobertura de tu beneficiario.')
+
+
+def is_free() -> bool:
+    """The account is free (decision 43): the invitation gate is on. The
+    Safe sets the factory price to zero before the gate is switched on; a
+    price above zero while the gate is on is refused at signing
+    (services.prepare_subscribe), never charged."""
+    from . import invitations
+    # A readable launch time only: an unreadable one blocks new openings
+    # (invitations.block) but never tells paying people it is free.
+    at = invitations.launch_at()
+    return at is not None and at != invitations.UNREADABLE
+
+
+def disclosures() -> list[str]:
+    if is_free():
+        # Nothing is paid, so no "período" (decision D16). On chain a free
+        # account still runs in years (annual plan): cancelling closes it at
+        # the end of that year, and money can be taken out at any time.
+        return [FREE_DISCLOSURE] + [FREE_CANCEL if line.startswith('Si cancelas') else line
+                                    for line in DISCLOSURES[2:]]
+    return list(DISCLOSURES)
+
+
+def zero_price_unlaunched() -> bool:
+    """The factory reads zero while the invitation gate is not on (or not
+    readable): the Safe's zero-fee batch ran before the env switch. Nothing
+    shows US$0.00 and nobody is signed up until the gate is on."""
+    if is_free():
+        return False
+    prices = factory_prices()
+    return bool(prices) and any(int(row['price_wei']) == 0 for row in prices.values())
+
+
 BENEFICIARY_DISCLOSURE = (
     'Si tu beneficiario inicia un reclamo y tú no firmas ninguna acción en la cuenta durante todo el plazo '
     '(Confío agrega una automáticamente a cada operación que firmas desde tu cuenta personal), tu beneficiario '
@@ -120,6 +158,9 @@ def settings_price(plan: str) -> str:
 
 
 def default_plan() -> str:
+    if is_free():
+        # One renewal a year, at zero: one sponsored transaction (spec 5.6).
+        return 'annual'
     value = str(getattr(settings, 'SMART_ACCOUNT_DEFAULT_PLAN', 'annual') or 'annual').strip().lower()
     return value if value in PLANS else 'annual'
 
@@ -142,8 +183,8 @@ def factory_prices(*, fresh: bool = False) -> dict | None:
         for plan in PLANS:
             price = chain.factory_fee_usd_wei(plan)
             next_wei, next_at = chain.factory_scheduled_fee(plan)
-            if price <= 0:
-                raise chain.ChainError('factory fee is zero')
+            if price < 0:
+                raise chain.ChainError('factory fee is negative')
             out[plan] = {'price_wei': price, 'next_wei': next_wei, 'next_at': next_at}
     except Exception:  # noqa: BLE001 — display only; signing re-reads fresh and fails closed
         logger.warning('smart account: factory prices unreadable', exc_info=True)
@@ -159,7 +200,16 @@ def signing_fee_wei(plan: str) -> int:
 
 
 def plans() -> list[dict]:
+    if is_free():
+        # One plan, free (decision 43). Released builds that still draw a
+        # plan picker show this one line at US$0.00.
+        return [{'key': 'annual', 'price_usd': '0.00', 'period_days': abi.PERIOD_DAYS['annual'],
+                 'next_price_usd': None, 'next_price_effective_at': None, 'is_default': True}]
     prices = factory_prices()
+    if prices and any(int(row['price_wei']) == 0 for row in prices.values()):
+        # Zero while not free (zero_price_unlaunched): never shown as a price;
+        # the settings prices stand in and subscribe_block says 'disabled'.
+        prices = None
     out = []
     for plan in PLANS:
         row = (prices or {}).get(plan)
@@ -179,6 +229,8 @@ def plans() -> list[dict]:
 
 
 def price_usd(plan: str) -> str:
+    if is_free():
+        return '0.00'
     return next(p['price_usd'] for p in plans() if p['key'] == plan)
 
 
@@ -283,6 +335,13 @@ BLOCKED = {
     'minor': 'La Cuenta inteligente está disponible para mayores de 18 años.',
     'chain_unavailable': 'No pudimos consultar la red. Inténtalo de nuevo en unos minutos.',
     'opening': 'Tu Cuenta inteligente se está abriendo. Espera unos minutos.',
+    # Free with an invitation (decisions 44, 45).
+    # blockedReason is what builds without the "¿Quién te invita?" field show
+    # (decision D20); newer builds show their own field and ignore it.
+    'invitation_needed': ('Necesitas una invitación de alguien que ya tenga su Cuenta inteligente. '
+                          'Actualiza Confío para escribir quién te invita.'),
+    'invitation_full': ('Quien te invitó ya usó sus invitaciones. '
+                        'Actualiza Confío para escribir quién más te invita.'),
 }
 
 
@@ -317,6 +376,14 @@ def subscribe_block(user, *, personal_context: bool, meta) -> str | None:
         return 'personal_only'
     if not canary_allows(getattr(user, 'pk', None)):
         return 'canary'
+    from . import invitations
+    needs = invitations.block(user)
+    if needs:
+        return needs
+    if zero_price_unlaunched():
+        # After the cheap checks (canary, invitation): a chain read only
+        # for people who could open.
+        return 'disabled'
     if not build_supported(meta):
         return 'build'
     from security.identity_status import is_identity_verified

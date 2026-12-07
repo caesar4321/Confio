@@ -24,10 +24,12 @@ import CuentaInteligenteMark from '../components/svg/CuentaInteligenteMark';
 import { AccountSwitcherHost, useReturnToPersonal } from '../components/smartAccount/AccountSwitcherHost';
 import { AssetMark } from '../components/smartAccount/AssetMark';
 import { HerenciaInvite } from '../components/smartAccount/HerenciaInvite';
+import { InviteCard } from '../components/smartAccount/Invitations';
 import {
   ActionButton, Card, Empty, IconDisc, LoadError, Notice, Row, ScreenSkeleton, SectionTitle, SmartScreen,
 } from '../components/smartAccount/kit';
 import { helpAccount } from '../components/smartAccount/help';
+import { closeFreeNotice, freeNoticeClosed } from '../components/smartAccount/freeNotice';
 import { SA, cardShadow } from '../components/smartAccount/tokens';
 import {
   assetTitle, daysLabel, daysUntil, dollarName, isDollarAsset, planLabel, ruleTitle, shortDate, toCents, usd,
@@ -39,7 +41,8 @@ import { useOfflineDesignations } from '../hooks/useSmartAccountEntry';
 import { HIDDEN_AMOUNT, useBalanceHidden } from '../components/smartAccount/useBalanceHidden';
 import { useHeader } from '../contexts/HeaderContext';
 import {
-  fetchBeneficiaryDesignations, fetchSmartAccount, fetchSmartAccountBeneficiaryEnabled, fetchSmartAccountOffer,
+  fetchBeneficiaryDesignations, fetchSmartAccount, fetchSmartAccountBeneficiaryEnabled, fetchSmartAccountInvitations, fetchSmartAccountPaidBefore,
+  fetchSmartAccountInvitees, fetchSmartAccountOffer,
   hasOwnSmartAccount, isEditableRuleKind, isSmartAccountOpen, isSmartAccountOpening,
   type SmartAccount, type SmartAccountAsset, type SmartAccountBilling,
 } from '../services/smartAccount';
@@ -163,6 +166,21 @@ export function SmartAccountHomeScreen({ asTab = false }: { asTab?: boolean }) {
   // only this read, and the offer's flag is used instead.
   const beneficiaryFlag = useSmartRead(fetchSmartAccountBeneficiaryEnabled);
   const designations = useSmartRead(fetchBeneficiaryDesignations);
+  // Free with an invitation (decisions 43 to 45): null on an older server.
+  const invitations = useSmartRead(fetchSmartAccountInvitations);
+  const free = !!invitations.data?.isFree;
+  // Who used this person's invitations (D10): its own read, null on an older server.
+  const invitees = useSmartRead(fetchSmartAccountInvitees, { skip: !invitations.data?.canInvite });
+  const paidBefore = useSmartRead(fetchSmartAccountPaidBefore, { skip: invitations.data?.isFree !== true });
+  // "Desde hoy tu Cuenta inteligente es gratis" (D15), once per person on
+  // this phone (keyed by their @usuario), read when the home opens.
+  const noticeUser = invitations.data?.username ?? '';
+  const [freeNoticeHidden, setFreeNoticeHidden] = useState(true);
+  useEffect(() => {
+    let live = true;
+    void freeNoticeClosed(noticeUser).then((closed) => { if (live) setFreeNoticeHidden(closed); });
+    return () => { live = false; };
+  }, [noticeUser]);
   const { returnToPersonal, switching } = useReturnToPersonal();
   const balanceHidden = useBalanceHidden();
   useRememberDirectClaim(designations.data, (x) => (x.contractAddress && x.state === 'active'
@@ -187,7 +205,11 @@ export function SmartAccountHomeScreen({ asTab = false }: { asTab?: boolean }) {
       void offer.reload();
     }
     void designations.reload();
-  }, [account, beneficiaryFlag, offer, designations, needOffer]);
+    void invitations.reload();
+    if (invitations.data?.canInvite) {
+      void invitees.reload();
+    }
+  }, [account, beneficiaryFlag, offer, designations, invitations, invitees, needOffer]);
 
   // Coming back from a signed action: show the new state.
   useEffect(() => {
@@ -220,6 +242,9 @@ export function SmartAccountHomeScreen({ asTab = false }: { asTab?: boolean }) {
   const dollarKey = viewerDollarKey(offer.data?.dollar, data?.assets ?? []) ?? 'cusd';
   const dollar = (data?.assets ?? []).find((a) => isDollarAsset(a) && a.key === dollarKey) ?? null;
   const banner = data && open ? billingBanner(data) : null;
+  // An account that paid for a plan before Cuenta inteligente became free
+  // (D15). Not the current fee: the factory charges zero from the launch on.
+  const paidBeforeFree = free && open && paidBefore.data === true;
   const activeRules = (data?.rules ?? []).filter((r) => r.active);
   const nextRule = [...activeRules]
     // Only rules Confío runs on a date: a card rule (decision 35) has none.
@@ -236,7 +261,9 @@ export function SmartAccountHomeScreen({ asTab = false }: { asTab?: boolean }) {
 
   const screenProps = {
     title: 'Cuenta inteligente',
-    help: helpAccount(beneficiaryVisible),
+    help: helpAccount(beneficiaryVisible, free && invitations.data
+      ? { perPerson: invitations.data.perPerson, closesOn: shortDate(data?.billing?.paidUntil) || null }
+      : null),
     tone: 'deep' as const,
     isHome: asTab,
     onProfilePress: asTab ? profileMenu.openProfileMenu : undefined,
@@ -299,7 +326,7 @@ export function SmartAccountHomeScreen({ asTab = false }: { asTab?: boolean }) {
     );
   }
 
-  const paidLine = data.billing?.paidUntil
+  const paidLine = free ? 'Gratis' : data.billing?.paidUntil
     ? `${planLabel(data.billing.plan)} · pagado hasta el ${shortDate(data.billing.paidUntil)}`
     : data.billing ? planLabel(data.billing.plan) : '';
 
@@ -346,6 +373,15 @@ export function SmartAccountHomeScreen({ asTab = false }: { asTab?: boolean }) {
       </View>
 
       <View style={styles.side}>
+        {paidBeforeFree && !freeNoticeHidden ? (
+          <Notice
+            icon="gift"
+            body="Desde hoy tu Cuenta inteligente es gratis."
+            onClose={() => { setFreeNoticeHidden(true); void closeFreeNotice(noticeUser); }}
+            style={[styles.banner, cardShadow]}
+            testID="free-notice"
+          />
+        ) : null}
         {banner ? (
           <Notice
             tone={banner.tone}
@@ -495,15 +531,23 @@ export function SmartAccountHomeScreen({ asTab = false }: { asTab?: boolean }) {
         </>
       ) : null}
 
-      <SectionTitle>Tu plan</SectionTitle>
+      {invitations.data?.canInvite ? (
+        <>
+          <SectionTitle>Invitaciones</SectionTitle>
+          <InviteCard invitations={invitations.data} invitees={invitees.data} surface="smart_account_home" />
+        </>
+      ) : null}
+
+      <SectionTitle>{free ? 'Tu cuenta' : 'Tu plan'}</SectionTitle>
       <Card>
         <Row
           left={<IconDisc icon="credit-card" />}
-          title={data.billing ? planLabel(data.billing.plan) : 'Plan'}
+          title={free ? 'Gratis' : data.billing ? planLabel(data.billing.plan) : 'Plan'}
           subtitle={data.billing?.cancelRequested
             ? `Termina el ${shortDate(data.billing.returnsAt || data.billing.paidUntil)}`
-            : data.billing?.paidUntil ? `Se renueva el ${shortDate(data.billing.paidUntil)}` : undefined}
-          value={data.billing ? usd(data.billing.feeUsd) : undefined}
+            : free ? 'No se cobra ningún plan.'
+              : data.billing?.paidUntil ? `Se renueva el ${shortDate(data.billing.paidUntil)}` : undefined}
+          value={data.billing && !free ? usd(data.billing.feeUsd) : undefined}
           onPress={() => navigation.navigate('SmartAccountBilling')}
           chevron
           testID="home-plan"

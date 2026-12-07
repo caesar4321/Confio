@@ -2164,7 +2164,7 @@ class CheckoutTests(StepBase):
         self.assertEqual((task.state, task.reason), ('needs_person', 'subscribe'))
         shown = task_type(task)
         self.assertEqual((shown.order.item, shown.order.total), ('Chocolate Ibarra', 'R$ 189,00'))
-        self.assertIn('activa Cuenta inteligente', shown.message)
+        self.assertIn('abre tu Cuenta inteligente', shown.message)
         with self.assertRaises(service.TaskRefused) as refused:
             service.approve(self.account, self.user, task.internal_id, total='R$ 189,00')
         self.assertEqual(refused.exception.code, 'subscribe')

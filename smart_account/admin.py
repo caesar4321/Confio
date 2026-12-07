@@ -6,7 +6,7 @@ from django.contrib import admin, messages
 from .models import (
     SmartAccount, SmartAccountBeneficiary, SmartAccountCardPause, SmartAccountCardPull, SmartAccountCardSpender,
     SmartAccountCharge, SmartAccountClaim, SmartAccountEvent,
-    SmartAccountForcedSale, SmartAccountForcedSaleLeg, SmartAccountPagoMovilDestination, SmartAccountPayout,
+    SmartAccountForcedSale, SmartAccountForcedSaleLeg, SmartAccountInvitation, SmartAccountPagoMovilDestination, SmartAccountPayout,
     SmartAccountPreparedAction,
     SmartAccountRelayTx, SmartAccountRule, SmartAccountRuleRun, SmartAccountScanCursor,
     SmartAccountStandingAuthorization, SmartAccountTargetAllocation, SmartAccountWatch, SmartRelayPurchase,
@@ -233,6 +233,14 @@ class SmartRelayPurchaseAdmin(ReadOnlyAdmin):
     raw_id_fields = ('user', 'smart_account', 'rule', 'product', 'delivery_address', 'order', 'relay_tx')
 
 
+class SmartAccountInvitationAdmin(ReadOnlyAdmin):
+    """Who invited whom to Cuenta inteligente (invitations.py)."""
+    list_display = ('created_at', 'invitee', 'inviter', 'status', 'source', 'reserved_until', 'used_at')
+    list_filter = ('status', 'source')
+    search_fields = ('invitee__username', 'inviter__username')
+    raw_id_fields = ('invitee', 'inviter')
+
+
 REGISTRY = (
     (SmartAccount, SmartAccountAdmin),
     (SmartAccountEvent, SmartAccountEventAdmin),
@@ -254,4 +262,5 @@ REGISTRY = (
     (SmartAccountCardPull, SmartAccountCardPullAdmin),
     (SmartAccountScanCursor, SmartAccountScanCursorAdmin),
     (SmartRelayPurchase, SmartRelayPurchaseAdmin),
+    (SmartAccountInvitation, SmartAccountInvitationAdmin),
 )

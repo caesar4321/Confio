@@ -3,7 +3,7 @@
 //   relay_purchase   the Cuenta inteligente is paying it: its state, until the result is posted in the chat
 //   purchase_cap     the weekly Comprar cap (small: US$50 / 150 / 300 or another), signed once with Face; then it runs
 //   purchase_move    dollars moved in from the personal wallet, with Face; then it runs
-//   purchase_offer   "Activa Cuenta inteligente" and/or "Hazlo tú" (the product's own screen, paid from the wallet)
+//   purchase_offer   "Abre tu Cuenta inteligente" and/or "Hazlo tú" (the product's own screen, paid from the wallet)
 //
 // Every figure is the server's (assistantRelayPurchase); the only number sent from here is the cap the person picks.
 import React, { useCallback, useEffect, useState } from 'react';
@@ -194,7 +194,7 @@ export function PurchaseOfferCard({ action, onOpen }: { action: AssistantAction;
         <>
           <Text style={styles.title}>Con Cuenta inteligente lo compro por ti</Text>
           <Text style={styles.hint}>Sin firmar cada compra: me lo pides aquí y lo pago con pago protegido.</Text>
-          <Button title="Activa Cuenta inteligente"
+          <Button title="Abre tu Cuenta inteligente"
             onPress={() => onOpen('SmartAccountOffer', { door: 'chip', trigger: action.target })} />
         </>
       ) : null}

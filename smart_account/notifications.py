@@ -66,6 +66,7 @@ SCREENS = {
     'claim_executable': 'BeneficiaryClaimStatus',
     'claim_executed_new_owner': 'InheritedAccount',
     'watch_triggered': 'SmartAccountWatches',
+    'invitation_used': 'SmartAccountOffer',
 }
 
 
@@ -430,3 +431,17 @@ def payout_rate_held(run_pk, amount):
                  'no lo repitas.',
                  kind='payout_rate_held', account=account,
                  data={'run_id': run.pk, 'rule_id': str(run.rule.internal_id), 'screen': 'SmartAccountRules'})
+
+
+# ── invitations ─────────────────────────────────────────────────────────
+
+def invitation_used(inviter, invitee, left_after: int):
+    """Decision D11: an invitation counts when the invited person's account
+    opens, and the inviter hears about it (anyone can type an @usuario)."""
+    who = f'@{invitee.username}' if getattr(invitee, 'username', None) else 'Alguien'
+    rest = (f'Te quedan {left_after}.' if left_after > 0 else 'Ya usaste todas tus invitaciones.')
+    has_account = inviter.smart_accounts.exists()
+    return _send(inviter, 'Usaron una de tus invitaciones',
+                 f'{who} abrió su Cuenta inteligente con tu invitación. {rest}',
+                 kind='invitation_used',
+                 data={'screen': 'SmartAccountHome' if has_account else 'SmartAccountOffer'})

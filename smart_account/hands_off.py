@@ -105,7 +105,11 @@ def trade_rule(own):
 def subscribed(user) -> bool:
     try:
         from assistant.billing import has_plus
-        return bool(has_plus(user))
+
+        from . import invitations
+        # Store IA+ alone is not enough: an account opened without an
+        # invitation gets no sponsored trades (decision 44).
+        return bool(has_plus(user)) and invitations.account_allowed(user)
     except Exception:  # noqa: BLE001 - unknown is "not subscribed": the paywall, never a trade
         logger.warning('hands-off subscription check failed', exc_info=True)
         return False

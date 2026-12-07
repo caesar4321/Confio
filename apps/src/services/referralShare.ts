@@ -1,7 +1,9 @@
 // Sharing the person's own invitation and @usuario, from wherever it is
 // offered (Invitar, a card in the chat).
 import { Linking, Share } from 'react-native';
-import { buildInviteLink, buildReferralShareMessage, normalizeInviteUsername } from '../utils/inviteLinks';
+import {
+  buildInviteLink, buildReferralShareMessage, buildSmartAccountInviteMessage, normalizeInviteUsername,
+} from '../utils/inviteLinks';
 import { AnalyticsService } from './analyticsService';
 
 /** Opens WhatsApp with the person's invitation (their link and code); the
@@ -51,4 +53,31 @@ export async function shareOwnUsername(username: string | null | undefined): Pro
     // closed without sharing
   }
   return true;
+}
+
+/** Opens WhatsApp with the Cuenta inteligente invitation (decision D14); the share sheet where WhatsApp is not there. */
+export async function shareSmartAccountInviteOnWhatsApp(username: string, surface: string): Promise<void> {
+  try {
+    AnalyticsService.logFunnelEvent('referral_whatsapp_share_tapped', {
+      surface,
+      referral_code: normalizeInviteUsername(username),
+    }, {
+      sourceType: 'referral_link',
+      channel: 'whatsapp',
+    });
+  } catch (_e) {
+    // never block sharing
+  }
+  const message = buildSmartAccountInviteMessage(username);
+  const encoded = encodeURIComponent(message);
+  const scheme = `whatsapp://send?text=${encoded}`;
+  try {
+    await Linking.openURL((await Linking.canOpenURL(scheme)) ? scheme : `https://wa.me/?text=${encoded}`);
+  } catch (_error) {
+    try {
+      await Share.share({ message, title: 'Invitación a Cuenta inteligente' });
+    } catch (_shareError) {
+      // closed without sharing
+    }
+  }
 }

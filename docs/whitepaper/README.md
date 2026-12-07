@@ -168,7 +168,7 @@ Cuenta inteligente is how the assistant’s paid execution works. It is a separa
 | Automatic investing | Periodic buys of stocks, bitcoin, and gold. |
 | Beneficiary (*Herencia Digital*) | One Didit-verified beneficiary can take ownership after a challenge window (default 180 days, 90 to 1,825) during which any owner-signed action cancels the claim. |
 
-**Price:** US$149.99 per year (preselected) or US$14.99 per month, one tier, no refunds, taken from inside the account (dollars first, then, after notices, a forced sale of one period’s fee). The 0.9% conversion fee is not waived. <sup>[18]</sup>
+**Price:** free, by invitation. Everyone who already had Confío when invitations began can open one; anyone else needs an invitation from a person who has one. Each person can invite 10, and an invitation counts once the invited person opens the account. The 0.9% conversion fee is not waived. <sup>[18]</sup>
 
 ### 5.2 Hands-off execution (live since 25 November 2026)
 
@@ -309,7 +309,7 @@ The assistant’s paid execution and the rails network are the revenue lines. Ta
 
 | Revenue line | Current policy |
 | --- | --- |
-| Cuenta inteligente | US$149.99 per year (default) or US$14.99 per month, taken from inside the account; no refunds. Includes Confío IA+ (store purchases, hands-off trades, rule changes by chat), automation, and the beneficiary. |
+| Cuenta inteligente | Free, by invitation (10 invitations per person). Includes Confío IA+ (store purchases, hands-off trades, rule changes by chat), automation, and the beneficiary. |
 | Leave the Confío dollar system | 0.9% when cUSD or cUSD+ becomes external USDT, including every local-rail payment and every assistant purchase. |
 | Enter the Confío dollar system | 0.9% when USDT becomes cUSD or cUSD+, from a ramp or an on-chain transfer. |
 | Transfers and internal conversion | 0%; network fees are sponsored. |

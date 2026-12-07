@@ -544,7 +544,7 @@ def _offer_card(trigger, diy):
     """The paywall ("Activa Cuenta inteligente") and/or "Hazlo tú". Only the fields every
     build's AssistantActionType carries: `target` = the offer's trigger, `destination` +
     `ticker` = the prefilled menu screen."""
-    card = {'type': 'trade_offer', 'label': 'Activa Cuenta inteligente' if trigger else 'Hazlo tú',
+    card = {'type': 'trade_offer', 'label': 'Abre tu Cuenta inteligente' if trigger else 'Hazlo tú',
             'target': trigger or '', 'destination': (diy or {}).get('screen', ''),
             'ticker': next(iter(((diy or {}).get('params') or {}).values()), '')}
     if trigger:

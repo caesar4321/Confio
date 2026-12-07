@@ -32,7 +32,7 @@ MESSAGES = {
                       'después te ayudo con lo nuevo.'),
     'daily_limit': ('Llegaste al máximo de {limit} compras en 24 horas. En unas horas puedes pedirme otra.'),
     'busy': 'Ahora hay muchas compras en curso. Inténtalo en unos minutos.',
-    'subscribe': 'Para que lo compre y lo pague yo, activa Cuenta inteligente. Después sigue aquí.',
+    'subscribe': 'Para que lo compre y lo pague yo, abre tu Cuenta inteligente. Después sigue aquí.',
     'not_found': 'No encontré esa compra.',
     'not_open': 'Esto ya no está esperando tu respuesta.',
     'view': 'No reconozco esa pantalla. Ábrela de nuevo.',
@@ -61,8 +61,16 @@ def build_supported(meta):
 
 
 def subscribed(user):
-    """Buying and paying for the person is Cuenta inteligente's (spec decision 37)."""
-    return _plus(user)
+    """Buying and paying for the person is Cuenta inteligente's (spec decision 37),
+    never for an account opened without an invitation (decision 44)."""
+    if not _plus(user):
+        return False
+    try:
+        from smart_account import invitations
+        return invitations.account_allowed(user)
+    except Exception:  # noqa: BLE001 - unknown is "not subscribed": the paywall
+        logger.warning('agent task invitation check failed', exc_info=True)
+        return False
 
 
 def _plus(user):

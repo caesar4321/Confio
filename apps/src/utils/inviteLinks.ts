@@ -102,3 +102,22 @@ export const buildSendAndInviteShareMessage = ({
     'El dinero se acredita en segundos.',
   ].join('\n');
 };
+
+/**
+ * The Cuenta inteligente invitation (decision D14): the inviter's own voice,
+ * in tú, no hashtags (a WhatsApp message, not a post). A friend who signs up
+ * with the link is invited by it; one who already has Confío types the
+ * @usuario where the offer asks "¿Quién te invita?".
+ */
+export const buildSmartAccountInviteMessage = (username: string): string => {
+  const clean = String(username || '').replace('@', '');
+  const link = buildInviteLink({ username: clean, source: 'whatsapp', utm: { utm_campaign: 'smart_account_invite' } });
+  return [
+    'Te invito a la *Cuenta inteligente* de Confío. Es gratis, solo por invitación.',
+    '',
+    '👇 *Si todavía no tienes Confío, entra con mi link:*',
+    link,
+    '',
+    `Si ya tienes Confío, abre Cuenta inteligente y escribe *@${clean}* donde dice «¿Quién te invita?».`,
+  ].join('\n');
+};

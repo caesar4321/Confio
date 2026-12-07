@@ -23,6 +23,8 @@ class AbusePreventionService:
         'achievement_claim': {'window': 86400, 'max_attempts': 50},  # 50 achievements per day
         'tiktok_share': {'window': 3600, 'max_attempts': 10},  # 10 shares per hour
         'reward_claim': {'window': 86400, 'max_attempts': 100},  # 100 rewards per day
+        'smart_invite_choose': {'window': 3600, 'max_attempts': 10},  # Cuenta inteligente inviter, per hour
+        'smart_invite_preview': {'window': 3600, 'max_attempts': 30},  # its look-up before choosing
     }
     
     # Suspicious activity thresholds
