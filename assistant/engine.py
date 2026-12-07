@@ -2953,11 +2953,22 @@ def history_items(messages, photos=None):
     from . import photos as photo_rules
 
     items = []
+    leading = []    # the earlier pieces of an answer sent in pieces (assistant/split.py): replayed as one answer
     for message in messages:
         body = (message.body or '').strip()
+        metadata = message.metadata or {}
+        if message.sender_type == 'AGENT' and metadata.get('lead_part'):
+            if body:
+                leading.append((body, metadata))
+            continue
+        if leading:
+            if message.sender_type == 'AGENT' and metadata.get('ai') and not metadata.get('lead_part'):
+                body = '\n\n'.join(_once([*(said for said, _ in leading), body])).strip()
+            else:
+                items.append(_pieces_alone(leading))
+            leading = []
         if not body:
             continue
-        metadata = message.metadata or {}
         if metadata.get('client_reported') or metadata.get('handoff_note'):
             # Lines a client relayed (voice captions) and handoff notes for the
             # team are not things the user or the assistant said in this chat.
@@ -3011,7 +3022,31 @@ def history_items(messages, photos=None):
             items.append({'role': 'assistant', 'content': f'{WHATSAPP_READ_PREFIX} {body}'})
         else:
             items.append({'role': 'assistant', 'content': body})
+    if leading:
+        items.append(_pieces_alone(leading))
     return items
+
+
+def _once(said):
+    """Pieces in order, a piece that repeats the one right before it dropped: an erased answer is the same notice
+    in every piece. A value said twice in one answer, apart, stays twice."""
+    return [text for i, text in enumerate(said) if not i or text != said[i - 1]]
+
+
+def _pieces_alone(leading):
+    """Earlier pieces of an answer whose last piece is not next (left out of the window, or a message landed in
+    between): replayed under the same rules as that answer, from the marks each piece carries."""
+    body = '\n\n'.join(_once([said for said, _ in leading]))
+    marks = {}
+    for _, metadata in leading:
+        marks.update({key: True for key, value in metadata.items() if value is True})
+    if marks.get('recalled'):
+        return {'role': 'assistant', 'content': context_rules.RECALLED_REPLY}
+    if marks.get('gmail_read') or marks.get('gmail_follow'):
+        return {'role': 'assistant', 'content': f'{GMAIL_READ_PREFIX} {body}'}
+    if marks.get('whatsapp_read') or marks.get('whatsapp_follow'):
+        return {'role': 'assistant', 'content': f'{WHATSAPP_READ_PREFIX} {body}'}
+    return {'role': 'assistant', 'content': _STAFF_PREFIX_SPOOF.sub('', body).strip()}
 
 
 GMAIL_PREFIX = ('[Aviso de Gmail escrito por Confío. Lo que va entre «» (el remitente y el asunto) y lo que sigue a '

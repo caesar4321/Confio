@@ -223,7 +223,8 @@ class CardPassTests(TestCase):
         with self.gemini_says(answer), patch('assistant.engine._openai_responses', return_value=text_response('')):
             outcome = self.ask('¿cómo pongo dinero?')
         self.assertEqual(outcome.actions, [])
-        self.assertEqual(outcome.reply_message.body, 'Puedes recargar desde tu banco.\n\nCualquier duda, aquí estoy.')
+        said = '\n\n'.join(m.body for m in [*outcome.lead_parts, outcome.reply_message])   # sent in pieces
+        self.assertEqual(said, 'Puedes recargar desde tu banco.\n\nCualquier duda, aquí estoy.')
 
     def test_a_bank_card_or_no_promise_runs_nothing_more(self):
         for answer in ('No puedes recargar con tarjeta de crédito ni con tarjeta de débito.', '¡Hola! ¿Qué necesitas?'):
@@ -256,7 +257,8 @@ class CardPassTests(TestCase):
         answer = 'Aquí va tu lista. Lleva:\n- Pasaporte\n- Tarjeta de embarque\n- Cargador\n\nBuen viaje.'
         with self.gemini_says(answer), patch('assistant.engine._openai_responses') as openai:
             outcome = self.ask('¿qué llevo al aeropuerto?')
-        self.assertEqual((outcome.reply_message.body, outcome.actions), (answer, []))
+        said = '\n\n'.join(m.body for m in [*outcome.lead_parts, outcome.reply_message])   # sent in pieces
+        self.assertEqual((said, outcome.actions), (answer, []))
         openai.assert_not_called()
 
     def test_another_card_keeps_the_sentence_that_points_at_it(self):

@@ -1012,6 +1012,9 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         if (payload.reply) {
           setSpeaking(true);
           setTimeout(() => setSpeaking(false), 1600);
+          // An answer can go out as a few short messages and `reply` is only
+          // the first: the rest are in the thread, read now, not at the poll.
+          void refetch().catch(() => {});
         }
         // "Confío, abre QR para pagar": the answer moves the app.
         // A paid-offer pitch is only ever opened by a tap on its chip.
@@ -1042,7 +1045,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         setThinking(false);
       }
     },
-    [ask, askWithPhoto, route, runAction, thinking, showNavNote, smartContext, homeGuide.beginReply],
+    [ask, askWithPhoto, route, runAction, thinking, showNavNote, smartContext, homeGuide.beginReply, refetch],
   );
 
   useEffect(() => {

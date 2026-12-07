@@ -275,6 +275,10 @@ def erase(user):
         # An answer that told her what her kept messages said (assistant.service tags it): its words go. The line
         # stays, so the thread and the turn that points at it keep their shape.
         for mark in ('whatsapp_read', 'whatsapp_follow'):  # the answer that read them, and the one right after it
+            # The earlier pieces of an answer sent in pieces (assistant/split.py) say the same line, still pieces.
+            SupportMessage.objects.filter(conversation__user=user, metadata__lead_part=True,
+                                          **{f'metadata__{mark}': True}).update(
+                body=READ_ERASED, metadata={'ai': True, 'actions': [], 'whatsapp_erased': True, 'lead_part': True})
             SupportMessage.objects.filter(conversation__user=user, **{f'metadata__{mark}': True}).update(
                 body=READ_ERASED, metadata={'ai': True, 'actions': [], 'whatsapp_erased': True})
     except Exception as exc:  # noqa: BLE001 - retried by the next unlink path; logged by type only

@@ -710,7 +710,8 @@ class AskAssistant(graphene.Mutation):
     error = graphene.String()
     transcript = graphene.String()
     user_message = graphene.Field(AssistantMessageType)
-    reply = graphene.Field(AssistantMessageType)
+    reply = graphene.Field(AssistantMessageType, description='The answer, or its first piece when it went out in '
+                                                              'several messages (the rest are in the thread)')
     actions = graphene.List(graphene.NonNull(AssistantActionType), required=True)
     mode = graphene.String(required=True)
     remaining_turns = graphene.Int()
@@ -742,7 +743,9 @@ class AskAssistant(graphene.Mutation):
             success=True,
             transcript=outcome.transcript,
             user_message=message_payload(outcome.user_message),
-            reply=message_payload(outcome.reply_message) if outcome.reply_message else None,
+            # An answer sent in pieces (assistant/split.py): the first one, where the point is. The app reads the
+            # rest from the thread (at once on builds that look again after a reply, else at their next poll).
+            reply=message_payload(([*outcome.lead_parts, outcome.reply_message])[0]) if outcome.reply_message else None,
             actions=[AssistantActionType(type=a['type'], destination=a.get('destination'), target=a.get('target'),
                                          ticker=a.get('ticker'), label=a.get('label'), source=a.get('source'))
                      for a in outcome.actions],

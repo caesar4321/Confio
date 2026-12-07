@@ -325,8 +325,8 @@ def state_for_turn(conversation, history, *, remembering=False) -> TurnState:
     )
 
 
-def after_reply(conversation, forgot, reply):
-    """The person forgot while this reply was being written: it goes too."""
+def after_reply(conversation, forgot, reply, also=()):
+    """The person forgot while this reply was being written: it goes too (with the pieces sent before it)."""
     if forgot is None:
         return
     try:
@@ -337,7 +337,7 @@ def after_reply(conversation, forgot, reply):
             if row.forget_before_id != forgot[0]:
                 row.forget_before_id = max(row.forget_before_id, reply.id)
             elif not set(row.excluded_ids) <= forgot[1]:
-                row.excluded_ids = [*row.excluded_ids, reply.id]
+                row.excluded_ids = [*row.excluded_ids, *(part.id for part in also), reply.id]
             else:
                 return
             row.version += 1
@@ -579,10 +579,15 @@ def forget_quote(scope, message_id) -> bool:
         # With the answer it got, which may repeat it. Answers that read it
         # from the summary carry `recalled` and are never replayed. One that
         # repeated it from the window can remain until it leaves the window.
-        answered = (scope.messages().filter(id__gt=message_id, sender_type='AGENT', metadata__ai=True)
-                    .order_by('id').values_list('id', flat=True).first())
+        answered = []
+        # An answer sent in pieces (assistant/split.py) goes whole: its pieces up to the last one.
+        for said_id, metadata in (scope.messages().filter(id__gt=message_id, sender_type='AGENT', metadata__ai=True)
+                                  .order_by('id').values_list('id', 'metadata')[:8]):
+            answered.append(said_id)
+            if not (metadata or {}).get('lead_part'):
+                break
         row.summary_ids = [i for i in row.summary_ids if i != message_id]
-        row.excluded_ids = [*row.excluded_ids, message_id, *([answered] if answered else [])]
+        row.excluded_ids = [*row.excluded_ids, message_id, *answered]
         row.version += 1
         row.save(update_fields=['summary_ids', 'excluded_ids', 'version', 'updated_at'])
     return True

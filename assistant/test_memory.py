@@ -1426,6 +1426,17 @@ class ErasureTests(Base):
         self.assertTrue(memory.forget_fact(self.scope(), fact.id))
         self.assertEqual(self.quotes(), [])
 
+    def test_forgetting_a_quote_takes_an_answer_sent_in_pieces_whole(self):
+        asked = self.say('quiero mudarme a Lima el otro año')
+        self.summarized(asked)
+        first = self.say('Lima es buena idea.', 'AGENT', lead_part=True)
+        last = self.say('Te ayudo a planearlo.', 'AGENT')
+        after = self.say('Otra cosa.', 'AGENT')
+        self.assertTrue(memory.forget_quote(self.scope(), asked.id))
+        excluded = self.scope().row().excluded_ids
+        self.assertTrue({asked.id, first.id, last.id} <= set(excluded))
+        self.assertNotIn(after.id, excluded)
+
     def test_forget_during_a_summary_run_wins(self):
         self.chat(8)
         AssistantMemory.objects.filter(pk=self.row.pk).update(summary_through_id=0)

@@ -20,6 +20,10 @@ DEFAULTS = {
     'CONFIO_ASSISTANT_FALLBACK_MODEL': 'gpt-6-luna',  # also answers JSON-schema calls and hosted web searches
     # Screen cards beside a Gemini answer: one short pass whose only tool is navigate.
     'CONFIO_ASSISTANT_CARD_MODEL': 'gpt-6-luna',
+    # A plain answer goes out as a few short messages, a value to copy alone (assistant/split.py). The floor is the
+    # first build that shows them all at once (it reads the thread again after a reply); '' = every build.
+    'CONFIO_ASSISTANT_SPLIT_REPLIES': True,
+    'CONFIO_ASSISTANT_SPLIT_MIN_APP_VERSION': '5.4.8',   # 5.4.7 shipped before the re-read (2026-12-07)
     # Only the analyze_finances tool reaches the frontier model.
     'CONFIO_ASSISTANT_ANALYSIS_MODEL': 'gpt-6.2-sol',
     'CONFIO_ASSISTANT_ANALYSIS_REASONING_EFFORT': 'medium',

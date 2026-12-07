@@ -61,6 +61,8 @@ class AskOutcome:
     transcript: str | None = None
     # The turn changed the user's data (e.g. categorized movements).
     data_changed: bool = False
+    # A plain answer sent as several messages (assistant/split.py): the ones before reply_message, in order.
+    lead_parts: list = field(default_factory=list)
 
 
 def _resolve_tz(tz_name, phone_country):
@@ -377,6 +379,50 @@ def card_actions(actions):
             or all(a.get(key) == value for key, value in SHORT_TOPUP_FORM.items())]
 
 
+# What an earlier piece of a split answer carries over from the answer: the marks that erase it with a link,
+# and the one that keeps stored data out of later turns. Never a card, a chip or a question.
+_PART_MARKS = ('whatsapp_read', 'whatsapp_follow', 'gmail_read', 'gmail_follow', 'recalled')
+
+
+def _recent(conversation, count):
+    """The last `count` messages, oldest first. The earlier pieces of an answer sent in pieces don't count: they come
+    along with their last piece, so splitting never shortens what the model remembers."""
+    from .split import MAX_PIECES
+    kept, counted = [], 0
+    for message in conversation.messages.order_by('-created_at', '-id')[:count * MAX_PIECES]:
+        if not (message.metadata or {}).get('lead_part'):
+            if counted == count:
+                break
+            counted += 1
+        kept.append(message)
+    kept.reverse()
+    return kept
+
+
+def _split_reply(body, metadata, result, meta):
+    """A plain answer goes out as the short messages the model laid out (assistant/split.py). Anything that binds
+    to the reply (a card, a chip, a question to answer, a proposal) keeps it one message."""
+    if not conf.get('CONFIO_ASSISTANT_SPLIT_REPLIES') or not _split_build(meta):
+        return [body]
+    if (metadata.get('actions') or result.actions or result.payment_intent or result.rule_proposal
+            or result.pending_action or result.pending_watch or result.pending_categorization
+            or getattr(result, 'whatsapp_card', False) or metadata.get('payment_intent')):
+        return [body]
+    from . import split
+    return split.pieces(body) or [body]
+
+
+def _split_build(meta):
+    """Builds that show every piece at once (they read the thread again after a reply). Unset: every build, older ones
+    showing the first piece at once and the rest at the next look at the thread."""
+    from users.paid_offers import _version
+    floor = _version(str(conf.get('CONFIO_ASSISTANT_SPLIT_MIN_APP_VERSION') or ''))
+    if floor is None:
+        return True
+    version = _version(str((meta or {}).get('HTTP_X_CONFIO_VERSION', '') or ''))
+    return version is not None and version >= floor
+
+
 def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='', tz_name=None,
         can_navigate=True, request_meta=None, guide_step='', pending_message=None, photo=None):
     """Answer `body` (or a voice note: audio=(base64, mime, duration_ms)) in
@@ -585,8 +631,7 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         # replies) and without personal tools, the answer can't touch the case.
         history = [user_message]
     else:
-        history = list(conversation.messages.order_by('-created_at')[:conf.get('CONFIO_ASSISTANT_HISTORY_MESSAGES')])
-        history.reverse()
+        history = _recent(conversation, conf.get('CONFIO_ASSISTANT_HISTORY_MESSAGES'))
     started = time.monotonic()
     # "recuerda…" / "olvida…": the write and its confirmation are code's. Read
     # after `history`, so nothing that arrives meanwhile becomes the message answered.
@@ -816,6 +861,7 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
     with transaction.atomic():
         lock_user(user)
         reply = None
+        lead_parts = []
         if not waiting and is_human_mode(conversation, thread_state(conversation)):
             # The team took the thread after the last look: nothing from the assistant, the message is theirs.
             _retire_unshown(result.payment_intent)
@@ -863,7 +909,15 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
                 metadata.pop('payment_intent', None)
                 metadata.pop('rule_proposal', None)
                 result.actions = metadata['actions'] = []
-            reply = _append(conversation, sender_type='AGENT', body=body, metadata=metadata)
+            # The first-steps card shows `reply` alone: its answers stay whole.
+            parts = (_split_reply(body, metadata, result, viewer.request_meta)
+                     if not waiting and not guide_step else [body])
+            for part in parts[:-1]:
+                # The earlier pieces of a plain answer: its privacy marks too, so an unlink erases them with it.
+                lead = {key: metadata[key] for key in _PART_MARKS if metadata.get(key)}
+                lead_parts.append(_append(conversation, sender_type='AGENT', body=part,
+                                          metadata={**lead, 'ai': True, 'actions': [], 'lead_part': True}))
+            reply = _append(conversation, sender_type='AGENT', body=parts[-1], metadata=metadata)
             if result.pending_action:
                 try:
                     confirm.store(conversation, viewer, result.pending_action, reply)
@@ -888,6 +942,9 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         reply.refresh_from_db()  # outside a transaction that ran now: what is returned is what is kept
         if (reply.metadata or {}).get('gmail_erased'):
             result.actions = []  # blanked by a disconnect mid-answer: no card beside it either
+    if lead_parts:
+        # What is kept now (an unlink mid-answer blanks every piece), never the words as first written.
+        lead_parts = list(SupportMessage.objects.filter(pk__in=[part.pk for part in lead_parts]).order_by('id'))
     if reply is None:
         if line:
             memory.note_to_thread(conversation, line, user_message.id)   # it happened: said all the same
@@ -904,7 +961,7 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         return AskOutcome(user_message=user_message, reply_message=None, mode='HUMAN',
                           remaining_turns=remaining - 1, transcript=transcript, data_changed=bool(result.writes))
     if turn_context is not None:
-        memory.after_reply(conversation, turn_context.forgot, reply)
+        memory.after_reply(conversation, turn_context.forgot, reply, also=lead_parts)
     if result.payment_intent and not _attach(result.payment_intent['id'], reply, line, confirm.language([clean]),
                                              also=_writes_said(result, confirm.language([clean]))):
         result.actions = []
@@ -933,7 +990,7 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         memory.schedule_summary(conversation)
 
     return AskOutcome(user_message=user_message, reply_message=reply, actions=result.actions,
-                      mode='HUMAN' if waiting else 'AI',
+                      lead_parts=lead_parts, mode='HUMAN' if waiting else 'AI',
                       remaining_turns=remaining - 1, transcript=transcript, data_changed=bool(result.writes))
 
 
