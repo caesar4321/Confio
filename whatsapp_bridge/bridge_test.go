@@ -659,3 +659,44 @@ func TestNameIsTheSavedOneEvenWhenTheChatIsALid(t *testing.T) {
 		t.Errorf("own message, nothing saved: got %q", got)
 	}
 }
+
+func TestReadOfNamesTheChatByItsNumber(t *testing.T) {
+	at := time.Unix(1765100000, 0)
+	pn := types.NewJID("59170000001", types.DefaultUserServer)
+	lid := types.NewJID("123456789", types.HiddenUserServer)
+	none := func(types.JID) types.JID { return types.EmptyJID }
+	known := func(j types.JID) types.JID {
+		if j == lid {
+			return pn
+		}
+		return types.EmptyJID
+	}
+	want := pn.String()
+	if data, ok := readOf(pn, types.EmptyJID, at, none); !ok || data["chat"] != want || data["at"] != at.Unix() {
+		t.Fatalf("a number: %v %v", data, ok)
+	}
+	if data, ok := readOf(lid, pn, at, none); !ok || data["chat"] != want {
+		t.Fatalf("a LID with its number alongside: %v %v", data, ok)
+	}
+	if data, ok := readOf(lid, types.EmptyJID, at, known); !ok || data["chat"] != want {
+		t.Fatalf("a LID the store knows: %v %v", data, ok)
+	}
+	if data, ok := readOf(lid, types.EmptyJID, at, none); !ok || data["lid"] != lid.String() || data["chat"] != nil {
+		t.Fatalf("a LID with no number goes by its LID, as incoming() keeps it: %v %v", data, ok)
+	}
+	if data, _ := readOf(lid, pn, at, none); data["lid"] != lid.String() {
+		t.Fatalf("both forms: %v", data)
+	}
+	if _, ok := readOf(lid, types.EmptyJID, at, none, "123456789"); ok {
+		t.Fatal("her own LID chat must not be sent")
+	}
+	if _, ok := readOf(types.NewJID("120363000000", types.GroupServer), types.EmptyJID, at, none); ok {
+		t.Fatal("a group must not be sent")
+	}
+	if _, ok := readOf(pn, types.EmptyJID, at, none, "59170000001"); ok {
+		t.Fatal("her own chat must not be sent")
+	}
+	if _, ok := readOf(pn, types.EmptyJID, time.Time{}, none); ok {
+		t.Fatal("no time, nothing")
+	}
+}

@@ -17,6 +17,7 @@ sendWhatsAppDraft. No assistant tool may send a draft (founder rule: the assista
 import hashlib
 import json
 import logging
+import math
 import re
 import time
 import unicodedata
@@ -629,6 +630,8 @@ def _on_event(event):
         _arrived(link, data)
     elif kind == 'history':
         _past(link, data)
+    elif kind == 'read':
+        _read(link, data)
 
 
 def _queue_logout(link_id, grant):
@@ -1122,16 +1125,70 @@ def sync(link_id):
     _mine(link).update(last_sync_at=timezone.now())
     if found and _mine(link).filter(state=WhatsAppLink.State.LINKED).exclude(reason='unlinking').exists():
         from . import chat
-        # Confío IA says it in the conversation, with replies to pick. One that only grew the open post of its
-        # chat (chat._merge) is not pushed again: she was told minutes ago and has not answered yet.
-        found = [(notice, replies) for notice, replies in found if not chat.tell(link, notice, replies)]
-        if found:
-            title, words = _push(found)
+        # Confío IA says it in the conversation, with replies to pick, without a push: WhatsApp's own notification
+        # just told her (founder 2026-12-07: "do only what WhatsApp cannot"). Only something urgent is pushed now;
+        # the rest is pushed when it is worth it (whatsapp_link.followups: still unanswered 3 hours later, before
+        # its date) or told in «Tu día». One that only grew the open post of its chat (chat._merge) is not pushed.
+        # Something urgent is pushed even when it only grew an open post: that post was told without a push.
+        told = [(notice, replies, chat.tell(link, notice, replies)) for notice, replies in found]
+        found = [(notice, replies) for notice, replies, merged in told if not merged]
+        posted = set(WhatsAppNotice.objects.filter(pk__in=[notice.pk for notice, _r, _m in told],
+                                                   told_at__isnull=False).values_list('pk', flat=True))
+        urgent = [(notice, replies) for notice, replies, _merged in told
+                  if notice.kind == WhatsAppNotice.Kind.URGENT and notice.pk in posted]  # never a push to nothing
+        if urgent:
+            title, words = _push(urgent)
             _notify(link.user, words, {'kind': 'messages'}, title=title)  # it opens the conversation
         if not _mine(link).filter(state=WhatsAppLink.State.LINKED).exclude(reason='unlinking').exists():
             _forget_pushes(link.user_id, kind='messages')  # unlinked while it was being told: it goes too
     if WhatsAppInbox.objects.filter(link=link, from_me=False, looked_at__isnull=True).exists():
         _queue_sync(link.pk)
+
+
+WEEKDAYS = ('lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo')
+READS_ON = 30 * 86400  # how long one read receipt shows this link's bridge sends them
+
+
+def _read_key(link, chat_id):
+    return f'whatsapp-link:read:{_chat_key(link, chat_id)}'
+
+
+def reads_known(link) -> bool:
+    """This link's phone has told us of a read lately: a notice with no seen_at was not read (else: unknown)."""
+    return bool(cache.get(f'whatsapp-link:reads-on:{link.pk}:{link.grant}'))
+
+
+def _seen_at(link, chat_id, message_at):
+    """She read that chat on her phone after its newest message (a read that came before the look made the notice:
+    she often reads it within the batch's seconds)."""
+    read = cache.get(_read_key(link, chat_id))
+    if isinstance(read, (int, float)) and message_at and read >= message_at:
+        return datetime.fromtimestamp(read, tz=dt_timezone.utc)
+    return None
+
+
+def _read(link, data):
+    """She read a chat on her phone (the bridge's read receipt, or the chat marked read): its open notices told up to
+    then were seen. Only the chat and the time come: never a message."""
+    # The chat by its number, and by its LID too: a chat whose number was unknown is kept under its LID.
+    chats = {str(value) for value in (data.get('chat'), data.get('lid')) if isinstance(value, str) and value}
+    at = data.get('at')
+    if (link.state != WhatsAppLink.State.LINKED or not chats or isinstance(at, bool)
+            or not isinstance(at, (int, float)) or not math.isfinite(at) or at <= 0):
+        return
+    now = timezone.now()
+    at = min(float(at), now.timestamp())
+    cache.set(f'whatsapp-link:reads-on:{link.pk}:{link.grant}', 1, READS_ON)
+    for chat_id in chats:
+        key = _read_key(link, chat_id)
+        if at > (cache.get(key) or 0):
+            cache.set(key, at, 2 * 86400)
+    read_at = datetime.fromtimestamp(at, tz=dt_timezone.utc)
+    for notice in WhatsAppNotice.objects.filter(link=link, seen_at__isnull=True, resolved_at__isnull=True,
+                                                dismissed=False, created_at__gte=now - timedelta(days=2)):
+        data = _unseal(notice.sealed, {}) or {}
+        if data.get('jid') in chats and (data.get('at') or 0) <= at:
+            WhatsAppNotice.objects.filter(pk=notice.pk, seen_at__isnull=True).update(seen_at=read_at)
 
 
 def _store(link, taken) -> list:
@@ -1160,7 +1217,13 @@ def _store(link, taken) -> list:
                                          if any(_business(data) == mark for _pk, data in rows)), ''),
                        'preview': preview, 'at': last.get('at') or 0, 'conversation': lines,
                        'rows': ','.join(str(pk) for pk, _data in rows)})
-    verdicts = classify.important([{'chat': row['name'], 'conversation': row['conversation']} for row in looked])
+    from .followups import zone_of
+    zone = zone_of(link.user)
+    now = timezone.now()
+    local = now.astimezone(zone)
+    today = f'{local:%Y-%m-%d} ({WEEKDAYS[local.weekday()]}) {local:%H:%M}'
+    verdicts = classify.important([{'chat': row['name'], 'conversation': row['conversation']} for row in looked],
+                                  today=today)
     found = []
     with transaction.atomic():
         if _mine(link).select_for_update().filter(state=WhatsAppLink.State.LINKED).first() is None:
@@ -1176,16 +1239,39 @@ def _store(link, taken) -> list:
             # The messages of this look, not their words: the same words in a later message are told again.
             key = _key(str(link.user_id), str(link.grant), row['chat'], 'rows', row['rows'])
             when = timezone.localtime(datetime.fromtimestamp(row['at'], tz=dt_timezone.utc)) if row['at'] else None
+            due_at, all_day = classify.due(verdict.get('when'), zone, now)
             _notice, made = WhatsAppNotice.objects.get_or_create(link=link, source_key=key, defaults={
-                'kind': verdict['kind'], 'notified_at': timezone.now(),
+                'kind': verdict['kind'], 'notified_at': now,
+                # A business never waits for her answer: nothing of it is reminded but its date.
+                'waits': bool(verdict.get('waits')) and not row['business'], 'business': bool(row['business']),
+                'due_at': due_at, 'due_all_day': all_day, 'seen_at': _seen_at(link, row['chat'], row['at']),
                 'sealed': _seal({'chat': row['name'], 'jid': row['chat'], 'phone': row['phone'],
                                  'preview': row['preview'], 'summary': verdict['summary'],
                                  'business': row['business'],
+                                 # The replies it was told with: the 3-hour reminder offers them again.
+                                 'replies': verdict.get('replies') or [],
                                  # The newest message's own time: a reply of hers after it settles a follow-up.
                                  'at': int(row['at'] or 0),
                                  'time': when.strftime('%H:%M') if when else ''})})
             if made:
+                # The newest look at a chat decides its date (moved, or cancelled: none): older ones it could read
+                # (told within the context it was given) lose theirs; the same date already reminded is not again.
+                for older in WhatsAppNotice.objects.filter(link=link, due_at__gte=now - timedelta(days=1),
+                                                           created_at__gte=_context_since()).exclude(pk=_notice.pk):
+                    if (_unseal(older.sealed, {}) or {}).get('jid') != row['chat']:
+                        continue
+                    if older.reminded_at and older.due_at == due_at:
+                        WhatsAppNotice.objects.filter(pk=_notice.pk).update(reminded_at=older.reminded_at)
+                    WhatsAppNotice.objects.filter(pk=older.pk).update(due_at=None, due_all_day=False)
                 found.append((_notice, verdict.get('replies') or []))
+    # A read that landed while these were being written: seen too.
+    for notice, _replies in found:
+        if notice.seen_at is None:
+            data = _unseal(notice.sealed, {}) or {}
+            seen = _seen_at(link, data.get('jid') or '', data.get('at') or 0)
+            if seen:
+                WhatsAppNotice.objects.filter(pk=notice.pk, seen_at__isnull=True).update(seen_at=seen)
+                notice.seen_at = seen
     return found
 
 

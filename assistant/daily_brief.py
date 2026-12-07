@@ -172,18 +172,32 @@ def _gave_up_key(user_id, day):
 def _whatsapp_items(link, now):
     from whatsapp_link import service
     from whatsapp_link.models import WhatsAppNotice
+    from django.db.models import Case, IntegerField, Q, Value, When
+    from whatsapp_link.followups import due_when, zone_of
     since = now - LOOKBACK
-    rows = (WhatsAppNotice.objects.filter(link=link, dismissed=False, created_at__gte=now - timedelta(days=OPEN_DAYS))
-            .order_by('-created_at')[:40])
+    # What is coming today or tomorrow first, whenever it was written (founder 2026-12-07: what WhatsApp does not
+    # push is gathered here).
+    rows = (WhatsAppNotice.objects.filter(link=link, dismissed=False)
+            .filter(Q(created_at__gte=now - timedelta(days=OPEN_DAYS))
+                    | Q(due_at__gte=now - timedelta(hours=12), due_at__lte=now + timedelta(days=2)))
+            # Coming within two days first, then the newest: a far date never crowds out today's.
+            .annotate(soon=Case(When(due_at__gte=now - timedelta(hours=12), due_at__lte=now + timedelta(days=2),
+                                     then=Value(0)), default=Value(1),
+                                output_field=IntegerField()))
+            .order_by('soon', '-created_at')[:40])
+    zone = zone_of(link.user) if any(notice.due_at for notice in rows) else None
     items = []
     for notice in rows:
         is_open = notice.resolved_at is None
-        if notice.created_at < since and not is_open:
+        coming = notice.due_at is not None and notice.due_at >= now - timedelta(hours=12)
+        if notice.created_at < since and not is_open and not coming:
             continue  # old and settled: not part of this morning
         data = service._unseal(notice.sealed, {}) or {}
         said = _no_long_numbers(service.push_snippet(data, 140))
         items.append({'chat': service._push_name(data.get('chat')), 'tipo': notice.kind,
                       'dice': said or None, 'pendiente': is_open,
+                      'espera_respuesta': bool(notice.waits and is_open),
+                      'cuando': due_when(notice, now, zone) if notice.due_at and notice.due_at >= now else None,
                       'llego': 'desde ayer' if notice.created_at >= since else 'hace días'})
         if len(items) >= MAX_ITEMS:
             break

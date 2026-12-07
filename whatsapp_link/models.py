@@ -80,6 +80,16 @@ class WhatsAppNotice(models.Model):
     followups = models.PositiveSmallIntegerField(default=0)
     followed_at = models.DateTimeField(null=True, blank=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
+    # What makes a push worth sending (founder 2026-12-07: "do only what WhatsApp cannot"): whether the contact waits
+    # for her answer (one reminder 3 hours later if still unanswered), when what the chat is about happens (a cita, a
+    # delivery, a payment: one reminder before it), and when she read the chat on her phone (the bridge's read
+    # receipt: "lo leíste y no respondiste").
+    waits = models.BooleanField(default=False)
+    business = models.BooleanField(default=False)  # the sealed mark, as a column: settled, never reminded of a wait
+    due_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    due_all_day = models.BooleanField(default=False)  # the day is known, not the hour
+    reminded_at = models.DateTimeField(null=True, blank=True)
+    seen_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['link', 'source_key'], name='whatsapp_notice_once')]

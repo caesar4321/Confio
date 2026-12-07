@@ -258,6 +258,18 @@ func (b *bridge) handle(d *device, raw any) {
 		// Counts only: never a number or a message.
 		log.Printf("link %s: history %s chunk %d: %d conversations, %d kept", d.link, evt.Data.GetSyncType(),
 			evt.Data.GetChunkOrder(), len(evt.Data.GetConversations()), len(rows))
+	case *events.Receipt:
+		// She read a chat on her phone (her own device's read receipt): Django tells "lo leíste y no respondiste"
+		// from "aún no lo abriste". Only the chat and when: never a message.
+		if !evt.IsFromMe || evt.IsGroup || (evt.Type != types.ReceiptTypeRead && evt.Type != types.ReceiptTypeReadSelf) {
+			return
+		}
+		b.read(ctx, d, evt.Chat, evt.RecipientAlt, evt.Timestamp)
+	case *events.MarkChatAsRead:
+		if evt.FromFullSync || evt.Action == nil || !evt.Action.GetRead() {
+			return
+		}
+		b.read(ctx, d, evt.JID, types.EmptyJID, evt.Timestamp)
 	case *events.LoggedOut:
 		// Removed from Dispositivos vinculados on the phone, or WhatsApp ended the session.
 		log.Printf("link %s: logged out by WhatsApp (on connect: %v)", d.link, evt.OnConnect)
@@ -276,6 +288,30 @@ func (b *bridge) handle(d *device, raw any) {
 		log.Printf("link %s: stream replaced (another process with the same keys)", d.link)
 	case *events.ConnectFailure:
 		log.Printf("link %s: connect failure %v", d.link, evt.Reason)
+	}
+}
+
+// read: a one-to-one chat she read on her phone, by its number (as incoming() names it), for Django.
+func (b *bridge) read(ctx context.Context, d *device, chat, alt types.JID, at time.Time) {
+	b.mu.Lock()
+	quiet := d.refused || d.dropping
+	b.mu.Unlock()
+	if quiet {
+		return
+	}
+	own := []string{d.client.Store.GetLID().User}
+	if d.client.Store.ID != nil {
+		own = append(own, d.client.Store.ID.User)
+	}
+	number := func(lid types.JID) types.JID {
+		pn, err := d.client.Store.LIDs.GetPNForLID(ctx, lid)
+		if err != nil {
+			return types.EmptyJID
+		}
+		return pn
+	}
+	if data, ok := readOf(chat, alt, at, number, own...); ok {
+		b.enqueue(ctx, d.link, d.grant, "read", data)
 	}
 }
 

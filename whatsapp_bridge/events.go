@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -262,6 +263,37 @@ func incoming(ctx context.Context, nameFn func(types.MessageInfo) string, evt *e
 		"id": string(info.ID), "at": info.Timestamp.Unix(), "from_me": info.IsFromMe,
 		"business": businessOf(info),
 	}, true
+}
+
+// readOf: the chat she read, by its number as incoming() names it (a LID resolved to its number), and when. Only a
+// person's one-to-one chat, never her own chat; nothing when the number is unknown.
+func readOf(chat, alt types.JID, at time.Time, number func(types.JID) types.JID, own ...string) (map[string]any, bool) {
+	chat = chat.ToNonAD()
+	data := map[string]any{"at": at.Unix()}
+	if chat.Server == types.HiddenUserServer {
+		// incoming() keeps a chat under its LID when its number is unknown: Django matches either.
+		if slices.Contains(own, chat.User) {
+			return nil, false
+		}
+		data["lid"] = chat.String()
+		if alt.Server == types.DefaultUserServer {
+			chat = alt.ToNonAD()
+		} else {
+			chat = number(chat).ToNonAD()
+		}
+		if chat.Server != types.DefaultUserServer || chat.User == "" {
+			chat = types.EmptyJID
+		}
+	} else if chat.Server != types.DefaultUserServer || chat.User == "" {
+		return nil, false
+	}
+	if at.IsZero() || (!chat.IsEmpty() && slices.Contains(own, chat.User)) {
+		return nil, false
+	}
+	if !chat.IsEmpty() {
+		data["chat"] = chat.String()
+	}
+	return data, true
 }
 
 // businessOf: how WhatsApp marks the sender, for Django. "api" when the messages are written by a provider or

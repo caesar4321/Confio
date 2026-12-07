@@ -153,39 +153,58 @@ def _merge(link, notice, data, lines, actions) -> bool:
     return True
 
 
-FOLLOW_WORDS = {
-    'reply': '«{name}» sigue esperando tu respuesta',
-    'appointment': 'La cita que te escribió «{name}»',
-    'payment': 'El cobro o pago que te escribió «{name}»',
-    'urgent': 'Lo que te escribió «{name}»',
-}
-
-
 def follow_up(link, items, now, zone):
-    """ONE follow-up message for everything of hers still open and due now (whatsapp_link.followups): [(notice,
-    number)], each named. Plain text with an answer button for the first, never the notice
-    card (that card draws the original message and hides this text). Tagged like every WhatsApp post: it goes with
-    the link."""
+    """ONE reminder for everyone still waiting for her answer 3 hours later (whatsapp_link.followups): [notice], each
+    named with how long they have waited and whether she read it on her phone. The replies the first was told with,
+    and "Otro…": answered right here. Plain text, never the notice card (that card draws the original message and
+    hides this text). Tagged like every WhatsApp post: it goes with the link."""
     from assistant.gmail.followups import when_words
+
+    from .followups import seen_words
 
     def line(notice):
         data = service._unseal(notice.sealed, {})
-        lead = FOLLOW_WORDS.get(notice.kind, 'Lo que te escribió «{name}»').format(name=_name(data.get('chat')))
-        return lead, f'«{_quote(data.get("preview"), 160)}»', when_words(notice.created_at, now, zone)
+        seen = {'leído': ', lo leíste en tu teléfono', 'no abierto': ', todavía no lo abriste'}.get(
+            seen_words(notice, link), '')
+        return _name(data.get('chat')), f'«{_quote(data.get("preview"), 160)}»', \
+            f'{when_words(notice.created_at, now, zone)}{seen}'
 
-    first = items[0][0]
+    first = items[0]
     if len(items) == 1:
-        lead, quote, when = line(first)
-        lines = [f'{lead} (te escribió {when}):', quote, '¿Qué le respondo?']
+        name, quote, when = line(first)
+        lines = [f'«{name}» sigue esperando tu respuesta (te escribió {when}):', quote, '¿Qué le respondo?']
     else:
-        lines = ['Siguen pendientes en tu WhatsApp:']
-        for notice, _number in items:
-            lead, quote, when = line(notice)
-            lines.append(f'• {lead} ({when}): {quote}')
+        lines = ['Siguen esperando tu respuesta en WhatsApp:']
+        for notice in items:
+            name, quote, when = line(notice)
+            lines.append(f'• «{name}» ({when}): {quote}')
         lines.append(f'¿Qué le respondo a «{_name(service._unseal(first.sealed, {}).get("chat"))}»?')
-    actions = [{'type': 'whatsapp_other', 'target': str(first.pk), 'label': 'Otro…'}]
-    tag = 'whatsapp-followup:' + ','.join(f'{notice.pk}.{number}' for notice, number in items)
+    replies = (service._unseal(first.sealed, {}) or {}).get('replies') or []
+    actions = [{'type': 'whatsapp_reply', 'target': str(first.pk), 'label': reply}
+               for reply in replies[:3] if isinstance(reply, str) and reply]
+    actions.append({'type': 'whatsapp_other', 'target': str(first.pk), 'label': 'Otro…'})
+    tag = 'whatsapp-followup:' + ','.join(f'{notice.pk}.1' for notice in items)
     return _post(link.user, '\n'.join(lines), tag[:200], actions)
+
+
+REMIND_WHAT = {
+    'appointment': 'tu cita con «{name}»',
+    'delivery': 'la entrega de «{name}»',
+    'order': 'lo de tu pedido con «{name}»',
+    'payment': 'el pago con «{name}»',
+}
+
+
+def remind(link, notice, now, zone):
+    """ONE reminder before what a chat set a date for (whatsapp_link.followups): what and when, on her clock, and
+    what they wrote. "Otro…" writes to them from here."""
+    from .followups import due_when
+    data = service._unseal(notice.sealed, {})
+    what = REMIND_WHAT.get(notice.kind, 'lo que quedaste con «{name}»').format(name=_name(data.get('chat')))
+    lines = [f'Te recuerdo: {what} es {due_when(notice, now, zone)}.',
+             f'Te escribió: «{_quote(data.get("preview"), 160)}»', '¿Quieres que le escriba algo?']
+    actions = [{'type': 'whatsapp_other', 'target': str(notice.pk), 'label': 'Otro…'}]
+    return _post(link.user, '\n'.join(lines), f'whatsapp-due:{notice.pk}', actions)
 
 
 def prepare(user, text=None, *, notice_id=None, chat=None, phone=None, instructions=None):

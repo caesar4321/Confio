@@ -14,7 +14,7 @@ class BusinessSenderTests(LinkTestBase):
     def setUp(self):
         super().setUp()
         self.verdict = {'kind': 'reply', 'summary': 'Pide tus datos'}
-        self.patch('whatsapp_link.classify.important', side_effect=lambda rows: [dict(self.verdict) for _ in rows])
+        self.patch('whatsapp_link.classify.important', side_effect=lambda rows, **_kw: [dict(self.verdict) for _ in rows])
         self.link, self.sent = self.linked(), 0
 
     def look(self, business, kind='reply', history=False):

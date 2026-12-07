@@ -202,7 +202,7 @@ class MessageTests(LinkTestBase):
     def setUp(self):
         super().setUp()
         self.important = self.patch('whatsapp_link.classify.important',
-                                    side_effect=lambda rows: [{'kind': 'order', 'summary': 'Pedido listo'}
+                                    side_effect=lambda rows, **_kw: [{'kind': 'order', 'summary': 'Pedido listo'}
                                                               for _ in rows])
 
     def test_a_message_waits_sealed_then_one_look_keeps_the_important(self):
@@ -222,7 +222,7 @@ class MessageTests(LinkTestBase):
         notice = service.status(self.user)['notices'][0]
         self.assertEqual((notice['chat'], notice['kind'], notice['summary']), ('Farmacia Central', 'order', 'Pedido listo'))
         self.assertFalse(WhatsAppInbox.objects.filter(looked_at__isnull=True).exists())  # kept only as context
-        self.pushes.assert_called_once()
+        self.pushes.assert_not_called()  # WhatsApp itself just notified her (2026-12-07): told in the chat only
 
     def test_a_failed_look_keeps_the_messages_for_the_next(self):
         link = self.linked()
@@ -230,7 +230,7 @@ class MessageTests(LinkTestBase):
         self.important.side_effect = RuntimeError('model down')
         service.sync(link.pk)
         self.assertEqual(WhatsAppInbox.objects.count(), 1)
-        self.important.side_effect = lambda rows: [{'kind': 'order', 'summary': 'Pedido listo'} for _ in rows]
+        self.important.side_effect = lambda rows, **_kw: [{'kind': 'order', 'summary': 'Pedido listo'} for _ in rows]
         service.sync(link.pk)
         self.assertFalse(WhatsAppInbox.objects.filter(looked_at__isnull=True).exists())
         self.assertEqual(WhatsAppNotice.objects.count(), 1)
@@ -278,7 +278,7 @@ class MessageTests(LinkTestBase):
 
     def test_unimportant_messages_leave_nothing(self):
         link = self.linked()
-        self.important.side_effect = lambda rows: [None for _ in rows]
+        self.important.side_effect = lambda rows, **_kw: [None for _ in rows]
         self.message(link)
         service.sync(link.pk)
         self.assertFalse(WhatsAppNotice.objects.exists())
@@ -562,14 +562,19 @@ class BridgeClientTests(TestCase):
 class ChatTests(LinkTestBase):
     """WhatsApp in the Confío IA conversation (whatsapp_link/chat.py)."""
 
+    KIND = 'order'  # not pushed on arrival (2026-12-07); PushTests runs these as 'urgent', the one that is
+
     def setUp(self):
         super().setUp()
         from users.models import Account
         Account.objects.create(user=self.user, account_type='personal', account_index=0)
-        self.important = self.patch('whatsapp_link.classify.important', side_effect=lambda rows: [
-            {'kind': 'order', 'summary': 'Pedido listo', 'replies': ['Paso a las 5', 'Gracias, ¿hasta qué hora?']}
+        self.important = self.patch('whatsapp_link.classify.important', side_effect=lambda rows, **_kw: [
+            {'kind': self.KIND, 'summary': 'Pedido listo', 'replies': ['Paso a las 5', 'Gracias, ¿hasta qué hora?']}
             for _ in rows])
         self.link = self.linked()
+
+    def arrival_pushes(self, looks=1):
+        return looks if self.KIND == 'urgent' else 0  # urgent: each look, even one that grew the open post
 
     def thread(self):
         from inbox.models import SupportMessage
@@ -583,7 +588,7 @@ class ChatTests(LinkTestBase):
         told = [m for m in self.thread() if str(m.metadata.get('notice', '')).startswith('whatsapp-notice:')]
         self.assertEqual(len(told), 1)
         self.assertIn('«Háblame que necesitas para hoy»\n«Pásame el pedido xfavor»', told[0].body)
-        self.assertEqual(self.pushes.call_count, 1)
+        self.assertEqual(self.pushes.call_count, self.arrival_pushes(looks=2))
 
     def test_an_important_message_is_told_in_the_conversation_with_replies(self):
         self.message(self.link)
@@ -597,7 +602,7 @@ class ChatTests(LinkTestBase):
         self.assertEqual([a['label'] for a in told.metadata['actions'][1:]],
                          ['Paso a las 5', 'Gracias, ¿hasta qué hora?', 'Otro…'])
         self.assertEqual(told.metadata['actions'][-1]['type'], 'whatsapp_other')
-        self.assertEqual(self.pushes.call_args.args[2], {'kind': 'messages'})  # the push opens the conversation
+        self.assertEqual(self.pushes.call_count, self.arrival_pushes())
         before = len(self.thread())
         self.message(self.link)  # delivered again
         service.sync(self.link.pk)
@@ -1213,8 +1218,10 @@ class HistoryTests(ChatTests):
 
 
 class PushTests(ChatTests):
-    """The push for an important message says who wrote and what; it goes with the link and with the messages."""
+    """The push for something urgent (the only one on arrival) says who wrote and what; it goes with the link and
+    with the messages."""
 
+    KIND = 'urgent'
     SOFIA = '59170000002@s.whatsapp.net'
 
     def pushed(self):
