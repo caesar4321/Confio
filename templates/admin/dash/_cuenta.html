@@ -69,6 +69,13 @@
     .sa-tools a { color: var(--dash-brand); text-decoration: none; }
     .sa-tools a:hover { text-decoration: underline; }
 
+    .sa-legacy { margin: 40px 0 0; border: 1px solid var(--dash-line); border-radius: 12px; padding: 0 18px; }
+    .sa-legacy > summary { cursor: pointer; padding: 14px 0; font-size: 15px; font-weight: 600; color: var(--dash-ink); }
+    .sa-legacy > summary small { font-weight: 400; color: var(--dash-muted); margin-left: 8px; }
+    .sa-legacy[open] { padding-bottom: 18px; }
+    .sa-legacy .sa-section { margin-top: 8px; }
+    .sa-funnel.no-split .sa-funnel-row { grid-template-columns: 130px minmax(0, 1fr) 52px; }
+
     @media (max-width: 1100px) { .sa-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
     @media (max-width: 767px) {
         .sa-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -82,11 +89,12 @@
 {% if smart_account is None %}
 <div class="alert-box critical">Cuenta inteligente figures are unavailable right now (the section failed to build; see the server log).</div>
 {% else %}
-{% with sa=smart_account f=smart_account.feature a=smart_account.accounts r=smart_account.revenue au=smart_account.automation b=smart_account.beneficiaries ops=smart_account.ops m=smart_account.money rec=smart_account.recurring ia=smart_account.ia %}
+{% with sa=smart_account f=smart_account.feature a=smart_account.accounts r=smart_account.revenue au=smart_account.automation b=smart_account.beneficiaries ops=smart_account.ops m=smart_account.money rec=smart_account.recurring ia=smart_account.ia inv=smart_account.invites u=smart_account.usage %}
 <div class="sa">
 
 <div class="sa-status">
     <span class="sa-badge {% if f.enabled %}on{% else %}crit{% endif %}">{% if f.enabled %}Enabled{% else %}Disabled{% endif %}</span>
+    {% if inv.free %}<span class="sa-badge on">Free, by invitation since {{ inv.launch_at|date:"j M Y" }} · {{ inv.per_person }} each</span>{% elif inv.on %}<span class="sa-badge crit">Invitation launch time unreadable</span>{% else %}<span class="sa-badge plain">Paid plan (invitation gate off)</span>{% endif %}
     <span class="sa-badge {% if f.canary %}on{% else %}warn{% endif %}">Canary: {% if f.canary == 'everyone' %}everyone{% else %}{{ f.canary }} user{{ f.canary|pluralize }}{% endif %}</span>
     <span class="sa-badge {% if f.factory %}on{% else %}crit{% endif %}">{% if f.factory %}Factory {{ f.factory|slice:":8" }}…{{ f.factory|slice:"-4:" }}{% else %}Factory not set{% endif %}</span>
     <span class="sa-badge {% if f.rails_offered %}on{% elif f.rails_offered is None %}warn{% endif %}">{% if f.rails_offered is None %}Payout rails unreadable{% elif f.rails_offered %}Payouts: {{ f.rails_offered|join:", " }}{% else %}No payout rail offered{% endif %}</span>
@@ -114,6 +122,28 @@
 
 {# ── KPI strip ─────────────────────────────────────────────────────── #}
 <div class="sa-kpis">
+    {% if inv.free %}
+    <div class="kpi kpi-hero">
+        <div class="kpi-label">Accounts open</div>
+        <div class="kpi-value"><a href="{{ a.all_url }}">{{ a.subscribers|intcomma }}</a></div>
+        <div class="kpi-sub">{{ inv.open_existing|intcomma }} existing users · {{ inv.open_invited|intcomma }} invited{% if a.cancel_pending %} · {{ a.cancel_pending|intcomma }} closing{% endif %}</div>
+    </div>
+    <div class="kpi">
+        <div class="kpi-label">Opened, 7 days</div>
+        <div class="kpi-value"><a href="{{ a.events_url }}">{{ a.new_subscribers|intcomma }}</a></div>
+        <div class="kpi-sub">{{ inv.opened_since|intcomma }} since it became free · {{ a.cancellations|intcomma }} cancelled in 7 days</div>
+    </div>
+    <div class="kpi">
+        <div class="kpi-label">Invitations used</div>
+        <div class="kpi-value"><a href="{{ inv.used_url }}">{{ inv.used|intcomma }}</a></div>
+        <div class="kpi-sub">{{ inv.used_window|intcomma }} in 7 days · {{ inv.inviters|intcomma }} inviter{{ inv.inviters|pluralize }}{% if inv.reserved %} · {{ inv.reserved|intcomma }} opening now{% endif %}</div>
+    </div>
+    <div class="kpi{% if u.open and not u.in_use %} warn{% endif %}">
+        <div class="kpi-label">Accounts in use</div>
+        <div class="kpi-value">{{ u.in_use|intcomma }}<span class="sa-note"> of {{ u.open|intcomma }}</span></div>
+        <div class="kpi-sub">{{ u.funded|intcomma }} hold money · {{ u.ruled|intcomma }} with a rule · {{ u.covered|intcomma }} with a beneficiary</div>
+    </div>
+    {% else %}
     <div class="kpi kpi-hero">
         <div class="kpi-label">Subscribers</div>
         <div class="kpi-value"><a href="{{ a.all_url }}">{{ a.subscribers|intcomma }}</a></div>
@@ -129,17 +159,20 @@
         <div class="kpi-value"><a href="{{ r.window.url }}">${{ r.window.usd|floatformat:2|intcomma }}</a></div>
         <div class="kpi-sub">30d ${{ r.rolling_30.usd|floatformat:2|intcomma }} · all time ${{ r.all.usd|floatformat:2|intcomma }}</div>
     </div>
+    {% endif %}
     <div class="kpi">
         <div class="kpi-label">Money in accounts</div>
         <div class="kpi-value">{% if m.total is not None %}${{ m.total|floatformat:2|intcomma }}{% else %}${{ m.dollars|floatformat:2|intcomma }}<span class="unknown"> +</span>{% endif %}</div>
         <div class="kpi-sub">{% if m.total is None %}{{ m.shares|floatformat:2|intcomma }} cUSD+ shares unpriced · {% endif %}{{ m.stock_accounts|intcomma }} with stocks · {{ m.crypto_accounts|intcomma }} with crypto</div>
     </div>
     {% with due=r.notices.payment_due|add:r.notices.in_notice|add:r.notices.sale_allowed %}
+    {% if not inv.free or due %}
     <div class="kpi{% if r.notices.sale_allowed %} crit{% elif due %} warn{% endif %}">
         <div class="kpi-label">Payment due / forced sale</div>
         <div class="kpi-value">{{ due|intcomma }}</div>
         <div class="kpi-sub">{{ r.notices.payment_due|intcomma }} due · {{ r.notices.in_notice|intcomma }} in notice · {{ r.notices.sale_allowed|intcomma }} sale allowed</div>
     </div>
+    {% endif %}
     {% endwith %}
     <div class="kpi{% if b.claims.executable %} warn{% endif %}">
         <div class="kpi-label">Inheritance claims pending</div>
@@ -147,7 +180,59 @@
         <div class="kpi-sub">{% if b.claims.executable %}{{ b.claims.executable|intcomma }} executable now{% elif b.claims.soonest %}next {{ b.claims.soonest|date:"j M" }}{% else %}none running{% endif %}</div>
     </div>
 </div>
-<p class="sa-note" style="margin:8px 2px 0;">MRR counts renewing (active) subscribers at the {{ rec.price_source }} price: monthly ${{ rec.prices.monthly|floatformat:2 }}, annual ${{ rec.prices.annual|floatformat:2 }} ÷ 12. Money in accounts is the mirrored balance cache{% if m.synced %} (oldest row synced {{ m.synced|naturaltime }}){% endif %}: cUSD ${{ m.cusd|floatformat:2|intcomma }} · USDT ${{ m.usdt|floatformat:2|intcomma }}{% if m.shares %} · cUSD+ {{ m.shares|floatformat:4|intcomma }} shares{% endif %}.</p>
+<p class="sa-note" style="margin:8px 2px 0;">{% if inv.free %}Nothing is charged: the account is free for people registered before {{ inv.launch_at|date:"j M Y, H:i" }} UTC and for people they invite. In use = holds money or assets, has an active rule, or has an accepted beneficiary. {% else %}MRR counts renewing (active) subscribers at the {{ rec.price_source }} price: monthly ${{ rec.prices.monthly|floatformat:2 }}, annual ${{ rec.prices.annual|floatformat:2 }} ÷ 12. {% endif %}Money in accounts is the mirrored balance cache{% if m.synced %} (oldest row synced {{ m.synced|naturaltime }}){% endif %}: cUSD ${{ m.cusd|floatformat:2|intcomma }} · USDT ${{ m.usdt|floatformat:2|intcomma }}{% if m.shares %} · cUSD+ {{ m.shares|floatformat:4|intcomma }} shares{% endif %}.</p>
+
+{# ── Invitations ───────────────────────────────────────────────────── #}
+{% if inv.on or inv.rows %}
+<section class="sa-section">
+    <div class="sa-head">
+        <h2>Invitations</h2>
+        <p>Who may open an account: anyone registered before the launch, and people they invite ({{ inv.per_person }} each). An invitation counts once the invited person's account opens.</p>
+        <a href="{{ inv.url }}">All invitations →</a>
+    </div>
+    <div class="sa-grid">
+        <div class="panel">
+            <h3>Who can open</h3>
+            <dl class="sa-kv">
+                <dt>Existing users<small>registered before the launch · no invitation needed</small></dt><dd>{% if inv.existing is None %}<span class="unknown">unknown</span>{% else %}{{ inv.existing|intcomma }}{% endif %}</dd>
+                <dt>…with an account open</dt><dd class="{% if not inv.open_existing %}zero{% endif %}">{{ inv.open_existing|default_if_none:"–"|intcomma }}</dd>
+                <dt>Registered since the launch<small>need an invitation</small></dt><dd class="{% if not inv.newcomers %}zero{% endif %}">{{ inv.newcomers|default_if_none:"–"|intcomma }}</dd>
+                <dt>…with an inviter named<small>the row is written the first time they see the offer</small></dt><dd class="{% if not inv.newcomers_named %}zero{% endif %}">{{ inv.newcomers_named|default_if_none:"–"|intcomma }}</dd>
+                <dt>…with an account open</dt><dd class="{% if not inv.open_invited %}zero{% endif %}">{{ inv.open_invited|default_if_none:"–"|intcomma }}</dd>
+                {% if inv.not_allowed %}<dt>Open without an invitation<small>no rules run, no IA+</small></dt><dd class="alarm">{{ inv.not_allowed|intcomma }}</dd>{% endif %}
+            </dl>
+        </div>
+        <div class="panel">
+            <h3>Invitations <span class="sa-note">{{ inv.rows|intcomma }} row{{ inv.rows|pluralize }}</span></h3>
+            <dl class="sa-kv">
+                <dt>Used<small>the account opened</small></dt><dd class="{% if not inv.used %}zero{% endif %}"><a href="{{ inv.used_url }}">{{ inv.used|intcomma }}</a></dd>
+                <dt>Used, 7 days</dt><dd class="{% if not inv.used_window %}zero{% endif %}">{{ inv.used_window|intcomma }}</dd>
+                <dt>Named, not used yet</dt><dd class="{% if not inv.pending %}zero{% endif %}"><a href="{{ inv.pending_url }}">{{ inv.pending|intcomma }}</a></dd>
+                <dt>…opening now<small>holds one of the inviter's invitations</small></dt><dd class="{% if not inv.reserved %}zero{% endif %}">{{ inv.reserved|intcomma }}</dd>
+            </dl>
+            <table class="mini-table" style="margin-top:12px;">
+                <thead><tr><th>How the inviter was found</th><th>Used</th><th>All</th></tr></thead>
+                <tbody>
+                {% for row in inv.sources %}<tr><td><a href="{{ row.url }}">{{ row.label }}</a></td><td class="{% if not row.used %}is-zero{% endif %}">{{ row.used|intcomma }}</td><td class="{% if not row.all %}is-zero{% endif %}">{{ row.all|intcomma }}</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="panel">
+            <h3>Inviters <span class="sa-note">{{ inv.inviters|intcomma }} with one used{% if inv.inviters_full %} · {{ inv.inviters_full|intcomma }} out of invitations{% endif %}</span></h3>
+            {% if inv.top %}
+            <table class="mini-table">
+                <thead><tr><th>Inviter</th><th>Used</th><th>Opening</th><th>Named only</th><th>Left</th></tr></thead>
+                <tbody>
+                {% for row in inv.top %}<tr><td><a href="{{ row.url }}">@{{ row.username }}</a></td><td class="{% if not row.used %}is-zero{% endif %}">{{ row.used|intcomma }}</td><td class="{% if not row.held %}is-zero{% endif %}">{{ row.held|intcomma }}</td><td class="{% if not row.pending %}is-zero{% endif %}">{{ row.pending|intcomma }}</td><td class="{% if not row.can_invite %}is-zero{% elif not row.left %}alarm{% endif %}">{% if row.can_invite %}{{ row.left|intcomma }}{% else %}cannot invite{% endif %}</td></tr>{% endfor %}
+                </tbody>
+            </table>
+            {% else %}
+            <div class="sa-empty">Nobody has been named as an inviter yet.</div>
+            {% endif %}
+        </div>
+    </div>
+</section>
+{% endif %}
 
 {# ── Funnel ────────────────────────────────────────────────────────── #}
 <section class="sa-section">
@@ -157,18 +242,28 @@
     </div>
     <div class="sa-grid wide-left">
         <div class="panel">
-            <h3>Subscribe funnel <span class="sa-note">people · annual / monthly</span></h3>
-            <div class="sa-funnel">
+            <h3>{% if inv.free %}Opening funnel <span class="sa-note">people</span>{% else %}Subscribe funnel <span class="sa-note">people · annual / monthly</span>{% endif %}</h3>
+            <div class="sa-funnel{% if inv.free %} no-split{% endif %}">
                 {% for row in sa.funnel %}
                 <div class="sa-funnel-row{% if row.stage == 'cancelled' %} exit{% endif %}">
                     <span>{{ row.label }}</span>
                     <span class="bar"><span style="width: {{ row.pct }}%;{% if not row.people %} min-width:0;{% endif %}"></span></span>
                     <span class="n{% if not row.people %} is-zero{% endif %}">{{ row.people|intcomma }}</span>
-                    <span class="split">{{ row.annual|intcomma }} / {{ row.monthly|intcomma }}</span>
+                    {% if not inv.free %}<span class="split">{{ row.annual|intcomma }} / {{ row.monthly|intcomma }}</span>{% endif %}
                 </div>
                 {% endfor %}
             </div>
         </div>
+        {% if inv.free %}
+        <div class="panel">
+            <h3>Why they left the opening screen <span class="sa-note">30 days</span></h3>
+            {% if sa.exit_reasons %}
+            <dl class="sa-kv">{% for row in sa.exit_reasons %}<dt>{{ row.label }}</dt><dd>{{ row.n|intcomma }}</dd>{% endfor %}</dl>
+            {% else %}
+            <div class="sa-empty">No answer recorded in the last 30 days.</div>
+            {% endif %}
+        </div>
+        {% else %}
         <div class="panel">
             <h3>Before subscribing: offer door</h3>
             <p class="sa-sub">The paid-offer door for Cuenta inteligente (30 days) and its waitlist (all time).</p>
@@ -181,6 +276,7 @@
             </dl>
             {% endwith %}
         </div>
+        {% endif %}
     </div>
 </section>
 
@@ -188,7 +284,7 @@
 <section class="sa-section">
     <div class="sa-head">
         <h2>Accounts</h2>
-        <p>{{ a.total|intcomma }} account{{ a.total|pluralize }} in the mirror · {{ a.own|intcomma }} owned (active, cancelling, expired). In the window: {{ a.new_subscriptions|intcomma }} subscribed ({{ a.new_subscribers|intcomma }} accounts), {{ a.cancellations|intcomma }} cancelled, {{ a.cancels_undone|intcomma }} undone.</p>
+        <p>{{ a.total|intcomma }} account{{ a.total|pluralize }} in the mirror · {{ a.own|intcomma }} owned (active, cancelling, expired). In the window: {{ a.new_subscriptions|intcomma }} {% if inv.free %}opened{% else %}subscribed{% endif %} ({{ a.new_subscribers|intcomma }} accounts), {{ a.cancellations|intcomma }} cancelled, {{ a.cancels_undone|intcomma }} undone.</p>
         <a href="{{ a.events_url }}">Events →</a>
     </div>
     <div class="sa-grid">
@@ -201,6 +297,18 @@
                 </tbody>
             </table>
         </div>
+        {% if inv.free %}
+        <div class="panel">
+            <h3>What open accounts are used for</h3>
+            <dl class="sa-kv">
+                <dt>Open<small>active or closing at the end of their year</small></dt><dd class="{% if not u.open %}zero{% endif %}">{{ u.open|intcomma }}</dd>
+                <dt>Hold money or assets</dt><dd class="{% if not u.funded %}zero{% endif %}">{{ u.funded|intcomma }}</dd>
+                <dt>Have an active rule</dt><dd class="{% if not u.ruled %}zero{% endif %}">{{ u.ruled|intcomma }}</dd>
+                <dt>Have an accepted beneficiary</dt><dd class="{% if not u.covered %}zero{% endif %}">{{ u.covered|intcomma }}</dd>
+                <dt>Open and empty<small>none of the three</small></dt><dd class="{% if not u.idle %}zero{% endif %}">{{ u.idle|intcomma }}</dd>
+            </dl>
+        </div>
+        {% else %}
         <div class="panel">
             <h3>Subscribers by billing</h3>
             <table class="mini-table">
@@ -210,10 +318,11 @@
                 </tbody>
             </table>
         </div>
+        {% endif %}
         <div class="panel">
-            <h3>By subscription epoch</h3>
+            <h3>{% if inv.free %}By times opened{% else %}By subscription epoch{% endif %}</h3>
             <table class="mini-table">
-                <thead><tr><th>Epoch</th><th>Accounts</th></tr></thead>
+                <thead><tr><th>{% if inv.free %}Times opened{% else %}Epoch{% endif %}</th><th>Accounts</th></tr></thead>
                 <tbody>
                 {% for row in a.epochs %}<tr><td>{{ row.label }}</td><td class="{% if not row.n %}is-zero{% endif %}">{{ row.n|intcomma }}</td></tr>{% endfor %}
                 <tr><td>Owner on a later generation<span class="usd" style="display:block;color:var(--dash-muted);font-size:12px;">their earlier account was inherited</span></td><td class="{% if not a.later_generation %}is-zero{% endif %}">{{ a.later_generation|intcomma }}</td></tr>
@@ -223,6 +332,7 @@
     </div>
 </section>
 
+{% if not inv.free %}
 {# ── Billing ───────────────────────────────────────────────────────── #}
 <section class="sa-section">
     <div class="sa-head">
@@ -293,6 +403,7 @@
         </div>
     </div>
 </section>
+{% endif %}
 
 {# ── Rules and payouts ─────────────────────────────────────────────── #}
 <section class="sa-section">
@@ -494,6 +605,106 @@
         </div>
     </div>
 </section>
+
+{# ── Paid plan history (free mode) ─────────────────────────────────── #}
+{% if inv.free %}
+<details class="sa-legacy"{% if sa.paid_live %} open{% endif %}>
+    <summary>Paid plan history <small>all time: ${{ r.all.usd|floatformat:2|intcomma }} collected in {{ r.all.n|intcomma }} charge{{ r.all.n|pluralize }} · {{ r.forced.all_n|intcomma }} forced sale{{ r.forced.all_n|pluralize }}{% if sa.paid_live %} · something is still running{% endif %}</small></summary>
+    <div class="sa-grid two" style="margin-bottom:8px;">
+        <div class="panel">
+            <h3>Accounts by billing state</h3>
+            <table class="mini-table">
+                <thead><tr><th>Billing</th><th>Accounts</th></tr></thead>
+                <tbody>
+                {% for row in a.billing %}<tr><td>{{ row.label }}</td><td class="{% if row.alarm and row.n %}alarm{% elif not row.n %}is-zero{% endif %}"><a href="{{ row.url }}">{{ row.n|intcomma }}</a></td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="panel">
+            <h3>Before subscribing: offer door</h3>
+            <p class="sa-sub">The paid-offer door for Cuenta inteligente (30 days) and its waitlist (all time).</p>
+            {% with d=sa.doors %}
+            <dl class="sa-kv">
+                {% for stage in d.stages %}<dt>{{ stage.label }}</dt><dd class="{% if not stage.n %}zero{% endif %}">{{ stage.n|intcomma }}</dd>{% endfor %}
+                <dt>On the waitlist</dt><dd class="{% if not d.waitlist %}zero{% endif %}">{{ d.waitlist|intcomma }}</dd>
+                <dt>Would pay</dt><dd class="{% if not d.would_pay %}zero{% endif %}">{{ d.would_pay|intcomma }}</dd>
+                <dt>Funded on it</dt><dd class="{% if not d.waitlist_funded %}zero{% endif %}">{{ d.waitlist_funded|intcomma }}</dd>
+            </dl>
+            {% endwith %}
+        </div>
+    </div>
+{# ── Billing ───────────────────────────────────────────────────────── #}
+<section class="sa-section">
+    <div class="sa-head">
+        <h2>Billing</h2>
+        <p>Every collected fee (Subscribed or FeeCollected), how it was paid, and the forced sales that pay a fee nobody paid.</p>
+        <a href="{{ r.all.url }}">All charges →</a>
+    </div>
+    <div class="sa-grid two">
+        <div class="sa-stack">
+            <div class="panel">
+                <h3>Charges by plan</h3>
+                <table class="mini-table">
+                    <thead><tr><th>Plan</th><th>7 days</th><th>30 days</th><th>All time</th></tr></thead>
+                    <tbody>
+                    {% for row in r.plans %}
+                    <tr><td><a href="{{ row.url }}">{{ row.label }}</a></td>
+                        <td class="{% if not row.window.n %}is-zero{% endif %}">{{ row.window.n|intcomma }}<span class="usd">${{ row.window.usd|floatformat:2|intcomma }}</span></td>
+                        <td class="{% if not row.rolling_30.n %}is-zero{% endif %}">{{ row.rolling_30.n|intcomma }}<span class="usd">${{ row.rolling_30.usd|floatformat:2|intcomma }}</span></td>
+                        <td class="{% if not row.all.n %}is-zero{% endif %}">{{ row.all.n|intcomma }}<span class="usd">${{ row.all.usd|floatformat:2|intcomma }}</span></td></tr>
+                    {% endfor %}
+                    <tr class="total"><td>Total</td><td>{{ r.window.n|intcomma }}<span class="usd">${{ r.window.usd|floatformat:2|intcomma }}</span></td><td>{{ r.rolling_30.n|intcomma }}<span class="usd">${{ r.rolling_30.usd|floatformat:2|intcomma }}</span></td><td>{{ r.all.n|intcomma }}<span class="usd">${{ r.all.usd|floatformat:2|intcomma }}</span></td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="panel">
+                <h3>Fees by how they were paid</h3>
+                <table class="mini-table">
+                    <thead><tr><th>Paid with</th><th>7 days</th><th>30 days</th><th>All time</th></tr></thead>
+                    <tbody>
+                    {% for row in r.paid_with %}
+                    <tr><td><a href="{{ row.url }}">{{ row.label }}</a></td>
+                        <td class="{% if not row.window.n %}is-zero{% endif %}">{{ row.window.n|intcomma }}<span class="usd">${{ row.window.usd|floatformat:2|intcomma }}</span></td>
+                        <td class="{% if not row.rolling_30.n %}is-zero{% endif %}">{{ row.rolling_30.n|intcomma }}<span class="usd">${{ row.rolling_30.usd|floatformat:2|intcomma }}</span></td>
+                        <td class="{% if not row.all.n %}is-zero{% endif %}">{{ row.all.n|intcomma }}<span class="usd">${{ row.all.usd|floatformat:2|intcomma }}</span></td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div class="sa-stack">
+            <div class="panel">
+                <h3>Forced sales <span class="sa-note"><a href="{{ r.forced.url }}">list →</a></span></h3>
+                <table class="mini-table">
+                    <thead><tr><th></th><th>7 days</th><th>All time</th></tr></thead>
+                    <tbody>
+                    <tr><td>Sales</td><td class="{% if not r.forced.n %}is-zero{% endif %}">{{ r.forced.n|intcomma }}</td><td class="{% if not r.forced.all_n %}is-zero{% endif %}">{{ r.forced.all_n|intcomma }}</td></tr>
+                    <tr><td>Succeeded</td><td class="{% if not r.forced.succeeded %}is-zero{% endif %}">{{ r.forced.succeeded|intcomma }}</td><td class="{% if not r.forced.all_succeeded %}is-zero{% endif %}">{{ r.forced.all_succeeded|intcomma }}</td></tr>
+                    <tr><td>Failed, will retry</td><td class="{% if r.forced.failed %}alarm{% else %}is-zero{% endif %}"><a href="{{ r.forced.failed_url }}">{{ r.forced.failed|intcomma }}</a></td><td class="{% if r.forced.all_failed %}alarm{% else %}is-zero{% endif %}"><a href="{{ r.forced.failed_url }}">{{ r.forced.all_failed|intcomma }}</a></td></tr>
+                    <tr><td>In flight</td><td class="{% if not r.forced.in_flight %}is-zero{% endif %}">{{ r.forced.in_flight|intcomma }}</td><td class="{% if not r.forced.all_in_flight %}is-zero{% endif %}">{{ r.forced.all_in_flight|intcomma }}</td></tr>
+                    <tr><td>Legs sold</td><td class="{% if not r.forced.legs %}is-zero{% endif %}">{{ r.forced.legs|intcomma }}</td><td class="{% if not r.forced.all_legs %}is-zero{% endif %}">{{ r.forced.all_legs|intcomma }}</td></tr>
+                    <tr class="total"><td>Proceeds</td><td>${{ r.forced.dollars|floatformat:2|intcomma }}</td><td>${{ r.forced.all_dollars|floatformat:2|intcomma }}</td></tr>
+                    </tbody>
+                </table>
+                {% if r.forced.fail_reasons %}
+                <p class="sa-sub" style="margin:12px 0 4px;">Last errors of failed sales ({{ r.forced.attempts|intcomma }} attempts in all)</p>
+                <dl class="sa-kv">{% for reason, n in r.forced.fail_reasons %}<dt>{{ reason }}</dt><dd class="alarm">{{ n|intcomma }}</dd>{% endfor %}</dl>
+                {% endif %}
+            </div>
+            <div class="panel">
+                <h3>Payment notices</h3>
+                <dl class="sa-kv">
+                    <dt>Due reminders sent<small>last 7 days, one per account per day</small></dt><dd class="{% if not r.notices.due_reminders %}zero{% endif %}">{{ r.notices.due_reminders|intcomma }}</dd>
+                    <dt>Sale-eve warnings on open notices</dt><dd class="{% if not r.notices.sale_eve %}zero{% endif %}">{{ r.notices.sale_eve|intcomma }}</dd>
+                    <dt>Price-change notices<small>subscribers told of a new renewal price</small></dt><dd class="{% if not r.notices.price_change %}zero{% endif %}">{{ r.notices.price_change|intcomma }}</dd>
+                    <dt>Assets-returned notices<small>last 7 days</small></dt><dd class="{% if not r.notices.returned %}zero{% endif %}">{{ r.notices.returned|intcomma }}</dd>
+                </dl>
+            </div>
+        </div>
+    </div>
+</section>
+</details>
+{% endif %}
 
 {# ── Contracts and flags ───────────────────────────────────────────── #}
 <section class="sa-section">

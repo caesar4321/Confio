@@ -1,7 +1,9 @@
-"""Cuenta inteligente (smart_account/): its own dashboard tab. Who pays and
-how much recurs, what was charged or force-sold, what rules and payouts
-ran, who inherits, what IA+ proposed, and what ops must act on (relay
-transactions not final, events not applied, claims executable).
+"""Cuenta inteligente (smart_account/): its own dashboard tab. Since the
+account became free and by invitation (2026-12-07) it leads with who has an
+account open, who invited them and what the accounts are used for; then what
+rules and payouts ran, who inherits, what IA+ proposed, and what ops must
+act on (relay transactions not final, events not applied, claims
+executable). The paid plan (charges, forced sales, MRR) is kept as history.
 
 Counts read the Postgres mirrors written by smart_account/reconcile.py. The
 few chain facts (head block, proxy implementation, sponsor BNB, factory
@@ -47,6 +49,11 @@ PAYOUT_OPEN = ('reserving', 'prepared', 'pending', 'onchain_sent', 'funded', 're
 RAIL_LABELS = {'ve_pagomovil': 'Pago Móvil (Pago ASAP)'}
 DOLLAR_TOKENS = ('CUSD_BSC', 'USDT_BSC')
 CLAIM_LIST_LIMIT = 25
+INVITER_ROWS = 15
+OPEN_STATES = ('active', 'cancel_pending')
+INVITE_SOURCES = (('referral', 'Their referrer'), ('send', 'Sent them money'), ('chosen', 'Typed an @usuario'))
+# The funnel's stages when nothing is paid (growth.SMART_FUNNEL_STAGES keys).
+FREE_STAGE_LABELS = {'subscribe_opened': 'Started opening', 'subscribed': 'Account opened'}
 # EIP-1967 implementation slot: keccak('eip1967.proxy.implementation') - 1.
 EIP1967_IMPL_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc'
 
@@ -197,6 +204,7 @@ def _feature(w):
         'probe_enabled': bool(getattr(settings, 'SMART_ACCOUNT_PROBE_ENABLED', False)),
         'card_rules_enabled': bool(getattr(settings, 'SMART_ACCOUNT_CARD_RULES_ENABLED', False)),
         'referral_enabled': bool(getattr(settings, 'SMART_ACCOUNT_RELAYER_REFERRAL_ENABLED', False)),
+        'invites_launch_at': str(getattr(settings, 'SMART_ACCOUNT_INVITES_LAUNCH_AT', '') or '').strip(),
         'canary': _id_count('SMART_ACCOUNT_ALLOWED_USER_IDS'),
         'beneficiary_canary': _id_count('SMART_ACCOUNT_BENEFICIARY_ALLOWED_USER_IDS'),
         'min_app_version': str(getattr(settings, 'SMART_ACCOUNT_MIN_APP_VERSION', '') or ''),
@@ -209,7 +217,7 @@ def _feature(w):
     }
 
 
-def _flags(feature):
+def _flags(feature, invites):
     def on(value):
         return 'on' if value else 'off'
 
@@ -218,6 +226,13 @@ def _flags(feature):
     return [
         {'label': 'Cuenta inteligente', 'setting': 'SMART_ACCOUNT_ENABLED', 'state': on(feature['enabled']),
          'detail': ''},
+        {'label': 'Free, by invitation', 'setting': 'SMART_ACCOUNT_INVITES_LAUNCH_AT',
+         'state': 'unknown' if invites['on'] and not invites['free'] else on(invites['free']),
+         'detail': (f'since {invites["launch_at"].astimezone(dt_timezone.utc):%Y-%m-%d %H:%M} UTC' if invites['free']
+                    else 'unreadable: nobody can open or invite' if invites['on']
+                    else 'not set: anyone may open, at the paid price')},
+        {'label': 'Invitations per person', 'setting': 'SMART_ACCOUNT_INVITES_PER_PERSON',
+         'state': on(invites['per_person']), 'detail': str(invites['per_person'])},
         {'label': 'Canary list', 'setting': 'SMART_ACCOUNT_ALLOWED_USER_IDS',
          'state': 'on' if canary == 'everyone' or canary else 'off',
          'detail': 'everyone' if canary == 'everyone' else f'{canary} user{"" if canary == 1 else "s"}'},
@@ -261,6 +276,128 @@ def _contracts(feature, snap):
     return [{'label': label, 'address': address or '', 'url': _explorer(address), 'source': source,
              'unknown': address is None and bool(feature['factory'])}
             for label, address, source in rows]
+
+
+# ── free, by invitation ──────────────────────────────────────────────────
+
+def _invitations(w, accounts, events):
+    """Who may open an account and who let them in (smart_account/
+    invitations.py). 'free' is the gate on with a readable launch time; the
+    launch-relative counts are None until then."""
+    from django.contrib.auth import get_user_model
+    from django.db.models import Exists, F, OuterRef
+
+    from smart_account import invitations
+    from smart_account.models import SmartAccountInvitation
+
+    now, since = w.now, w.last_7_start
+    launch = invitations.launch_at()
+    on = launch is not None
+    free = on and launch != invitations.UNREADABLE
+    per = invitations.per_person()
+    rows = SmartAccountInvitation.objects.order_by()
+    used = rows.filter(status='used')
+    by_status = dict(rows.values_list('status').annotate(n=Count('id')))
+    used_by_source = dict(used.values_list('source').annotate(n=Count('id')))
+    all_by_source = dict(rows.values_list('source').annotate(n=Count('id')))
+    known = [key for key, _l in INVITE_SOURCES]
+    sources = list(INVITE_SOURCES) + [(s, s) for s in sorted(set(all_by_source) - set(known))]
+    # A pending row that holds one of its inviter's invitations, exactly as
+    # invitations.taken counts it: a live reservation, or an opening batch
+    # that went out and waits for reconciliation.
+    holding = Q(status='pending') & (
+        invitations._reservation_live_q(now)
+        | Q(invitations._opening_sent(OuterRef('invitee_id'), OuterRef('created_at'))))
+    per_inviter = rows.values('inviter_id', 'inviter__username', 'inviter__date_joined', 'inviter__is_active').annotate(
+        used=Count('id', filter=Q(status='used')), pending=Count('id', filter=Q(status='pending')),
+        held=Count('id', filter=holding),
+        # The inviter's own invitation was used: with "registered before the
+        # launch" this is invitations.can_invite.
+        own_used=Exists(SmartAccountInvitation.objects.filter(invitee_id=OuterRef('inviter_id'), status='used')))
+
+    def may_invite(r):
+        return bool(free and r['inviter__is_active'] and (r['inviter__date_joined'] < launch or r['own_used']))
+
+    top = []
+    for r in per_inviter.order_by('-used', '-pending', 'inviter_id')[:INVITER_ROWS]:
+        can = may_invite(r)
+        top.append({'username': r['inviter__username'] or f'user {r["inviter_id"]}', 'used': r['used'],
+                    'held': r['held'], 'pending': r['pending'] - r['held'], 'can_invite': can,
+                    # invitations.left: nothing to give for someone who may not invite.
+                    'left': max(0, per - r['used'] - r['held']) if can else 0,
+                    'url': _link('smartaccountinvitation', inviter__id__exact=r['inviter_id'])})
+    out = {
+        'on': on, 'free': free, 'launch_at': launch if free else None, 'per_person': per,
+        'rows': sum(by_status.values()),
+        'used': by_status.get('used', 0),
+        'used_window': used.filter(used_at__gte=since).count(),
+        'pending': by_status.get('pending', 0),
+        'reserved': rows.filter(holding).count(),
+        'sources': [{'label': label, 'used': used_by_source.get(key, 0), 'all': all_by_source.get(key, 0),
+                     'url': _link('smartaccountinvitation', source=key)} for key, label in sources],
+        'inviters': used.values('inviter_id').distinct().count(),
+        'inviters_full': per_inviter.filter(used__gte=per - F('held')).count() if per else 0,
+        'top': top,
+        'url': _link('smartaccountinvitation'),
+        'used_url': _link('smartaccountinvitation', status__exact='used'),
+        'pending_url': _link('smartaccountinvitation', status__exact='pending'),
+        'existing': None, 'newcomers': None, 'open_existing': None, 'open_invited': None,
+        'not_allowed': None, 'not_allowed_url': None, 'opened_since': None, 'newcomers_named': None,
+    }
+    if free:
+        users = get_user_model().objects.order_by()
+        opened = accounts.filter(status__in=OPEN_STATES)
+        uninvited = list(opened.exclude(invitations.allowed_owner_q('owner_user')).values_list('pk', flat=True))
+        out.update({
+            'existing': users.filter(date_joined__lt=launch).count(),
+            'newcomers': users.filter(date_joined__gte=launch).count(),
+            'newcomers_named': rows.filter(invitee__date_joined__gte=launch).count(),
+            'open_existing': opened.filter(owner_user__date_joined__lt=launch).count(),
+            'open_invited': opened.filter(owner_user__date_joined__gte=launch,
+                                          owner_user__smart_account_invitation__status='used').count(),
+            # Opened straight on the factory by someone never let in: Confío
+            # runs no rules and grants no IA+ (invitations.account_allowed).
+            'not_allowed': len(uninvited),
+            'not_allowed_url': _link('smartaccount', id__in=','.join(map(str, uninvited[:200]))) if uninvited else None,
+            'opened_since': events.filter(name='Subscribed', block_time__gte=launch).values('address').distinct().count(),
+        })
+    return out
+
+
+def _usage(accounts):
+    """What open accounts are used for: the health figure once nothing is
+    charged. Mirrored balances and rows only."""
+    from blockchain.models import Balance, CryptoHoldings, StockHoldings
+    from smart_account.models import SmartAccountBeneficiary, SmartAccountRule
+
+    opened = accounts.filter(status__in=OPEN_STATES)
+    ledger = {account_id: pk for pk, account_id in opened.exclude(account_id=None).values_list('pk', 'account_id')}
+    funded = set(Balance.objects.order_by().filter(account_id__in=ledger, amount__gt=0).values_list(
+        'account_id', flat=True))
+    funded |= set(StockHoldings.objects.order_by().filter(account_id__in=ledger).exclude(held={}).values_list(
+        'account_id', flat=True))
+    funded |= set(CryptoHoldings.objects.order_by().filter(account_id__in=ledger).exclude(held={}).values_list(
+        'account_id', flat=True))
+    funded = {ledger[a] for a in funded}
+    ruled = set(SmartAccountRule.objects.order_by().filter(active=True, smart_account__in=opened).values_list(
+        'smart_account_id', flat=True))
+    covered = set(SmartAccountBeneficiary.objects.order_by().filter(state='active', smart_account__in=opened)
+                  .values_list('smart_account_id', flat=True))
+    total = opened.count()
+    return {'open': total, 'funded': len(funded), 'ruled': len(ruled), 'covered': len(covered),
+            'in_use': len(funded | ruled | covered), 'idle': total - len(funded | ruled | covered)}
+
+
+def _exit_reasons(w, preview):
+    """Why people left the opening screen (funnel.record_exit), 30 days."""
+    from smart_account.funnel import EXIT_OPTIONS
+    from users.models_analytics import FunnelEvent
+
+    counts = Counter(FunnelEvent.objects.order_by().filter(
+        event_name='smart_account_funnel', properties__stage='exit_reason', user__isnull=False,
+        created_at__gte=w.rolling_30_start).exclude(user_id__in=preview).values_list('properties__reason', flat=True))
+    labels = dict(EXIT_OPTIONS)
+    return [{'label': labels.get(key, key or 'no reason'), 'n': n} for key, n in counts.most_common()]
 
 
 # ── the section ──────────────────────────────────────────────────────────
@@ -311,6 +448,11 @@ def _build(w, snap=None):
     ]
     later_generation = accounts.exclude(status='inherited').filter(
         owner_user_id__in=accounts.filter(status='inherited').values('inherited_from_user_id')).count()
+    invites = _invitations(w, accounts, events)
+    if invites['free']:
+        for row, label in zip(epoch_rows, ('Never opened', 'Opened once', 'Opened again (2+ times)')):
+            row['label'] = label
+    usage = _usage(accounts)
 
     # ── Recurring revenue at current prices ──────────────────────────────
     prices = snap.get('prices')
@@ -607,6 +749,9 @@ def _build(w, snap=None):
     for row in funnel:
         row['pct'] = round(100 * row['people'] / top) if top else 0
     door = next(iter(growth.paid_offer_doors(w, preview, product='smart_account')), None) or {}
+    if invites['free']:
+        for row in funnel:
+            row['label'] = FREE_STAGE_LABELS.get(row['stage'], row['label'])
     doors = {
         'stages': [{'label': label, 'n': n} for label, n in zip(
             growth.PAID_OFFER_STAGE_LABELS, door.get('stages') or [0] * len(growth.PAID_OFFER_STAGE_LABELS))],
@@ -617,7 +762,15 @@ def _build(w, snap=None):
     return {
         'window_label': '7 days',
         'feature': feature,
-        'flags': _flags(feature),
+        'flags': _flags(feature, invites),
+        'invites': invites,
+        'usage': usage,
+        'exit_reasons': _exit_reasons(w, preview),
+        # The paid plan still has something running: a fee due, a sale, a
+        # charge in the last 30 days. Opens the history block on the page.
+        'paid_live': bool(notices['payment_due'] or notices['in_notice'] or notices['sale_allowed']
+                          or forced['all_in_flight'] or forced['all_failed'] or revenue_30d['n']),
+        'prices': snap.get('prices'),
         'contracts': _contracts(feature, snap),
         'chain_source': snap.get('source'),
         'accounts': {
@@ -709,12 +862,26 @@ def _ia_plus(w):
 def _attention(data):
     """Only what is wrong right now, each with the list that fixes it."""
     ops, b, au, f = data['ops'], data['beneficiaries'], data['automation'], data['feature']
+    inv, prices = data['invites'], data.get('prices') or {}
     notices = data['revenue']['notices']
     items = []
 
     def add(level, title, detail='', url=None, count=None):
         items.append({'level': level, 'title': title, 'detail': detail, 'url': url, 'count': count})
 
+    if inv['on'] and not inv['free']:
+        add('critical', 'Invitation launch time unreadable',
+            'SMART_ACCOUNT_INVITES_LAUNCH_AT cannot be read: nobody can open an account or invite.')
+    if inv['free'] and any(price > 0 for price in prices.values()):
+        add('critical', 'Factory price above zero while the account is free',
+            'Openings are refused at signing until the Safe sets the price to zero.')
+    if not inv['on'] and prices and any(price == 0 for price in prices.values()):
+        add('warning', 'Factory price is zero but the invitation gate is off',
+            'Nobody is signed up until SMART_ACCOUNT_INVITES_LAUNCH_AT is set.')
+    if inv['not_allowed']:
+        add('warning', 'Accounts open without an invitation',
+            'Opened on the factory directly: no rules run and no IA+ for them.',
+            inv['not_allowed_url'], inv['not_allowed'])
     if ops['stuck_relay']:
         add('critical', 'Relay transactions not final',
             f'Signed or sent over {ops["relay_stuck_minutes"]} min ago and still not mined.',
@@ -751,8 +918,8 @@ def _attention(data):
 
 def _tools():
     groups = (
-        ('Accounts', (('Accounts', 'smartaccount'), ('Events', 'smartaccountevent'),
-                      ('Scan cursors', 'smartaccountscancursor'))),
+        ('Accounts', (('Accounts', 'smartaccount'), ('Invitations', 'smartaccountinvitation'),
+                      ('Events', 'smartaccountevent'), ('Scan cursors', 'smartaccountscancursor'))),
         ('Billing', (('Charges', 'smartaccountcharge'), ('Forced sales', 'smartaccountforcedsale'))),
         ('Rules', (('Rules', 'smartaccountrule'), ('Rule runs', 'smartaccountrulerun'),
                    ('Payouts', 'smartaccountpayout'), ('Standing authorizations', 'smartaccountstandingauthorization'),

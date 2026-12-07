@@ -1008,3 +1008,108 @@ class SmartAccountSectionTests(TestCase):
                 mock.patch('smart_account.offer.factory_prices', return_value=None), \
                 self.settings(SMART_ACCOUNT_FACTORY_ADDRESS=factory, BSC_SPONSOR_ADDRESS=''):
             self.assertEqual(self.real_snapshot()['source'], 'unavailable')
+
+    # ── free, by invitation ──────────────────────────────────────────────
+
+    def joined(self, name, *, hours_ago):
+        user = self.member(name)
+        get_user_model().objects.filter(pk=user.pk).update(
+            date_joined=timezone.now() - timezone.timedelta(hours=hours_ago))
+        user.refresh_from_db()
+        return user
+
+    def test_free_mode_leads_with_invitations_and_use(self):
+        from blockchain.models import Balance
+        from config.admin_dashboard_smart_account import smart_account
+        from smart_account.models import SmartAccountInvitation, SmartAccountRule
+
+        launch = timezone.now() - timezone.timedelta(hours=2)
+        ana = self.joined('ana', hours_ago=48)          # existing: no invitation needed
+        self.joined('old', hours_ago=72)                # existing, never opened
+        bea, cai, dan = (self.joined(n, hours_ago=1) for n in ('bea', 'cai', 'dan'))
+        ana_account, bea_account = self.smart(ana), self.smart(bea)
+        self.smart(dan)                                  # opened on the factory, never invited
+        for account in (ana_account, bea_account):
+            self.event(account, 'Subscribed', minutes_ago=30)
+        SmartAccountInvitation.objects.create(invitee=bea, inviter=ana, status='used', source='send',
+                                              used_at=timezone.now())
+        SmartAccountInvitation.objects.create(invitee=cai, inviter=ana, status='pending', source='chosen',
+                                              reserved_until=timezone.now() + timezone.timedelta(minutes=30))
+        # Named by a newcomer who was never let in herself: she has none to give.
+        SmartAccountInvitation.objects.create(invitee=self.joined('fio', hours_ago=1),
+                                              inviter=self.joined('eve', hours_ago=1), status='pending')
+        # Named, reservation over: holds nothing.
+        SmartAccountInvitation.objects.create(invitee=dan, inviter=self.joined('old2', hours_ago=90),
+                                              status='pending', source='referral',
+                                              reserved_until=timezone.now() - timezone.timedelta(hours=1))
+        Balance.objects.create(account=ana_account.account, token='CUSD_BSC', amount=Decimal('25'))
+        SmartAccountRule.objects.create(smart_account=ana_account, kind='buy', token_in=self.address(),
+                                        amount=Decimal('5'), frequency='weekly', active=True)
+
+        with self.settings(SMART_ACCOUNT_INVITES_LAUNCH_AT=launch.isoformat(), SMART_ACCOUNT_INVITES_PER_PERSON=10):
+            data = smart_account(sections.Window.current())['smart_account']
+            html = self.page()
+        inv, usage = data['invites'], data['usage']
+        self.assertTrue(inv['free'])
+        self.assertEqual((inv['open_existing'], inv['open_invited'], inv['not_allowed']), (1, 1, 1))
+        self.assertEqual((inv['used'], inv['used_window'], inv['pending'], inv['reserved']), (1, 1, 3, 1))
+        self.assertEqual((inv['inviters'], inv['inviters_full'], inv['opened_since']), (1, 0, 2))
+        self.assertEqual(inv['newcomers_named'], 4)
+        self.assertGreaterEqual(inv['existing'], 2)
+        self.assertEqual({r['label']: (r['used'], r['all']) for r in inv['sources']},
+                         {'Their referrer': (0, 2), 'Sent them money': (1, 1), 'Typed an @usuario': (0, 1)})
+        # The reserved opening holds one of ana's ten, like the used one.
+        self.assertEqual([(r['username'], r['used'], r['held'], r['pending'], r['left']) for r in inv['top']],
+                         [('ana', 1, 1, 0, 8), ('eve', 0, 0, 1, 0), ('old2', 0, 0, 1, 10)])
+        self.assertEqual([r['can_invite'] for r in inv['top']], [True, False, True])
+        self.assertIn('cannot invite', html)
+        self.assertEqual(self.open_link(inv['not_allowed_url']).context_data['cl'].result_count, 1)
+        self.assertEqual((usage['open'], usage['funded'], usage['ruled'], usage['in_use'], usage['idle']),
+                         (3, 1, 1, 1, 2))
+        self.assertIn('Accounts open without an invitation', [i['title'] for i in data['attention']])
+        self.assertFalse(data['paid_live'])
+        self.assertEqual({r['stage']: r['label'] for r in data['funnel']}['subscribed'], 'Account opened')
+        for text in ('Free, by invitation since', 'Accounts open', 'Invitations used', 'Accounts in use',
+                     'Who can open', 'Opening funnel', 'What open accounts are used for', 'Paid plan history',
+                     '@ana'):
+            self.assertIn(text, html)
+        for text in ('MRR at current prices', 'Subscribe funnel', 'Fees collected, 7 days'):
+            self.assertNotIn(text, html)
+        for url in [inv['url'], inv['used_url'], inv['pending_url'], inv['top'][0]['url']] + [
+                r['url'] for r in inv['sources']]:
+            with self.subTest(url=url):
+                self.assertEqual(self.open_link(url).status_code, 200)
+        self.assertEqual(self.open_link(inv['top'][0]['url']).context_data['cl'].result_count, 2)
+        self.assertEqual(self.open_link(inv['sources'][1]['url']).context_data['cl'].result_count, 1)
+
+    def test_paid_mode_keeps_the_subscription_page(self):
+        from config.admin_dashboard_smart_account import smart_account
+
+        with self.settings(SMART_ACCOUNT_INVITES_LAUNCH_AT=''):
+            data = smart_account(sections.Window.current())['smart_account']
+            html = self.page()
+        self.assertFalse(data['invites']['on'])
+        self.assertIsNone(data['invites']['existing'])
+        for text in ('Subscribers', 'MRR at current prices', 'Subscribe funnel', 'Paid plan (invitation gate off)'):
+            self.assertIn(text, html)
+        self.assertNotIn('Paid plan history', html)
+        self.assertNotIn('Who can open', html)
+
+    def test_price_and_launch_time_mismatches_are_flagged(self):
+        from config.admin_dashboard_smart_account import smart_account
+
+        def titles(launch, prices):
+            self.snapshot = {**SMART_SNAPSHOT, 'source': 'chain', 'prices': prices}
+            cache.clear()
+            with self.settings(SMART_ACCOUNT_INVITES_LAUNCH_AT=launch):
+                data = smart_account(sections.Window.current(), refresh=True)['smart_account']
+            return [i['title'] for i in data['attention']]
+
+        launch = (timezone.now() - timezone.timedelta(hours=1)).isoformat()
+        zero = {'monthly': Decimal('0'), 'annual': Decimal('0')}
+        paid = {'monthly': Decimal('14.99'), 'annual': Decimal('149.99')}
+        self.assertIn('Factory price above zero while the account is free', titles(launch, paid))
+        self.assertNotIn('Factory price above zero while the account is free', titles(launch, zero))
+        self.assertIn('Factory price is zero but the invitation gate is off', titles('', zero))
+        self.assertNotIn('Factory price is zero but the invitation gate is off', titles('', paid))
+        self.assertIn('Invitation launch time unreadable', titles('not a date', zero))

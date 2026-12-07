@@ -838,9 +838,10 @@ ConfioAdminSite.DASH_PAGES = [
         'admin/dash/_cuenta_pivot.html',
         'admin/dash/_cuenta.html',
     ], {'chain': True,
-        'intro': 'Confío IA\'s paid hands first (the offer in the chat, v2, caps, hands-off trades and purchases, '
-                 'every account), then the subscription business: revenue, billing and forced sales, rules and '
-                 'payouts, inheritance, IA+ and the relayer. Counts read the reconciled mirror.',
+        'intro': 'Confío IA\'s hands first (the offer in the chat, v2, caps, hands-off trades and purchases, '
+                 'every account), then the account itself: free and by invitation, so who has one open, who '
+                 'invited them and what they use it for; rules and payouts, inheritance, IA+ and the relayer. '
+                 'The paid plan is kept as history. Counts read the reconciled mirror.',
         'tools': (
             ('Hands-off trades', 'smart_account_smartrelaytrade_changelist', ''),
             ('Hands-off purchases', 'smart_account_smartrelaypurchase_changelist', ''),

@@ -140,7 +140,7 @@ def _build(w):
                       | set(SmartAccountCardPull.objects.values_list('smart_account__owner_user_id', flat=True)))
     funnel = [
         {'label': 'Saw the offer in the chat (30 days)', **split(offered)},
-        {'label': 'Subscribed (30 days)', **split(subscribed_30)},
+        {'label': 'Opened an account (30 days)', **split(subscribed_30)},
         {'label': 'Live accounts', **split(a['owner_user_id'] for a in live)},
         {'label': 'On v2 (hands-off capable)', **split(on_v2)},
         {'label': 'Signed a trade cap', **split(trade_rule_owners)},
