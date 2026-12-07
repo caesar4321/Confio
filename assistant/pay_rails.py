@@ -13,6 +13,14 @@ per build, so the answer flips the moment ops switches a rail on or off:
   - Bolivia QR: ramps.bolivia_qr SEND switch, testers and app floor.
   - Peru (Yape, Plin, QR): not built, only its "Próximamente" waitlist.
 
+A rail can be on and still not be this person's to use yet: paying a Pix, a CLABE
+or a Bre-B key goes out of the person's own local account, which is opened once
+(Recibir) and paid from their dollars. The chat used to say "disponible, pega el
+código" to someone with no such account and refuse only once the code was pasted
+(2026-12-03). The account's step is now part of the rail's state, with what is
+missing in order: dollars first when the opening does not fit in the balance,
+then the opening, then the payment.
+
 What is ON is prepared here (prepare_payment, the Pago Móvil form, the QR button
 beside the composer). What is OFF is said plainly, with what works instead and
 the rail's waitlist (`notify_rail`), never a date.
@@ -76,6 +84,13 @@ STATES = {
     'paused': 'está en pausa por ahora, sin fecha',
     'off': 'no está disponible por ahora, sin fecha',
 }
+# The person's own local account is not ready: what is missing before this rail pays.
+ACCOUNT_STEPS = frozenset({'open', 'finish_open', 'opening', 'account_off'})
+# The app's words (LocalReceiveScreen): the opening is asked for with «Solicitar…»; one asked for and not finished
+# shows «Completar apertura».
+OPEN_PATH = 'en Recibir, en la cuenta local de ese país, toca «Solicitar…» y sigue hasta abrirla'
+FINISH_PATH = ('en Recibir, en la cuenta local de ese país, toca «Completar apertura» (o el botón que la app muestre '
+               'para continuarla)')
 # Reasons of local_money.rail_status that mean "switched off" rather than "paused".
 OFF_REASONS = frozenset({'not_enabled', 'policy_not_configured'})
 
@@ -95,11 +110,136 @@ def _infinia_state(rail, viewer, belt):
         if reason in local_money.IDENTITY_BLOCKED_REASONS or reason == local_money.REGION_UNSUPPORTED_REASON:
             return 'not_for_you'
         return 'off' if reason in OFF_REASONS else 'paused'
+    step = _account_step(account, method)
+    if step:
+        return step
+    return 'on' if _in_chat(rail, belt) else 'screen'
+
+
+def _in_chat(rail, belt):
+    """Whether this rail's payment is prepared in the chat (else on the app's Enviar screen)."""
+    from payment_accounts import payment_intents
     if not (belt is not None and belt.payments_ready()):
-        return 'screen'
-    if rail.way == 'words' and rail.word_rail not in payment_intents.word_rails():
-        return 'screen'
-    return 'on'
+        return False
+    return rail.way != 'words' or rail.word_rail in payment_intents.word_rails()
+
+
+def _activation(account, method):
+    from payment_accounts.models import AccountActivation
+    return AccountActivation.objects.select_related('payment').filter(
+        confio_account=account, country=method.country, asset=method.asset).first()
+
+
+def _account_step(account, method):
+    """What the person's own local account still needs before this rail can pay: 'open' (never asked for),
+    'finish_open' (asked for, something of theirs left: the payment, or dollars for it), 'opening' (nothing of
+    theirs left: being opened, or their payment on its way), 'account_off' (refused, suspended or closed);
+    '' when it is active."""
+    from django.conf import settings
+    from payment_accounts import activation, local_money
+    from payment_accounts.shortfall import shortfall
+    if method.iso2 == 'CO' and getattr(settings, 'COBRE_PAYMENT_ACCOUNTS_ENABLED', False):
+        return ''       # Bre-B is then asked for through its own application, never this opening: no step is named
+    row = _activation(account, method)
+    if row is None:
+        return 'open'
+    if row.status in activation.PAID_STATES:
+        pair = local_money.pair_status(*local_money.accounts_for(account, method.country, method.asset))
+        return '' if pair == 'active' else 'opening' if pair in ('none', 'provisioning') else 'account_off'
+    if row.status == 'failed':
+        return 'account_off'
+    if row.status == 'provisioning':
+        # An opening waits, silently, while its price does not fit in the balance (activation.prepare).
+        due = activation._due(row)
+        return 'finish_open' if due > 0 and shortfall(account, due) is not None else 'opening'
+    if row.status == 'payment_pending' and row.payment_id and row.payment.status not in ('PENDING', 'FAILED'):
+        return 'opening'    # signed and on its way: nothing left for the person to do
+    return 'finish_open'
+
+
+def _opening_cost(rail, viewer):
+    """(what the opening costs this person, dollars missing for it); None where not known. An opening already
+    asked for costs what activation will charge for it, never more than today's price."""
+    try:
+        from payment_accounts import activation, local_money
+        from payment_accounts.shortfall import shortfall
+        method = local_money.METHODS[rail.methods[0]]
+        row = _activation(viewer.account, method)
+        if row is not None and row.status in activation.OPEN_STATES:
+            fee = activation._due(row)
+        else:
+            fee = activation.fee_for(viewer.account, method.country)
+        return fee, (shortfall(viewer.account, fee) if fee > 0 else None)
+    except Exception:  # noqa: BLE001 - the step is still said, without figures
+        logger.warning('Confio Assistant: opening cost unavailable for %s', rail.key, exc_info=True)
+        return None, None
+
+
+def _other_opening(rail, viewer):
+    """Whether the person has an opening of another local account unfinished: one at a time (activation._opening)."""
+    try:
+        from payment_accounts import activation, local_money
+        from payment_accounts.models import AccountActivation
+        method = local_money.METHODS[rail.methods[0]]
+        return AccountActivation.objects.filter(
+            confio_account__user_id=viewer.user.id, status__in=activation.OPEN_STATES,
+        ).exclude(confio_account=viewer.account, country=method.country, asset=method.asset).exists()
+    except Exception:  # noqa: BLE001 - the app says it when they ask for the account
+        return False
+
+
+def _account_line(rails, current, viewer, belt):
+    """The line of the rails of one country whose local account is not ready: the steps this person is missing,
+    in order. One account serves every rail of its country, so they are said once."""
+    names = ' / '.join(rail.name for rail in rails)
+    return (f'- {names} ({rails[0].country}): todavía no puede pagar con este medio: '
+            f'{_missing(rails[0], current, viewer, belt, all(_in_chat(rail, belt) for rail in rails))}')
+
+
+def _missing(rail, current, viewer, belt, in_chat=None):
+    from payment_accounts.shortfall import usd
+    never = ' No le pidas el código, la clave ni la cuenta de quien recibe todavía, ni digas que ya está disponible.'
+    if current == 'opening':
+        return ('su cuenta local está en apertura y todavía no está activa; no le falta hacer nada. Dilo así; no le '
+                f'digas que lo intente de nuevo ni des un plazo.{never}')
+    if current == 'account_off':
+        return ('su cuenta local de este medio no está activa (no fue aprobada o fue cerrada). Dilo así, sin '
+                'dar motivos que no tienes; no le digas que lo intente de nuevo. Si el equipo de Confío ya le '
+                f'escribió sobre esto en la conversación, sigue lo que le dijeron.{never}')
+    done = current == 'finish_open'
+    if not done and _other_opening(rail, viewer):
+        return ('tiene sin terminar la apertura de otra cuenta local, y se abre una a la vez: primero completa esa '
+                '(deja la tarjeta de Recibir con `navigate` (`receive`); ahí toca «Completar apertura»), y después '
+                f'podrá pedir la de este medio.{never}')
+    fee, missing = _opening_cost(rail, viewer)
+    if fee is None:
+        cost = 'tiene un costo único que la app muestra antes de confirmar y sale de su saldo en dólares'
+    elif fee > 0:
+        cost = f'cuesta {usd(fee)} una sola vez, que salen de su saldo en dólares'
+    else:
+        cost = 'no le cuesta nada'
+    if in_chat is None:
+        in_chat = _in_chat(rail, belt)
+    then = 'Con la cuenta activa, el pago se hace ' + ('en este chat' if in_chat else 'desde Enviar en la app') + '.'
+    path = FINISH_PATH if done else OPEN_PATH
+    opening = (('ya pidió su cuenta local y le falta completar la apertura' if done
+                else 'primero tiene que abrir su cuenta local de este medio')
+               + f' ({cost}): deja la tarjeta de Recibir con `navigate` (`receive`); {path}')
+    if missing is None:
+        return f'{opening}. {then} Dile ese paso en una frase, con su costo tal cual.{never}'
+    form = False
+    try:
+        from . import here
+        form = belt is not None and 'topup' in here.forms_for(viewer, belt)
+    except Exception:  # noqa: BLE001 - the step is said without the form
+        logger.warning('Confio Assistant: top-up form state unavailable', exc_info=True)
+    topup = ('deja el formulario de recarga con `ask_details` (`topup`)' if form
+             else 'deja la tarjeta de Recargar con `navigate` (`top_up`)')
+    second = ('completar la apertura de la cuenta local que ya pidió' if done else 'abrir su cuenta local de este medio')
+    return ('le faltan dos pasos, en este orden. 1) Recargar: su saldo no alcanza para la apertura, le '
+            f'faltan {usd(missing)} (según el saldo que se ve ahora); {topup}. 2) Después, {second} ({cost}): '
+            f'{path}. {then} Di los dos pasos en ese orden, una frase cada uno, con esas cifras tal cual; en esta '
+            f'respuesta deja solo lo del paso 1.{never}')
 
 
 def _pagomovil_state(viewer, belt):
@@ -124,7 +264,8 @@ def _bo_qr_state(viewer):
 
 
 def state(rail, viewer, belt=None):
-    """'on', 'verify', 'document', 'update', 'screen', 'not_for_you', 'paused' or 'off'. Unknown: 'off'
+    """'on', 'verify', 'document', 'update', 'screen', 'not_for_you', 'paused', 'off', or one of ACCOUNT_STEPS
+    (the rail is on and the person's own local account is not ready). Unknown: 'off'
     is never claimed for a rail that might be on, so a failed read says nothing ('')."""
     try:
         if rail.methods:
@@ -139,7 +280,9 @@ def state(rail, viewer, belt=None):
         return ''
 
 
-def _line(rail, current, identity_needed=False):
+def _line(rail, current, viewer=None, belt=None):
+    if current in ACCOUNT_STEPS:
+        return _account_line([rail], current, viewer, belt)
     if current == 'on':
         how = HOW[rail.way].format(what=WHAT.get(rail.key, ''), rail=rail.word_rail)
         return f'- {rail.name} ({rail.country}): disponible; {how}.'
@@ -163,19 +306,40 @@ def section(viewer, belt=None):
     cached = cache.get(key)
     if cached is not None:
         return cached
-    lines = []
+    lines, steps = [], {}
     for rail in RAILS:
         current = state(rail, viewer, belt)
-        if current:
-            lines.append(_line(rail, current))
+        if current in ACCOUNT_STEPS:
+            # One local account serves every rail of its country: its step is said once, where its first rail is.
+            if (rail.country, current) not in steps:
+                steps[rail.country, current] = []
+                lines.append((current, steps[rail.country, current]))
+            steps[rail.country, current].append(rail)
+        elif current:
+            lines.append(_line(rail, current, viewer, belt))
+    stepping = bool(steps)
+    said = []
+    for row in lines:
+        if isinstance(row, str):
+            said.append(row)
+            continue
+        try:
+            said.append(_account_line(row[1], row[0], viewer, belt))
+        except Exception:  # noqa: BLE001 - unknown is no line, never a guess
+            logger.warning('Confio Assistant: account step unavailable for %s', row[1][0].key, exc_info=True)
+    lines = said
     text = ('\n# Pagar en moneda local: el estado de hoy de cada medio (lo dice el sistema, manda sobre las respuestas '
             'aprobadas)\nSi pregunta cómo pagar o enviar con uno de estos medios, o pega un código o quiere pagar un '
             'QR, sigue su línea. Lo que está disponible se hace en este chat: no abras ni dejes la pantalla de Enviar '
             'o Pagar para eso. Lo que no, dilo en una frase, con lo que sí puede hacer. Si quiere pagar un QR y el '
             'QR de su país no está disponible, díselo antes de nada (y que los QR de cobro de Confío sí se pagan con el '
-            'botón de QR); no abras el escáner como si su QR se pudiera pagar.\n'
+            'botón de QR); no abras el escáner como si su QR se pudiera pagar. Si a un medio le falta un paso de la '
+            'persona (recargar, abrir su cuenta local), dile qué le falta y en qué orden antes de cualquier otra cosa '
+            'de ese pago.\n'
             + '\n'.join(lines) + '\n') if lines else ''
-    cache.set(key, text, CACHE_SECONDS)
+    # Someone between steps tops up or opens the account and asks again at once: their lines are read fresh.
+    if not stepping:
+        cache.set(key, text, CACHE_SECONDS)
     return text
 
 
@@ -231,7 +395,7 @@ def join(viewer, rail_key):
     if found is None or not found.probe or viewer.user is None or getattr(viewer, 'is_employee', False):
         return ''
     current = state(found, viewer)
-    if current in ('on', 'screen', 'update', 'verify', 'document', 'not_for_you'):
+    if current in ('on', 'screen', 'update', 'verify', 'document', 'not_for_you') or current in ACCOUNT_STEPS:
         return 'update' if current == 'update' else 'open' if current in ('on', 'screen') else 'other'
     if current not in ('off', 'paused'):
         return ''
@@ -259,6 +423,9 @@ def scanner_note(viewer, belt=None):
         current = state(rail, viewer, belt)
         if current in ('', 'on'):
             return ''
+        if current in ACCOUNT_STEPS:
+            return (f'Pagar {rail.name} todavía no puede: {_missing(rail, current, viewer, belt)} '
+                    'Dilo antes que nada; el escáner solo sirve hoy para QR de cobro de Confío.')
         return (f'Pagar {rail.name} hoy no se puede ({STATES[current]}). Dilo antes que nada: el escáner solo '
                 'sirve para QR de cobro de Confío. No digas que confirme el pago de su QR.')
     except Exception:  # noqa: BLE001 - no note
