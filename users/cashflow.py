@@ -156,6 +156,13 @@ class ViewerContext:
     market_orders: dict = field(default_factory=dict)  # Comprar order pk -> (status, store_id, store_name)
 
 
+INVESTMENT_PRODUCTS = {
+    'stock_buy': 'stocks', 'stock_sell': 'stocks',
+    'crypto_buy': 'gold_bitcoin', 'crypto_sell': 'gold_bitcoin',
+    'perps_open': 'futures', 'perps_return': 'futures',
+}
+
+
 @dataclass
 class Movement:
     kind: str
@@ -168,6 +175,11 @@ class Movement:
     category: str | None = None   # spending only; None = uncategorized
     default_category: str | None = None   # used when no override/rule names one
     source: str | None = None   # 'comprar' for marketplace orders (own section, not "Con quién")
+    # Investments only: which product moved ('stocks' | 'gold_bitcoin' |
+    # 'futures' | 'presale') and the trade's batch, so a reader can name the
+    # asset ("vendiste Oro", not "venta de inversión").
+    product: str | None = None
+    batch_id: int | None = None
 
 
 class SummaryUnavailable(Exception):
@@ -302,6 +314,7 @@ def classify(row, ctx: ViewerContext, require_confirmed: bool = True) -> Movemen
         return None
     kind = None
     market_key = None
+    product = None
     market_ref = parse_market_reference(getattr(row, 'payment_reference_id', None))
 
     if ttype == 'ramp':
@@ -332,6 +345,7 @@ def classify(row, ctx: ViewerContext, require_confirmed: bool = True) -> Movemen
         kind = 'commission' if direction == 'received' else None
     elif ttype == 'presale':
         kind = 'investment_in' if direction == 'sent' else None
+        product = 'presale'
     elif ttype == 'humanitarian':
         kind = 'donation' if direction == 'sent' else 'income_person'
     elif ttype == 'send' and market_ref:
@@ -355,8 +369,10 @@ def classify(row, ctx: ViewerContext, require_confirmed: bool = True) -> Movemen
             kind = 'p2p_send' if direction == 'sent' else 'income_person'
         elif batch_kind in ('stock_buy', 'crypto_buy', 'perps_open'):
             kind = 'investment_in'
+            product = INVESTMENT_PRODUCTS[batch_kind]
         elif batch_kind in ('stock_sell', 'crypto_sell', 'perps_return'):
             kind = 'investment_out'
+            product = INVESTMENT_PRODUCTS[batch_kind]
         elif direction == 'received' and _norm_address(row.transaction_hash) in ctx.ramp_arrival_hashes:
             return None  # the USDT landing of an on-ramp already counted as top_up
         elif _is_own_transfer(row, ctx, direction):
@@ -386,7 +402,9 @@ def classify(row, ctx: ViewerContext, require_confirmed: bool = True) -> Movemen
                         counterparty_key=key, counterparty_name=name,
                         when=row.transaction_date, row_id=getattr(row, 'pk', None),
                         default_category='shopping' if market_key is not None and kind == 'merchant' else None,
-                        source='comprar' if market_key is not None else None)
+                        source='comprar' if market_key is not None else None,
+                        product=product,
+                        batch_id=getattr(row, 'sponsored_batch_id', None) if product not in (None, 'presale') else None)
     movement.category = category_for(movement, ctx)
     return movement
 

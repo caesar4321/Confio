@@ -604,6 +604,20 @@ KIND_LABELS = {
     'withdrawal': 'retiro a tu banco', 'savings_in': 'a tus ahorros', 'savings_out': 'desde tus ahorros',
     'investment_in': 'compra de inversión', 'investment_out': 'venta de inversión',
 }
+# An investment named by product: Mis operaciones lists stocks only, so a
+# "compra de inversión" left the assistant unable to say an Oro/Bitcoin sale
+# or a Futuros opening was one (2026-12-07).
+INVESTMENT_LABELS = {
+    ('investment_in', 'stocks'): 'compra de acciones',
+    ('investment_out', 'stocks'): 'venta de acciones',
+    ('investment_in', 'gold_bitcoin'): 'compra en Oro y Bitcoin',
+    ('investment_out', 'gold_bitcoin'): 'venta en Oro y Bitcoin',
+    # perps_open is any deposit into Futuros: opening a position or adding
+    # margin to one already open. `activo` says which when it is known.
+    ('investment_in', 'futures'): 'dinero que pasó a Futuros (para abrir una posición o sumarle margen)',
+    ('investment_out', 'futures'): 'cierre de una posición en Futuros (lo que volvió)',
+    ('investment_in', 'presale'): 'compra de CONFIO en la preventa',
+}
 MOVEMENT_GROUPS = {'income': 'income', 'spending': 'spending', 'own_money': 'own_money'}
 # The same categories as "Tu mes" (one source: adding one there adds it here).
 CATEGORY_LABELS = dict(CATEGORY_CHOICES)
@@ -632,6 +646,7 @@ def movements_data(viewer: Viewer, months_back=0, group='all', search='', limit=
     shown = movements[:limit]
     delivery = _send_delivery([m.row_id for m in shown
                                if m.direction == 'sent' and m.row_id and m.kind in DELIVERED_KINDS])
+    assets = _investment_assets([m for m in shown if getattr(m, 'batch_id', None)])
     return {
         'disponible': True,
         'mes': f'{MONTHS_ES[month - 1]} {year}',
@@ -641,7 +656,9 @@ def movements_data(viewer: Viewer, months_back=0, group='all', search='', limit=
             {
                 'id': m.row_id,
                 'fecha': m.when.astimezone(viewer.tz).strftime('%Y-%m-%d %H:%M') if m.when else '',
-                'tipo': KIND_LABELS.get(m.kind, m.kind),
+                'tipo': INVESTMENT_LABELS.get((m.kind, getattr(m, 'product', None)))
+                or KIND_LABELS.get(m.kind, m.kind),
+                **({'activo': assets[m.batch_id]} if getattr(m, 'batch_id', None) in assets else {}),
                 'sentido': {'received': 'entró', 'sent': 'salió'}.get(m.direction, m.direction),
                 'monto_usd': _usd(m.amount),
                 'contraparte': third_party_text(m.counterparty_name),
@@ -652,6 +669,48 @@ def movements_data(viewer: Viewer, months_back=0, group='all', search='', limit=
             for m in shown
         ],
     }
+
+
+def _investment_assets(movements) -> dict:
+    """batch id -> what was traded ("AAPL", "Oro (XAUT)", "BTC · Corto 3x"),
+    for the investment movements shown. A name is a courtesy: any failure
+    leaves the movement with its product label only."""
+    if not movements:
+        return {}
+    try:
+        from blockchain.models import CryptoTrade, PerpMarginChange, PerpPosition, SponsoredBatch
+        from cusd_plus.crypto_catalog import by_symbol
+        from cusd_plus.perps_catalog import view
+        from cusd_plus.stock_month import _decode_trades
+
+        ids = {m.batch_id for m in movements}
+        found = {}
+        for trade in CryptoTrade.objects.filter(batch_id__in=ids):
+            token = by_symbol(trade.symbol, include_unlisted=True)
+            found[trade.batch_id] = (f'{token.name} ({token.ticker})' if token and token.name != token.ticker
+                                     else (token.ticker if token else trade.symbol))
+        for pos in (PerpPosition.objects.filter(open_batch_id__in=ids) | PerpPosition.objects.filter(
+                return_batch_id__in=ids)).select_related('market'):
+            market = view(pos.market)
+            label = f"{market.ticker} · {'Largo' if pos.side == 'long' else 'Corto'} {pos.leverage}x"
+            if pos.open_batch_id in ids:
+                # A refunded open never opened: the money came back on its own.
+                found[pos.open_batch_id] = f"{label} · {'apertura devuelta' if pos.state == 'cancelled' else 'apertura'}"
+            if pos.return_batch_id in ids:
+                found[pos.return_batch_id] = f'{label} · cierre'
+        for change in PerpMarginChange.objects.filter(batch_id__in=ids).select_related('position__market'):
+            pos = change.position
+            label = f"{view(pos.market).ticker} · {'Largo' if pos.side == 'long' else 'Corto'} {pos.leverage}x"
+            found.setdefault(change.batch_id, f'{label} · margen agregado')  # only 'add' exists
+        stocks = list(SponsoredBatch.objects.filter(id__in=ids - set(found), kind__in=('stock_buy', 'stock_sell'))
+                      .select_related('unified_transaction').order_by('id'))
+        for batch, trade in zip(stocks, _decode_trades(stocks) if stocks else []):
+            if not trade.symbol.startswith('?'):
+                found[batch.id] = trade.symbol.removesuffix('on')
+        return found
+    except Exception:  # noqa: BLE001 — the product label stands without the name
+        logger.warning('assistant: investment asset names unavailable', exc_info=True)
+        return {}
 
 
 # Money sent to someone; withdrawals and savings moves have their own tools.
