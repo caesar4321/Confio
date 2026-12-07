@@ -57,9 +57,9 @@ SPEC = {
 
 REPLIES = {
     'go': 'Listo: lo compro desde tu Cuenta inteligente. Te aviso aquí cuando el pago esté hecho.',
-    'paywall': ('Con Cuenta inteligente lo compro yo por ti aquí mismo, sin firmar cada vez. También invierte por ti '
-                'cada semana o cada mes, programa tus pagos y envíos, y deja tu cuenta a quien tú elijas si te pasa '
-                'algo. O, si prefieres, cómpralo tú ahora con el otro botón.'),
+    # {invite}: the person's invitation sentence (trades.paywall_reply).
+    'paywall': ('Con Cuenta inteligente lo compro yo por ti, sin firmar cada vez; también invierte por ti y programa '
+                'tus pagos y envíos.{invite} O cómpralo tú ahora con el otro botón.'),
     'no_rule': 'Para comprar por ti, elige una vez cuánto puedo gastar en Comprar por semana y fírmalo con Confío '
                'Face. Después lo compro y te aviso aquí.',
     'cap': 'Esta compra supera tu límite semanal de compras ({cap}). Si lo subes con Confío Face, la hago y te aviso '
@@ -228,7 +228,9 @@ def confirmed(belt, data, lang='es'):
     if code == 'off':
         return True, REPLIES['diy'], {'actions': [_offer_card(None, product)]}
     if code == 'paywall':
-        return True, REPLIES['paywall'], {'actions': [_offer_card(relay_purchases.TRIGGER, product)]}
+        from .trades import paywall_reply
+        reply = paywall_reply(viewer.user, texts={'es': REPLIES['paywall']})
+        return True, reply, {'actions': [_offer_card(relay_purchases.TRIGGER, product)]}
     if code == 'migrate':
         return True, REPLIES['migrate'], {'actions': [
             {'type': 'account_migration', 'label': 'Actualizar mi Cuenta inteligente'}, _offer_card(None, product)]}

@@ -68,7 +68,7 @@ export function whyLimitedText(perPerson: number): string {
 
 export const INVITE_CARD_COPY = {
   title: 'Regala Cuenta inteligente',
-  lead: 'Pagos e inversiones que se hacen solos, y un beneficiario para tu dinero. Gratis para quien invites.',
+  lead: 'Confío IA hace sus pagos e inversiones cuando se lo piden, y su dinero tiene beneficiario. Gratis para quien invites.',
   steps: [
     'Envíale tu invitación por WhatsApp.',
     'Si no tiene Confío, entra con tu link. Si ya lo tiene, escribe tu @usuario en Cuenta inteligente.',

@@ -154,6 +154,14 @@ describe('the pitch promises only what this app can do', () => {
     expect(offerPitch(beneficiaryFirst(), true).benefits[1].body).toContain('bitcoin y oro');
   });
 
+  it('free: Confío IA leads the hero and the list', () => {
+    const pitch = offerPitch(beneficiaryFirst(), true, true);
+    expect(pitch.eyebrow).toBe('Con Confío IA');
+    expect(pitch.headline).toBe('Pídeselo y Confío lo hace por ti.');
+    expect(pitch.benefits.map((b) => b.key)).toEqual(['assistant', 'payments', 'investing']);
+    expect(pitch.inheritance).toBe(true);
+  });
+
   it('never adds a benefit the server did not send', () => {
     const pitch = offerPitch(beneficiaryFirst(), true);
     expect(pitch.benefits.map((b) => b.title)).not.toContain('Siempre a tu nombre');

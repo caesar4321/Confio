@@ -690,6 +690,9 @@ class Query(graphene.ObjectType):
                                            and _has_balance(viewer)) else 'automation_first'
         beneficiary_on = offer.beneficiary_enabled(user.pk)
         order = [k for k in offer.HEADLINE_ORDER[headline]]
+        if offer.is_free():
+            # Nothing is sold: Confío IA leads the list (2026-12-07).
+            order = ['assistant'] + [k for k in order if k != 'assistant']
         plans = offer.plans()
         cheapest = min(Decimal(p['price_usd']) for p in plans)
         if offer.is_free():

@@ -367,8 +367,25 @@ def propose_referrer(belt, username):
         return {'ok': False, 'motivo': 'No puede registrarse a sí misma.'}
     label = f'Registrar a @{referrer.username}'
     _add(belt, {'type': 'do', 'target': f'set_referrer:{referrer.username}', 'label': label})
-    return {'ok': True, 'boton': label,
-            'nota': _NOT_YET + ' Recuérdale en una línea que se registra una sola vez y no se cambia después.'}
+    note = _NOT_YET + ' Recuérdale en una línea que se registra una sola vez y no se cambia después.'
+    if not _referrer_can_invite(user, referrer.username):
+        note += (f' Dile también que @{referrer.username} no puede darle la invitación a Cuenta inteligente '
+                 '(no la tiene o ya usó las suyas): si la quiere, que registre a otra persona que sí la tenga.')
+    return {'ok': True, 'boton': label, 'nota': note}
+
+
+def _referrer_can_invite(user, username) -> bool:
+    """False only when this person needs a Cuenta inteligente invitation and
+    `username` cannot give it (smart_account.invitations.preview). Unknown is True:
+    the note never invents a refusal."""
+    try:
+        from smart_account import invitations
+        if invitations.block(user) is None:
+            return True
+        invitations.preview(user, username)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        return getattr(exc, 'code', None) not in ('cannot_invite', 'full', 'in_flight')
 
 
 def ask_details(belt, form):

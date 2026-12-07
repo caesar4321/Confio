@@ -239,6 +239,8 @@ def task_type(task):
             '{step}', str(((task.order or {}).get('ask_step') or {}).get('label') or '')[:80]).replace(
             '{what}', str(((task.order or {}).get('request') or {}).get('what') or '')[:160]).replace(
             '{button}', str((task.order or {}).get('booked_button') or '')[:60])
+        if task.reason == 'subscribe':
+            message += notes.paywall_line(task)   # free, and who invites them
         if task.reason in ('approve', 'subscribe'):
             message += notes.breakdown_text(task.order)   # what the total is made of: today's app shows this text
     elif task.state == 'payment_ready' and task.reason == 'manual':

@@ -2182,6 +2182,19 @@ class CheckoutTests(StepBase):
         self.reader.click.assert_called_once()
         self.assertEqual(task.phase, 'ordered')
 
+    def test_the_offer_says_it_is_free_by_invitation(self):
+        from django.test import override_settings
+
+        from agent_tasks.schema import task_type
+        self.plus.return_value = False
+        with override_settings(SMART_ACCOUNT_INVITES_LAUNCH_AT='2020-01-01T00:00:00Z'):
+            task = self.named()
+            self.assertIn('Es gratis, solo por invitación', task_type(task).message)
+            with self.assertRaises(service.TaskRefused) as refused:
+                service.approve(self.account, self.user, task.internal_id, total='R$ 189,00')
+            self.assertIn('Es gratis, solo por invitación', str(refused.exception))
+        self.assertNotIn('gratis', task_type(task).message)   # gate off: nothing about it
+
     def test_a_subscription_that_ended_after_the_approval_never_buys(self):
         task = self.named()
         task = service.approve(self.account, self.user, task.internal_id, total='R$ 189,00')

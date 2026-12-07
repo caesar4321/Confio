@@ -409,7 +409,9 @@ def approve(account, user, task_id, total=None, address=None):
         # Held for Cuenta inteligente (decision 37). Subscribed now, the purchase goes on, and the ordinary
         # order card follows with who pays and the balance: this tap approves nothing.
         if not subscribed(user):
-            raise TaskRefused('subscribe')
+            from smart_account.invitations import paywall_line
+            line = paywall_line(user)
+            raise TaskRefused('subscribe', MESSAGES['subscribe'] + (f' {line}' if line else ''))
         again = 'ready_to_pay' if getattr(task, 'kind', 'buy') == 'reserve' else 'ready_to_order'
         entry = {'did': 'the person has Cuenta inteligente now', 'result': f'call {again} again'}
         return _answered(account, user, task_id, 'subscribe',

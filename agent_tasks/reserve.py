@@ -567,7 +567,7 @@ def pay(st, reader, browser, seen, element, label, where, args):
     if not service.subscribed(task.user):
         # Paying for the person is Cuenta inteligente's (spec decision 37), as for a purchase.
         return st.hand_over('subscribe', order={**order, **new, 'approved': None}, body=notes.say(
-            notes.NEEDS_PERSON['subscribe_booking'], task) + notes.breakdown_text(new))
+            notes.NEEDS_PERSON['subscribe_booking'], task) + notes.paywall_line(task) + notes.breakdown_text(new))
     if not approved or amount_of(approved.get('total')) != amount or {
             key: approved.get(key) for key in ('item', 'manual', 'address', 'button', 'page')} != {
             'item': item, 'manual': mode == 'manual', 'address': '', 'button': label, 'page': where}:

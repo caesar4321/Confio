@@ -26,8 +26,9 @@ NEEDS_PERSON = {
     'approve_booking_manual': ('Tu reserva en {site} está lista. Esta vez no puedo pagarla yo: cuando la haga, te '
                                'muestro {qr} y la pagas tú desde tu banco con {pay}. Si puedes pagarla así, '
                                'confírmala en la tarjeta.'),
-    'subscribe_booking': ('Tu reserva en {site} está lista. Para que la haga y la pague yo, abre tu Cuenta inteligente; '
-                          'después vuelve aquí y te la muestro para confirmarla.'),
+    # paywall_line(task) follows both 'subscribe' notes: free, and who invites them.
+    'subscribe_booking': ('Tu reserva en {site} está lista. Para que la haga y la pague yo, abre tu Cuenta inteligente '
+                          'y vuelve aquí para confirmarla.'),
     'book_again': ('Ya presioné «{{button}}» una vez en {site} y ahora pide confirmar otra vez: «{{what}}». Revisa que '
                    'no sea una segunda reserva. ¿La confirmo?'),
     'guest': 'Para reservar en {site} necesito escribir tus datos en su formulario (los ves en la tarjeta). ¿Los escribo?',
@@ -35,8 +36,8 @@ NEEDS_PERSON = {
     'step': '{site} pide «{{step}}» para seguir. No sé si conviene: ¿lo hago?',
     'approve': 'Tu pedido en {site} está listo, a pagar con {pay}. Revísalo en la tarjeta y confírmalo: lo hago yo.',
     # Not a Cuenta inteligente subscriber (spec decision 37): the priced order, and the way to have it bought.
-    'subscribe': ('Tu pedido en {site} está listo. Para que lo compre y lo pague yo, abre tu Cuenta inteligente; '
-                  'después vuelve aquí y te lo muestro para confirmarlo.'),
+    'subscribe': ('Tu pedido en {site} está listo. Para que lo compre y lo pague yo, abre tu Cuenta inteligente y '
+                  'vuelve aquí para confirmarlo.'),
     # Confío cannot pay this one: said before they confirm, so nobody orders what they cannot pay.
     'approve_manual': ('Tu pedido en {site} está listo. Esta vez no puedo pagarlo yo: cuando lo haga, te muestro '
                        '{qr} y lo pagas tú desde tu banco con {pay}. Si puedes pagarlo así, confírmalo en la '
@@ -407,6 +408,13 @@ def breakdown_text(order):
     parts = [f"{'- ' if line['kind'] == 'discount' else '+ ' if index else ''}{BREAKDOWN_LABELS[line['kind']]} "
              f"{line['amount']}" for index, line in enumerate(lines)]
     return f" Total {order.get('total')}: {' '.join(parts)}."
+
+
+def paywall_line(task):
+    """' Es gratis para ti.' and the like after a 'subscribe' note (smart_account.invitations), or ''."""
+    from smart_account.invitations import paywall_line as line
+    said = line(getattr(task, 'user', None))
+    return f' {said}' if said else ''
 
 
 def say(text, task):

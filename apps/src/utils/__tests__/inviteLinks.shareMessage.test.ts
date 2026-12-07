@@ -39,7 +39,7 @@ describe('WhatsApp referral message', () => {
   it('the same message with the Cuenta inteligente gift block, right after the link, while invitations are left', () => {
     const plain = buildReferralShareMessage('julian');
     const text = buildReferralShareMessage('julian', { gift: true });
-    const gift = '🎁 *Además te regalo la Cuenta inteligente*: gratis, solo por invitación. Si ya tienes Confío, '
+    const gift = '🎁 *Además te regalo la Cuenta inteligente*: Confío IA hace tus pagos e inversiones por ti cuando se lo pides. Gratis, solo por invitación. Si ya tienes Confío, '
       + 'escribe *@julian* en Cuenta inteligente, donde dice «¿Quién te invitó?».';
     expect(text).toContain(gift);
     expect(text.indexOf(gift)).toBeGreaterThan(text.indexOf('https://confio.lat/invite/JULIAN'));

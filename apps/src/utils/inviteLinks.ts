@@ -62,7 +62,7 @@ export const buildReferralShareMessage = (
   const giftLines = gift && giftName ? [
     '',
     // The @usuario as the person sees it in the app (the lookup ignores case).
-    `🎁 *Además te regalo la Cuenta inteligente*: gratis, solo por invitación. Si ya tienes Confío, escribe *@${giftName}* en Cuenta inteligente, donde dice «¿Quién te invitó?».`,
+    `🎁 *Además te regalo la Cuenta inteligente*: Confío IA hace tus pagos e inversiones por ti cuando se lo pides. Gratis, solo por invitación. Si ya tienes Confío, escribe *@${giftName}* en Cuenta inteligente, donde dice «¿Quién te invitó?».`,
   ] : [];
 
   return [

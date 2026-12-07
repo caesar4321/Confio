@@ -518,3 +518,74 @@ def allowed_owner_q(prefix: str = 'smart_account__owner_user'):
     return (Q(**{f'{prefix}__date_joined__lt': at})
             | Q(**{f'{prefix}__smart_account_invitation__status': 'used'})
             | Q(opened_before))
+
+
+# One sentence about the invitation, said wherever the chat offers Cuenta
+# inteligente (the paywall replies, the agent's "abre tu Cuenta inteligente"
+# notes, the nudge after a trade signed by hand). Never a price. "o dímelo
+# aquí" only when the chat's propose_referrer can still take the @usuario:
+# a person with no referrer yet (no invitation row).
+PAYWALL_LINES = {
+    'invited': {'es': 'Es gratis para ti: @{inviter} te invitó.',
+                'pt': 'É grátis para você: @{inviter} te convidou.',
+                'en': "It's free for you: @{inviter} invited you."},
+    'free': {'es': 'Es gratis para ti.',
+             'pt': 'É grátis para você.',
+             'en': "It's free for you."},
+    'needed': {'es': ('Es gratis, solo por invitación: pídele su @usuario a alguien que ya la tenga y escríbelo en '
+                      '«¿Quién te invitó?», o dímelo aquí.'),
+               'pt': ('É grátis, só por convite: peça o @usuario de alguém que já tenha a sua e escreva em '
+                      '«¿Quién te invitó?», ou me diga aqui.'),
+               'en': ("It's free, by invitation only: ask someone who has one for their @username and type it in "
+                      '«¿Quién te invitó?», or tell me here.')},
+    'needed_no_chat': {'es': ('Es gratis, solo por invitación: pídele su @usuario a alguien que ya la tenga y '
+                              'escríbelo en «¿Quién te invitó?».'),
+                       'pt': ('É grátis, só por convite: peça o @usuario de alguém que já tenha a sua e escreva em '
+                              '«¿Quién te invitó?».'),
+                       'en': ("It's free, by invitation only: ask someone who has one for their @username and type "
+                              'it in «¿Quién te invitó?».')},
+    'full': {'es': ('Es gratis, solo por invitación, y quien te invitó ya usó las suyas: pídele su @usuario a otra '
+                    'persona que ya la tenga y escríbelo en «¿Quién te invitó?».'),
+             'pt': ('É grátis, só por convite, e quem te convidou já usou os seus: peça o @usuario de outra pessoa '
+                    'que já tenha a sua e escreva em «¿Quién te invitó?».'),
+             'en': ("It's free, by invitation only, and whoever invited you has used theirs: ask someone else who "
+                    'has one for their @username and type it in «¿Quién te invitó?».')},
+}
+
+
+def paywall_case(user) -> str | None:
+    """Which PAYWALL_LINES entry fits this person, or None while the gate is
+    off (or unreadable: no screen says "es gratis" then)."""
+    at = launch_at()
+    if user is None or at is None or at == UNREADABLE:
+        return None
+    reason = block(user)
+    if reason == 'invitation_full':
+        return 'full'
+    if reason == 'invitation_needed':
+        # "o dímelo aquí" only when the chat can still register a referrer.
+        from achievements.models import UserReferral
+        has_referral = UserReferral.objects.filter(referred_user=user, deleted_at__isnull=True).exists()
+        return 'needed' if _row(user) is None and not has_referral else 'needed_no_chat'
+    if is_existing(user):
+        return 'free'
+    row = _row(user)
+    inviter = getattr(getattr(row, 'inviter', None), 'username', None) if row is not None else None
+    return 'invited' if inviter and row.status != 'used' else 'free'
+
+
+def paywall_line(user, lang: str = 'es') -> str:
+    """The sentence for the paywall replies ('' while the gate is off).
+    Never blocks a reply: anything unread is ''."""
+    try:
+        case = paywall_case(user)
+        if case is None:
+            return ''
+        texts = PAYWALL_LINES[case]
+        text = texts.get(lang) or texts['es']
+        if case == 'invited':
+            text = text.format(inviter=_row(user).inviter.username)
+        return text
+    except Exception:  # noqa: BLE001 - the reply goes out without it
+        logger.warning('smart account invitation: paywall line unread', exc_info=True)
+        return ''

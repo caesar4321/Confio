@@ -68,6 +68,13 @@ export const HERO_COPY = {
     headline: 'Confío lo hace por ti, cuando toca.',
     supporting: 'Pagos, envíos e inversiones que se hacen solos, dentro de los límites que tú firmas.',
   },
+  // Free (2026-12-07): nothing is sold, so Confío IA leads openly. The
+  // App Review reason to keep it one quiet line (3.1.1, a paid unlock) is gone.
+  assistant: {
+    eyebrow: 'Con Confío IA',
+    headline: 'Pídeselo y Confío lo hace por ti.',
+    supporting: 'Compras, pagos, envíos e inversiones: lo pides por chat y se hace solo, dentro de los límites que tú firmas.',
+  },
 } as const;
 
 /** The Herencia card, right after the benefits. */
@@ -120,11 +127,13 @@ const VERIFY_LABEL = 'Verificar mi identidad';
  * beneficiary line moves out of the list into its own Herencia card, shown
  * right after the benefits. Where crypto buys are not offered (an iOS build,
  * or the server's flag off) investing promises stocks only. The rest of the
- * list keeps the server's order.
+ * list keeps the server's order, except that when the account is free Confío
+ * IA leads: the hero and the first line of the list.
  */
 export function offerPitch(
   data: Pick<SmartAccountOffer, 'headline' | 'benefits' | 'beneficiaryEnabled' | 'investingCryptoEnabled'> | null | undefined,
   dexUi: boolean = DEX_TRADING_UI_ENABLED,
+  free: boolean = false,
 ): {
   inheritance: boolean; eyebrow: string; headline: string; supporting: string; benefits: SmartAccountBenefit[];
 } {
@@ -135,7 +144,11 @@ export function offerPitch(
     .map((b) => (b.key === 'investing' && !crypto
       ? { ...b, body: b.body.endsWith(BOT_CLAUSE) ? STOCKS_ONLY_INVESTING.slice(0, -1) + BOT_CLAUSE : STOCKS_ONLY_INVESTING }
       : b));
-  const copy = HERO_COPY.automation;
+  if (free) {
+    const at = benefits.findIndex((b) => b.key === 'assistant');
+    if (at > 0) benefits.unshift(...benefits.splice(at, 1));
+  }
+  const copy = free ? HERO_COPY.assistant : HERO_COPY.automation;
   return {
     inheritance,
     ...copy,
@@ -198,7 +211,10 @@ export function SmartAccountOfferScreen() {
   }, [hasAccount, navigation]);
 
   const data = offer.data;
-  const pitch = offerPitch(data);
+  // Free is the live state (paid is rollback only): the hero leads with
+  // Confío IA unless the server answers that it is not free, so it never
+  // swaps under the eye while loading or after a failed read.
+  const pitch = offerPitch(data, DEX_TRADING_UI_ENABLED, invitations.data === undefined ? true : free);
   const canSubscribe = !!data?.available && !!data?.canSubscribe && plans.length > 0;
   // Not verified yet (offer.subscribe_block 'identity'): the main button opens Verificación.
   const needsVerify = !canSubscribe && !!data?.available && data?.blockedCode === 'identity';

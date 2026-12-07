@@ -2504,6 +2504,15 @@ def _retry_countdown(retries: int) -> int:
     return 3 if retries < 5 else 15
 
 
+def _after_signed_chat_trade(batch):
+    """Best effort, after the batch is final: never fails the receipt task."""
+    try:
+        from assistant.trades import after_signed_trade
+        after_signed_trade(batch)
+    except Exception:  # noqa: BLE001
+        logger.warning('chat trade nudge skipped', exc_info=True)
+
+
 @shared_task(name='cusd_plus.check_sponsored_batch_receipt', bind=True, max_retries=40)
 def check_sponsored_batch_receipt(self, batch_id: int):
     """Resolve a SponsoredBatch to a FINAL outcome (audit 2026-07-31 P1-3).
@@ -2759,6 +2768,9 @@ def check_sponsored_batch_receipt(self, batch_id: int):
         # instead of waiting on a cold Multicall.
         address, block = batch.user_bsc_address, batch.block_number
         transaction.on_commit(lambda: _dispatch_holdings_warmup(address, block))
+        if str(batch.client_request_id or '').startswith('chat-trade-'):
+            # A chat trade card signed by hand: the Cuenta inteligente nudge (assistant.trades, best effort).
+            transaction.on_commit(lambda: _after_signed_chat_trade(batch))
     logger.info('7702 batch %s CONFIRMED final at block %s', batch.tx_hash, blk_num)
 
 

@@ -5048,3 +5048,79 @@ class ReviewAndPauseRowsTests(TestCase):
                 self.assertIn('en revisión', waiting)
                 self.assertNotIn('Podrá recargar', waiting)
             self.assertIn('verifique su identidad', _identity_note('unverified', 'BO', None, ''))
+
+
+@override_settings(SMART_ACCOUNT_INVITES_LAUNCH_AT='2020-01-01T00:00:00Z')
+class ManualTradeNudgeTests(TestCase):
+    """After a chat trade card signed by hand executes: one Cuenta inteligente line a week."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.user = User.objects.create_user(username='nudge_ana', email='nudge@example.com', password='x',
+                                             firebase_uid='fb-nudge')
+        self.account = Account.objects.create(user=self.user, account_type='personal', account_index=0)
+        self.conversation = SupportConversation.objects.create(user=self.user, account=self.account, status='OPEN')
+        patched = patch('smart_account.hands_off.enabled', return_value=True)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def _signed(self):
+        from blockchain.models import SponsoredBatch
+
+        from . import trades
+        message = SupportMessage.objects.create(
+            conversation=self.conversation, sender_type='AGENT', body='Revisa la tarjeta.',
+            metadata={'ai': True, 'actions': [{'type': 'trade', 'ticker': 'AAPL', 'target': 'buy:20.00',
+                                               'label': 'x'}]})
+        return SponsoredBatch.objects.create(
+            user=self.user, user_bsc_address='0x' + 'a' * 40, kind='stock_buy', num_calls=1, calls_json='[]',
+            tx_hash='0x' + f'{message.pk:064x}', status='confirmed', gas_limit=1, max_fee_wei=1,
+            client_request_id=f'{trades.request_prefix(message.pk)}-abcdef012345')
+
+    def _nudges(self):
+        return list(SupportMessage.objects.filter(conversation__user=self.user, sender_type='SYSTEM',
+                                                  metadata__notice__startswith='ci_nudge:')
+                    .values_list('body', flat=True))
+
+    def test_once_a_week_with_the_invitation_words(self):
+        from . import trades
+        trades.after_signed_trade(self._signed())
+        trades.after_signed_trade(self._signed())
+        self.assertEqual(self._nudges(), [trades.NUDGE['invite']['es']])
+
+    def test_an_existing_user_hears_it_is_free_for_them(self):
+        from . import trades
+        User.objects.filter(pk=self.user.pk).update(date_joined=timezone.now().replace(year=2019))
+        self.user.refresh_from_db()
+        trades.after_signed_trade(self._signed())
+        self.assertEqual(self._nudges(), [trades.NUDGE['free']['es']])
+
+    def test_nobody_with_an_account_a_business_or_while_the_gate_is_off(self):
+        from . import trades
+        with override_settings(SMART_ACCOUNT_INVITES_LAUNCH_AT=''):
+            trades.after_signed_trade(self._signed())
+        with patch('smart_account.context.own_account', return_value=SimpleNamespace(status='active')):
+            trades.after_signed_trade(self._signed())
+        Account.objects.filter(pk=self.account.pk).update(account_type='business')
+        trades.after_signed_trade(self._signed())
+        self.assertEqual(self._nudges(), [])
+
+    def test_a_failed_post_keeps_the_weeks_line(self):
+        from . import trades
+        with patch('assistant.service.post_system_note', side_effect=RuntimeError):
+            trades.after_signed_trade(self._signed())
+        trades.after_signed_trade(self._signed())
+        self.assertEqual(self._nudges(), [trades.NUDGE['invite']['es']])
+
+    def test_never_from_a_second_personal_account(self):
+        from . import trades
+        Account.objects.filter(pk=self.account.pk).update(account_index=1)
+        trades.after_signed_trade(self._signed())
+        self.assertEqual(self._nudges(), [])
+
+    def test_a_failure_never_raises(self):
+        from . import trades
+        with patch('smart_account.invitations.paywall_case', side_effect=RuntimeError):
+            trades.after_signed_trade(self._signed())
+        self.assertEqual(self._nudges(), [])

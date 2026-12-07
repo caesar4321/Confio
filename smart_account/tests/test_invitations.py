@@ -116,6 +116,13 @@ class InvitationGateTests(SmartAccountTestCase):
         offer_out = schema.Query.resolve_smart_account_offer(None, self.info(self.old))
         self.assertEqual(offer_out.min_first_deposit_usd, '0.01')
 
+    def test_free_puts_confio_ia_first_in_the_benefits(self):
+        from smart_account import schema
+        offer_out = schema.Query.resolve_smart_account_offer(None, self.info(self.old))
+        self.assertEqual(offer_out.benefits[0].key, 'assistant')
+        self.assertEqual(sorted(b.key for b in offer_out.benefits),
+                         ['assistant', 'beneficiary', 'investing', 'payments'])
+
     def test_a_failed_opening_batch_frees_its_invitation(self):
         referred(self.new, self.old)
         self.send(self.new, status='failed')
@@ -558,3 +565,47 @@ class OneWhoInvitedYouTests(SmartAccountTestCase):
                 invitations.choose(self.new, 'old')
         self.assertTrue(UserReferral.objects.filter(referred_user=self.new).exists())
         self.assertNotIn('signup_completed', [c.args[0] for c in step.call_args_list])
+
+
+@override_settings(SMART_ACCOUNT_INVITES_LAUNCH_AT=LAUNCH, SMART_ACCOUNT_INVITES_PER_PERSON=2)
+class PaywallLineTests(SmartAccountTestCase):
+    def setUp(self):
+        super().setUp()
+        self.old = joined(self.make_user('old'), -5)
+        self.new = joined(self.make_user('new'), 3)
+
+    def test_each_case_says_one_line(self):
+        self.assertEqual(invitations.paywall_line(self.old), 'Es gratis para ti.')
+        self.assertEqual(invitations.paywall_line(self.new),
+                         'Es gratis, solo por invitación: pídele su @usuario a alguien que ya la tenga y escríbelo '
+                         'en «¿Quién te invitó?», o dímelo aquí.')
+        referred(self.new, self.old)
+        self.assertEqual(invitations.paywall_line(self.new), 'Es gratis para ti: @old te invitó.')
+        self.assertEqual(invitations.paywall_line(self.new, 'en'), "It's free for you: @old invited you.")
+        with override_settings(SMART_ACCOUNT_INVITES_PER_PERSON=0):
+            self.assertTrue(invitations.paywall_line(self.new).startswith(
+                'Es gratis, solo por invitación, y quien te invitó ya usó las suyas'))
+        for case in invitations.PAYWALL_LINES.values():
+            self.assertEqual(set(case), {'es', 'pt', 'en'})
+            self.assertFalse(any(ch.isdigit() for text in case.values() for ch in text))
+
+    def test_no_chat_promise_once_a_referral_exists(self):
+        from achievements.models import UserReferral
+        UserReferral.objects.create(referred_user=self.new, referrer_identifier='gone', status='pending')
+        self.assertFalse(invitations.paywall_line(self.new).endswith('o dímelo aquí.'))
+
+    def test_the_chat_warns_when_the_named_person_cannot_invite(self):
+        from assistant.here import _referrer_can_invite
+        other_new = joined(self.make_user('other_new'), 1)
+        self.assertFalse(_referrer_can_invite(self.new, 'other_new'))
+        self.assertTrue(_referrer_can_invite(self.new, 'old'))
+        self.assertTrue(_referrer_can_invite(self.old, 'other_new'))   # needs no invitation
+
+    def test_gate_off_unreadable_or_failing_says_nothing(self):
+        with override_settings(SMART_ACCOUNT_INVITES_LAUNCH_AT=''):
+            self.assertEqual(invitations.paywall_line(self.new), '')
+        with override_settings(SMART_ACCOUNT_INVITES_LAUNCH_AT='not a date'):
+            self.assertEqual(invitations.paywall_line(self.new), '')
+        from unittest import mock
+        with mock.patch('smart_account.invitations.block', side_effect=RuntimeError):
+            self.assertEqual(invitations.paywall_line(self.new), '')

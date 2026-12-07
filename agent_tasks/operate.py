@@ -815,7 +815,7 @@ def _order(step, browser, reader, seen, element, label, args):
         # shown with the offer instead of a confirm; asked again right here on every press, so a
         # subscription that ended in between never buys. Subscribed by then, the same card confirms.
         return step.hand_over('subscribe', order={**order, 'approved': None}, body=notes.say(
-            notes.NEEDS_PERSON['subscribe'], task) + notes.breakdown_text(order))
+            notes.NEEDS_PERSON['subscribe'], task) + notes.paywall_line(task) + notes.breakdown_text(order))
     if not approved and mode != 'manual' and cap.get('item') == item \
             and cap_allows(cap, read, total, amount, order.get('breakdown') or []) \
             and confirmed_before(task, address) and not (task.order or {}).get('address_choice'):

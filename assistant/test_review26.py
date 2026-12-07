@@ -45,9 +45,24 @@ class PaywallCopyTests(SimpleTestCase):
         from .trades import HANDS_OFF_REPLIES
         es = HANDS_OFF_REPLIES['paywall']['es']
         for line in (es, REPLIES['paywall']):
+            self.assertIn('{invite}', line)   # the invitation sentence (trades.paywall_reply)
             self.assertIn('sin firmar cada vez', line)
             self.assertIn('invierte por ti', line)
             self.assertIn('pagos y envíos', line)
             self.assertNotRegex(line, r'\d')  # no price or amount promised here
         self.assertIn('investe', HANDS_OFF_REPLIES['paywall']['pt'])
         self.assertIn('invests', HANDS_OFF_REPLIES['paywall']['en'])
+
+
+class PaywallInvitationTests(SimpleTestCase):
+    def test_the_invitation_sentence_sits_before_do_it_yourself(self):
+        from unittest import mock
+
+        from .trades import paywall_reply
+        with mock.patch('smart_account.invitations.paywall_line', return_value='Es gratis para ti.'):
+            said = paywall_reply(object())
+        self.assertIn('pagos y envíos. Es gratis para ti. O hazlo tú', said)
+        with mock.patch('smart_account.invitations.paywall_line', return_value=''):
+            said = paywall_reply(object(), 'pt')
+        self.assertIn('envios. Ou faça', said)
+        self.assertNotIn('{', said)

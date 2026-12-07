@@ -491,15 +491,14 @@ HANDS_OFF_REPLIES = {
            'pt': 'Certo: faço pela sua Cuenta inteligente. Aviso aqui quando estiver feito.',
            'en': "Done: I'm doing it from your Cuenta inteligente. I'll tell you here when it's finished."},
     # What the account automates, said once in a line (Julian, 2026-11-29: the offer goes first; tell what it does).
-    'paywall': {'es': 'Con Cuenta inteligente lo hago yo por ti aquí mismo, sin firmar cada vez. También invierte por ti '
-                      'cada semana o cada mes, programa tus pagos y envíos, y deja tu cuenta a quien tú elijas si te '
-                      'pasa algo. O, si prefieres, hazlo tú ahora con el otro botón.',
-                'pt': 'Com a Cuenta inteligente eu faço por você aqui mesmo, sem assinar cada vez. Ela também investe '
-                      'por você toda semana ou todo mês, agenda seus pagamentos e envios, e deixa sua conta para quem '
-                      'você escolher se algo acontecer. Ou, se preferir, faça você agora com o outro botão.',
-                'en': 'With Cuenta inteligente I do it for you right here, without signing each time. It also invests '
-                      'for you every week or month, schedules your payments and transfers, and leaves your account to '
-                      'someone you choose if something happens to you. Or do it yourself now with the other button.'},
+    # Free by invitation since 2026-12-07: {invite} is the person's sentence (paywall_reply).
+    'paywall': {'es': ('Con Cuenta inteligente lo hago yo por ti, sin firmar cada vez; también invierte por ti y '
+                       'programa tus pagos y envíos.{invite} O hazlo tú ahora con el otro botón.'),
+                'pt': ('Com a Cuenta inteligente eu faço por você, sem assinar cada vez; ela também investe por você '
+                       'e agenda seus pagamentos e envios.{invite} Ou faça você agora com o outro botão.'),
+                'en': ('With Cuenta inteligente I do it for you, without signing each time; it also invests for you '
+                       'and schedules your payments and transfers.{invite} Or do it yourself now with the other '
+                       'button.')},
     'no_rule': {'es': 'Para que lo haga por ti, elige una vez cuánto puedo operar por semana y fírmalo con Confío '
                       'Face. Después lo hago y te aviso aquí.',
                 'pt': 'Para eu fazer por você, escolha uma vez quanto posso comprar por semana e assine com Confío '
@@ -531,6 +530,14 @@ HANDS_OFF_REPLIES = {
             'pt': 'Deixei o acesso para você fazer. Ainda não foi feito nada.',
             'en': 'I left you the way to do it yourself. Nothing has been done yet.'},
 }
+
+
+def paywall_reply(user, lang='es', texts=None):
+    """The paywall's words with this person's invitation sentence (smart_account.invitations.paywall_line)."""
+    texts = texts or HANDS_OFF_REPLIES['paywall']
+    from smart_account.invitations import paywall_line
+    line = paywall_line(user, lang)
+    return (texts.get(lang) or texts['es']).format(invite=f' {line}' if line else '')
 
 
 def _diy_screen(kind, side, ticker):
@@ -612,13 +619,84 @@ def _hands_off(belt, data, lang, *, signed_card, diy):
     actions = [_offer_card('chat_trade', None if signed_card is not None else diy)]
     if signed_card is not None:
         actions.append(signed_card)
-    reply = HANDS_OFF_REPLIES['paywall'][lang]
+    reply = paywall_reply(viewer.user, lang)
     if side == 'buy' and amount is not None:
         # Either way (the account or "Hazlo tú") the dollars have to be there first.
         reply += _short_note(belt, amount, lang, actions)
     return True, reply, {'actions': actions}
 
 
+
+
+# ── after a trade signed by hand ─────────────────────────────────────────
+
+# What Cuenta inteligente would have spared: one line in the chat after a chat trade card the person signed
+# themselves executed (cusd_plus.tasks, at finality). Once a week per person, only without an account.
+NUDGE_DAYS = 7
+NUDGE_TAG = 'ci_nudge:'
+NUDGE = {
+    'invite': {'es': 'La próxima vez lo hago yo, sin que firmes cada vez: Cuenta inteligente es gratis por invitación.',
+               'pt': 'Da próxima vez eu faço, sem você assinar cada vez: a Cuenta inteligente é grátis por convite.',
+               'en': "Next time I'll do it, without you signing each time: Cuenta inteligente is free by invitation."},
+    'free': {'es': 'La próxima vez lo hago yo, sin que firmes cada vez: Cuenta inteligente es gratis para ti.',
+             'pt': 'Da próxima vez eu faço, sem você assinar cada vez: a Cuenta inteligente é grátis para você.',
+             'en': "Next time I'll do it, without you signing each time: Cuenta inteligente is free for you."},
+}
+
+
+def after_signed_trade(batch) -> None:
+    """A stock trade from a chat card (request_prefix), signed by the person, is final: the nudge, when it
+    applies. Never raises: finality never waits on a chat line."""
+    try:
+        _nudge(batch)
+    except Exception:  # noqa: BLE001
+        logger.warning('assistant: manual-trade nudge failed', exc_info=True)
+
+
+def _nudge(batch):
+    from django.core.cache import cache
+    from django.utils import timezone
+
+    from inbox.models import SupportMessage
+    from smart_account import hands_off, invitations
+    from smart_account.context import own_account
+    from smart_account.relay_trades import conversation_lang
+
+    request_id = str(getattr(batch, 'client_request_id', '') or '')
+    user = getattr(batch, 'user', None)
+    if user is None or not request_id.startswith('chat-trade-') or batch.kind not in ('stock_buy', 'stock_sell'):
+        return
+    if not invitations.gate_on() or not hands_off.enabled():
+        return
+    message = _card(user, request_id[len('chat-trade-'):][:10])
+    conversation = getattr(message, 'conversation', None)
+    account = getattr(conversation, 'account', None)
+    if message is None or conversation.business_id is not None or getattr(account, 'account_type', None) != 'personal' \
+            or getattr(account, 'account_index', None) != 0:
+        return   # only the main personal thread, where post_system_note writes; never business or an employee's
+    own = own_account(user)
+    if own is not None and own.status in ('active', 'cancel_pending'):
+        return
+    case = invitations.paywall_case(user)
+    if case is None:
+        return
+    since = timezone.now() - timedelta(days=NUDGE_DAYS)
+    if SupportMessage.objects.filter(conversation__user=user, sender_type='SYSTEM', created_at__gte=since,
+                                     metadata__notice__startswith=NUDGE_TAG).exists():
+        return
+    key = f'assistant:ci-nudge:{user.pk}'
+    if not cache.add(key, 1, NUDGE_DAYS * 86400):
+        return
+    try:
+        texts = NUDGE['free' if case in ('free', 'invited') else 'invite']
+        lang = conversation_lang(user, conversation.pk, before=message.created_at)
+        from .service import post_system_note
+        posted, _created = post_system_note(user, texts.get(lang) or texts['es'], f'{NUDGE_TAG}{batch.pk}')
+    except Exception:
+        cache.delete(key)   # a failed post never costs the week's line
+        raise
+    if posted is None:
+        cache.delete(key)
 
 
 # ── dollars to buy with ──────────────────────────────────────────────────

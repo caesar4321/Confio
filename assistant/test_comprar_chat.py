@@ -79,6 +79,13 @@ class ComprarChatTests(TestCase):
         reply, _model = self.say('no')
         self.assertEqual(reply.metadata.get('actions') or [], [])
 
+    def test_the_paywall_says_it_is_free_by_invitation(self):
+        with override_settings(SMART_ACCOUNT_INVITES_LAUNCH_AT='2020-01-01T00:00:00Z'):
+            self.asked()
+            reply, _model = self.say('sí')
+        self.assertIn('pagos y envíos. Es gratis, solo por invitación', reply.body)
+        self.assertTrue(reply.body.endswith('O cómpralo tú ahora con el otro botón.'))
+
     def test_go_makes_the_hands_off_purchase(self):
         from smart_account.models import SmartRelayPurchase
         own = mock.Mock()
