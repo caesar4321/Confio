@@ -311,7 +311,7 @@ def _record_referral_claim_payout(*, user, referral, event, claim_amount, tx_id)
 			balance_after=balance.total_unlocked,
 			reference_type='referral_claim',
 			reference_id=reference_key,
-			description='Reclamo de recompensas por referidos',
+			description='Bono por invitar',
 		)
 
 		user_address = get_primary_algorand_address(user)
@@ -336,7 +336,7 @@ def _record_referral_claim_payout(*, user, referral, event, claim_amount, tx_id)
 			'counterparty_display_name': user.get_full_name() or user.username or user.email or 'Tú',
 			'counterparty_phone': '',
 			'counterparty_address': user_address or '',
-			'description': 'Recompensa por referidos',
+			'description': 'Bono por invitar',
 			'invoice_id': None,
 			'payment_reference_id': reward_identifier,
 			'payment_transaction_id': None,
@@ -5084,7 +5084,7 @@ class PrepareReferralRewardClaim(graphene.Mutation):
 					if role_label == 'referrer':
 						return PrepareReferralRewardClaim(
 							success=False,
-							error="Debes aceptar el token $CONFIO en tu billetera antes de desbloquear este bono de referidos.",
+							error="Debes aceptar el token $CONFIO en tu billetera antes de desbloquear este bono por invitar.",
 						)
 					return PrepareReferralRewardClaim(
 						success=False,

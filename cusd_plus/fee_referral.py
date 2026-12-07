@@ -571,7 +571,7 @@ def history_reference(user_id, day) -> str:
 
 def record_history(row) -> None:
     """The referrer's wallet history shows ONE row per day for all of that
-    day's commissions ("Comisiones por invitar · 3 pagos"), opening Tus
+    day's commissions ("Comisión por invitar · 3 pagos"), opening Tus
     comisiones; each payout is listed there, not in the wallet. Recomputed
     from the ledger, so replays and repairs converge. No friend is named."""
     from datetime import datetime, time
@@ -596,7 +596,7 @@ def record_history(row) -> None:
     count = rows.count()
     # amount is varchar(32): 18 decimals of a wei total always fit.
     total = (Decimal(agg['total'] or 0) / WAD).quantize(Decimal('0.000000000000000001')).normalize()
-    label = 'Comisiones por invitar' if count != 1 else 'Comisión por invitar'
+    label = 'Comisión por invitar'
     UnifiedTransactionTable.objects.update_or_create(
         transaction_type='commission',
         payment_reference_id=history_reference(user.pk, day),
@@ -1096,8 +1096,8 @@ def notify_payout(row) -> None:
         },
         related_object_type='FeeReferralPayout',
         related_object_id=str(row.pk),
-        # Opens the referral program (its commission card) from a push on
-        # every build: messagingService routes confio://achievements.
+        # Builds in the stores open confio://achievements; newer builds
+        # open the commission history from the notification type.
         action_url='confio://achievements',
     )
     type(row).objects.filter(pk=row.pk, notified_at__isnull=True).update(notified_at=timezone.now())

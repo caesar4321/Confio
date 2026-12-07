@@ -336,12 +336,12 @@ BLOCKED = {
     'chain_unavailable': 'No pudimos consultar la red. Inténtalo de nuevo en unos minutos.',
     'opening': 'Tu Cuenta inteligente se está abriendo. Espera unos minutos.',
     # Free with an invitation (decisions 44, 45).
-    # blockedReason is what builds without the "¿Quién te invita?" field show
+    # blockedReason is what builds without the "¿Quién te invitó?" field show
     # (decision D20); newer builds show their own field and ignore it.
     'invitation_needed': ('Necesitas una invitación de alguien que ya tenga su Cuenta inteligente. '
-                          'Actualiza Confío para escribir quién te invita.'),
+                          'Actualiza Confío para escribir quién te invitó.'),
     'invitation_full': ('Quien te invitó ya usó sus invitaciones. '
-                        'Actualiza Confío para escribir quién más te invita.'),
+                        'Actualiza Confío para escribir otro @usuario en «¿Quién te invitó?».'),
 }
 
 

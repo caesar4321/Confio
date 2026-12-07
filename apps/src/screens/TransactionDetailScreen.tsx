@@ -43,7 +43,6 @@ import { colors } from '../config/theme';
 import { SkeletonLoader, TransactionItemSkeleton } from '../components/SkeletonLoader';
 import { InlineBanner } from '../components/common/InlineBanner';
 import { ReceiptCard, ReceiptItem } from '../components/common/ReceiptCard';
-import { StatusTierBadge } from '../components/StatusTierBadge';
 import { buildInviteLink, buildSendAndInviteShareMessage } from '../utils/inviteLinks';
 import { technicalFontFamily } from '../utils/fontFamily';
 import { inviteSendService } from '../services/inviteSendService';
@@ -56,6 +55,7 @@ import { isMarketplaceMovement } from '../utils/marketplaceMovement';
 import { isTipTransaction } from '../utils/tips';
 import { useNumberLocale } from '../contexts/NumberLocaleProvider';
 import { userCountryIso } from '../utils/userCountry';
+import { inviteHistoryLabel } from '../utils/inviteHistoryLabel';
 
 type TransactionDetailScreenNavigationProp = NativeStackNavigationProp<MainStackParamList>;
 type TransactionDetailScreenRouteProp = RouteProp<MainStackParamList, 'TransactionDetail'>;
@@ -469,19 +469,6 @@ export const TransactionDetailScreen = () => {
       flexWrap: 'wrap',
       alignItems: 'center',
       marginBottom: 4,
-    },
-    participantLastWordBadgeGroup: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-    },
-    participantInlineVerifiedBadge: {
-      width: 16,
-      height: 16,
-      borderRadius: 8,
-      backgroundColor: colors.accent,
-      alignItems: 'center',
-      justifyContent: 'center',
     },
     transactionTitle: {
       fontSize: 16,
@@ -1343,19 +1330,6 @@ export const TransactionDetailScreen = () => {
     ? recipientPhone
     : (derivedRecipientPhoneFromAddress || derivedRecipientPhoneFromName || undefined);
 
-  // Badges belong to people: none behind a Propina's pseudonym, and none of
-  // an owner's beside their business.
-  const senderIsPerson = !isTip && !currentTx?.senderBusiness && !currentTx?.payerBusiness;
-  const recipientIsPerson = !isTip && !currentTx?.recipientBusiness && !currentTx?.merchantBusiness;
-  const resolvedSenderStatusTier = senderIsPerson ? currentTx?.senderStatusTier ?? null : null;
-  const resolvedSenderIsReferralVerified = senderIsPerson ? currentTx?.senderIsReferralVerified ?? false : false;
-  const resolvedRecipientStatusTier = recipientIsPerson ? currentTx?.recipientStatusTier ?? null : null;
-  const resolvedRecipientIsReferralVerified = recipientIsPerson ? currentTx?.recipientIsReferralVerified ?? false : false;
-  const resolvedPayerStatusTier = senderIsPerson ? currentTx?.payerStatusTier ?? resolvedSenderStatusTier : null;
-  const resolvedPayerIsReferralVerified = senderIsPerson ? currentTx?.payerIsReferralVerified ?? resolvedSenderIsReferralVerified : false;
-  const resolvedMerchantStatusTier = recipientIsPerson ? currentTx?.merchantStatusTier ?? resolvedRecipientStatusTier : null;
-  const resolvedMerchantIsReferralVerified = recipientIsPerson ? currentTx?.merchantIsReferralVerified ?? resolvedRecipientIsReferralVerified : false;
-
   // Always call hook unconditionally to respect Rules of Hooks
   const recipientContactResult = useContactNameSync(resolvedRecipientPhone, recipientFallbackName);
   const recipientContactInfo = shouldUseContactSync
@@ -1631,7 +1605,7 @@ export const TransactionDetailScreen = () => {
       case 'withdrawal':
         return tx.formattedTitle || `Retiro ${tx.currency}`;
       case 'reward':
-        return tx.description || 'Recompensa por referidos';
+        return inviteHistoryLabel(tx.description) || 'Bono por invitar';
       case 'presale':
         return tx.description || 'Compra de preventa $CONFIO';
       default:
@@ -2176,29 +2150,9 @@ export const TransactionDetailScreen = () => {
                     <View style={styles.participantNameRow}>
                       {(() => {
                         const name = displayFromName;
-                        if (!resolvedSenderIsReferralVerified) {
-                          return <Text style={styles.participantName}>{name}</Text>;
-                        }
-                        const words = name.trim().split(' ').filter(Boolean);
-                        return words.map((word, i) => {
-                          const isLast = i === words.length - 1;
-                          if (!isLast) {
-                            return <Text key={i} style={styles.participantName}>{word}{' '}</Text>;
-                          }
-                          return (
-                            <View key={i} style={styles.participantLastWordBadgeGroup}>
-                              <Text style={styles.participantName}>{word}</Text>
-                              <View style={styles.participantInlineVerifiedBadge}>
-                                <Icon name="check" size={11} color={colors.white} />
-                              </View>
-                            </View>
-                          );
-                        });
+                        return <Text style={styles.participantName}>{name}</Text>;
                       })()}
                     </View>
-                    {resolvedSenderStatusTier && resolvedSenderStatusTier !== 'member' && (
-                      <StatusTierBadge tier={resolvedSenderStatusTier} variant="compact" style={{ marginTop: 4, alignSelf: 'flex-start' }} />
-                    )}
                     <View style={styles.addressContainer}>
                       {/* is_external_address only ever arrives on push payloads; a
                           deposit opened from the list or refetched from the server
@@ -2274,29 +2228,9 @@ export const TransactionDetailScreen = () => {
                           }
                           return fallbackName || 'Desconocido';
                         })();
-                        if (!resolvedRecipientIsReferralVerified) {
-                          return <Text style={styles.participantName}>{name}</Text>;
-                        }
-                        const words = name.trim().split(' ').filter(Boolean);
-                        return words.map((word, i) => {
-                          const isLast = i === words.length - 1;
-                          if (!isLast) {
-                            return <Text key={i} style={styles.participantName}>{word}{' '}</Text>;
-                          }
-                          return (
-                            <View key={i} style={styles.participantLastWordBadgeGroup}>
-                              <Text style={styles.participantName}>{word}</Text>
-                              <View style={styles.participantInlineVerifiedBadge}>
-                                <Icon name="check" size={11} color={colors.white} />
-                              </View>
-                            </View>
-                          );
-                        });
+                        return <Text style={styles.participantName}>{name}</Text>;
                       })()}
                     </View>
-                    {resolvedRecipientStatusTier && resolvedRecipientStatusTier !== 'member' && (
-                      <StatusTierBadge tier={resolvedRecipientStatusTier} variant="compact" style={{ marginTop: 4, alignSelf: 'flex-start' }} />
-                    )}
                     <View style={styles.addressContainer}>
                       {(() => {
                         const phoneVal = resolvedRecipientPhone || currentTx.recipient_phone || derivedRecipientPhoneFromName;
@@ -2354,34 +2288,9 @@ export const TransactionDetailScreen = () => {
                       {(() => {
                         const isIncoming = currentTx.amount?.startsWith('+');
                         const name = isIncoming ? displayFromName : displayToName;
-                        const verified = isIncoming ? resolvedPayerIsReferralVerified : resolvedMerchantIsReferralVerified;
-                        if (!verified) {
-                          return <Text style={styles.participantName}>{name}</Text>;
-                        }
-                        const words = name.trim().split(' ').filter(Boolean);
-                        return words.map((word, i) => {
-                          const isLast = i === words.length - 1;
-                          if (!isLast) {
-                            return <Text key={i} style={styles.participantName}>{word}{' '}</Text>;
-                          }
-                          return (
-                            <View key={i} style={styles.participantLastWordBadgeGroup}>
-                              <Text style={styles.participantName}>{word}</Text>
-                              <View style={styles.participantInlineVerifiedBadge}>
-                                <Icon name="check" size={11} color={colors.white} />
-                              </View>
-                            </View>
-                          );
-                        });
+                        return <Text style={styles.participantName}>{name}</Text>;
                       })()}
                     </View>
-                    {(() => {
-                      const isIncoming = currentTx.amount?.startsWith('+');
-                      const tier = isIncoming ? resolvedPayerStatusTier : resolvedMerchantStatusTier;
-                      return tier && tier !== 'member' ? (
-                        <StatusTierBadge tier={tier} variant="compact" style={{ marginTop: 4, alignSelf: 'flex-start' }} />
-                      ) : null;
-                    })()}
                     <View style={styles.addressContainer}>
                       <Text style={styles.addressText}>
                         {/* Hide phone/address for payment transactions to preserve privacy */}

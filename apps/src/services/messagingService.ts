@@ -17,6 +17,7 @@ import {
 import { describeTypes, logBreadcrumb, recordCrashError } from './crashLog';
 import { extractFcmTransactionData } from '../utils/fcmData';
 import { smartNotificationRoute, smartNotificationSwitchTarget } from '../utils/smartAccountNotificationRoute';
+import { inviteRouteForNotificationType, inviteRouteForScreen, inviteRouteForUrl } from '../utils/inviteRoutes';
 import { agentTaskNotificationRoute } from '../agentTasks/helpers';
 import { routeWhatsAppNotification } from '../assistant/whatsapp/route';
 import { androidChannelFor, createCommunityChannel } from './notificationChannels';
@@ -893,6 +894,14 @@ class MessagingService {
         return;
       }
 
+      // Inviting: commission notices open their history (old ones carry
+      // confio://achievements); old referral notices open Invitar.
+      const inviteTarget = inviteRouteForNotificationType(notification_type);
+      if (inviteTarget) {
+        this.navigateInsideMain(inviteTarget);
+        return;
+      }
+
       if (action_url) {
         const local = localTransferRoute(action_url);
         if (local) {
@@ -929,6 +938,15 @@ class MessagingService {
       url = String(url ?? '');
     }
 
+    // Inviting has one place, Invitar: confio://invite, the retired
+    // confio://achievements and confio://referrals/…; confio://commissions
+    // opens the commission history.
+    const inviteTarget = inviteRouteForUrl(url);
+    if (inviteTarget) {
+      this.navigateInsideMain(inviteTarget);
+      return;
+    }
+
     // Parse deep link format: confio://screen/params OR /screen/params
     let path = url;
 
@@ -954,6 +972,12 @@ class MessagingService {
         screen,
         rawParam,
       });
+
+      const retired = inviteRouteForScreen(screen);
+      if (retired) {
+        this.navigateInsideMain(retired);
+        return;
+      }
 
       switch (screen) {
         case 'DiscoverPostDetail':
@@ -1136,12 +1160,6 @@ class MessagingService {
               }
             } as never);
           }
-          break;
-        case 'achievements':
-          // Navigate to Achievements screen
-          navigationRef.current?.navigate('Main' as never, {
-            screen: 'Achievements'
-          } as never);
           break;
         default:
           navigationRef.current?.navigate('Main' as never, {

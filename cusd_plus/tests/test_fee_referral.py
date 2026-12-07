@@ -332,7 +332,7 @@ class RecordingTests(FeeReferralFixture):
         self.assertEqual(rows.count(), 1)
         row = rows.get()
         self.assertEqual(Decimal(str(row.amount)), Decimal('0.54'))
-        self.assertEqual(row.description, 'Comisiones por invitar · 2 pagos')
+        self.assertEqual(row.description, 'Comisión por invitar · 2 pagos')
         self.assertEqual(row.transaction_hash, '')
         self.assertEqual(row.counterparty_user, self.referrer)
         self.assertEqual(row.token_type, 'CUSD_BSC')

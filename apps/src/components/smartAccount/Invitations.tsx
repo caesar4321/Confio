@@ -14,7 +14,7 @@ import React, { useRef, useState } from 'react';
 import { AccessibilityInfo, StyleSheet, View } from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { Text } from '../common/AppText';
-import { ActionButton, Card, IconDisc, LoadError, Notice, Row, RowsSkeleton, TextField } from './kit';
+import { ActionButton, Card, IconDisc, LoadError, Notice, Row, RowsSkeleton, Tag, TextField } from './kit';
 import { SA } from './tokens';
 import {
   chooseSmartAccountInviter, fetchSmartAccountInviterPreview,
@@ -22,8 +22,8 @@ import {
 } from '../../services/smartAccount';
 
 export const INVITER_COPY = {
-  title: '¿Quién te invita?',
-  lead: 'Escribe el @usuario de alguien que ya tenga su Cuenta inteligente.',
+  title: '¿Quién te invitó?',
+  lead: 'Escribe el @usuario de quien te invitó. Necesita tener su Cuenta inteligente.',
   find: 'Continuar',
   confirm: 'Sí, es esta persona',
   change: 'Cambiar',
@@ -52,6 +52,30 @@ export function invitationsLeftText(left: number, perPerson: number): string {
   }
   return `Te quedan ${left} de ${perPerson} invitaciones.`;
 }
+
+/** Why it is free and who gets it, said once wherever it is offered (no price, ever). */
+export const FREE_WHY = 'Es gratis y crece de persona a persona: quien la tiene invita a quien confía.';
+export const FREE_TAG = 'Gratis · solo por invitación';
+
+/**
+ * Why only so many, in the brand's words (2026-12-07): said on Invitar and on
+ * "Compartir mi usuario", the same everywhere.
+ */
+export function whyLimitedText(perPerson: number): string {
+  return `¿Por qué ${perPerson}? Porque la confianza ya existe entre personas, y no se reparte a cualquiera. `
+    + `Son ${perPerson} para toda la vida: invita a quien confías, porque cada invitación lleva tu nombre.`;
+}
+
+export const INVITE_CARD_COPY = {
+  title: 'Regala Cuenta inteligente',
+  lead: 'Pagos e inversiones que se hacen solos, y un beneficiario para tu dinero. Gratis para quien invites.',
+  steps: [
+    'Envíale tu invitación por WhatsApp.',
+    'Si no tiene Confío, entra con tu link. Si ya lo tiene, escribe tu @usuario en Cuenta inteligente.',
+    'La invitación cuenta cuando abre su cuenta.',
+  ],
+  usedAll: 'Gracias por traer a tu gente.',
+} as const;
 
 /** The one line the offer shows to someone who may invite (D6). */
 export function invitationsToGiveText(left: number): string {
@@ -212,8 +236,9 @@ export function InviterField({ onChosen, loading, failed, onRetry, inputRef }: {
 
 /** Loaded on tap: the share path pulls in analytics, which the account screens never need otherwise. */
 async function share(username: string, surface: string): Promise<void> {
-  const { shareSmartAccountInviteOnWhatsApp } = await import('../../services/referralShare');
-  await shareSmartAccountInviteOnWhatsApp(username, surface);
+  const { shareReferralOnWhatsApp } = await import('../../services/referralShare');
+  // The card shows its button only while invitations are left: the gift block is true.
+  await shareReferralOnWhatsApp(username, surface, true);
 }
 
 const INVITEE_STATE: Record<string, string> = {
@@ -237,17 +262,18 @@ export function InviteCard({ invitations, invitees, surface = 'smart_account_inv
   return (
     <View testID="invite-card">
       <Card style={styles.card}>
-        <View style={styles.row}>
-          <IconDisc icon="user-plus" size={40} />
-          <View style={styles.text}>
-            <Text style={styles.title} accessibilityRole="header">Invita a quien confías</Text>
-            <Text style={styles.lead} testID="invite-left">
-              {left > 0
-                ? `${invitationsLeftText(left, invitations.perPerson)} Es gratis para quien invitas. Una invitación cuenta cuando esa persona abre su cuenta.`
-                : `Ya usaste tus ${invitations.perPerson} invitaciones. Gracias por traer a tu gente.`}
-            </Text>
-          </View>
+        <Tag label={FREE_TAG} testID="invite-free-tag" />
+        <Text style={styles.title} accessibilityRole="header">{INVITE_CARD_COPY.title}</Text>
+        <Text style={styles.lead}>{INVITE_CARD_COPY.lead}</Text>
+        <View style={styles.count}>
+          <IconDisc icon="user-plus" size={36} />
+          <Text style={styles.countText} testID="invite-left">
+            {left > 0
+              ? invitationsLeftText(left, invitations.perPerson)
+              : `${invitationsLeftText(0, invitations.perPerson)} ${INVITE_CARD_COPY.usedAll}`}
+          </Text>
         </View>
+        {left > 0 ? <Text style={styles.why} testID="invite-why">{whyLimitedText(invitations.perPerson)}</Text> : null}
         {list.length > 0 ? (
           <View style={styles.list} testID="invitee-list">
             {list.map((i, n) => (
@@ -271,6 +297,7 @@ export function InviteCard({ invitations, invitees, surface = 'smart_account_inv
               accessibilityLabel={copied ? `Copiado: @${username}` : `Copiar mi usuario, @${username}`}
               onPress={() => { Clipboard.setString(`@${username}`); setCopied(true); announce('Copiado'); }}
               style={styles.gapSmall} testID="invite-copy" />
+            <InviteSteps />
           </>
         ) : null}
       </Card>
@@ -278,12 +305,57 @@ export function InviteCard({ invitations, invitees, surface = 'smart_account_inv
   );
 }
 
+/** How an invitation works, the same three steps wherever invitations are explained. */
+export function InviteSteps() {
+  return (
+    <View style={styles.steps} testID="invite-steps">
+      {INVITE_CARD_COPY.steps.map((step, n) => (
+        <Text key={step} style={styles.step}>{`${n + 1}. ${step}`}</Text>
+      ))}
+    </View>
+  );
+}
+
+/**
+ * The invitations on "Compartir mi usuario": how many are left, why so few,
+ * how they work, and the way to Invitar (who used them, the share buttons).
+ */
+export function InvitationsSummary({ invitations, onOpen }: {
+  invitations: SmartAccountInvitations;
+  onOpen: () => void;
+}) {
+  if (!invitations.canInvite) {
+    return null;
+  }
+  return (
+    <View testID="invitations-summary">
+      <Card style={styles.card}>
+        <Tag label={FREE_TAG} />
+        <Text style={styles.title} accessibilityRole="header">Tus invitaciones a Cuenta inteligente</Text>
+        <Text style={styles.countLine} testID="summary-left">
+          {invitations.left > 0
+            ? invitationsLeftText(invitations.left, invitations.perPerson)
+            : `${invitationsLeftText(0, invitations.perPerson)} ${INVITE_CARD_COPY.usedAll}`}
+        </Text>
+        {invitations.left > 0 ? <Text style={styles.why}>{whyLimitedText(invitations.perPerson)}</Text> : null}
+        {invitations.left > 0 ? <InviteSteps /> : null}
+        <ActionButton label="Ver mis invitaciones" variant="secondary" icon="users" onPress={onOpen}
+          style={styles.gap} testID="summary-open" />
+      </Card>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   card: { padding: 18 },
-  row: { flexDirection: 'row', alignItems: 'flex-start' },
-  text: { flex: 1, marginLeft: 14 },
-  title: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: SA.text },
-  lead: { fontSize: 14, lineHeight: 20, color: SA.muted, marginTop: 4 },
+  title: { fontSize: 20, lineHeight: 26, fontWeight: '800', color: SA.text, marginTop: 12 },
+  lead: { fontSize: 15, lineHeight: 21, color: SA.muted, marginTop: 6 },
+  count: { flexDirection: 'row', alignItems: 'center', marginTop: 14 },
+  countText: { flex: 1, marginLeft: 12, fontSize: 15, lineHeight: 21, fontWeight: '700', color: SA.text },
+  why: { fontSize: 14, lineHeight: 20, color: SA.muted, marginTop: 8 },
+  countLine: { fontSize: 15, lineHeight: 21, fontWeight: '700', color: SA.text, marginTop: 10 },
+  steps: { marginTop: 16, padding: 14, borderRadius: 12, backgroundColor: SA.page },
+  step: { fontSize: 13, lineHeight: 19, color: SA.muted },
   list: { marginTop: 8 },
   gap: { marginTop: 14 },
   gapSmall: { marginTop: 10 },

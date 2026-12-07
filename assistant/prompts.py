@@ -282,8 +282,9 @@ FREE_BILLING = ('No se cobra ningún plan; la comisión de conversión de 0.9% e
                 'en Confío antes del lanzamiento puede abrirla sin invitación; quien llegó después necesita la '
                 'invitación de alguien que ya la tenga. Cada persona tiene {per_person} invitaciones para toda la vida, y una '
                 'invitación cuenta solo cuando la persona invitada abre su cuenta. Se invita con el enlace personal '
-                'de invitación de Confío; quien no tiene invitación puede escribir en la pantalla el @usuario de '
-                'quien lo invita. Nunca digas un precio ni que hay planes.')
+                'de invitación de Confío; quien no tiene invitación puede escribir en «¿Quién te invitó?» el '
+                '@usuario de quien lo invitó. Quien registra quién lo invitó a Confío usa esa misma invitación para '
+                'su Cuenta inteligente, si la necesita. Nunca digas un precio ni que hay planes.')
 
 
 # A person who opens the real screen but is not verified yet: the one thing

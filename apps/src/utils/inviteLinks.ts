@@ -31,7 +31,16 @@ export const buildInviteLink = ({
   return `https://confio.lat/invite/${cleanUsername}${query ? `?${query}` : ''}`;
 };
 
-export const buildReferralShareMessage = (username?: string | null): string => {
+/**
+ * The one Confío invitation, the same from every invite button (2026-12-07).
+ * Only the money message (buildSendAndInviteShareMessage) differs.
+ * `gift`: the sender still has Cuenta inteligente invitations to give, so the
+ * gift block is true; never sent by someone who has none left.
+ */
+export const buildReferralShareMessage = (
+  username?: string | null,
+  { gift = false }: { gift?: boolean } = {},
+): string => {
   const cleanUsername = normalizeInviteUsername(username || 'tuUsuario');
   const inviteLink = buildInviteLink({
     username: username || 'tuUsuario',
@@ -47,6 +56,14 @@ export const buildReferralShareMessage = (username?: string | null): string => {
     '',
     '🔐 Crea tu cuenta con mi link y *verifica tu identidad* en la app: así queda protegida y puedes usar todo Confío.',
   ];
+  // Signing up with the link, or typing the code later, also makes the sender
+  // their Cuenta inteligente inviter (server: smart_account/invitations.py).
+  const giftName = String(username || '').replace(/^@+/, '').trim();
+  const giftLines = gift && giftName ? [
+    '',
+    // The @usuario as the person sees it in the app (the lookup ignores case).
+    `🎁 *Además te regalo la Cuenta inteligente*: gratis, solo por invitación. Si ya tienes Confío, escribe *@${giftName}* en Cuenta inteligente, donde dice «¿Quién te invitó?».`,
+  ] : [];
 
   return [
     '*En Latinoamérica, la confianza entre personas ya existe.* Lo que falta es un sistema que la merezca.',
@@ -63,18 +80,19 @@ export const buildReferralShareMessage = (username?: string | null): string => {
     '',
     '👇 *Pruébalo con mi link:*',
     inviteLink,
+    ...giftLines,
     ...verifyLines,
     '',
     '*Conoce a Julian, el fundador, y por qué creó Confío:*',
     '',
-    '▶️ _¡La confianza ya existe!_',
-    'https://youtube.com/shorts/Ut01b5Z0NDQ?feature=share',
+    '▶️ _«¿Cuándo comemos?» — La mentira más honesta de Corea vs la invitación más sincera de América Latina_',
+    'https://youtu.be/g_amw6WAQfY',
     '',
     '▶️ _Latinoamérica vive sin barandas_',
     'https://youtu.be/uWTB-SiGyNM',
     '',
-    '▶️ _De vividor a fundador_',
-    'https://youtu.be/HteVcIVJFbI',
+    '▶️ _¡La confianza ya existe!_',
+    'https://youtube.com/shorts/Ut01b5Z0NDQ?feature=share',
     '',
     // Plain on purpose: people copy the code into "¿Quién te invitó?".
     `Código: ${cleanUsername}`,
@@ -100,24 +118,5 @@ export const buildSendAndInviteShareMessage = ({
     inviteLink,
     '',
     'El dinero se acredita en segundos.',
-  ].join('\n');
-};
-
-/**
- * The Cuenta inteligente invitation (decision D14): the inviter's own voice,
- * in tú, no hashtags (a WhatsApp message, not a post). A friend who signs up
- * with the link is invited by it; one who already has Confío types the
- * @usuario where the offer asks "¿Quién te invita?".
- */
-export const buildSmartAccountInviteMessage = (username: string): string => {
-  const clean = String(username || '').replace('@', '');
-  const link = buildInviteLink({ username: clean, source: 'whatsapp', utm: { utm_campaign: 'smart_account_invite' } });
-  return [
-    'Te invito a la *Cuenta inteligente* de Confío. Es gratis, solo por invitación.',
-    '',
-    '👇 *Si todavía no tienes Confío, entra con mi link:*',
-    link,
-    '',
-    `Si ya tienes Confío, abre Cuenta inteligente y escribe *@${clean}* donde dice «¿Quién te invita?».`,
   ].join('\n');
 };

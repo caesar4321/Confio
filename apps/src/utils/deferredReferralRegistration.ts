@@ -30,7 +30,7 @@ type RegistrationDependencies = {
 export type DeferredReferralResult = 'none' | 'success' | 'retry' | 'discarded';
 
 export const formatDeferredReferralError = (rawMessage?: string): string => {
-  if (!rawMessage) return 'Error al registrar referidor';
+  if (!rawMessage) return 'No pudimos registrar a quien te invitó. Intenta de nuevo.';
   if (/rate limit/i.test(rawMessage)) {
     const minutes = rawMessage.match(/(\d+)\s*minutes?/i)?.[1];
     if (minutes) {

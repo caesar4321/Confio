@@ -119,7 +119,6 @@ import { PayoutMethodsScreen } from '../screens/PayoutMethodsScreen';
 import AgendaScreen from '../screens/AgendaScreen';
 import { RampAddressScreen } from '../screens/RampAddressScreen';
 import { AgentStoresScreen } from '../agentTasks/AgentStoresScreen';
-import AchievementsScreen from '../screens/AchievementsScreen';
 import FeeReferralCommissionsScreen from '../screens/FeeReferralCommissionsScreen';
 import InviteScreen from '../screens/InviteScreen';
 import FounderScreen from '../screens/FounderScreen';
@@ -133,9 +132,6 @@ import { ConfioPresaleScreen } from '../screens/ConfioPresaleScreen';
 import { ConfioPresaleParticipateScreen } from '../screens/ConfioPresaleParticipateScreen';
 import { LoadingOverlay } from '../components/LoadingOverlay';
 import { ConfioTokenomicsScreen } from '../screens/ConfioTokenomicsScreen';
-import { ReferralFriendJoinedScreen } from '../screens/ReferralFriendJoinedScreen';
-import { ReferralActionPromptScreen } from '../screens/ReferralActionPromptScreen';
-import { ReferralEventDetailScreen } from '../screens/ReferralEventDetailScreen';
 import ReferralRewardClaimScreen from '../screens/ReferralRewardClaimScreen';
 import PayrollPendingScreen from '../screens/PayrollPendingScreen';
 import PayrollTopUpScreen from '../screens/PayrollTopUpScreen';
@@ -831,16 +827,19 @@ export const MainNavigator = () => {
           options={{ headerShown: false }}
         />
         <Stack.Screen
-          name="Achievements"
-          component={AchievementsScreen}
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen
           name="FeeReferralCommissions"
           component={FeeReferralCommissionsScreen}
           options={{ headerShown: false }}
         />
         <Stack.Screen name="Invite" component={InviteScreen} options={{ headerShown: false, animation: 'slide_from_right' }} />
+        {/* The old "Programa de referidos" and its event screens were folded
+            into Invitar (2026-12-07). Their route names stay so old pushes,
+            links and app states still open something: Invitar itself, with
+            no bonus copy to flash first. */}
+        <Stack.Screen name="Achievements" component={InviteScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="ReferralFriendJoined" component={InviteScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="ReferralActionPrompt" component={InviteScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="ReferralEventDetail" component={InviteScreen} options={{ headerShown: false }} />
         <Stack.Screen name="Founder" component={FounderScreen} options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen
           name="ConfioTokenInfo"
@@ -888,21 +887,6 @@ export const MainNavigator = () => {
           options={{ headerShown: false }}
         />
 
-        <Stack.Screen
-          name="ReferralFriendJoined"
-          component={ReferralFriendJoinedScreen}
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen
-          name="ReferralActionPrompt"
-          component={ReferralActionPromptScreen}
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen
-          name="ReferralEventDetail"
-          component={ReferralEventDetailScreen}
-          options={{ headerShown: false }}
-        />
         <Stack.Screen
           name="ReferralRewardClaim"
           component={ReferralRewardClaimScreen}

@@ -37,7 +37,9 @@ export const DESTINATION_TARGETS: Record<string, Target> = {
   cash_directory: { screen: 'Financieras' },
   messages: { screen: 'HomeMessages' },
   notifications: { screen: 'Notification' },
-  achievements: { screen: 'Achievements' },
+  // The old "Programa de referidos" was folded into Invitar (2026-12-07);
+  // the server may still name it.
+  achievements: { screen: 'Invite' },
   pending_incoming: { screen: 'PendingIncoming' },
   // A single stock's page; the action carries the ticker. The screen shows
   // its own "not available" state where stocks aren't offered.
@@ -105,7 +107,7 @@ export const DESTINATION_LABELS: Record<string, string> = {
   cash_directory: 'Ver efectivo',
   messages: 'Abrir Mensajes',
   notifications: 'Ver notificaciones',
-  achievements: 'Ver logros',
+  achievements: 'Invitar',
   pending_incoming: 'Ver dinero por recibir',
   stock: 'Ver acción',
   month_summary: 'Ver Tu mes',
@@ -171,7 +173,7 @@ export const DESTINATION_CARDS: Record<string, DestinationCard> = {
   cash_directory: { icon: 'map-pin', hint: 'Casas de cambio y agentes' },
   messages: { icon: 'message-circle', hint: 'Julian, News y tus mensajes' },
   notifications: { icon: 'bell', hint: 'Tus avisos recientes' },
-  achievements: { icon: 'star', hint: 'Tus logros y recompensas' },
+  achievements: { icon: 'user-check', hint: 'Comparte tu link por WhatsApp' },
   pending_incoming: { icon: 'download', hint: 'Esperan tu confirmación' },
   stock: { icon: 'activity', hint: 'Precio, gráfico y comprar' },
   month_summary: { icon: 'pie-chart', hint: 'Lo que entró y salió este mes' },

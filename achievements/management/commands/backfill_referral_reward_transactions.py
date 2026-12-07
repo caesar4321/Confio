@@ -87,7 +87,7 @@ class Command(BaseCommand):
                 "counterparty_display_name": Command._user_display(event.user),
                 "counterparty_phone": "",
                 "counterparty_address": user_address or "",
-                "description": "Recompensa por referidos",
+                "description": "Bono por invitar",
                 "invoice_id": None,
                 "payment_reference_id": identifier,
                 "payment_transaction_id": None,

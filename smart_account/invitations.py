@@ -47,7 +47,7 @@ BLOCKED = {
 CHOOSE_ERRORS = {
     'not_needed': 'Ya puedes abrir tu Cuenta inteligente. No necesitas una invitación.',
     'already_used': 'Tu invitación ya se usó: tu Cuenta inteligente se abrió con ella.',
-    'bad_username': 'Escribe el @usuario de quien te invita.',
+    'bad_username': 'Escribe el @usuario de quien te invitó.',
     'not_found': 'No encontramos ese @usuario en Confío.',
     'self': 'No puedes invitarte a ti mismo.',
     'cannot_invite': 'Esa persona todavía no puede invitar a nadie.',
@@ -406,9 +406,56 @@ def preview(user, username: str) -> dict:
     return {'username': inviter.username, 'display_name': None if shown.startswith('@') else shown}
 
 
-def choose(user, username: str):
+def choose(user, username: str, *, source: str = 'chosen', record_referral: bool = True):
     """The person names who invites them (I2), for when their referrer
-    cannot. Replaces a pending choice; never a used invitation."""
+    cannot. Replaces a pending choice; never a used invitation.
+
+    One meaning for "¿Quién te invitó?": a person typed here who has no
+    referrer yet also becomes their referrer, after this commits
+    (`_record_referrer`). source='referral' is SetReferrer making its new
+    referrer the inviter; that path already recorded the referral.
+    record_referral=False when the request came from a business account
+    (SetReferrer refuses those)."""
+    row = _choose(user, username, source=source)
+    if source == 'chosen' and record_referral:
+        transaction.on_commit(lambda: _record_referrer(user, row.inviter))
+    return row
+
+
+def _record_referrer(user, inviter) -> None:
+    """The inviter chosen for Cuenta inteligente becomes the person's
+    referrer when they have none (users.referral_mutations.register_referrer,
+    the SetReferrer path). A different referrer already recorded is left
+    alone: the inviter may differ when the referrer has no invitations left.
+    Never fails `choose`."""
+    try:
+        from achievements.models import UserReferral
+        if UserReferral.objects.filter(referred_user=user, deleted_at__isnull=True).exists():
+            return
+        # The same guards SetReferrer runs: its referral_submit rate limit
+        # and the device check that blocks one phone with many accounts.
+        from users.abuse_prevention import AbusePreventionService
+        allowed, _wait = AbusePreventionService.check_rate_limit(user.id, 'referral_submit')
+        if not allowed:
+            logger.info('smart account inviter: referral not recorded (rate limited)')
+            return
+        metadata = {'referred_username': inviter.username}
+        flags = AbusePreventionService.check_suspicious_patterns(user, 'referral_submit', metadata)
+        if flags:
+            AbusePreventionService.log_suspicious_activity(user, 'referral_submit', flags, metadata)
+            if 'multiple_accounts_per_device' in flags:
+                logger.info('smart account inviter: referral not recorded (shared device)')
+                return
+        from users.referral_mutations import register_referrer
+        _, error = register_referrer(user, inviter.username, attach_method='smart_account_inviter',
+                                     source_type='smart_account_inviter')
+        if error:
+            logger.info('smart account inviter: referral not recorded (%s)', error)
+    except Exception:
+        logger.warning('smart account inviter: could not record the referral', exc_info=True)
+
+
+def _choose(user, username: str, *, source: str):
     if user is None or not gate_on() or is_existing(user):
         raise InvitationError('not_needed')
     name = str(username or '').strip().strip('*~ ').lstrip('@').strip('*~ ')
@@ -447,14 +494,14 @@ def choose(user, username: str):
             # get_or_create: an offer read (`invitation`) may make the
             # referral row at the same moment without our lock.
             row, made = SmartAccountInvitation.objects.get_or_create(
-                invitee=user, defaults={'inviter': inviter, 'source': 'chosen'})
+                invitee=user, defaults={'inviter': inviter, 'source': source})
             if made:
                 return row
             row = SmartAccountInvitation.objects.select_for_update().get(pk=row.pk)
             if row.status == 'used':
                 raise InvitationError('already_used')
         row.inviter = inviter
-        row.source = 'chosen'
+        row.source = source
         row.reserved_until = None
         row.save(update_fields=['inviter', 'source', 'reserved_until', 'updated_at'])
     return row

@@ -26,14 +26,7 @@ import { notificationVisual } from '../components/icons/vocabulary';
 import { Header } from '../navigation/Header';
 import { smartNotificationRoute, smartNotificationSwitchTarget } from '../utils/smartAccountNotificationRoute';
 import { agentTaskNotificationRoute } from '../agentTasks/helpers';
-
-const REFERRAL_EVENT_TYPE_MAP: Record<string, string> = {
-  REFERRAL_EVENT_TOP_UP: 'top_up',
-  REFERRAL_EVENT_CONVERSION: 'conversion_usdc_to_cusd',
-  REFERRAL_EVENT_SEND: 'send',
-  REFERRAL_EVENT_PAYMENT: 'payment',
-  REFERRAL_EVENT_P2P_TRADE: 'p2p_trade',
-};
+import { inviteRouteForNotificationType, inviteRouteForUrl } from '../utils/inviteRoutes';
 
 const deriveStatusFromNotificationType = (notificationType: string): string | undefined => {
   switch ((notificationType || '').toUpperCase()) {
@@ -202,17 +195,6 @@ export const NotificationScreen = () => {
     await refetch();
     setRefreshing(false);
   }, [refetch, canQueryNotifications]);
-
-  const parseParams = (url: string) => {
-    const query = url.split('?')[1];
-    const params: Record<string, string> = {};
-    if (!query) return params;
-    query.split('&').forEach(pair => {
-      const [key, value] = pair.split('=');
-      if (key) params[key] = decodeURIComponent(value || '');
-    });
-    return params;
-  };
 
   // ISO country code to dial code mapping
   const countryDialingCodes: Record<string, string> = {
@@ -412,6 +394,15 @@ export const NotificationScreen = () => {
       return;
     }
 
+    // Inviting (2026-12-07): one place, Invitar. Old referral notices and
+    // links open it; commission notices open their history (old ones carry
+    // confio://achievements, so the type decides first).
+    const inviteTarget = inviteRouteForNotificationType(notifType) ?? inviteRouteForUrl(notification.actionUrl);
+    if (inviteTarget) {
+      navigation.navigate(inviteTarget as never);
+      return;
+    }
+
     if (notification.actionUrl) {
       // Parse deep link and navigate accordingly
       const url = notification.actionUrl;
@@ -427,28 +418,6 @@ export const NotificationScreen = () => {
       }
       const normalizedUrl = url.toLowerCase();
 
-      if (normalizedUrl.includes('referrals/friend-joined')) {
-        // Old notifications: the bonus screen is gone (see below).
-        navigation.navigate('Invite' as never);
-        return;
-      }
-      if (normalizedUrl.includes('referrals/action')) {
-        const params = parseParams(url);
-        navigation.navigate('ReferralActionPrompt', {
-          event: params.event || undefined,
-        });
-        return;
-      }
-      if (normalizedUrl.includes('referrals/event-detail')) {
-        const params = parseParams(url);
-        navigation.navigate('ReferralEventDetail', {
-          event: params.event || undefined,
-          referralId: params.referral_id || undefined,
-          role: (params.role as 'referrer' | 'referee') || undefined,
-          friendName: params.friend_name || undefined,
-        });
-        return;
-      }
       // Comunidad: a post (comments, mentions, approvals) or the author's list.
       const discoverPost = normalizedUrl.match(/discover\/post\/(\d+)/);
       if (discoverPost) {
@@ -472,19 +441,6 @@ export const NotificationScreen = () => {
       }
       if (normalizedUrl.includes('community/my-posts')) {
         navigation.navigate('MyCommunityPosts');
-        return;
-      }
-      if (normalizedUrl.endsWith('achievements')) {
-        // Fee referral commission: the referral program with its card.
-        navigation.navigate('Achievements');
-        return;
-      }
-      if (normalizedUrl.includes('referrals/reward-claim')) {
-        navigation.navigate('ReferralRewardClaim');
-        return;
-      }
-      if (normalizedUrl.includes('referrals')) {
-        navigation.navigate('MiProgresoViral');
         return;
       }
       if (url.endsWith('send') || url.includes('send?')) {
@@ -762,20 +718,9 @@ export const NotificationScreen = () => {
       } else if (url.includes('business/')) {
         const businessId = url.split('business/')[1];
         // Navigate to business details
-      } else if (url.includes('achievements/')) {
-        // Navigate to achievements screen
-        navigation.navigate('Achievements');
       } else {
         // Unknown actionUrl: fall back to notifications list (no-op navigation)
       }
-    } else if (REFERRAL_EVENT_TYPE_MAP[notifType]) {
-      navigation.navigate('ReferralEventDetail', {
-        event: parsedData.event || REFERRAL_EVENT_TYPE_MAP[notifType],
-        referralId: parsedData.referral_id || parsedData.referralId,
-        role: parsedData.role,
-        friendName: parsedData.friend_name || parsedData.friendName,
-      });
-      return;
     } else if (notification.relatedObjectType && notification.relatedObjectId) {
       // Fallback: navigate using related object info when no actionUrl is provided
       const type = notification.relatedObjectType;
@@ -1010,22 +955,6 @@ export const NotificationScreen = () => {
       }
     }
 
-    if (notification.notificationType === 'REFERRAL_FRIEND_JOINED') {
-      // No reward for inviting any more: the old screen's US$5 copy would
-      // flash before it redirects. Open Invitar directly.
-      navigation.navigate('Invite' as never);
-      return;
-    }
-
-    if (
-      notification.notificationType === 'REFERRAL_ACTION_REMINDER' ||
-      notification.notificationType === 'REFERRAL_FIRST_TRANSACTION'
-    ) {
-      navigation.navigate('ReferralActionPrompt', {
-        event: notification.data?.event || undefined,
-      });
-      return;
-    }
   }, [markNotificationRead, navigation]);
 
   const handleMarkAllAsRead = useCallback(async () => {

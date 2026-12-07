@@ -162,32 +162,12 @@ export const ReferralRewardClaimScreen: React.FC = () => {
     navigation.goBack();
   }, [navigation]);
 
+  // The program's own screens were folded into Invitar (2026-12-07).
   const handlePendingPress = React.useCallback(
-    (referral: Referral) => {
-      const role = getViewerRole(referral);
-      const viewerStatus =
-        role === 'referrer'
-          ? referral.referrerRewardStatus
-          : referral.refereeRewardStatus;
-      const isPending = viewerStatus?.toLowerCase() === 'pending';
-      const nextEvent = 'top_up';
-      if (isPending) {
-        navigation.navigate(
-          'ReferralActionPrompt',
-          {
-            event: nextEvent,
-          },
-        );
-      } else {
-        navigation.navigate(
-          'ReferralFriendJoined',
-          {
-            event: nextEvent,
-          },
-        );
-      }
+    (_referral: Referral) => {
+      navigation.navigate('Invite');
     },
-    [getViewerRole, navigation],
+    [navigation],
   );
 
   type ListSection =
@@ -302,7 +282,7 @@ export const ReferralRewardClaimScreen: React.FC = () => {
             <View style={styles.rewardMetaRow}>
               <View style={styles.rewardMetaItem}>
                 <Icon name={isReferrer ? 'send' : 'user-check'} size={12} color={colors.textSecondary} />
-                <Text style={styles.rewardMeta}>{isReferrer ? 'Invitador' : 'Referido'}</Text>
+                <Text style={styles.rewardMeta}>{isReferrer ? 'Invitaste' : 'Te invitaron'}</Text>
               </View>
               <View style={styles.rewardMetaItem}>
                 <Icon name="calendar" size={12} color={colors.textSecondary} />
@@ -354,7 +334,7 @@ export const ReferralRewardClaimScreen: React.FC = () => {
             <View style={styles.rewardMetaRow}>
               <View style={styles.rewardMetaItem}>
                 <Icon name={isReferrer ? 'send' : 'user-check'} size={12} color={colors.textSecondary} />
-                <Text style={styles.rewardMeta}>{isReferrer ? 'Invitador' : 'Referido'}</Text>
+                <Text style={styles.rewardMeta}>{isReferrer ? 'Invitaste' : 'Te invitaron'}</Text>
               </View>
               <View style={styles.rewardMetaItem}>
                 <Icon name="calendar" size={12} color={colors.textSecondary} />

@@ -9,11 +9,15 @@ import { SmartAccountHomeScreen } from '../SmartAccountHomeScreen';
 import { SmartAccountBillingScreen } from '../SmartAccountBillingScreen';
 import { cleanUsernameInput, invitationsLeftText } from '../../components/smartAccount/Invitations';
 import { helpAccount, HELP_BILLING_FREE } from '../../components/smartAccount/help';
-import { buildSmartAccountInviteMessage } from '../../utils/inviteLinks';
+import { shareReferralOnWhatsApp } from '../../services/referralShare';
 import InviteScreen from '../InviteScreen';
 
-jest.mock('../../services/referralShare', () => ({ shareReferralOnWhatsApp: jest.fn(), shareSmartAccountInviteOnWhatsApp: jest.fn() }));
-jest.mock('../../components/ReferralProgramCard', () => ({ ReferralProgramCard: () => null }));
+jest.mock('../../services/referralShare', () => ({ shareReferralOnWhatsApp: jest.fn() }));
+// For "Compartir mi usuario" (ConfioAddressScreen).
+jest.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ userProfile: { username: 'ana' } }) }));
+jest.mock('../../components/ReferralInputModal', () => ({ ReferralInputModal: () => null }));
+const mockReferralCard = jest.fn((_props: any) => null);
+jest.mock('../../components/ReferralProgramCard', () => ({ ReferralProgramCard: (props: any) => mockReferralCard(props) }));
 
 const api = service as jest.Mocked<typeof service>;
 let tree: renderer.ReactTestRenderer;
@@ -65,7 +69,7 @@ it('someone without a working invitation can name who invites them', async () =>
   })));
   (api as any).chooseSmartAccountInviter.mockResolvedValue({ success: true });
   await mountOffer();
-  expect(text(tree)).toContain('¿Quién te invita?');
+  expect(text(tree)).toContain('¿Quién te invitó?');
   const input = tree.root.findAll((n) => n.props.testID === 'inviter-username' && typeof n.props.onChangeText === 'function')[0];
   await act(async () => { input.props.onChangeText('@luis'); });
   await act(async () => { tree.root.findAll((n) => n.props.testID === 'inviter-save')[0].props.onPress(); });
@@ -226,7 +230,10 @@ it('names who invited, and a full inviter by name (D4)', async () => {
 it('a free offer carries the tag and the invitations to give (D5, D6); a paid one neither', async () => {
   api.fetchSmartAccountInvitations.mockResolvedValue(ok(invitations({ left: 7 })));
   await mountOffer();
-  expect(text(tree)).toContain('Gratis · por invitación');
+  expect(text(tree)).toContain('Gratis · solo por invitación');
+  // Why it is free, said in the hero itself, never a price.
+  expect(text(tree)).toContain('Es gratis y crece de persona a persona: quien la tiene invita a quien confía.');
+  expect(text(tree)).not.toMatch(/US\$/);
   expect(text(tree)).toContain('Tienes 7 invitaciones para dar.');
   await press('offer-invites-left');
   expect(nav.navigate).toHaveBeenCalledWith('Invite');
@@ -235,7 +242,8 @@ it('a free offer carries the tag and the invitations to give (D5, D6); a paid on
   api.fetchSmartAccountOffer.mockResolvedValue(ok(offer()));
   api.fetchSmartAccountInvitations.mockResolvedValue(ok(null as any));
   await mountOffer();
-  expect(text(tree)).not.toContain('Gratis · por invitación');
+  expect(text(tree)).not.toContain('Gratis · solo por invitación');
+  expect(text(tree)).not.toContain('crece de persona a persona');
   expect(text(tree)).not.toContain('invitaciones para dar');
 });
 
@@ -284,13 +292,41 @@ it('Invitar shows the invitations card to someone who may invite (D6)', async ()
   api.fetchSmartAccountInvitations.mockResolvedValue(ok(invitations({ left: 3 })));
   await act(async () => { tree = renderer.create(<InviteScreen />); });
   await flush();
-  expect(text(tree)).toContain('Te quedan 3 de 10 invitaciones.');
+  const shown = text(tree);
+  expect(shown).toContain('Te quedan 3 de 10 invitaciones.');
+  // One card that names the product, says it is free and why, never a price (2026-12-07).
+  expect(shown).toContain('Regala Cuenta inteligente');
+  expect(shown).toContain('Gratis · solo por invitación');
+  expect(shown).toContain('Gratis para quien invites.');
+  expect(shown).toContain('La invitación cuenta cuando abre su cuenta.');
+  // Why so few, in the brand's words (2026-12-07).
+  expect(shown).toContain('¿Por qué 10? Porque la confianza ya existe entre personas, y no se reparte a cualquiera.');
+  expect(shown).not.toMatch(/US\$/);
+  // The referral card below keeps no second WhatsApp button.
+  expect(mockReferralCard).toHaveBeenLastCalledWith(expect.objectContaining({ compact: true }));
   await act(async () => tree.unmount());
 
   api.fetchSmartAccountInvitations.mockResolvedValue(ok(null as any));
   await act(async () => { tree = renderer.create(<InviteScreen />); });
   await flush();
   expect(has('invite-card')).toBe(false);
+  expect(mockReferralCard).toHaveBeenLastCalledWith(expect.objectContaining({ compact: false }));
+});
+
+it('Invitar never draws the old WhatsApp button before the invitations answer; a failed read gets it', async () => {
+  let answer!: (v: any) => void;
+  api.fetchSmartAccountInvitations.mockReturnValue(new Promise((r) => { answer = r; }));
+  await act(async () => { tree = renderer.create(<InviteScreen />); });
+  expect(mockReferralCard).toHaveBeenLastCalledWith(expect.objectContaining({ compact: true }));
+  await act(async () => { answer(ok(invitations({ left: 3 }))); });
+  await flush();
+  expect(mockReferralCard).toHaveBeenLastCalledWith(expect.objectContaining({ compact: true }));
+  await act(async () => tree.unmount());
+
+  api.fetchSmartAccountInvitations.mockResolvedValue({ ok: false } as any);
+  await act(async () => { tree = renderer.create(<InviteScreen />); });
+  await flush();
+  expect(mockReferralCard).toHaveBeenLastCalledWith(expect.objectContaining({ compact: false }));
 });
 
 it('help says free and how invitations work; never the charge line (D7, D16)', () => {
@@ -309,11 +345,35 @@ it('keeps a pasted @usuario whole: no spaces, at most 20 characters (D17)', () =
   expect(cleanUsernameInput('@abcdefghijklmnopqrstuvwxyz')).toBe('@abcdefghijklmnopqrst');
 });
 
-it('the WhatsApp invitation names the account and the @usuario to type (D14)', () => {
-  const message = buildSmartAccountInviteMessage('julian');
-  expect(message).toContain('Cuenta inteligente');
-  expect(message).toContain('@julian');
-  expect(message).toContain('¿Quién te invita?');
-  expect(message).toContain('https://confio.lat/invite/JULIAN');
-  expect(message).not.toContain('#');
+it('the card invites with the one Confío invitation, with the gift block (2026-12-07)', async () => {
+  api.fetchSmartAccountInvitations.mockResolvedValue(ok(invitations({ left: 3 })));
+  await mountHome();
+  await press('invite-share');
+  await flush();
+  expect(shareReferralOnWhatsApp).toHaveBeenCalledWith('ana', 'smart_account_home', true);
+});
+
+it('"Compartir mi usuario" explains invitations in the same words as Invitar, and opens Invitar', async () => {
+  const { ConfioAddressScreen } = require('../ConfioAddressScreen');
+  api.fetchSmartAccountInvitations.mockResolvedValue(ok(invitations({ left: 4 })));
+  await act(async () => { tree = renderer.create(<ConfioAddressScreen />); });
+  await flush();
+  const shown = text(tree);
+  expect(shown).toContain('TU @USUARIO');
+  expect(shown).not.toMatch(/PROGRAMA DE REFERIDOS|insignia/);
+  // Only about sharing the @usuario: «¿Quién te invitó?» lives in Invitar.
+  expect(shown).not.toMatch(/Te invitó alguien|Quién te invitó/);
+  expect(shown).toContain('Te quedan 4 de 10 invitaciones.');
+  expect(shown).toContain('¿Por qué 10? Porque la confianza ya existe entre personas');
+  expect(shown).toContain('La invitación cuenta cuando abre su cuenta.');
+  await press('summary-open');
+  expect(nav.navigate).toHaveBeenCalledWith('Invite');
+  await act(async () => tree.unmount());
+
+  // An older server: no card, a plain way to Invitar.
+  api.fetchSmartAccountInvitations.mockResolvedValue(ok(null as any));
+  await act(async () => { tree = renderer.create(<ConfioAddressScreen />); });
+  await flush();
+  expect(has('invitations-summary')).toBe(false);
+  expect(text(tree)).toContain('Invita a quien confías');
 });

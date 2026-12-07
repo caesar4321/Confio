@@ -18,7 +18,6 @@ import { CategoryPrompt } from '../components/CategoryChips';
 import { requestActivityShare } from '../services/communityShare';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AnalyticsService } from '../services/analyticsService';
-import { StatusTierBadge } from '../components/StatusTierBadge';
 import { buildInviteLink, buildSendAndInviteShareMessage } from '../utils/inviteLinks';
 import { useSettlementStatus } from '../hooks/useSettlementStatus';
 import { formatTokenAmount, formatTokenLabel, explorerFor, sendTokenParamFor } from '../utils/tokenDisplay';
@@ -417,26 +416,6 @@ export const TransactionSuccessScreen = () => {
                 </Text>
                 <View style={styles.rowInline}>
                   <Text style={styles.rowValue} numberOfLines={1}>{counterpartName}</Text>
-                  {(() => {
-                    const isVerified = transactionData.type === 'sent'
-                      ? transactionData.recipientIsReferralVerified
-                      : transactionData.senderIsReferralVerified;
-                    const tier = transactionData.type === 'sent'
-                      ? transactionData.recipientStatusTier
-                      : transactionData.senderStatusTier;
-                    return (
-                      <>
-                        {isVerified && (
-                          <View style={styles.verifiedDot}>
-                            <Icon name="check" size={10} color={colors.white} />
-                          </View>
-                        )}
-                        {tier && tier !== 'member' && (
-                          <StatusTierBadge tier={tier} compact />
-                        )}
-                      </>
-                    );
-                  })()}
                 </View>
               </View>
               {(transactionData.recipientPhone && transactionData.recipientPhone.trim() !== '') ? (
@@ -699,14 +678,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: colors.text.primary,
-  },
-  verifiedDot: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: colors.accent,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   messageBox: {
     backgroundColor: colors.neutral,

@@ -156,9 +156,11 @@ def specs(viewer, belt=None):
         }, {
             'type': 'function',
             'name': 'propose_referrer',
-            'description': ('Cuando la persona dice quién la invitó a Confío: revisa ese @usuario y, si se puede, '
-                            'deja un botón que lo registra al tocarlo. Se registra una sola vez y después no se '
-                            'cambia. Solo con el @usuario que la persona escribió.'),
+            'description': ('Cuando la persona dice quién la invitó a Confío («¿Quién te invitó?»): revisa ese '
+                            '@usuario y, si se puede, deja un botón que lo registra al tocarlo. Se registra una sola '
+                            'vez y después no se cambia. Si necesita invitación para su Cuenta inteligente, esa '
+                            'misma persona cuenta también como su invitación. Solo con el @usuario que la persona '
+                            'escribió.'),
             'parameters': {
                 'type': 'object',
                 'properties': {'username': {'type': 'string'}},

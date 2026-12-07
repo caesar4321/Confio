@@ -37,6 +37,12 @@ const SET_REFERRER = gql`
   }
 `;
 
+/** "ana" or "@ana" → "@ana". */
+const asHandle = (identifier: string) => {
+  const trimmed = (identifier || '').trim();
+  return trimmed.startsWith('@') ? trimmed : `@${trimmed}`;
+};
+
 interface ReferralInputModalProps {
   visible: boolean;
   onClose: () => void;
@@ -57,10 +63,11 @@ export const ReferralInputModal: React.FC<ReferralInputModalProps> = ({
   const [canSetReferrer, setCanSetReferrer] = useState(true);
   const [existingReferrer, setExistingReferrer] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [linkedHandle, setLinkedHandle] = useState('');
 
   const formatErrorMessage = (rawMessage: string | undefined | null) => {
     if (!rawMessage) {
-      return 'Error al registrar referidor';
+      return 'No pudimos registrar a quien te invitó. Intenta de nuevo.';
     }
 
     if (/rate limit/i.test(rawMessage)) {
@@ -88,7 +95,7 @@ export const ReferralInputModal: React.FC<ReferralInputModalProps> = ({
           const allowed = !registered;
           setCanSetReferrer(allowed);
           if (registered) {
-            setError(`Ya registraste a: ${registered}`);
+            setError(`Te invitó ${asHandle(registered)}.`);
           } else {
             setError('');
           }
@@ -126,6 +133,7 @@ export const ReferralInputModal: React.FC<ReferralInputModalProps> = ({
       }
 
       if (data?.setReferrer?.success) {
+        setLinkedHandle(finalIdentifier);
         setShowSuccess(true);
         // Let the modal auto-close logic handle it, or the user manually closes
         // Note: ReferralSuccessModal has its own timeout and manual close
@@ -151,7 +159,8 @@ export const ReferralInputModal: React.FC<ReferralInputModalProps> = ({
   if (showSuccess) {
     return (
       <ReferralSuccessModal
-        message="Listo. Verifica tu identidad en la app para usar todo Confío."
+        title="Listo."
+        message={`Te invitó ${asHandle(linkedHandle)}.`}
         visible={visible}
         onClose={() => {
           onSuccess?.();
@@ -177,7 +186,7 @@ export const ReferralInputModal: React.FC<ReferralInputModalProps> = ({
       >
         <View style={styles.modalContent}>
           <View style={styles.header}>
-            <Text style={styles.title}>¿Quién te invitó a Confío?</Text>
+            <Text style={styles.title}>¿Quién te invitó?</Text>
             <TouchableOpacity style={styles.closeButton} onPress={onClose}>
               <Text style={styles.closeButtonText}>✕</Text>
             </TouchableOpacity>
@@ -189,7 +198,12 @@ export const ReferralInputModal: React.FC<ReferralInputModalProps> = ({
           {canSetReferrer ? (
             <>
               <Text style={styles.subtitle}>
-                Escribe el @usuario de la persona que te invitó. Lo encuentras en su perfil de Confío. Puedes registrarlo en cualquier momento.
+                Escribe el @usuario de la persona que te invitó. Lo encuentras en su perfil de Confío. Solo se registra una vez.
+              </Text>
+              {/* One inviter: the same answer is their invitation to Cuenta
+                  inteligente, when the person needs one. */}
+              <Text style={styles.subtitle}>
+                Si necesitas una invitación a Cuenta inteligente, también cuenta como su invitación.
               </Text>
               {/* Before linking: what the inviter will see. */}
               <Text style={styles.subtitle}>
@@ -230,7 +244,7 @@ export const ReferralInputModal: React.FC<ReferralInputModalProps> = ({
                   title="Registrar"
                   onPress={handleSubmit}
                   loading={loading}
-                  accessibilityLabel="Registrar referidor"
+                  accessibilityLabel="Registrar quién te invitó"
                   style={{ flex: 1 }}
                 />
               </View>
@@ -240,8 +254,8 @@ export const ReferralInputModal: React.FC<ReferralInputModalProps> = ({
               <Text style={styles.cannotSetText}>
                 {error ||
                   (existingReferrer
-                    ? `Ya registraste a ${existingReferrer}.`
-                    : 'No es posible registrar un referidor en este momento.')}
+                    ? `Te invitó ${asHandle(existingReferrer)}.`
+                    : 'No es posible registrarlo en este momento.')}
               </Text>
               <TouchableOpacity style={styles.closeOnlyButton} onPress={onClose}>
                 <Text style={styles.closeOnlyButtonText}>Cerrar</Text>

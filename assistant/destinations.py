@@ -32,7 +32,7 @@ DESTINATIONS = {
     'cash_directory': 'Efectivo con un agente (casas de cambio y agentes).',
     'messages': 'Mensajes: Julian, Confío News y Confio Assistant.',
     'notifications': 'Notificaciones.',
-    'achievements': 'Logros y recompensas.',
+    'achievements': 'Invitar (clave antigua: abre lo mismo que `invite`; usa `invite`). Invitar no paga nada.',
     'pending_incoming': 'Dinero por recibir: transferencias a tu cuenta local que esperan tu confirmación con Confío Face.',
     # Paid offers. Confío IA+ is a pitch with "Sí, avísame". Cuenta inteligente
     # opens the real offer on builds >= SMART_ACCOUNT_MIN_APP_VERSION (it says

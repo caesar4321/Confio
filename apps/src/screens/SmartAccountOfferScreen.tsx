@@ -31,7 +31,7 @@ import {
 } from '../components/smartAccount/kit';
 import { DeepField, HerenciaArt } from '../components/smartAccount/HerenciaArt';
 import { PlanPicker, defaultPlanKey, orderPlans, planSummary } from '../components/smartAccount/PlanPicker';
-import { InviterField, invitationsToGiveText } from '../components/smartAccount/Invitations';
+import { FREE_TAG, FREE_WHY, InviterField, invitationsToGiveText } from '../components/smartAccount/Invitations';
 import { SA, HIT, cardShadow } from '../components/smartAccount/tokens';
 import { helpAccount } from '../components/smartAccount/help';
 import { cryptoBuyAllowed } from '../components/smartAccount/format';
@@ -106,8 +106,8 @@ const BOT_CLAUSE = ', o deja que tu propio bot opere por ti, dentro de los lími
 const CTA_LABEL = 'Abrir mi Cuenta inteligente';
 // Needs an invitation (D3): the bar's button takes them to the field instead of a dead disabled button.
 export const INVITER_CTA = 'Escribir quién me invita';
-// The hero's tag when the server says free (D5). Never a price.
-export const FREE_TAG = 'Gratis · por invitación';
+// The hero's tag and line when the server says free (D5). Never a price.
+export { FREE_TAG, FREE_WHY };
 const INVITATION_BLOCKS = new Set(['invitation_needed', 'invitation_full']);
 // Free with an invitation (decision 43): no plan to choose and nothing charged.
 export const FREE_SUMMARY = 'Gratis';
@@ -279,7 +279,7 @@ export function SmartAccountOfferScreen() {
               </View>
               <Text style={styles.brandName} accessibilityRole="header">Cuenta inteligente</Text>
             </View>
-            {free ? <Tag label={FREE_TAG} tone="onDeep" style={styles.freeTag} testID="offer-free-tag" /> : null}
+            {free ? <Tag label={FREE_TAG} style={styles.freeTag} testID="offer-free-tag" /> : null}
             {pitch.eyebrow ? (
               <View style={styles.eyebrow}>
                 <Text style={styles.eyebrowText}>{pitch.eyebrow}</Text>
@@ -287,6 +287,7 @@ export function SmartAccountOfferScreen() {
             ) : null}
             <Text style={styles.headline} testID="offer-headline">{pitch.headline}</Text>
             <Text style={styles.supporting}>{pitch.supporting}</Text>
+            {free ? <Text style={styles.freeWhy} testID="offer-free-why">{FREE_WHY}</Text> : null}
           </Rise>
         </View>
 
@@ -503,7 +504,8 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start', marginTop: 12, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12,
     backgroundColor: 'rgba(255,255,255,0.14)',
   },
-  freeTag: { marginTop: 12 },
+  freeTag: { marginTop: 14 },
+  freeWhy: { fontSize: 16, lineHeight: 23, fontWeight: '700', color: SA.onDeep, marginTop: 12 },
   inviterCard: { paddingVertical: 16 },
   inviterNote: { marginBottom: 14 },
   eyebrowText: { fontSize: 13, fontWeight: '700', color: SA.onDeepMuted, letterSpacing: 0.3 },

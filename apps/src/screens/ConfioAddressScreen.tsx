@@ -4,8 +4,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Share,
-  Linking,
 } from 'react-native';
 import { Text } from '../components/common/AppText';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -15,16 +13,18 @@ import { useNavigation, NavigationProp } from '@react-navigation/native';
 import { MainStackParamList, RootStackParamList } from '../types/navigation';
 import { useAuth } from '../contexts/AuthContext';
 import { Header } from '../navigation/Header';
-import { ReferralInputModal } from '../components/ReferralInputModal';
-import { buildReferralShareMessage, normalizeInviteUsername } from '../utils/inviteLinks';
-import { AnalyticsService } from '../services/analyticsService';
+import { shareReferralOnWhatsApp } from '../services/referralShare';
 import WhatsAppLogo from '../assets/svg/WhatsApp.svg';
 import { colors } from '../config/theme';
 import { InlineBanner } from '../components/common/InlineBanner';
+import { InvitationsSummary } from '../components/smartAccount/Invitations';
+import { useSmartRead } from '../components/smartAccount/useSmartRead';
+import { fetchSmartAccountInvitations } from '../services/smartAccount';
 
 // Focused share utility: ONE job — put your @usuario in a friend's hands.
-// The program explainer (steps, rewards) lives on AchievementsScreen; this
-// screen links there instead of duplicating it.
+// It shares the one Confío invitation (services/referralShare) and explains
+// invitations in the same words as Invitar (components/smartAccount/Invitations).
+// No rewards and no badges: inviting pays nothing since 2026-12-06.
 export const ConfioAddressScreen: React.FC = () => {
   const rootNavigation = useNavigation<NavigationProp<RootStackParamList>>();
   const navigation = useNavigation<NavigationProp<MainStackParamList>>();
@@ -37,13 +37,14 @@ export const ConfioAddressScreen: React.FC = () => {
     if (/^[a-z0-9]{10,}$/.test(rawUsername)) return true;
     return false;
   }, [rawUsername]);
-  const [showReferralModal, setShowReferralModal] = React.useState(false);
   const [banner, setBanner] = React.useState<{ message: string; variant: 'error' | 'success' } | null>(null);
   const dismissBanner = React.useCallback(() => setBanner(null), []);
-
-  const shareMessage = React.useMemo(() => {
-    return buildReferralShareMessage(username || 'tuUsuario');
-  }, [username]);
+  // Null on a server without invitations: the screen is then as before, minus the card.
+  const invitations = useSmartRead(fetchSmartAccountInvitations);
+  const inv = invitations.data;
+  const showInvites = !!inv?.isFree && !!inv.canInvite;
+  // Nothing in that slot until the first answer, so the small row never turns into the tall card.
+  const settled = inv !== undefined || invitations.failed;
 
   const handleCopy = React.useCallback(() => {
     if (!username) {
@@ -51,42 +52,13 @@ export const ConfioAddressScreen: React.FC = () => {
       return;
     }
     Clipboard.setString(username);
-    setBanner({ variant: 'success', message: 'Usuario copiado — compártelo para que tus amigos lo ingresen al registrarse.' });
+    setBanner({ variant: 'success', message: 'Usuario copiado.' });
   }, [username]);
 
-  const handleShare = React.useCallback(async () => {
-    try {
-      AnalyticsService.logFunnelEvent('referral_whatsapp_share_tapped', {
-        surface: 'confio_address',
-        referral_code: normalizeInviteUsername(username || 'tuUsuario'),
-      }, {
-        sourceType: 'referral_link',
-        channel: 'whatsapp',
-      });
-    } catch (_e) {
-      // never block sharing
-    }
-
-    const encodedMessage = encodeURIComponent(shareMessage);
-    const whatsappSchemeUrl = `whatsapp://send?text=${encodedMessage}`;
-    const whatsappWebUrl = `https://wa.me/?text=${encodedMessage}`;
-    try {
-      const canUseScheme = await Linking.canOpenURL(whatsappSchemeUrl);
-      if (canUseScheme) {
-        await Linking.openURL(whatsappSchemeUrl);
-      } else {
-        await Linking.openURL(whatsappWebUrl);
-      }
-    } catch (error) {
-      try {
-        await Share.share({
-          message: shareMessage,
-          title: 'Invitación Confío',
-        });
-      } catch (fallbackError) {
-      }
-    }
-  }, [shareMessage, username]);
+  // The one invitation, the same as every other invite button (services/referralShare).
+  // Gift known from the answer above, so WhatsApp opens at once.
+  const gift = inv === undefined ? undefined : showInvites && !!inv && inv.left > 0;
+  const handleShare = React.useCallback(() => shareReferralOnWhatsApp(username, 'confio_address', gift), [gift, username]);
 
   return (
     <View style={styles.container}>
@@ -114,13 +86,16 @@ export const ConfioAddressScreen: React.FC = () => {
             <Circle cx="106%" cy="14%" r="96" stroke={colors.white} strokeWidth="22" strokeOpacity="0.10" fill="none" />
           </Svg>
           <View style={styles.fieldInner}>
-            <Text style={styles.fieldEyebrow}>PROGRAMA DE REFERIDOS</Text>
+            <Text style={styles.fieldEyebrow}>TU @USUARIO</Text>
             <Text style={styles.fieldUsername} numberOfLines={1} adjustsFontSizeToFit>
               {username || 'Configura tu @usuario'}
             </Text>
-            <Text style={styles.fieldHint}>
-              Tus amigos lo escriben en "¿Quién te invitó?" al crear su cuenta.
-            </Text>
+            {/* The invitations card below says how in its steps; the hint only where there is no card. */}
+            {settled && !showInvites ? (
+              <Text style={styles.fieldHint}>
+                Quien se une con tu link o escribe tu @usuario llega invitado por ti.
+              </Text>
+            ) : null}
 
             <View style={styles.fieldActions}>
               <TouchableOpacity
@@ -172,52 +147,31 @@ export const ConfioAddressScreen: React.FC = () => {
             />
           )}
 
-          {/* Program details live on the Programa screen — link, don't repeat */}
-          <TouchableOpacity
-            style={styles.rowCard}
-            onPress={() => navigation.navigate('Achievements')}
-            accessibilityRole="button"
-            accessibilityLabel="Invitar"
-          >
-            <View style={styles.rowIconWrap}>
-              <Icon name="user-plus" size={18} color={colors.secondary} />
-            </View>
-            <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>Invitar</Text>
-              <Text style={styles.rowSubtitle}>
-                Comparte tu link con quienes confías
-              </Text>
-            </View>
-            <Icon name="chevron-right" size={18} color={colors.text.light} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.rowCard}
-            onPress={() => setShowReferralModal(true)}
-            accessibilityRole="button"
-            accessibilityLabel="Registrar quién te invitó"
-          >
-            <View style={styles.rowIconWrap}>
-              <Icon name="user-plus" size={18} color={colors.secondary} />
-            </View>
-            <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>¿Te invitó alguien?</Text>
-              <Text style={styles.rowSubtitle}>
-                Pon su @usuario
-              </Text>
-            </View>
-            <Icon name="chevron-right" size={18} color={colors.text.light} />
-          </TouchableOpacity>
-
+          {/* The same explanation as Invitar: how many are left, why so few, how they work. */}
+          {!settled ? null : showInvites && inv ? (
+            <InvitationsSummary invitations={inv} onOpen={() => navigation.navigate('Invite')} />
+          ) : (
+            <TouchableOpacity
+              style={styles.rowCard}
+              onPress={() => navigation.navigate('Invite')}
+              accessibilityRole="button"
+              accessibilityLabel="Invitar"
+            >
+              <View style={styles.rowIconWrap}>
+                <Icon name="user-plus" size={18} color={colors.secondary} />
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.rowTitle}>Invitar</Text>
+                <Text style={styles.rowSubtitle}>
+                  Invita a quien confías
+                </Text>
+              </View>
+              <Icon name="chevron-right" size={18} color={colors.text.light} />
+            </TouchableOpacity>
+          )}
 
         </View>
       </ScrollView>
-
-      <ReferralInputModal
-        visible={showReferralModal}
-        onClose={() => setShowReferralModal(false)}
-        onSuccess={() => setShowReferralModal(false)}
-      />
     </View>
   );
 };

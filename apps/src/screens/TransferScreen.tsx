@@ -38,7 +38,6 @@ import { GET_MY_BALANCES, INVITE_EMPLOYEE, GET_CURRENT_BUSINESS_EMPLOYEES, GET_C
 import { getCountryByIso } from '../utils/countries';
 import { colors } from '../config/theme';
 import { InlineBanner } from '../components/common/InlineBanner';
-import { getTierNameColor, getTierMeta } from '../components/StatusTierBadge';
 
 // Utility function to format phone number with country code
 const formatPhoneNumber = (phoneNumber?: string, phoneCountry?: string): string => {
@@ -196,7 +195,6 @@ const RecentCard = memo(({ person, onPress }: { person: any; onPress: (person: a
     <View style={styles.contactInfo}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
         <Text style={[styles.contactName, { flexShrink: 1 }]} numberOfLines={1}>{person.displayName}</Text>
-        {person.statusTier && person.statusTier !== 'member' ? <Text>{getTierMeta(person.statusTier).emoji}</Text> : null}
       </View>
       <Text style={styles.contactPhone}>
         {person.receivesByQrOnly ? 'Cobra con QR' : `@${person.username}`}

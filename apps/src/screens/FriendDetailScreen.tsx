@@ -32,7 +32,6 @@ import { TransactionFilterModal, TransactionFilters } from '../components/Transa
 import moment from 'moment';
 import 'moment/locale/es';
 import { colors } from '../config/theme';
-import { StatusTierBadge } from '../components/StatusTierBadge';
 import { isTipTransaction } from '../utils/tips';
 import { formatTokenLabel } from '../utils/tokenDisplay';
 import { parseAmountInput } from '../utils/numberLocale';
@@ -572,19 +571,7 @@ export function FriendDetailScreen() {
           <View style={styles.friendAvatarContainer}>
             <Text style={styles.friendAvatarText}>{friend.avatar}</Text>
           </View>
-          <View style={{ alignItems: 'center', gap: 4 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-              <Text style={styles.friendName}>{friend.name}</Text>
-              {friendIsReferralVerified && (
-                <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="check" size={12} color={colors.white} />
-                </View>
-              )}
-            </View>
-            {friendStatusTier && friendStatusTier !== 'member' && (
-              <StatusTierBadge tier={friendStatusTier} variant="compact" />
-            )}
-          </View>
+          <Text style={styles.friendName}>{friend.name}</Text>
           {friend.phone && (
             <Text style={styles.friendPhone}>{friend.phone}</Text>
           )}

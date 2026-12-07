@@ -44,7 +44,7 @@ import USDCLogo from '../assets/png/USDC.png';
 import { useNumberFormat } from '../utils/numberFormatting';
 import { useQuery, useMutation } from '@apollo/client';
 import { GET_UNIFIED_TRANSACTIONS, GET_CURRENT_ACCOUNT_TRANSACTIONS, GET_PRESALE_STATUS, GET_ACCOUNT_BALANCE, GET_MY_BALANCES, GET_MY_CONFIO_BREAKDOWN } from '../apollo/queries';
-import { REFRESH_ACCOUNT_BALANCE, SET_REFERRER } from '../apollo/mutations';
+import { REFRESH_ACCOUNT_BALANCE } from '../apollo/mutations';
 // import { CONVERT_USDC_TO_CUSD, CONVERT_CUSD_TO_USDC } from '../apollo/mutations'; // Removed - handled in USDCConversion screen
 import { TransactionItemSkeleton } from '../components/SkeletonLoader';
 import moment from 'moment';
@@ -60,12 +60,12 @@ import { useAutoSwap } from '../hooks/useAutoSwap';
 import AutoSwapModal from '../components/AutoSwapModal';
 import { useSavingsResume } from '../hooks/useSavingsResume';
 import { colors } from '../config/theme';
-import { getTierMeta } from '../components/StatusTierBadge';
 import { formatTokenLabel, conversionPair, isConversionIncoming } from '../utils/tokenDisplay';
 import { formatDecimal, formatPercent, parseAmountInput } from '../utils/numberLocale';
 import { investmentTitle, isInvestmentMovement } from '../utils/investmentMovement';
 import { isTipTransaction } from '../utils/tips';
 import { useNumberLocale } from '../contexts/NumberLocaleProvider';
+import { inviteHistoryLabel } from '../utils/inviteHistoryLabel';
 
 // Color palette
 // Keychain constants for storing balance visibility
@@ -556,7 +556,6 @@ export const AccountDetailScreen = () => {
 
   // Refresh balance mutation for force-refreshing from blockchain
   const [refreshBalanceMutation] = useMutation(REFRESH_ACCOUNT_BALANCE);
-  const [setReferrerMutation] = useMutation(SET_REFERRER);
 
   // Conversion mutations
   // const [convertUsdcToCusd] = useMutation(CONVERT_USDC_TO_CUSD); // Removed - handled in USDCConversion screen
@@ -803,7 +802,7 @@ export const AccountDetailScreen = () => {
         // by a stranger, even though Ondo has no Confío user identity.
         const isStockMovement = isInvestmentMovement(tx.description);
         const isExternalDeposit = !isStockMovement && !isReward && type === 'received' && tx.senderType?.toLowerCase() === 'external';
-        const rewardDescription = isReward ? (tx.displayDescription || tx.description || 'Recompensa por referidos') : undefined;
+        const rewardDescription = isReward ? (inviteHistoryLabel(tx.displayDescription || tx.description) || 'Bono por invitar') : undefined;
         const presaleDescription = isPresale ? (tx.displayDescription || tx.description || 'Compra de preventa $CONFIO') : undefined;
 
         // Debug external deposits
@@ -1361,7 +1360,7 @@ export const AccountDetailScreen = () => {
           }
           break;
         case 'reward':
-          baseTitle = transaction.description || 'Recompensa por referidos';
+          baseTitle = inviteHistoryLabel(transaction.description) || 'Bono por invitar';
           break;
         case 'presale':
           baseTitle = transaction.description || 'Compra preventa $CONFIO';
@@ -1574,13 +1573,6 @@ export const AccountDetailScreen = () => {
     };
 
     const transactionAccessibilityLabel = `${getEnhancedTransactionTitle()}. ${transaction.localTransferPendingAmount ? 'Importe pendiente' : `${formatTransactionAmount(transaction.amount, transaction.isCommission)} ${formatTokenLabel(transaction.currency)}`}. ${formattedDate} ${formattedTime}.`;
-    const isCounterpartyTheSender =
-      transaction.type === 'received' ||
-      (transaction.type === 'payment' && transaction.amount.startsWith('+')) ||
-      (transaction.type === 'payroll' && transaction.amount.startsWith('+')) ||
-      (transaction.type === 'humanitarian' && transaction.amount.startsWith('+'));
-    const titleStatusTier = isCounterpartyTheSender ? senderStatusTier : recipientStatusTier;
-    const titleIsReferralVerified = isCounterpartyTheSender ? senderIsReferralVerified : recipientIsReferralVerified;
 
     return (
       <TouchableOpacity
@@ -1603,33 +1595,7 @@ export const AccountDetailScreen = () => {
         />
         <View style={styles.transactionInfo}>
           <View style={styles.transactionTitleRow}>
-            {(() => {
-              const title = getEnhancedTransactionTitle().trim();
-              const hasBadge = titleIsReferralVerified || (titleStatusTier && titleStatusTier !== 'member');
-              if (!hasBadge) {
-                return <Text style={styles.transactionTitle}>{title}</Text>;
-              }
-              const words = title.split(' ').filter(Boolean);
-              return words.map((word, i) => {
-                const isLast = i === words.length - 1;
-                if (!isLast) {
-                  return <Text key={i} style={styles.transactionTitle}>{word}{' '}</Text>;
-                }
-                return (
-                  <View key={i} style={styles.lastWordBadgeGroup}>
-                    <Text style={styles.transactionTitle}>{word}</Text>
-                    {titleIsReferralVerified && (
-                      <View style={styles.inlineVerifiedBadge}>
-                        <Icon name="check" size={10} color={colors.white} />
-                      </View>
-                    )}
-                    {titleStatusTier && titleStatusTier !== 'member' && (
-                      <Text style={styles.inlineTierEmoji}>{getTierMeta(titleStatusTier).emoji}</Text>
-                    )}
-                  </View>
-                );
-              });
-            })()}
+            <Text style={styles.transactionTitle}>{getEnhancedTransactionTitle().trim()}</Text>
           </View>
           <View style={styles.transactionSubtitleContainer}>
             <Text style={styles.transactionDate}>{formattedDate} • {formattedTime}</Text>
@@ -1664,7 +1630,7 @@ export const AccountDetailScreen = () => {
           {isRewardTransaction && (
             <Text style={styles.rewardNote}>
               <Icon name="gift" size={12} color={colors.offRampIcon} />{' '}
-              {transaction.isCommission ? 'Mis comisiones por invitar' : 'Recompensa por referidos'}
+              {transaction.isCommission ? 'Comisión por invitar' : 'Bono por invitar'}
             </Text>
           )}
           {isPresaleTransaction && (
@@ -3123,22 +3089,6 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     fontWeight: '500',
     color: colors.text.primary,
-  },
-  lastWordBadgeGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  inlineVerifiedBadge: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: colors.accent,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  inlineTierEmoji: {
-    fontSize: 11,
   },
   transactionDate: {
     fontSize: 12,

@@ -429,3 +429,132 @@ class OpenedBeforeLaunchTests(SmartAccountTestCase):
             frequency='weekly', epoch=own.subscription_epoch, scheduled_for=timezone.now() - timedelta(minutes=1),
             next_run_at=timezone.now() - timedelta(minutes=1))
         self.assertTrue(automation.due_rules().exists())
+
+
+@override_settings(SMART_ACCOUNT_INVITES_LAUNCH_AT=LAUNCH, SMART_ACCOUNT_INVITES_PER_PERSON=2)
+class OneWhoInvitedYouTests(SmartAccountTestCase):
+    """One meaning for "¿Quién te invitó?": the referral (SetReferrer) and
+    the Cuenta inteligente inviter (`choose`) name the same person."""
+
+    def setUp(self):
+        super().setUp()
+        self.old = joined(self.make_user('old'), -5)
+        self.new = joined(self.make_user('new'), 3)
+
+    def set_referrer(self, user, name):
+        from users.referral_mutations import SetReferrer
+        return SetReferrer.mutate(None, self.info(user), referrer_identifier=name)
+
+    # SetReferrer -> Cuenta inteligente inviter
+
+    def test_setting_a_referrer_makes_them_the_inviter(self):
+        out = self.set_referrer(self.new, '@old')
+        self.assertTrue(out.success, out.error)
+        row = SmartAccountInvitation.objects.get(invitee=self.new)
+        self.assertEqual((row.inviter, row.source, row.status), (self.old, 'referral', 'pending'))
+        self.assertIsNone(invitations.block(self.new))
+
+    def test_setting_a_referrer_replaces_a_pending_inviter(self):
+        other = joined(self.make_user('other_old'), -3)
+        SmartAccountInvitation.objects.create(invitee=self.new, inviter=other, source='send')
+        self.assertTrue(self.set_referrer(self.new, 'old').success)
+        self.assertEqual(SmartAccountInvitation.objects.get(invitee=self.new).inviter, self.old)
+
+    def test_a_referrer_who_cannot_invite_still_saves_the_referral(self):
+        other_new = joined(self.make_user('other_new'), 1)
+        out = self.set_referrer(self.new, 'other_new')
+        self.assertTrue(out.success, out.error)
+        self.assertEqual(UserReferral.objects.get(referred_user=self.new).referrer_user, other_new)
+        self.assertFalse(SmartAccountInvitation.objects.filter(invitee=self.new, source='chosen').exists())
+        self.assertEqual(invitations.block(self.new), 'invitation_needed')
+
+    def test_a_used_invitation_is_never_changed(self):
+        other = joined(self.make_user('other_old'), -3)
+        SmartAccountInvitation.objects.create(invitee=self.new, inviter=other, source='chosen', status='used',
+                                              used_at=timezone.now())
+        self.assertTrue(self.set_referrer(self.new, 'old').success)
+        row = SmartAccountInvitation.objects.get(invitee=self.new)
+        self.assertEqual((row.inviter, row.status), (other, 'used'))
+
+    def test_an_existing_user_gets_no_invitation_row(self):
+        self.make_user('third')
+        self.assertTrue(self.set_referrer(self.old, 'third').success)
+        self.assertFalse(SmartAccountInvitation.objects.filter(invitee=self.old).exists())
+
+    def test_an_invitations_failure_never_breaks_set_referrer(self):
+        from unittest import mock
+        with mock.patch.object(invitations, 'choose', side_effect=RuntimeError('boom')):
+            out = self.set_referrer(self.new, 'old')
+        self.assertTrue(out.success, out.error)
+        self.assertTrue(UserReferral.objects.filter(referred_user=self.new, referrer_user=self.old).exists())
+
+    def test_set_referrer_errors_say_who_invited_you(self):
+        self.assertEqual(self.set_referrer(self.new, 'nobody_here').error, 'No encontramos ese @usuario.')
+        self.assertEqual(self.set_referrer(self.new, 'new').error, 'No puedes invitarte a ti mismo.')
+        self.set_referrer(self.new, 'old')
+        self.assertEqual(self.set_referrer(self.new, 'old').error, 'Ya registraste quién te invitó: @old.')
+
+    # choose -> referral
+
+    def test_choosing_an_inviter_records_them_as_referrer_after_commit(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            invitations.choose(self.new, '@old')
+            self.assertFalse(UserReferral.objects.filter(referred_user=self.new).exists())
+        ref = UserReferral.objects.get(referred_user=self.new, deleted_at__isnull=True)
+        self.assertEqual(ref.referrer_user, self.old)
+        from notifications.models import Notification
+        told = Notification.objects.filter(user=self.old, notification_type='REFERRAL_FRIEND_JOINED').get()
+        self.assertEqual((told.action_url, told.message), ('confio://achievements', '@new se unió a Confío con tu invitación.'))
+
+    def test_choosing_leaves_a_different_referrer_alone(self):
+        other_new = joined(self.make_user('other_new'), 1)
+        referred(self.new, other_new)
+        with self.captureOnCommitCallbacks(execute=True):
+            invitations.choose(self.new, 'old')
+        self.assertEqual([r.referrer_user for r in UserReferral.objects.filter(referred_user=self.new)], [other_new])
+        self.assertEqual(SmartAccountInvitation.objects.get(invitee=self.new).inviter, self.old)
+
+    def test_a_referral_failure_never_fails_choose(self):
+        from unittest import mock
+        with mock.patch('users.referral_mutations.register_referrer', side_effect=RuntimeError('boom')):
+            with self.captureOnCommitCallbacks(execute=True):
+                row = invitations.choose(self.new, 'old')
+        self.assertEqual(row.inviter, self.old)
+        self.assertFalse(UserReferral.objects.filter(referred_user=self.new).exists())
+
+    def test_set_referrer_does_not_record_the_referral_twice(self):
+        from unittest import mock
+        from users import referral_mutations
+        with mock.patch('users.referral_mutations.register_referrer',
+                        wraps=referral_mutations.register_referrer) as register, \
+                mock.patch.object(invitations, '_record_referrer') as record:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertTrue(self.set_referrer(self.new, 'old').success)
+        self.assertEqual(register.call_count, 1)
+        record.assert_not_called()
+        self.assertEqual(UserReferral.objects.filter(referred_user=self.new).count(), 1)
+
+    def test_choosing_from_a_business_account_records_no_referral(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            row = invitations.choose(self.new, 'old', record_referral=False)
+        self.assertEqual(row.inviter, self.old)
+        self.assertFalse(UserReferral.objects.filter(referred_user=self.new).exists())
+
+    def test_choosing_on_a_shared_device_records_no_referral(self):
+        from unittest import mock
+        with mock.patch('users.abuse_prevention.AbusePreventionService.check_suspicious_patterns',
+                        return_value=['multiple_accounts_per_device']), \
+                mock.patch('users.abuse_prevention.AbusePreventionService.log_suspicious_activity') as logged:
+            with self.captureOnCommitCallbacks(execute=True):
+                row = invitations.choose(self.new, 'old')
+        self.assertEqual(row.inviter, self.old)
+        self.assertTrue(logged.called)
+        self.assertFalse(UserReferral.objects.filter(referred_user=self.new).exists())
+
+    def test_choosing_sends_no_signup_step(self):
+        from unittest import mock
+        with mock.patch('users.funnel.emit_referral_signup_step') as step:
+            with self.captureOnCommitCallbacks(execute=True):
+                invitations.choose(self.new, 'old')
+        self.assertTrue(UserReferral.objects.filter(referred_user=self.new).exists())
+        self.assertNotIn('signup_completed', [c.args[0] for c in step.call_args_list])

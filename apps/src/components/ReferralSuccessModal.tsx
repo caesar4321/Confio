@@ -5,16 +5,18 @@ import { Text } from './common/AppText';
 interface ReferralSuccessModalProps {
     visible: boolean;
     onClose: () => void;
+    title?: string;
     message?: string;
     autoClose?: boolean;
 }
 
 // The US$5 $CONFIO bonus ended with the commission launch.
-const DEFAULT_MESSAGE = "Listo. Verifica tu identidad en la app para usar todo Confío.";
+const DEFAULT_MESSAGE = "Verifica tu identidad en la app para usar todo Confío.";
 
 export const ReferralSuccessModal: React.FC<ReferralSuccessModalProps> = ({
     visible,
     onClose,
+    title = 'Listo.',
     message = DEFAULT_MESSAGE,
     autoClose = true,
 }) => {
@@ -39,7 +41,7 @@ export const ReferralSuccessModal: React.FC<ReferralSuccessModalProps> = ({
                 <TouchableWithoutFeedback>
                     <View style={styles.successCard}>
                         <Text style={styles.successEmoji}>🎉</Text>
-                        <Text style={styles.successTitle}>¡Referidor Registrado!</Text>
+                        <Text style={styles.successTitle}>{title}</Text>
                         <Text style={styles.successMessage}>
                             {message}
                         </Text>

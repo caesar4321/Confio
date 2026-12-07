@@ -16,6 +16,7 @@ export const BUBBLE_ROUTES = new Set([
   'ConfioPresale',
   'Financieras',
   'Achievements',
+  'Invite',
   'Notification',
   'TransactionDetail',
   'RampHistory',

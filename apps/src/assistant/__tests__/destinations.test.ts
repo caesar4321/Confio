@@ -90,7 +90,7 @@ describe('everything has a door from the chat', () => {
 
   it('no two different screens share an icon', () => {
     // The same screen under two keys may share one; different screens may not.
-    const same = [['discover', 'community'], ['ia_plus', 'cuenta_inteligente']];
+    const same = [['discover', 'community'], ['ia_plus', 'cuenta_inteligente'], ['invite', 'achievements']];
     const seen = new Map<string, string>();
     for (const [key, card] of Object.entries(DESTINATION_CARDS)) {
       const twin = seen.get(card.icon);
@@ -192,5 +192,15 @@ describe('Confío IA+ rule proposal chip (decision 34)', () => {
     expect(openDestination('smart_account_rule')).toBe(true);
     await Promise.resolve();
     expect(mockNavigate).toHaveBeenCalledWith('Main', { screen: 'SmartAccountRules' });
+  });
+});
+
+describe('"achievements" (the retired Programa de referidos)', () => {
+  it('opens Invitar, labelled as inviting: no logros, no rewards', () => {
+    expect(DESTINATION_TARGETS.achievements).toEqual({ screen: 'Invite' });
+    expect(DESTINATION_LABELS.achievements).toBe('Invitar');
+    expect(cardFor('achievements').hint).not.toMatch(/logro|recompensa/i);
+    expect(openDestination('achievements')).toBe(true);
+    expect(mockNavigate).toHaveBeenLastCalledWith('Main', expect.objectContaining({ screen: 'Invite' }));
   });
 });

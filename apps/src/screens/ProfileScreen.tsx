@@ -9,7 +9,6 @@ import { useAccount } from '../contexts/AccountContext';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { MainStackParamList } from '../types/navigation';
-import { ReferralInputModal } from '../components/ReferralInputModal';
 import { BackupConsentModal } from '../components/BackupConsentModal';
 import { DriveStorageFullModal } from '../components/DriveStorageFullModal';
 import { useQuery } from '@apollo/client';
@@ -18,7 +17,6 @@ import { AGENT_API_KEY_STATUS, showsAgentApiKeyRow, skipsAgentApiKeyStatus } fro
 import { biometricAuthService } from '../services/biometricAuthService';
 import authService from '../services/authService';
 import { AnalyticsService } from '../services/analyticsService';
-import { StatusTierBadge } from '../components/StatusTierBadge';
 import { colors } from '../config/theme';
 import { CONVERSATION_HOME_ENABLED } from '../config/features';
 import DeviceInfo from 'react-native-device-info';
@@ -51,9 +49,8 @@ export const ProfileScreen = () => {
     return iso ? String(iso).toUpperCase() : null;
   }, [userProfile]);
   const canManageBankAccounts = !activeAccount?.isEmployee || Boolean((activeAccount as any)?.employeePermissions?.manageBankAccounts);
-  const [showReferralModal, setShowReferralModal] = React.useState(false);
   // Measured size of the header field. Its height changes after mount (name,
-  // tier badge, phone load async) and an absoluteFill Svg with percentage
+  // subtitle, phone load async) and an absoluteFill Svg with percentage
   // sizes doesn't repaint on parent growth — the stale gradient leaves a flat
   // light band at the bottom. Explicit dimensions force a redraw.
   const [fieldSize, setFieldSize] = React.useState({ width: 0, height: 0 });
@@ -304,10 +301,7 @@ export const ProfileScreen = () => {
           <View style={styles.headerInner}>
           <View style={styles.profileInfo}>
             <TouchableOpacity
-              style={[
-                styles.avatarContainer,
-                userProfile?.statusTier === 'embajador' && styles.avatarEmbajador,
-              ]}
+              style={styles.avatarContainer}
               onPress={() => {
                 const isBusiness = activeAccount?.type.toLowerCase() === 'business';
                 if (isBusiness) {
@@ -329,33 +323,8 @@ export const ProfileScreen = () => {
               </View>
             </TouchableOpacity>
             <View style={styles.profileNameRow}>
-              {(() => {
-                const name = displayInfo.name;
-                const isPersonal = activeAccount?.type.toLowerCase() !== 'business';
-                const verified = isPersonal && userProfile?.isReferralVerified;
-                if (!verified) {
-                  return <Text style={styles.name}>{name}</Text>;
-                }
-                const words = name.trim().split(' ').filter(Boolean);
-                return words.map((word, i) => {
-                  const isLast = i === words.length - 1;
-                  if (!isLast) {
-                    return <Text key={i} style={styles.name}>{word}{' '}</Text>;
-                  }
-                  return (
-                    <View key={i} style={styles.profileLastWordBadgeGroup}>
-                      <Text style={styles.name}>{word}</Text>
-                      <View style={styles.profileInlineVerifiedBadge}>
-                        <Icon name="check" size={12} color={colors.white} />
-                      </View>
-                    </View>
-                  );
-                });
-              })()}
+              <Text style={styles.name}>{displayInfo.name}</Text>
             </View>
-            {activeAccount?.type.toLowerCase() !== 'business' && userProfile?.statusTier && userProfile.statusTier !== 'member' && (
-              <StatusTierBadge tier={userProfile.statusTier} style={{ marginTop: 2, marginBottom: 4 }} />
-            )}
             {displayInfo.showAccountType && (
               <Text style={styles.accountType}>{displayInfo.accountType}</Text>
             )}
@@ -679,11 +648,6 @@ export const ProfileScreen = () => {
           Confío {DeviceInfo.getVersion()} ({DeviceInfo.getBuildNumber()})
         </Text>
       </ScrollView>
-      <ReferralInputModal
-        visible={showReferralModal}
-        onClose={() => setShowReferralModal(false)}
-        onSuccess={() => setShowReferralModal(false)}
-      />
       {/* Google Drive Backup Modal */}
       <BackupConsentModal
         visible={showBackupModal}
@@ -744,10 +708,6 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     position: 'relative',
   },
-  avatarEmbajador: {
-    borderWidth: 3,
-    borderColor: colors.secondary,
-  },
   avatarImage: {
     width: 80,
     height: 80,
@@ -783,19 +743,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'center',
     marginBottom: 4,
-  },
-  profileLastWordBadgeGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  profileInlineVerifiedBadge: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: colors.accent,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   accountType: {
     fontSize: 14,

@@ -8,7 +8,6 @@ import logging
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Dict, Optional
-from urllib.parse import quote
 
 from django.db import transaction
 from django.utils import timezone
@@ -77,7 +76,7 @@ EVENT_NOTIFICATION_TEMPLATES: Dict[str, Dict[str, Dict[str, str]]] = {
         # contradictory notifications for one event — one saying the bonus was
         # still pending an action, the other saying it had landed.
         "referrer": {
-            "title": "Tu referido recargó su billetera",
+            "title": "Quien invitaste recargó su billetera",
             "message": "¡Listo! Ambos ganaron US$5 en $CONFIO por su primera recarga.",
         },
     },
@@ -99,7 +98,7 @@ EVENT_NOTIFICATION_TEMPLATES: Dict[str, Dict[str, Dict[str, str]]] = {
             "message": "Demostraste que puedes enviar dinero gratis. Invita a un amigo y gana CONFIO juntos.",
         },
         "referrer": {
-            "title": "Tu referido ya envió su primer pago",
+            "title": "Quien invitaste ya envió su primer pago",
             "message": "Comparte tu enlace otra vez y sigue sumando recompensas.",
         },
     },
@@ -110,7 +109,7 @@ EVENT_NOTIFICATION_TEMPLATES: Dict[str, Dict[str, Dict[str, str]]] = {
             "message": "Tu compra quedó registrada. Cuenta tu experiencia e invita a otro amigo.",
         },
         "referrer": {
-            "title": "Tu referido pagó con Confío",
+            "title": "Quien invitaste pagó con Confío",
             "message": "Tus CONFIO están en camino. Comparte el enlace con otro contacto.",
         },
     },
@@ -121,7 +120,7 @@ EVENT_NOTIFICATION_TEMPLATES: Dict[str, Dict[str, Dict[str, str]]] = {
             "message": "Ya dominas el intercambio. Invita a otro amigo para ganar más CONFIO.",
         },
         "referrer": {
-            "title": "Tu referido cerró su primer trade",
+            "title": "Quien invitaste cerró su primer trade",
             "message": "Tus recompensas están reservadas. Sigue invitando para multiplicarlas.",
         },
     },
@@ -246,12 +245,8 @@ def _notify_referral_stage(
     friend_name = _user_label(referral.referred_user)
 
     def _action_url(role: str) -> str:
-        return (
-            f"confio://referrals/event-detail?"
-            f"event={quote(event_ctx.event)}&"
-            f"referral_id={referral_id}&"
-            f"role={role}"
-        )
+        # Newer builds open Invitar; builds in the stores still know it.
+        return "confio://achievements"
 
     referee_template = template.get("referee")
     if referral.referred_user and referee_template:
@@ -307,13 +302,13 @@ def _notify_referral_joined(referral: UserReferral) -> None:
         create_notification(
             user=referral.referrer_user,
             notification_type=NotificationTypeChoices.REFERRAL_FRIEND_JOINED,
-            title="Tu referido ya está en Confío",
+            title="Quien invitaste ya está en Confío",
             message=f"{referred_name} se registró con tu invitación. Ayúdale a completar su primera transacción para que ambos ganen las recompensas.",
             data={
                 'referral_id': referral.id,
                 'referred_user_id': referral.referred_user_id,
             },
-            action_url=f"confio://referrals/friend-joined?referral_id={referral.id}&friend_name={quote(referred_name)}",
+            action_url="confio://achievements",
         )
 
     if referral.referred_user:
@@ -326,7 +321,7 @@ def _notify_referral_joined(referral: UserReferral) -> None:
                 'referral_id': referral.id,
                 'referrer_user_id': referral.referrer_user_id,
             },
-            action_url=f"confio://referrals/action?step=pending&referral_id={referral.id}",
+            action_url="confio://achievements",
         )
 
 
@@ -339,7 +334,7 @@ def _notify_plain_referral_joined(referral: UserReferral) -> None:
         user=referral.referrer_user,
         notification_type=NotificationTypeChoices.REFERRAL_FRIEND_JOINED,
         title="Tu invitado ya está en Confío",
-        message=f"{handle} se registró con tu invitación.",
+        message=f"{handle} se unió a Confío con tu invitación.",
         data={'referral_id': referral.id, 'referred_user_id': referral.referred_user_id},
         action_url="confio://achievements",
     )
@@ -401,7 +396,7 @@ def _notify_reward_ready(referral: UserReferral, referee_confio: Decimal) -> Non
         user=referral.referred_user,
         notification_type=NotificationTypeChoices.REFERRAL_REWARD_READY,
         title="¡Ganaste tus $CONFIO!",
-        message=f"Ganaste {format_amount(referee_confio, referral.referred_user)} $CONFIO de tu bono por referidos. Ya están guardados en tu cuenta.",
+        message=f"Ganaste {format_amount(referee_confio, referral.referred_user)} $CONFIO de tu bono por invitar. Ya están guardados en tu cuenta.",
         data={
             "referral_id": referral.id,
             "amount": amount_str,

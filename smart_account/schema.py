@@ -1207,8 +1207,15 @@ class ChooseSmartAccountInviter(graphene.Mutation):
             return SmartAccountSimpleResultType(success=False, error_code='rate_limited',
                                                 error_message='Demasiados intentos. Inténtalo más tarde.')
         from . import invitations
+        from users.jwt_context import get_jwt_business_context_with_validation
         try:
-            invitations.choose(user, username)
+            context = get_jwt_business_context_with_validation(info, required_permission=None)
+        except Exception:
+            context = None
+        # A business account never records a referral (SetReferrer refuses).
+        business = bool(context and context.get('account_type') == 'business')
+        try:
+            invitations.choose(user, username, record_referral=not business)
         except invitations.InvitationError as exc:
             return SmartAccountSimpleResultType(success=False, error_code=exc.code, error_message=exc.message)
         return SmartAccountSimpleResultType(success=True)

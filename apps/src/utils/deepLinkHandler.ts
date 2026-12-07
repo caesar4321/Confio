@@ -9,6 +9,7 @@ import { teamTokenFromCode } from './teams';
 import { parseReviewLink, receiveReviewLink } from '../services/reviewLink';
 import { parseLinkUrl, receiveLink } from '../services/linkSend';
 import { receiveMailConnectLink } from '../assistant/mail/connectLink';
+import { inviteRouteForScreen, inviteRouteForUrl } from './inviteRoutes';
 
 const DEFERRED_LINK_KEY = 'confio_deferred_link';
 const AUTH_TOKEN_KEY = 'confio_auth_token';
@@ -307,6 +308,26 @@ export class DeepLinkHandler {
       if (receiveMailConnectLink(url)) {
         return;
       }
+      // Inviting (2026-12-07): confio://invite, the retired
+      // confio://achievements and confio://referrals/… open Invitar;
+      // confio://commissions opens the commission history. A link that
+      // carries ?referrer= goes on to the referral handling below, so the
+      // referral is never lost.
+      const inviteTarget = /[?&]referrer=/i.test(url) ? null : inviteRouteForUrl(url);
+      if (inviteTarget) {
+        const linkData: DeepLinkData = { type: 'deeplink', payload: inviteTarget, timestamp: Date.now() };
+        if (this.navigation && await this.checkUserLoggedIn()) {
+          await this.processDeepLink(linkData);
+          return;
+        }
+        // Opened once signed in, but never in place of a pending friend referral.
+        const pending = await this.getDeferredLink();
+        if (pending?.type !== 'referral') {
+          await this.storeDeferredLink(linkData);
+        }
+        return;
+      }
+
       const parsedUrl = new URL(url);
       const pathParts = parsedUrl.pathname.split('/').filter(Boolean);
 
@@ -424,17 +445,23 @@ export class DeepLinkHandler {
 
     switch (linkData.type) {
       case 'achievement':
-        // Navigate to specific achievement
-        this.navigation.navigate('Achievements', {
-          achievementId: linkData.payload
-        });
+        // The "Programa de referidos" was folded into Invitar (2026-12-07).
+        this.navigation.navigate('Invite');
         break;
 
-      case 'deeplink':
+      case 'deeplink': {
         // Handle custom deep links
         const [screen, ...params] = linkData.payload.split('|');
-        this.navigation.navigate(screen, { params: params.join('|') });
+        const retired = inviteRouteForScreen(screen);
+        if (retired) {
+          this.navigation.navigate(retired);
+        } else if (screen === 'Invite' || screen === 'FeeReferralCommissions' || screen === 'ReferralRewardClaim') {
+          this.navigation.navigate(screen);
+        } else {
+          this.navigation.navigate(screen, { params: params.join('|') });
+        }
         break;
+      }
     }
 
     await this.clearDeferredLink(linkData);

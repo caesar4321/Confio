@@ -2004,7 +2004,7 @@ export const HomeScreen = ({ embedded = false }: { embedded?: boolean } = {}) =>
         {!embedded && referralStatusData?.checkReferralStatus?.canSetReferrer !== false && (
           <View style={styles.ghostInputContainer}>
             <TouchableOpacity onPress={() => setShowReferralInput(true)} style={styles.ghostButton}>
-              <Text style={styles.ghostButtonText}>¿Tienes un código de invitación?</Text>
+              <Text style={styles.ghostButtonText}>¿Quién te invitó?</Text>
             </TouchableOpacity>
           </View>
         )}

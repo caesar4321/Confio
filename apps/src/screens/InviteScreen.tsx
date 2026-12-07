@@ -18,6 +18,7 @@ export default function InviteScreen() {
   const invitations = useSmartRead(fetchSmartAccountInvitations);
   const inv = invitations.data;
   const showInvites = !!inv?.isFree && !!inv.canInvite;
+  const settled = inv !== undefined || invitations.failed;
   const invitees = useSmartRead(fetchSmartAccountInvitees, { skip: !showInvites });
   return (
     <View style={styles.screen}>
@@ -28,7 +29,14 @@ export default function InviteScreen() {
             <InviteCard invitations={inv} invitees={invitees.data} surface="invite_screen" />
           </View>
         ) : null}
-        <ReferralProgramCard surface="invite" />
+        {/* One WhatsApp button: with the invitations card on top, this keeps only the person's own rows.
+            Until the first answer it stays compact too, so the old button never shows and then jumps away;
+            a failed read or an older server (null) gets the full card. */}
+        <ReferralProgramCard
+          surface="invite"
+          compact={!settled || (showInvites && !!inv && inv.left > 0 && !!inv.username)}
+          gift={inv === undefined ? undefined : showInvites && !!inv && inv.left > 0}
+        />
       </ScrollView>
     </View>
   );

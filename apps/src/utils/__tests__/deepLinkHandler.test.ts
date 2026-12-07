@@ -199,3 +199,69 @@ describe('DeepLinkHandler referral attribution', () => {
     expect(storedPassword).toBe('null');
   });
 });
+
+describe('DeepLinkHandler: links about inviting', () => {
+  const navigate = jest.fn();
+  beforeEach(() => {
+    jest.clearAllMocks();
+    storedPassword = null;
+    mockGetInitialURL.mockResolvedValue(null);
+    // Signed in: the auth token is there.
+    mockGetInternetCredentials.mockImplementation(async (key: string) => (
+      key === 'confio_deferred_link'
+        ? (storedPassword === null ? false : { username: 'deferred_link', password: storedPassword })
+        : { username: 'u', password: 'token' }
+    ));
+    mockSetInternetCredentials.mockImplementation(async (_service, _username, password) => {
+      storedPassword = password;
+    });
+    mockAddEventListener.mockImplementation((_event, listener) => {
+      linkListener = listener;
+      return { remove: jest.fn() };
+    });
+  });
+
+  it.each([
+    ['confio://invite', 'Invite'],
+    ['confio://commissions', 'FeeReferralCommissions'],
+    ['confio://achievements', 'Invite'],
+    ['confio://referrals/friend-joined', 'Invite'],
+    ['confio://referrals/action?event=top_up', 'Invite'],
+    ['confio://referrals/event-detail?event=send', 'Invite'],
+  ])('%s opens %s', async (url, screen) => {
+    const handler = new DeepLinkHandler();
+    handler.setNavigation({ navigate } as any);
+    await handler.init();
+    linkListener?.({ url });
+    await new Promise<void>(resolve => setImmediate(() => resolve()));
+    expect(navigate).toHaveBeenLastCalledWith(screen);
+  });
+
+  it('an old confio.lat/app/achievement link opens Invitar', async () => {
+    const handler = new DeepLinkHandler();
+    handler.setNavigation({ navigate } as any);
+    await handler.init();
+    linkListener?.({ url: 'https://confio.lat/app/achievement/first_send' });
+    await new Promise<void>(resolve => setImmediate(() => resolve()));
+    expect(navigate).toHaveBeenLastCalledWith('Invite');
+  });
+
+  it('keeps the referral a confio://invite?referrer= link carries', async () => {
+    const handler = new DeepLinkHandler();
+    handler.setNavigation({ navigate } as any);
+    await handler.init();
+    linkListener?.({ url: 'confio://invite?referrer=ANA' });
+    await new Promise<void>(resolve => setImmediate(() => resolve()));
+    expect(JSON.parse(storedPassword as string)).toMatchObject({ type: 'referral', payload: 'ANA' });
+  });
+
+  it('never replaces a pending friend referral while the app cannot navigate yet', async () => {
+    const referral = { type: 'referral', payload: 'ANA', timestamp: Date.now() };
+    storedPassword = JSON.stringify(referral);
+    const handler = new DeepLinkHandler();
+    await handler.init();
+    linkListener?.({ url: 'confio://invite' });
+    await new Promise<void>(resolve => setImmediate(() => resolve()));
+    expect(JSON.parse(storedPassword as string)).toMatchObject({ type: 'referral', payload: 'ANA' });
+  });
+});

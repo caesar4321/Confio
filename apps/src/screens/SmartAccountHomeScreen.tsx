@@ -531,7 +531,7 @@ export function SmartAccountHomeScreen({ asTab = false }: { asTab?: boolean }) {
         </>
       ) : null}
 
-      {invitations.data?.canInvite ? (
+      {invitations.data?.isFree && invitations.data.canInvite ? (
         <>
           <SectionTitle>Invitaciones</SectionTitle>
           <InviteCard invitations={invitations.data} invitees={invitees.data} surface="smart_account_home" />

@@ -54,7 +54,7 @@ def send_achievement_notification(user_achievement):
             },
             related_object_type='UserAchievement',
             related_object_id=str(user_achievement.id),
-            action_url=f'confio://achievements/{user_achievement.achievement_type.slug}',
+            action_url='confio://achievements',  # newer builds open Invitar; older ones still know it
             send_push=True
         )
         logger.info(f"Achievement notification sent for user {user_achievement.user.id}, achievement {user_achievement.achievement_type.slug}")
