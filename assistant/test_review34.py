@@ -165,3 +165,47 @@ class AppVersionLookupTests(TestCase):
             self.assertIsNone(_app_versions(viewer))
         with patch('users.paid_offers.app_version', side_effect=RuntimeError('x')):
             self.assertIsNone(_app_versions(viewer))
+
+
+class PresaleCountsInDollarsTests(SimpleTestCase):
+    """Dirleu's $CONFIO purchase: its ledger row is 104.7 CONFIO received, so no movements list ever showed it."""
+
+    def _row(self, **purchase):
+        from decimal import Decimal
+
+        from users.test_cashflow import row
+
+        fields = {'status': 'completed', 'cusd_amount_exact': Decimal('20.999999999994700746'),
+                  'cusd_amount': Decimal('21.00'), **purchase}
+        return row('presale', direction='received', token='CONFIO', amount='104.708603',
+                   presale_purchase=SimpleNamespace(**fields) if fields.pop('exists', True) else None)
+
+    def _ctx(self):
+        from users.cashflow import ViewerContext
+
+        return ViewerContext(user=SimpleNamespace(id=1, is_authenticated=True), account=None,
+                             account_type='personal', business_id=None, owner_id=1)
+
+    def test_a_completed_purchase_is_the_dollars_that_left(self):
+        from decimal import Decimal
+
+        from users.cashflow import classify
+
+        m = classify(self._row(), self._ctx())
+        self.assertEqual((m.kind, m.direction, m.amount, m.product, m.batch_id),
+                         ('investment_in', 'sent', Decimal('21.00'), 'presale', None))
+
+    def test_legacy_rows_use_the_plain_amount(self):
+        from decimal import Decimal
+
+        from users.cashflow import classify
+
+        self.assertEqual(classify(self._row(cusd_amount_exact=None), self._ctx()).amount, Decimal('21.00'))
+
+    def test_nothing_unless_completed(self):
+        from users.cashflow import classify
+
+        for status in ('pending', 'processing', 'failed', 'refunded'):
+            self.assertIsNone(classify(self._row(status=status), self._ctx()), status)
+        self.assertIsNone(classify(self._row(exists=False), self._ctx()))
+        self.assertIsNone(classify(self._row(cusd_amount_exact=None, cusd_amount=None), self._ctx()))

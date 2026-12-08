@@ -48,7 +48,7 @@ PRIVACY = {
 }
 PET_NAME_MAX = 24
 # Forms the person fills in right in the conversation: key -> (the card's
-# title, what the model is told it is for, Venezuela only).
+# title, what the model is told it is for, a Pago Móvil form: forms_for decides who gets those).
 FORMS = {
     'profile_name': ('Cambiar mi nombre', 'cambiar su nombre o su apellido (solo antes de verificar su identidad: '
                                           'después el nombre es el del documento y no se cambia)', False),
@@ -89,14 +89,17 @@ def forms_for(viewer, belt=None):
         if topup_limits.offered(belt):
             keys.append('topup')
     try:
+        from ramps import ve_pagomovil
         from security.geo import country_of
-        if (country_of(viewer.user) or '').upper() == 'VE':
+        # Pago Móvil sends bolívares from any country (the app lists it for everyone): Pedro, in Chile, was sent
+        # three times to the Agenda because these forms were Venezuela-only (2026-12-08).
+        sends = (ve_pagomovil.enabled(ve_pagomovil.SEND)
+                 and ve_pagomovil.client_supports(ve_pagomovil.SEND, viewer.request_meta or {}))
+        if sends or (country_of(viewer.user) or '').upper() == 'VE':
             keys.append('agenda_pagomovil')
-            from ramps import ve_pagomovil
-            ready = getattr(belt, 'payments_ready', None)
-            if (ready is not None and ready() and ve_pagomovil.enabled(ve_pagomovil.SEND)
-                    and ve_pagomovil.client_supports(ve_pagomovil.SEND, viewer.request_meta or {})):
-                keys.append('pagomovil_payment')
+        ready = getattr(belt, 'payments_ready', None)
+        if sends and ready is not None and ready():
+            keys.append('pagomovil_payment')
     except Exception:  # noqa: BLE001 - a form not offered, never a failed turn
         import logging
         logging.getLogger(__name__).warning('here: forms unavailable', exc_info=True)

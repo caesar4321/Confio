@@ -296,6 +296,8 @@ def classify(row, ctx: ViewerContext, require_confirmed: bool = True) -> Movemen
 
     if row.status == 'FAILED' or (require_confirmed and row.status != 'CONFIRMED'):
         return None
+    if getattr(row, 'transaction_type', '') == 'presale':
+        return _presale_movement(row, ctx)
     if (row.token_type or '').upper() not in USD_TOKENS:
         return None
     if (row.token_type or '').upper() == 'CUSD_PLUS' and getattr(row, 'amount_denomination', '') == 'SHARES':
@@ -343,9 +345,6 @@ def classify(row, ctx: ViewerContext, require_confirmed: bool = True) -> Movemen
     elif ttype == 'commission':
         # Fee-referral commissions: their own "Entró" line, not a bonus.
         kind = 'commission' if direction == 'received' else None
-    elif ttype == 'presale':
-        kind = 'investment_in' if direction == 'sent' else None
-        product = 'presale'
     elif ttype == 'humanitarian':
         kind = 'donation' if direction == 'sent' else 'income_person'
     elif ttype == 'send' and market_ref:
@@ -407,6 +406,20 @@ def classify(row, ctx: ViewerContext, require_confirmed: bool = True) -> Movemen
                         batch_id=getattr(row, 'sponsored_batch_id', None) if product not in (None, 'presale') else None)
     movement.category = category_for(movement, ctx)
     return movement
+
+
+def _presale_movement(row, ctx: ViewerContext) -> Movement | None:
+    """A $CONFIO presale purchase. Its ledger row is the CONFIO the vault delivered (token CONFIO, received), so
+    it never counted as dollars: the dollars that left are the purchase's own debit. Without it, Confío IA told a
+    buyer the purchase "no figura" and «Tu día» could repeat it (2026-12-08)."""
+    purchase = getattr(row, 'presale_purchase', None)
+    if purchase is None or getattr(purchase, 'status', '') != 'completed':
+        return None
+    usd = _decimal(getattr(purchase, 'cusd_amount_exact', None)) or _decimal(getattr(purchase, 'cusd_amount', None))
+    if usd is None or not usd.is_finite() or usd <= 0:
+        return None
+    return Movement(kind='investment_in', direction='sent', amount=usd.quantize(CENT, rounding=ROUND_HALF_UP),
+                    when=row.transaction_date, row_id=getattr(row, 'pk', None), product='presale')
 
 
 def category_for(movement: Movement, ctx: ViewerContext) -> str | None:
@@ -532,7 +545,7 @@ def _ramp_arrival_hashes(scope) -> set:
     return hashes
 
 
-ROW_RELATIONS = ('ramp_transaction', 'conversion', 'sponsored_batch', 'send_transaction',
+ROW_RELATIONS = ('ramp_transaction', 'conversion', 'sponsored_batch', 'send_transaction', 'presale_purchase',
                  'sender_user', 'counterparty_user', 'sender_business', 'counterparty_business',
                  'local_money_flow__infinia_journey__funding_credit__payin_admission')
 

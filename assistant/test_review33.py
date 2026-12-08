@@ -41,7 +41,9 @@ class ProductIsKeptTests(SimpleTestCase):
             self.assertEqual((m.kind, m.product, m.batch_id), (kind, product, 77), batch_kind)
 
     def test_presale_is_named_without_a_batch(self):
-        m = classify(row('presale', direction='sent', sponsored_batch_id=5), _ctx())
+        purchase = SimpleNamespace(status='completed', cusd_amount_exact=Decimal('21'), cusd_amount=Decimal('21'))
+        m = classify(row('presale', direction='received', token='CONFIO', amount='104.7', sponsored_batch_id=5,
+                         presale_purchase=purchase), _ctx())
         self.assertEqual((m.kind, m.product, m.batch_id), ('investment_in', 'presale', None))
 
     def test_other_movements_carry_no_product(self):

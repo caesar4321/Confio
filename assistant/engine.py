@@ -3713,6 +3713,56 @@ def _add_cards(belt, result, loose=False):
         _run_tool(belt, result, call['name'], args)
 
 
+# "Te dejo ambas tarjetas abajo" over one card (Guillermo, 2026-12-08). Only the reply's own words about what is
+# under it: «las dos/tres» or «ambas», never «tus dos tarjetas de crédito» nor a quoted message.
+_MANY_CARDS = re.compile(r'(?i)(?:\bcualquiera\s+de\s+)?\b(ambas|las\s+dos|las\s+tres)\s+tarjetas\b'
+                         r'(?!\s+(?:de\s+(?:cr[eé]dito|d[eé]bito)|bancarias|f[ií]sicas|virtuales))')
+_CARDS_SAID = {'ambas': 2, 'las dos': 2, 'las tres': 3}
+_QUOTED = re.compile(r'«[^»]*»|"[^"]*"|“[^”]*”')
+
+
+def _shown_items(result):
+    """What sits under the reply for her to tap: cards, forms, buttons, payment cards (a screen opened is not)."""
+    return [a for a in result.actions if a.get('type') != 'navigate']
+
+
+def _card_claim(reply):
+    quoted = [m.span() for m in _QUOTED.finditer(reply)]
+    for found in _MANY_CARDS.finditer(reply):
+        if not any(start <= found.start() < end for start, end in quoted):
+            return found
+    return None
+
+
+def _keep_card_count(belt, result):
+    """A reply that names more cards than it carries. Code adds the screens the reply names by their names when
+    that makes the count right; otherwise the words say what is there («la tarjeta», «las tarjetas»)."""
+    reply = result.reply or ''
+    found = _card_claim(reply)
+    if not found or not _shown_items(result):
+        return  # nothing under it: _keep_card_promise already kept or took out the promise
+    said = _CARDS_SAID[' '.join(found.group(1).lower().split())]
+    if len(_shown_items(result)) >= said:
+        return
+    if belt.can_navigate:
+        have = {a.get('target') or a.get('destination') for a in result.actions if a.get('type') == 'card'}
+        named = set(_PROMISE_SCREEN.findall(reply))
+        if conversation_home(belt.viewer.request_meta):
+            named.discard('Inicio')  # there Inicio is this conversation
+        missing = [key for key in dict.fromkeys(_PROMISE_SCREEN_WORDS[w] for w in sorted(named))
+                   if key not in have and key in belt.destinations]
+        if len(_shown_items(result)) + len(missing) == said:
+            for key in missing:
+                if belt.navigate(key, open_now=False).get('ok'):
+                    result.tools.append({'name': 'navigate:auto', 'ok': True, 'args': {'destination': key}})
+            if len(_shown_items(result)) >= said:
+                return
+    words = 'la tarjeta' if len(_shown_items(result)) == 1 else 'las tarjetas'
+    if found.group(0)[:1].isupper():
+        words = words[:1].upper() + words[1:]
+    result.reply = reply[:found.start()] + words + reply[found.end():]
+
+
 def _keep_loose_promise(belt, result):
     """A Gemini reply that still has nothing under it but may promise something
     (_LOOSE_PROMISE): the card model decides, with a form on offer too. Runs
@@ -3818,6 +3868,7 @@ def run_turn(viewer: Viewer, history, *, first_name, account_label, country, ana
         _keep_form_promise(belt, done)
         _keep_button_promise(belt, done)
         _keep_card_promise(belt, done)
+        _keep_card_count(belt, done)
         _keep_loose_promise(belt, done)
         _keep_show_me_promise(done)
         return done
