@@ -3975,6 +3975,23 @@ def _post_fitting(belt, payload, input_items):
         return _openai_post(payload)
 
 
+def _app_versions(viewer):
+    """(this request's app build, the store's latest for its platform, platform), or None when unknown."""
+    try:
+        from security.models import AppVersionPolicy
+        from users.activity_tracking import _client_fields
+
+        fields = _client_fields(viewer.request_meta)
+        current, platform = fields.get('last_app_version'), fields.get('last_app_platform')
+        if not current or not platform:
+            return None
+        latest = AppVersionPolicy.objects.filter(platform=platform).values_list('latest_version', flat=True).first()
+        return current, latest or '', platform
+    except Exception:  # noqa: BLE001 - a hint only: the turn goes on without it
+        logger.warning('assistant: app version unknown', exc_info=True)
+        return None
+
+
 def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, country):
     from users import paid_offers
 
@@ -3998,6 +4015,7 @@ def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, 
         ve_send=_ve_send(viewer, country),
         dex=dex_offered(viewer.request_meta),
         conversation=conversation_home(viewer.request_meta),
+        app_versions=_app_versions(viewer),
         local_account_topup=_local_account_topup(viewer, country),
         bo_withdraw=_bo_withdraw(viewer, country),
         smart_account_ops=belt.smart_ops(),

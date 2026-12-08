@@ -107,7 +107,8 @@ class DailyBriefTests(BriefBase):
         self.assertIn(self.user.pk, daily_brief.people(MORNING))
         self.assertEqual(daily_brief.send(self.user, MORNING), 'sent')
         self.assertEqual(self.bundle()['sus_palabras'],
-                         [{'cuando': 'hace 2 días', 'texto': 'El viernes tengo que pagar el alquiler'}])
+                         [{'cuando': 'hace 2 días', 'hora': self.bundle()['sus_palabras'][0]['hora'],
+                           'texto': 'El viernes tengo que pagar el alquiler'}])
         self.assertNotIn('whatsapp', self.bundle())
         post = self.posts()[0]
         self.assertNotIn('whatsapp', post.metadata)   # nothing of WhatsApp in it: unlinking keeps it

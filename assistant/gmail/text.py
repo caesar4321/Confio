@@ -521,6 +521,14 @@ class Mail:
         return carries_secret(self.subject, self.body)
 
     @property
+    def to_a_list(self) -> bool:
+        """Sent to many at once (a mailing list, a campaign): its headers say so (RFC 2369/2919, Precedence). A
+        fact, not a guess from words: such a mail is never someone waiting for her own reply."""
+        precedence = str(self.headers.get('precedence', '')).strip().lower()
+        return bool(self.headers.get('list-unsubscribe') or self.headers.get('list-id')
+                    or precedence in ('bulk', 'list', 'junk'))
+
+    @property
     def claims_confio(self) -> bool:
         shown = _folded(visible(_decoded(self.headers.get('from')))).translate(_LOOKALIKE)
         return bool(_CONFIO.search(shown))
@@ -532,7 +540,8 @@ class Mail:
         return {'de': self.sender, 'asunto': redact_links(subject),
                 # The day it arrived for this person, so "vence mañana" counts from the right one.
                 'fecha': config.local_today(self.sent_at, self.utc_offset).isoformat(),
-                'texto': redact_links(body)[:limit]}
+                'texto': redact_links(body)[:limit],
+                'enviado_a_una_lista': self.to_a_list}
 
 
 THREAD_KEEP = 8

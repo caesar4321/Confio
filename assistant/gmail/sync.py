@@ -214,7 +214,8 @@ def _store(connection, message_id, key, need, sender='', from_key=''):
             'kind': need['kind'], 'due_date': need['due_date'],
             'sealed': crypto.seal({'id': message_id, 'amount': need['amount'], 'currency': need['currency'],
                                    'summary': need.get('summary') or '', 'sender': sender, 'from_key': from_key,
-                                   'replies': need.get('replies') or []}),
+                                   'replies': need.get('replies') or [],
+                                   'to_a_list': bool(need.get('to_a_list'))}),
         })
         return row if created else True
 

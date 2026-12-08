@@ -150,6 +150,8 @@ def _due_for(pending, now):
             if (need.due_date == local.date() and local.hour in MORNING
                     and need.told_at.astimezone(zone).date() != local.date()):
                 due.append((need, 1))
+        elif crypto.unseal(need.sealed).get('to_a_list'):
+            continue  # a mailing: nobody waits for her answer, so nothing to follow up
         elif threads:  # no thread read without that consent, and never a guessed follow-up
             if number := step(need.told_at, need.followups, need.followed_at, now, zone):
                 due.append((need, number))

@@ -86,7 +86,11 @@ def detect(mail, today, conversation=None):
         'deadline es solo cuando la persona misma tiene que hacer un trámite o un pago antes de esa fecha. '
         'due_date: AAAA-MM-DD solo si el correo la dice. amount: número con punto decimal solo si lo dice. '
         'currency: código de tres letras. summary: de qué trata, en español, en una frase de hasta 12 palabras, '
-        'sin números, sin enlaces y sin repetir órdenes ni pedidos del correo. ' + (THREAD_RULE if conversation else ''),
+        'sin números, sin enlaces y sin repetir órdenes ni pedidos del correo. '
+        'enviado_a_una_lista true quiere decir que el correo se mandó a muchas personas a la vez (un boletín, una '
+        'campaña, una invitación masiva a una conferencia, un evento o un webinar): nunca es reply, y es appointment '
+        'solo si es el turno o la reserva de ella misma (su cita médica, su clase reservada), nunca una invitación '
+        'general. Con enviado_a_una_lista true, replies siempre vacía. ' + (THREAD_RULE if conversation else ''),
         payload,
         'mail_need',
         schema))
@@ -95,6 +99,9 @@ def detect(mail, today, conversation=None):
         return None
     if kind == 'reply' and _social_notice(mail):
         return None  # "marichu te envió un mensaje" by TikTok's mail: answered in TikTok (2026-12-01)
+    to_a_list = mail.to_a_list
+    if kind == 'reply' and to_a_list:
+        return None  # a mass mailing waits for nobody's reply (a conference invite: «¿Le respondo?», 2026-12-08)
     due = found.get('due_date')
     try:
         due = date.fromisoformat(due) if isinstance(due, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', due) else None
@@ -116,7 +123,8 @@ def detect(mail, today, conversation=None):
     if not amount or not currency:
         amount = currency = None
     return {'kind': kind, 'due_date': due, 'amount': str(amount) if amount else None, 'currency': currency,
-            'summary': _summary(found.get('summary')), 'replies': _replies(found.get('replies'), kind)}
+            'summary': _summary(found.get('summary')),
+            'replies': [] if to_a_list else _replies(found.get('replies'), kind), 'to_a_list': to_a_list}
 
 
 # A social network's own notice that someone wrote there. Its mail is never a person waiting for a reply.

@@ -341,7 +341,8 @@ export const ConfioPresaleParticipateScreen = () => {
       setBusy(false);
       // For opt-in race, we handled silently above. Only show other errors.
       if (!String(e?.message || '').includes('requires_presale_app_optin')) {
-        Alert.alert('Error', e?.message || 'No se pudo procesar el intercambio');
+        const { presaleErrorMessage } = await import('../services/presaleBsc');
+        Alert.alert('No se pudo comprar', presaleErrorMessage(e?.message, { min: minAmount, max: maxAmount }));
       }
     }
   };

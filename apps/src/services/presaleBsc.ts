@@ -212,3 +212,44 @@ export const buyPresaleBsc = async (
   }
   throw new Error(lastError);
 };
+
+// The server refuses a purchase with a code (presale/bsc_flow.py). Shown raw,
+// a person saw "below_minimum" and had to ask Confío IA what it meant
+// (2026-12-08). Every code a person can reach gets words; the limits come
+// from the screen's own phase data.
+export function presaleErrorMessage(raw: unknown, limits: { min: number; max: number }): string {
+  const code = String(raw || '').trim();
+  const usd = (n: number) => (Number.isFinite(n) ? `US$${n.toLocaleString('es')}` : 'el monto indicado');
+  const words: Record<string, string> = {
+    // Also what the server says when the phase has less than the minimum left to sell (bsc_flow.py): the screen
+    // already refuses amounts under the minimum, so a bigger amount does not help there.
+    below_minimum: `La compra mínima es ${usd(limits.min)}. Si tu monto ya era mayor, en esta fase de la preventa `
+      + 'queda menos que el mínimo por vender.',
+    above_maximum: `El máximo por compra es ${usd(limits.max)}. Prueba con un monto menor.`,
+    exceeds_user_limit: 'Con esta compra superarías el límite por persona de la preventa. Prueba con un monto menor.',
+    review_amount_cap: 'Por ahora tu cuenta tiene un límite más bajo para esta compra. Prueba con un monto menor.',
+    insufficient_cusd_balance: 'No tienes saldo suficiente para esta compra.',
+    invalid_amount: 'Revisa el monto: no es válido.',
+    sold_out: 'La preventa se agotó.',
+    no_active_phase: 'La preventa no está abierta en este momento.',
+    presale_inactive: 'La preventa no está abierta en este momento.',
+    presale_vault_not_configured: 'La preventa no está abierta en este momento.',
+    terms_acceptance_required: 'Acepta los Términos de la preventa para continuar.',
+    not_us_attestation_required: 'Confirma que no vives en Estados Unidos para continuar.',
+    purchase_in_progress: 'Ya tienes una compra en curso. Espera a que termine antes de hacer otra.',
+    purchase_already_submitted: 'Esta compra ya se envió. Revisa tu saldo de $CONFIO en unos minutos.',
+    savings_redeem_paused: 'Por ahora no se puede pagar con tu ahorro en Confío Dollar+. Inténtalo más tarde.',
+    conversion_paused: 'Por ahora no se puede completar la compra. Inténtalo más tarde.',
+    quote_unavailable: 'No pudimos calcular el precio en este momento. Inténtalo de nuevo.',
+    no_bsc_address: 'Tu billetera todavía se está preparando. Vuelve a intentarlo en unos minutos.',
+  };
+  if (words[code]) return words[code];
+  // Still being confirmed on the network: it may have gone through, so never "try again".
+  if (code.startsWith('bsc tx timeout')) {
+    return 'Tu compra todavía se está confirmando. Revisa tu saldo de $CONFIO en unos minutos antes de intentar otra.';
+  }
+  if (code.startsWith('bsc tx reverted')) return 'La compra no se completó y no se cobró. Inténtalo de nuevo.';
+  // Any other code (snake_case) is ours, not words for a person.
+  if (!code || /^[a-z0-9_ ]+$/.test(code)) return 'No se pudo completar la compra. Inténtalo de nuevo.';
+  return code;
+}

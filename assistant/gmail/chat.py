@@ -202,7 +202,9 @@ def tell(connection, need, mail):
         actions = [{'type': 'mail_notice', 'target': str(need.pk), 'label': need.kind}]
         # Offered only where a person may answer: who waits for a reply, an appointment, or replies the model wrote
         # reading the thread. Never under an automatic notice.
-        if connection.can_send and (need.kind in ('reply', 'appointment') or data.get('replies')):
+        # Never to a mailing: nobody there waits for her answer.
+        if connection.can_send and not data.get('to_a_list') and (
+                need.kind in ('reply', 'appointment') or data.get('replies')):
             lines[-1] += ' ¿Le respondo?'
             # Replies the model offered, read in the whole thread: one tap writes that one on a card.
             for reply in (data.get('replies') or [])[:3]:
@@ -259,7 +261,8 @@ def follow_up(connection, items):
     else:
         lines = ['Siguen pendientes en tu Gmail:'] + [f'• {_follow_line(need)}.' for need, _number in items]
     actions = []
-    if connection.can_send and first.kind in ('reply', 'appointment'):
+    if (connection.can_send and first.kind in ('reply', 'appointment')
+            and not crypto.unseal(first.sealed).get('to_a_list')):
         if len(items) == 1:
             lines[0] += ' ¿Le respondo?'
         else:

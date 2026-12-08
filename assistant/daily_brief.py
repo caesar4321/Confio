@@ -20,7 +20,7 @@ import logging
 import random
 import re
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.core.cache import cache
@@ -61,7 +61,11 @@ INSTRUCTIONS = (
     'Lo que dicen "tus_respuestas" (una tasa, un monto, los pasos) es cierto y está en los datos: nunca digas que no '
     'tienes un dato que ya le diste ni que no quieres inventarlo. Úsalos para retomar lo que le importa o lo que '
     'dijo que iba a hacer (un pago, un viaje, una compra, una duda), '
-    'sobre todo si es para hoy o mañana. Nunca repitas lo que ya dijo "ultimo_resumen" si no hay nada nuevo. '
+    'sobre todo si es para hoy o mañana. '
+    '"lo_que_hizo" son sus movimientos confirmados en Confío, con día y hora: comparados con la hora de '
+    '"tus_respuestas", valen más que lo que una respuesta anterior decía. Si después de esa respuesta ya hizo la '
+    'compra, el pago, la recarga o el envío, está hecho: nunca digas que falta, que no figura o que no se registró, '
+    'y no lo cuentes como pendiente. Nunca repitas lo que ya dijo "ultimo_resumen" si no hay nada nuevo. '
     'contar: false si no hay nada nuevo o útil que valga un mensaje hoy (entonces push y mensaje vacíos); un saludo '
     'sin contenido nunca vale. También false si "sus_palabras" solo trae preguntas que "tus_respuestas" ya contestó '
     'y no queda nada pendiente para hoy o mañana (lo que dijo que haría, un pago, un viaje, algo sin resolver), y no '
@@ -298,6 +302,47 @@ def _ago(at, local) -> str:
     return 'hoy' if days <= 0 else 'ayer' if days == 1 else f'hace {days} días'
 
 
+def _clock(at, local) -> str:
+    return at.astimezone(local.tzinfo).strftime('%H:%M')
+
+
+def _done_items(user, now, local):
+    """What the person did around the chat: the confirmed movements of their personal account #0 in the same
+    window, oldest first. A tool answer ("todavía no figura ninguna compra") is only true when it was said: Dirleu
+    bought $CONFIO 8 minutes later and two of three replayed briefs told him it was still missing (2026-12-08).
+    Unknown: nothing, and the brief is written from the chat alone."""
+    from users.models import Account
+    from .engine import Viewer, movements_data
+    try:
+        account = Account.objects.filter(user=user, account_type='personal', account_index=0,
+                                         deleted_at__isnull=True).first()
+        if account is None:
+            return []
+        viewer = Viewer(user=user, account=account, account_type='personal', business_id=None,
+                        is_business_owner=False, tz=local.tzinfo)
+        since = (now - timedelta(days=CONTEXT_DAYS)).astimezone(local.tzinfo)
+        months = [0] if (since.year, since.month) == (local.year, local.month) else [0, 1]
+        rows = {}
+        for back in months:
+            for row in movements_data(viewer, back, 'all', '', 50).get('movimientos', []):
+                if row['fecha'] >= since.strftime('%Y-%m-%d %H:%M'):
+                    rows[row['id']] = row
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the brief without them, by type only
+        logger.warning('Daily brief movements failed: %s', type(exc).__name__)
+        return []
+    items = []
+    for row in sorted(rows.values(), key=lambda r: r['fecha'])[-12:]:
+        when = datetime.strptime(row['fecha'], '%Y-%m-%d %H:%M').replace(tzinfo=local.tzinfo)
+        item = {'cuando': _ago(when, local), 'hora': row['fecha'][11:], 'que': row['tipo'],
+                'sentido': row['sentido'], 'monto_usd': row['monto_usd']}
+        if row.get('activo'):
+            item['activo'] = row['activo']
+        items.append(item)
+    return items
+
+
 def _thread_words(user, now, local, sender_type, limit, chars):
     """Recent words of the personal Confío IA thread, oldest first, codes covered: {'cuando', 'texto'}."""
     from inbox.models import SupportMessage
@@ -314,7 +359,7 @@ def _thread_words(user, now, local, sender_type, limit, chars):
     for body, at in rows:
         said = _no_long_numbers(service._shown(service._no_codes(service._shown(body, 1200)), chars))
         if said and not service._reads_as_code(said):
-            words.append({'cuando': _ago(at, local), 'texto': said})
+            words.append({'cuando': _ago(at, local), 'hora': _clock(at, local), 'texto': said})
     return list(reversed(words))
 
 
@@ -356,6 +401,9 @@ def gather(user, now, local):
     if words:
         bundle['sus_palabras'] = words
         bundle['tus_respuestas'] = _thread_words(user, now, local, 'AGENT', 4, 300)
+        done = _done_items(user, now, local)
+        if done:
+            bundle['lo_que_hizo'] = done
     if not bundle:
         return {}, {}, [], connection, link, False
     last, last_marks = _last_brief(user, tag_for(local.date()))

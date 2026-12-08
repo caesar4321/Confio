@@ -185,7 +185,7 @@ DESTINATIONS_SECTION = """
 
 USER_SECTION = """
 # Esta conversación
-Nombre del usuario: {first_name}. Cuenta activa: {account_label}. País de la cuenta: {country}. Pantalla actual: {screen}. Fecha y hora local: {local_now}.
+Nombre del usuario: {first_name}. Cuenta activa: {account_label}. País de la cuenta: {country}. Pantalla actual: {screen}. Fecha y hora local: {local_now}.{app_line}
 {identity_line}{identity_note}{rails_note}Idioma: contesta en el mismo idioma en que está escrito el último mensaje del usuario (inglés → inglés, portugués → portugués), no en el idioma de este texto ni en el de las respuestas aprobadas, aunque sea un mensaje corto («quero receber dólares» es portugués).
 Forma: lo primero que escribes es la respuesta o lo que pasó; el porqué y los pasos van después. Escribe como en un chat: si dices más de una cosa, sepáralas con una línea en blanco y cada parte llega como un mensaje aparte (dos o tres como mucho, de una o dos frases cada uno). Un dato para copiar (un número de cuenta, una CLABE, una clave Pix, un código, un enlace) va solo en su propia línea, entre líneas en blanco, sin palabras ni signos alrededor, para que lo copie entero. No cuentes todo lo que sabes hacer.
 Largo: esto es un chat en el teléfono. Responde corto (unas pocas líneas) salvo que pida detalle o un texto largo.
@@ -541,11 +541,40 @@ def _identity_note(identity, country, ve_topup, local_account_topup):
     return note + USDT_NO_KYC_NOTE
 
 
+STORE_NAMES = {'ios': 'el App Store', 'android': 'Google Play'}
+
+
+def _version_tuple(value):
+    try:
+        return tuple(int(part) for part in str(value).split('.'))
+    except ValueError:
+        return None
+
+
+def app_version_line(app_versions) -> str:
+    """The person's app build against the store's. Alexander said "actualicé" and was still on 5.4.6 with 5.4.8
+    out; the assistant called his stuck screen a fault it could not fix, three times (2026-12-08)."""
+    if not app_versions:
+        return ''
+    current, latest, platform = app_versions
+    have, newest = _version_tuple(current), _version_tuple(latest)
+    if not have or not newest:
+        return ''  # the store's version unknown: never "la última" for a build that may be old
+    if have >= newest:
+        return f' Su app: versión {current} (la última).'
+    store = STORE_NAMES.get(platform, 'la tienda de su teléfono')
+    return (f' Su app: versión {current}; la última en {store} es la {latest}. Si dice que la app falla, se traba, '
+            f'no abre una pantalla o no le deja hacer algo, lo primero es pedirle que la actualice a la {latest} desde '
+            f'{store}, nombrando las dos versiones; si dice que ya la actualizó, sigue en la {current}: la '
+            f'actualización todavía no se instaló. Esto no vale para lo que las respuestas aprobadas dicen que no está '
+            f'en su teléfono: ahí no sugieras actualizar.')
+
+
 def build_system_prompt(*, first_name, account_label, country, screen, local_now, destinations, can_navigate=True,
                         ia_plus_bundled=False, identity=None, ve_topup=None, ve_send=None, dex=True,
                         local_account_topup='', bo_withdraw=None, smart_account_open=False,
                         smart_account_real=False, smart_account_ops=False, conversation=False,
-                        smart_account_needs_identity=False):
+                        smart_account_needs_identity=False, app_versions=None):
     described = {**DESTINATIONS, **CONVERSATION_DESTINATIONS} if conversation else DESTINATIONS
     lines = '\n'.join(f'- `{key}`: {described[key]}' for key in destinations)
     prompt = (SYSTEM_PROMPT.replace('{identity}', IDENTITY[bool(conversation)])
@@ -565,6 +594,7 @@ def build_system_prompt(*, first_name, account_label, country, screen, local_now
         country=country or 'desconocido',
         screen=screen or 'desconocida',
         local_now=local_now,
+        app_line=app_version_line(app_versions),
         # No line for employees (None): the owner's identity is not theirs.
         identity_line=f'Identidad: {IDENTITY_ES.get(identity, "desconocida")}.\n' if identity else '',
         identity_note=_identity_note(identity, country, ve_topup, local_account_topup),
