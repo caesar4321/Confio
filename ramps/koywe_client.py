@@ -161,6 +161,10 @@ _COUNTRY_DOCUMENT_TYPE_MAP = {
         'national_id': 'CPF',
         'cpf': 'CPF',
         'cnpj': 'CNPJ',
+        # The RNM (foreign resident card) prints the holder's CPF; a Brazilian
+        # document only stands on a registry-matched CPF (security/didit.py
+        # _require_brazilian_registry_cpf), which is what Koywe receives.
+        'foreign_id': 'CPF',
     },
     'CL': {
         'national_id': 'RUT',

@@ -31,6 +31,12 @@ def retry_pending_same_face():
     except Exception:
         import logging
         logging.getLogger(__name__).exception('Duplicate-face search retries failed')
+    try:
+        from .didit import retry_pending_brazilian_cpf
+        synced += retry_pending_brazilian_cpf()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('Brazilian CPF registry retries failed')
     return synced
 
 

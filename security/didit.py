@@ -247,6 +247,131 @@ def _enforce_brazilian_cpf_database_validation(
     return 'pending'
 
 
+# Since 2026-10-29 every personal session runs on the General or the
+# additional-document workflow, and neither ran bra_cpf until it was added
+# on 2026-12-08: Brazilians were verified on a checksum-valid OCR CPF alone.
+# A Brazilian document now stands only on a CPF the Receita Federal registry
+# matched (number + date of birth): the session's own bra_cpf, an earlier
+# lookup for the same CPF, or Didit's standalone lookup run here.
+BRAZILIAN_CPF_REGISTRY_KEY = 'brazilian_cpf_registry'
+BRAZILIAN_CPF_RETRY_KEY = 'brazilian_cpf_retry_since'
+BRAZILIAN_CPF_RETRY_WINDOW_DAYS = 3
+BRAZILIAN_CPF_MISSING_MESSAGE = (
+    'No pudimos leer tu CPF en este documento. Verifícate con un documento brasileño '
+    'que muestre tu CPF, como la CNH, el RG o el RNM.'
+)
+
+
+def _stored_brazilian_cpf_match(cpf: str, *evidence_sources: Any) -> bool:
+    return any(is_authoritative_brazilian_cpf_backfill(evidence, cpf=cpf) for evidence in evidence_sources)
+
+
+def _require_brazilian_registry_cpf(
+    *,
+    status: str,
+    verification: IdentityVerification,
+    extracted: dict[str, Any],
+    risk_factors: dict[str, Any],
+    previous_didit: dict[str, Any],
+    account_type: str,
+) -> tuple[str, str]:
+    """(status, rejection reason) for an approved Brazilian document whose
+    session did not run bra_cpf. A registry mismatch goes to review, as the
+    in-session check's does; an unreachable registry waits for the hourly retry."""
+    if (
+        status != 'verified'
+        or account_type == 'business'
+        or extracted.get('document_issuing_country') != 'BRA'
+        or extracted.get('brazilian_cpf_database_validation_present')
+    ):
+        risk_factors.pop(BRAZILIAN_CPF_RETRY_KEY, None)
+        return status, ''
+    cpf = normalize_brazilian_cpf(extracted.get('document_number'))
+    if not cpf:
+        risk_factors.pop(BRAZILIAN_CPF_RETRY_KEY, None)
+        risk_factors['brazilian_cpf_validation'] = {
+            'source': 'didit_bra_cpf_standalone', 'result': 'no_cpf_read',
+            'rejected_at': timezone.now().isoformat(),
+        }
+        return 'rejected', BRAZILIAN_CPF_MISSING_MESSAGE
+    if _stored_brazilian_cpf_match(cpf, risk_factors.get(BRAZILIAN_CPF_REGISTRY_KEY),
+                                   previous_didit.get('cpf_database_validation_backfill')):
+        risk_factors.pop(BRAZILIAN_CPF_RETRY_KEY, None)
+        return status, ''
+    stored = risk_factors.get(BRAZILIAN_CPF_REGISTRY_KEY) or {}
+    if (isinstance(stored, dict) and stored.get('result') == 'review_required'
+            and stored.get('cpf_sha256') == hashlib.sha256(cpf.encode('ascii')).hexdigest()):
+        # Already refused by the registry: a resend of the same decision
+        # stays in review without paying for the same lookup again.
+        risk_factors.pop(BRAZILIAN_CPF_RETRY_KEY, None)
+        risk_factors['requires_review'] = True
+        return 'pending', ''
+    date_of_birth = extracted.get('verified_date_of_birth')
+    result, evidence = 'retryable', {}
+    if isinstance(date_of_birth, date) and date_of_birth != PLACEHOLDER_BIRTH_DATE:
+        try:
+            response = validate_brazilian_cpf_with_didit(
+                cpf=cpf, date_of_birth=date_of_birth, vendor_data=f'confio-cpf-{verification.pk}')
+            result, evidence = classify_brazilian_cpf_database_validation(response, expected_cpf=cpf)
+        except DiditAPIError:
+            logger.warning('Brazilian CPF lookup unavailable: verification=%s', verification.pk)
+    else:
+        result = 'review_required'
+    checked_at = timezone.now().isoformat()
+    if result == 'retryable':
+        risk_factors.setdefault(BRAZILIAN_CPF_RETRY_KEY, checked_at)
+        return 'pending', ''
+    risk_factors.pop(BRAZILIAN_CPF_RETRY_KEY, None)
+    risk_factors[BRAZILIAN_CPF_REGISTRY_KEY] = {**evidence, 'result': result, 'checked_at': checked_at}
+    risk_factors['brazilian_cpf_validation'] = {
+        'source': 'didit_bra_cpf_standalone', 'result': result,
+        'request_id': evidence.get('request_id', ''), 'checked_at': checked_at,
+    }
+    if result == 'full_match':
+        return status, ''
+    risk_factors['requires_review'] = True
+    return 'pending', ''
+
+
+def retry_pending_brazilian_cpf() -> int:
+    """Hourly: re-sync documents left pending because the CPF registry could
+    not answer. Past the window a person reviews them instead."""
+    from datetime import timedelta
+    from django.contrib.auth import get_user_model
+    from django.db import transaction
+    cutoff = (timezone.now() - timedelta(days=BRAZILIAN_CPF_RETRY_WINDOW_DAYS)).isoformat()
+    for verification_id in list(IdentityVerification.all_documents.filter(
+            status='pending', **{f'risk_factors__{BRAZILIAN_CPF_RETRY_KEY}__lt': cutoff}).values_list('pk', flat=True)):
+        with transaction.atomic():
+            row = IdentityVerification.all_documents.select_for_update().filter(
+                pk=verification_id, status='pending',
+                **{f'risk_factors__{BRAZILIAN_CPF_RETRY_KEY}__lt': cutoff}).first()
+            if row is None:
+                continue
+            factors = dict(row.risk_factors or {})
+            factors.pop(BRAZILIAN_CPF_RETRY_KEY, None)
+            factors['requires_review'] = True
+            factors['brazilian_cpf_validation'] = {'source': 'didit_bra_cpf_standalone',
+                                                   'result': 'registry_unavailable',
+                                                   'review_required_at': timezone.now().isoformat()}
+            row.risk_factors = factors
+            row.save(update_fields=['risk_factors', 'updated_at'])
+        logger.warning('Brazilian CPF retries exhausted, sent to review: verification=%s', verification_id)
+    users = get_user_model().all_objects
+    synced = 0
+    for user_id, session_id in IdentityVerification.all_documents.filter(
+            status='pending', **{f'risk_factors__{BRAZILIAN_CPF_RETRY_KEY}__gte': cutoff},
+    ).values_list('user_id', 'risk_factors__didit__session_id'):
+        if not session_id:
+            continue
+        try:
+            sync_didit_session(session_id=session_id, expected_user=users.get(pk=user_id))
+            synced += 1
+        except Exception:
+            logger.exception('Brazilian CPF retry failed: session=%s', session_id)
+    return synced
+
+
 # Didit snaps the front camera while the rear camera shoots the ID. Its
 # workflow only compares the ID portrait with the selfie, so it approves a
 # session where someone else holds the phone and the holder only appears for
@@ -769,7 +894,7 @@ def build_didit_callback_url(request=None) -> str | None:
 ADDITIONAL_DOCUMENT_TYPES = frozenset({'P', 'ID', 'DL', 'RP'})
 _DOCUMENT_TYPE_CODES = {'passport': 'P', 'national_id': 'ID', 'drivers_license': 'DL', 'foreign_id': 'RP'}
 # Where Koywe takes a residence permit (ramps/koywe_client.py foreign_id).
-RESIDENCE_PERMIT_RAIL_COUNTRIES = frozenset({'ARG', 'CHL', 'COL', 'PER'})
+RESIDENCE_PERMIT_RAIL_COUNTRIES = frozenset({'ARG', 'BRA', 'CHL', 'COL', 'PER'})
 
 
 def normalize_document_request(id_country: Any = None, document_types: Any = None) -> dict[str, Any]:
@@ -1741,6 +1866,13 @@ def _unmet_request(issuing_country: Any, document_type: Any, request: dict[str, 
         codes = {'DL', 'ID'}
     else:
         codes = {'DL' if is_licence else None, _DOCUMENT_TYPE_CODES.get(document_type)} - {None}
+    if not wanted_country and 'ID' in wanted_types:
+        # "Any country's ID" (Verificación's other document, the local-account
+        # ask) takes a residence permit too: the additional-document workflow
+        # accepts one, and refusing it here turned Didit's approval into our
+        # rejection (2026-12-08, a Bolivian's Brazilian RNM). A rail that
+        # names a country still decides for itself (RESIDENCE_PERMIT_RAIL_COUNTRIES).
+        wanted_types = wanted_types | {'RP'}
     if wanted_types and not codes & wanted_types:
         return 'Ese tipo de documento no sirve para este medio.'
     return ''
@@ -1765,7 +1897,7 @@ def _review_additional_document(verification: IdentityVerification, extracted: d
     return _bind_to_person(verification, extracted, decision, precomputed)
 
 
-_DEFAULT_ADDITIONAL_REQUEST = {'id_country': '', 'document_types': ['DL', 'ID', 'P']}
+_DEFAULT_ADDITIONAL_REQUEST = {'id_country': '', 'document_types': ['DL', 'ID', 'P', 'RP']}
 
 
 def didit_session_purpose(payload: dict[str, Any]) -> str:
@@ -1847,6 +1979,7 @@ def _sync_didit_session(*, session_id: str, expected_user=None, expected_account
     previous_status = verification.status
     previous_raw = str(((verification.risk_factors or {}).get('didit') or {}).get('raw_status') or '').strip().lower()
     risk_factors = dict(verification.risk_factors or {})
+    previous_didit = dict(risk_factors.get('didit') or {})
     risk_factors['provider'] = 'didit'
     risk_factors['didit'] = {
         'session_id': session_id,
@@ -1859,6 +1992,9 @@ def _sync_didit_session(*, session_id: str, expected_user=None, expected_account
         # facts needed for audit/backfills, never the signed media URLs.
         'session': _without_transient_didit_media(response_payload),
     }
+    if previous_didit.get('cpf_database_validation_backfill'):
+        # The August registry backfill's evidence: a resync must not erase it.
+        risk_factors['didit']['cpf_database_validation_backfill'] = previous_didit['cpf_database_validation_backfill']
     reopened = str(response_payload.get('status') or '').strip().lower() in DIDIT_AWAITING_PERSON
     if reopened or previous_raw in DIDIT_AWAITING_PERSON:
         risk_factors[SESSION_REOPENED_KEY] = True
@@ -1920,6 +2056,15 @@ def _sync_didit_session(*, session_id: str, expected_user=None, expected_account
         response_payload=response_payload,
         risk_factors=risk_factors,
     )
+    if not review_reason:
+        status, review_reason = _require_brazilian_registry_cpf(
+            status=status,
+            verification=verification,
+            extracted=extracted,
+            risk_factors=risk_factors,
+            previous_didit=previous_didit,
+            account_type=account_type,
+        )
     if status == 'rejected' and not review_reason and reviewer_note:
         review_reason = reviewer_note
     elif status == 'rejected' and not review_reason and 'document_capture_holder' not in risk_factors:

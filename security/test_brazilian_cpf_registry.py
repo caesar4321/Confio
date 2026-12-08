@@ -1,0 +1,168 @@
+"""A Brazilian document stands only on a registry-matched CPF (2026-12-08).
+
+Since 2026-10-29 sessions ran on workflows without bra_cpf, so Brazilians were
+verified on a checksum-valid OCR CPF alone. These tests cover the server's own
+standalone lookup for sessions that did not run the check.
+"""
+import json
+from datetime import timedelta
+from unittest.mock import Mock, patch
+
+import requests
+from django.test import TestCase
+from django.utils import timezone
+
+from security.didit import (
+    BRAZILIAN_CPF_MISSING_MESSAGE,
+    BRAZILIAN_CPF_REGISTRY_KEY,
+    BRAZILIAN_CPF_RETRY_KEY,
+    retry_pending_brazilian_cpf,
+    sync_didit_session,
+)
+from security.models import IdentityVerification
+from users.models import User
+
+CPF = '52998224725'
+
+
+def _response(payload):
+    response = Mock()
+    response.raise_for_status.return_value = None
+    response.json.return_value = payload
+    return response
+
+
+def _registry(match=True):
+    return {
+        'request_id': 'req-1',
+        'database_validation': {
+            'status': 'Approved' if match else 'Declined',
+            'match_type': 'full_match' if match else 'no_match',
+            'validations': [{
+                'service_id': 'bra_cpf',
+                'outcome_code': 'MATCH' if match else 'NO_MATCH',
+                'validation': {
+                    'identification_number': 'full_match' if match else 'no_match',
+                    'date_of_birth': 'full_match' if match else 'no_match',
+                },
+                'source_data': {'identification_number': CPF} if match else {},
+            }],
+        },
+    }
+
+
+class BrazilianRegistryCpfTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='br', firebase_uid='br-uid', phone_country='BR')
+        self.posts = []
+
+    def decision(self, session_id, *, country='BRA', tax_number=CPF, document_type='Identity Card'):
+        id_check = {
+            'nationality': country, 'document_type': document_type,
+            'document_number': 'RG123456', 'issuing_state': country,
+        }
+        if tax_number:
+            id_check['extra_fields'] = {'tax_number': tax_number}
+        return {
+            'session_id': session_id, 'status': 'Approved',
+            'vendor_data': json.dumps({'user_id': self.user.id, 'account_type': 'personal'}),
+            'first_name': 'Ana', 'last_name': 'Silva', 'date_of_birth': '1990-01-01',
+            'id_verifications': [id_check],
+        }
+
+    def run_sync(self, decision, registry=None):
+        def request(method, url, **kwargs):
+            if '/database-validation/' in url:
+                self.posts.append(kwargs.get('files'))
+                if isinstance(registry, Exception):
+                    raise registry
+                return _response(registry)
+            return _response(decision)
+        with patch('security.didit.requests.request', side_effect=request):
+            verification, _ = sync_didit_session(session_id=decision['session_id'], expected_user=self.user)
+        return verification
+
+    def test_a_registry_match_verifies_and_is_kept(self):
+        verification = self.run_sync(self.decision('s-match'), _registry(True))
+        self.assertEqual(verification.status, 'verified')
+        self.assertEqual(verification.document_number, CPF)
+        self.assertEqual(verification.risk_factors[BRAZILIAN_CPF_REGISTRY_KEY]['result'], 'full_match')
+        self.assertEqual(len(self.posts), 1)
+
+        # A resync reuses the stored match: no second paid lookup.
+        verification = self.run_sync(self.decision('s-match'), _registry(False))
+        self.assertEqual(verification.status, 'verified')
+        self.assertEqual(len(self.posts), 1)
+
+    def test_a_registry_mismatch_goes_to_review(self):
+        verification = self.run_sync(self.decision('s-nomatch'), _registry(False))
+        self.assertEqual(verification.status, 'pending')
+        self.assertTrue(verification.risk_factors['requires_review'])
+        self.assertEqual(verification.risk_factors['brazilian_cpf_validation']['result'], 'review_required')
+
+        # A webhook resend stays in review without a second paid lookup.
+        verification = self.run_sync(self.decision('s-nomatch'), _registry(True))
+        self.assertEqual(verification.status, 'pending')
+        self.assertEqual(len(self.posts), 1)
+
+    def test_no_cpf_on_the_document_is_rejected_without_a_lookup(self):
+        verification = self.run_sync(
+            self.decision('s-rnm', tax_number=None, document_type='Residence Permit'), _registry(True))
+        self.assertEqual(verification.status, 'rejected')
+        self.assertEqual(verification.rejected_reason, BRAZILIAN_CPF_MISSING_MESSAGE)
+        self.assertEqual(self.posts, [])
+
+    def test_an_unreachable_registry_waits_for_the_hourly_retry(self):
+        verification = self.run_sync(self.decision('s-down'), requests.ConnectionError('down'))
+        self.assertEqual(verification.status, 'pending')
+        self.assertIn(BRAZILIAN_CPF_RETRY_KEY, verification.risk_factors)
+        self.assertFalse(verification.risk_factors.get('requires_review'))
+
+        verification = self.run_sync(self.decision('s-down'), _registry(True))
+        self.assertEqual(verification.status, 'verified')
+        self.assertNotIn(BRAZILIAN_CPF_RETRY_KEY, verification.risk_factors)
+
+    def test_retries_past_the_window_go_to_review(self):
+        verification = self.run_sync(self.decision('s-old'), requests.ConnectionError('down'))
+        factors = dict(verification.risk_factors)
+        factors[BRAZILIAN_CPF_RETRY_KEY] = (timezone.now() - timedelta(days=4)).isoformat()
+        IdentityVerification.all_documents.filter(pk=verification.pk).update(risk_factors=factors)
+        retry_pending_brazilian_cpf()
+        verification.refresh_from_db()
+        self.assertEqual(verification.status, 'pending')
+        self.assertTrue(verification.risk_factors['requires_review'])
+        self.assertNotIn(BRAZILIAN_CPF_RETRY_KEY, verification.risk_factors)
+
+    def test_an_in_session_registry_match_needs_no_lookup(self):
+        decision = self.decision('s-insession')
+        decision['database_validations'] = [{
+            'status': 'Approved', 'match_type': 'full_match', 'screened_data': {'tax_number': CPF},
+            'validations': [{'service_id': 'bra_cpf', 'outcome_code': 'MATCH',
+                             'validation': {'identification_number': 'full_match', 'date_of_birth': 'full_match'},
+                             'source_data': {'identification_number': CPF}}],
+        }]
+        verification = self.run_sync(decision, _registry(False))
+        self.assertEqual(verification.status, 'verified')
+        self.assertEqual(self.posts, [])
+
+    def test_the_august_backfill_evidence_survives_a_resync(self):
+        verification = self.run_sync(self.decision('s-backfill'), requests.ConnectionError('down'))
+        factors = dict(verification.risk_factors)
+        factors.pop(BRAZILIAN_CPF_RETRY_KEY, None)
+        factors['didit'] = {**factors['didit'], 'cpf_database_validation_backfill': {
+            'result': 'full_match', 'service_id': 'bra_cpf', 'provider_status': 'Approved',
+            'match_type': 'full_match', 'outcome_code': 'MATCH',
+            'field_matches': {'identification_number': 'full_match', 'date_of_birth': 'full_match'},
+            'cpf_sha256': __import__('hashlib').sha256(CPF.encode()).hexdigest(),
+        }}
+        IdentityVerification.all_documents.filter(pk=verification.pk).update(risk_factors=factors)
+        self.posts.clear()
+        verification = self.run_sync(self.decision('s-backfill'), _registry(False))
+        self.assertEqual(verification.status, 'verified')
+        self.assertEqual(self.posts, [])
+        self.assertIn('cpf_database_validation_backfill', verification.risk_factors['didit'])
+
+    def test_other_countries_are_untouched(self):
+        verification = self.run_sync(self.decision('s-arg', country='ARG', tax_number=None), _registry(False))
+        self.assertEqual(verification.status, 'verified')
+        self.assertEqual(self.posts, [])
