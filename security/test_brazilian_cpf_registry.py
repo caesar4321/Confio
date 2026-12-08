@@ -112,6 +112,21 @@ class BrazilianRegistryCpfTests(TestCase):
         self.assertEqual(verification.rejected_reason, BRAZILIAN_CPF_MISSING_MESSAGE)
         self.assertEqual(self.posts, [])
 
+    def test_a_missing_cpf_on_an_extra_document_is_pushed_once(self):
+        from security.didit import ensure_pending_didit_verification
+        decision = self.decision('s-extra-rnm', tax_number=None, document_type='Residence Permit')
+        decision['workflow_id'] = 'ecfcc905-92cd-44a2-87fd-243149a5b8f7'
+        ensure_pending_didit_verification(user=self.user, session_id='s-extra-rnm', account_type='personal',
+                                          document_request={'id_country': '', 'document_types': ['DL', 'ID', 'P']})
+        with patch('security.didit._notify_brazilian_cpf_missing') as push, \
+                patch('security.didit._notify_verification_status_change') as generic:
+            verification = self.run_sync(decision, _registry(True))
+            self.run_sync(decision, _registry(True))  # Didit repeats the webhook
+        self.assertTrue(verification.is_additional_document)
+        self.assertEqual(verification.rejected_reason, BRAZILIAN_CPF_MISSING_MESSAGE)
+        self.assertEqual(push.call_count, 1)
+        generic.assert_not_called()
+
     def test_an_unreachable_registry_waits_for_the_hourly_retry(self):
         verification = self.run_sync(self.decision('s-down'), requests.ConnectionError('down'))
         self.assertEqual(verification.status, 'pending')

@@ -1483,6 +1483,19 @@ def _notify_verification_status_change(
     )
 
 
+def _notify_brazilian_cpf_missing(*, verification: IdentityVerification) -> None:
+    create_notification(
+        user=verification.user,
+        notification_type=NotificationTypeChoices.SECURITY_ALERT,
+        title='No pudimos leer tu CPF',
+        message='Tu documento brasileño no se verificó porque no vimos el CPF. Toca para ver cómo seguir.',
+        data={'verification_id': str(verification.id), 'reason': verification.rejected_reason or ''},
+        related_object_type='IdentityVerification',
+        related_object_id=str(verification.id),
+        action_url='confio://verification',
+    )
+
+
 def _notify_resubmission_requested(*, verification: IdentityVerification) -> None:
     create_notification(
         user=verification.user,
@@ -2149,6 +2162,11 @@ def _sync_didit_session(*, session_id: str, expected_user=None, expected_account
             previous_status=previous_status,
             new_status=status,
         )
+    elif (status == 'rejected' and previous_status != 'rejected'
+          and verification.rejected_reason == BRAZILIAN_CPF_MISSING_MESSAGE):
+        # Didit approved, so the person thinks it worked; only we know the CPF
+        # was not read. Once, on the transition: Didit repeats webhooks.
+        _notify_brazilian_cpf_missing(verification=verification)
     # Once per request: Didit repeats webhooks. Business KYB waits on its owner
     # as a normal step of the flow, so it has no push.
     if (account_type != 'business' and verification.needs_person_action
