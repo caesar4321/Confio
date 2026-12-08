@@ -1240,7 +1240,108 @@ def _set_payout(ramp: RampTransaction, key: str, phase: str, detail: str, *,
     current = updated or RampTransaction.objects.get(pk=ramp.pk)
     if updated is not None and detail.startswith('needs_review'):
         _alert(current, detail)
+    if (updated is not None and phase == 'payout_failed' and _owner_may_correct(current)
+            and recipient_refused(detail)):
+        _tell_owner_to_correct(current, detail)
     return current
+
+
+# ------------------------------------------------------------------ the sender corrects the recipient
+
+# Who retried when the sender's own Agenda correction sent it again (ops write their username).
+OWNER_CORRECTION = 'owner:agenda'
+DESTINATION_FIELDS = ('cedula', 'phone', 'bank_code')
+# The provider's refusal names the recipient's details. A limit, an IP allowlist or a cancellation in the
+# provider's portal is never "fixed" by editing a contact: those stay with ops.
+RECIPIENT_REFUSALS = ('invalid_phone', 'invalid_cedula', 'invalid_bank', 'invalid_account', 'invalid_beneficiary',
+                      'invalid_destination', 'invalid_id')
+
+
+def recipient_refused(detail: str) -> bool:
+    reason = (detail or '').lower()
+    return reason.startswith('needs_review:payout_failed:') and any(code in reason for code in RECIPIENT_REFUSALS)
+
+
+def _owner_may_correct(ramp: RampTransaction) -> bool:
+    """A personal Pago Móvil send through Pago ASAP whose recipient the sender typed: not a QR (the provider
+    decodes that one), not an automatic payment (its recipient is what the owner signed), not a store purchase,
+    not a business's (an employee's contact edit never re-sends the owner's money), and not Dinaria's (its
+    remittance record carries the recipient's name, which a contact edit does not prove)."""
+    return (ramp.country_code == 'VE' and ramp.provider == 'pagoasap' and ramp.actor_business_id is None
+            and not _contract_funded(ramp) and not _purchase(ramp))
+
+
+def _tell_owner_to_correct(ramp: RampTransaction, detail: str) -> None:
+    """The provider refused this payout: nothing was paid. The sender hears it at once and how it goes out
+    again on its own (correct_from_agenda), instead of waiting on a team message (Pedro, 2026-12-08)."""
+    try:
+        from notifications.models import NotificationType
+        from notifications.utils import create_notification
+
+        what = 'el número de teléfono' if 'phone' in detail else 'los datos de Pago Móvil (teléfono, cédula o banco)'
+        create_notification(
+            user=ramp.actor_user, notification_type=NotificationType.RAMP_FAILED,
+            title='Revisa los datos de tu envío',
+            message=(f'El banco rechazó {what} de tu envío por Pago Móvil. Tu dinero está seguro: corrige el '
+                     'contacto en tu Agenda y lo reenviamos solo.'),
+            data={'transaction_type': 'ramp', 'direction': ramp.direction, 'provider': ramp.provider,
+                  'internal_id': str(ramp.internal_id), 'reason': detail},
+            related_object_type='RampTransaction', related_object_id=str(ramp.pk),
+        )
+    except Exception:  # noqa: BLE001 - the ops alert still goes out
+        logger.exception('VE send: correction notice failed for %s', ramp.pk)
+
+
+def correct_from_agenda(account, details: dict) -> list[int]:
+    """The sender saved a Pago Móvil contact in the Agenda. A send of theirs that the provider definitely
+    refused (payout_failed: nothing paid) to the same recipient with exactly one of cédula, phone or bank
+    different goes out again to the corrected details, under a NEW key, with the same checks ops use
+    (update_beneficiary, retry_payout). Two fields different is another person: never redirected. Returns the
+    sends retried."""
+    user = getattr(account, 'user', None)
+    address = (getattr(account, 'bsc_address', '') or '').strip().lower()
+    if user is None or not address or getattr(account, 'account_type', '') != 'personal':
+        return []
+    from security.utils import check_user_banned
+    if check_user_banned(user)[0]:
+        return []
+    new = {key: str(details.get(key) or '') for key in DESTINATION_FIELDS}
+    if not all(new.values()):
+        return []
+    retried = []
+    candidates = _sends().filter(actor_user=user, actor_address__iexact=address, status='PROCESSING',
+                                 country_code='VE')
+    for ramp in candidates:
+        section = _section(ramp)
+        if (_phase(ramp) != 'payout_failed' or not _owner_may_correct(ramp)
+                or not recipient_refused(ramp.status_detail)):
+            continue
+        old = section.get('beneficiary') or {}
+        if sum(str(old.get(key) or '') == new[key] for key in DESTINATION_FIELDS) != len(DESTINATION_FIELDS) - 1:
+            continue
+        try:
+            ramp = update_beneficiary(ramp, {**old, **new}, operator=OWNER_CORRECTION,
+                                      reviewed_key=section.get('payout_key') or '',
+                                      reviewed_revision=int(section.get('beneficiary_revision') or 0))
+        except VePagoMovilError:
+            logger.info('VE send %s: Agenda correction not applied', ramp.pk, exc_info=True)
+            continue
+        try:
+            section = _section(ramp)
+            retry_payout(ramp, operator=OWNER_CORRECTION, reviewed_key=section.get('payout_key') or '',
+                         reviewed_revision=int(section.get('beneficiary_revision') or 0))
+        except VePagoMovilError:
+            # Corrected but not re-sent (ops acted meanwhile): the person was promised it goes out, so ops hears.
+            logger.warning('VE send %s: corrected from the Agenda but not retried', ramp.pk, exc_info=True)
+            _alert(ramp, 'needs_review:payout_failed:corrected_not_retried')
+            continue
+        retried.append(ramp.pk)
+        try:
+            from ramps.tasks import sync_ve_pagomovil_order
+            sync_ve_pagomovil_order.delay(ramp.pk)
+        except Exception:  # noqa: BLE001 - the poller picks it up within a minute
+            logger.warning('VE send %s: immediate sync not queued', ramp.pk, exc_info=True)
+    return retried
 
 
 def _in_doubt(section: dict) -> bool:

@@ -1039,6 +1039,24 @@ def _unpaid_pago_movil_step(row):
     return out
 
 
+def _refused_send_step(row):
+    """A Pago Móvil send whose payout the bank refused: nothing was paid, and correcting the contact in the
+    Agenda sends it again by itself (ramps.ve_send.correct_from_agenda). Told "el equipo te escribirá", Pedro
+    waited on a team nobody had told (2026-12-08)."""
+    try:
+        from ramps import ve_send
+        if (row.direction != 'off_ramp' or row.status != 'PROCESSING' or ve_send._phase(row) != 'payout_failed'
+                or not ve_send._owner_may_correct(row) or not ve_send.recipient_refused(row.status_detail)):
+            return {}
+    except Exception:  # noqa: BLE001 - not a VE send
+        return {}
+    what = 'el número de teléfono' if 'phone' in (row.status_detail or '') else 'los datos de Pago Móvil'
+    return {'estado': 'el banco rechazó el pago al destinatario; no se pagó nada y su dinero está seguro',
+            'que_hacer': (f'El banco rechazó {what} del destinatario. Que corrija ese contacto en su Agenda (déjale '
+                          'la tarjeta de Agenda): apenas lo guarda, el envío sale de nuevo solo a los datos '
+                          'corregidos. No le pidas los datos por el chat ni digas que el equipo lo reenviará.')}
+
+
 def _koywe_rejected(row):
     """Koywe's REJECTED top-up. It is never proof that nobody paid: an order
     times out the same way when a real transfer was not matched to it (no
@@ -1096,6 +1114,9 @@ def topup_status_data(viewer: Viewer, days=30):
         }
         if _koywe_rejected(row):
             item['que_hacer'] = _rejected_order_step(row, viewer.user)
+        refused = _refused_send_step(row)
+        if refused:
+            item.update(refused)
         unpaid = _unpaid_pago_movil_step(row)
         if unpaid:
             # Asked "¿cómo se confirma el pago?" two minutes after creating

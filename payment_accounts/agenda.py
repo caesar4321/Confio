@@ -189,6 +189,8 @@ def save_ve_pagomovil(account, *, entry_id=None, label, relationship=None, holde
     values = dict(rail=VE_PAGOMOVIL, country='VE', relationship=relationship, label=_label(label, fallback),
                   holder_name=holder, holder_id_type='cedula', holder_id_number=details['cedula'], details=details)
     with transaction.atomic():
+        # A send this person's bank refused goes out again to the corrected details (ramps.ve_send).
+        transaction.on_commit(lambda: _resend_refused(account, details))
         if entry_id:
             entry = owned_entry(account, entry_id)
             if entry.rail != VE_PAGOMOVIL:
@@ -201,6 +203,15 @@ def save_ve_pagomovil(account, *, entry_id=None, label, relationship=None, holde
         if duplicate:
             return duplicate
         return AgendaEntry.objects.create(confio_account=account, **values)
+
+
+def _resend_refused(account, details) -> None:
+    try:
+        from ramps import ve_send
+        ve_send.correct_from_agenda(account, details)
+    except Exception:  # noqa: BLE001 - the contact is saved; ops still has the alert
+        import logging
+        logging.getLogger(__name__).exception('agenda: refused send not resent')
 
 
 # ------------------------------------------------------------------ Infinia recipients

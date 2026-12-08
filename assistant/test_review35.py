@@ -94,3 +94,28 @@ class PagoMovilFormsAbroadTests(TestCase):
 
     def test_the_payment_form_still_needs_prepared_payments(self):
         self.assertNotIn('pagomovil_payment', self.forms('CL', ready=False))
+
+
+class RefusedSendTests(TestCase):
+    """Told «el equipo te escribirá», Pedro waited on a team nobody had told: a refused send says what fixes it."""
+
+    def row(self, phase='payout_failed', **section):
+        from types import SimpleNamespace
+        return SimpleNamespace(direction='off_ramp', status='PROCESSING', country_code='VE', provider='pagoasap',
+                               actor_business_id=None,
+                               status_detail='needs_review:payout_failed:invalid_phone_number',
+                               metadata={'ve_send': dict(phase=phase, **section)})
+
+    def test_the_agenda_correction_is_the_way(self):
+        from .engine import _refused_send_step
+        step = _refused_send_step(self.row())
+        self.assertIn('el número de teléfono', step['que_hacer'])
+        self.assertIn('sale de nuevo solo', step['que_hacer'])
+
+    def test_other_sends_say_nothing(self):
+        from .engine import _refused_send_step
+        self.assertEqual(_refused_send_step(self.row(phase='payout_pending')), {})
+        self.assertEqual(_refused_send_step(self.row(funding_sender='0xabc')), {})
+        limit = self.row()
+        limit.status_detail = 'needs_review:payout_failed:refused:Partner Limit Exceeded'
+        self.assertEqual(_refused_send_step(limit), {})

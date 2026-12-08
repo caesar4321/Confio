@@ -51,7 +51,7 @@ def _registry(match=True):
     }
 
 
-class BrazilianRegistryCpfTests(TestCase):
+class _BrazilianSyncCase(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='br', firebase_uid='br-uid', phone_country='BR')
         self.posts = []
@@ -82,6 +82,9 @@ class BrazilianRegistryCpfTests(TestCase):
             verification, _ = sync_didit_session(session_id=decision['session_id'], expected_user=self.user)
         return verification
 
+
+
+class BrazilianRegistryCpfTests(_BrazilianSyncCase):
     def test_a_registry_match_verifies_and_is_kept(self):
         verification = self.run_sync(self.decision('s-match'), _registry(True))
         self.assertEqual(verification.status, 'verified')
@@ -181,3 +184,46 @@ class BrazilianRegistryCpfTests(TestCase):
         verification = self.run_sync(self.decision('s-arg', country='ARG', tax_number=None), _registry(False))
         self.assertEqual(verification.status, 'verified')
         self.assertEqual(self.posts, [])
+
+
+class BrazilianCpfUnreadInReviewTests(_BrazilianSyncCase):
+    """Didit held Guillermo's fourth try with the same residence permit "In Review" only because its CPF check
+    could not run (2026-12-08): no CPF was read, so it is declined at once with the CPF message."""
+
+    def held(self, session_id, warnings=('COULD_NOT_PERFORM_DATABASE_VALIDATION',), tax_number=None):
+        from security.didit import ensure_pending_didit_verification
+        decision = self.decision(session_id, tax_number=tax_number, document_type='Residence Permit')
+        decision['status'] = 'In Review'
+        decision['workflow_id'] = 'ecfcc905-92cd-44a2-87fd-243149a5b8f7'
+        decision['decision_trace'] = {'status': 'In Review', 'status_warnings': [
+            {'risk': risk, 'feature': 'DATABASE_VALIDATION'} for risk in warnings]}
+        ensure_pending_didit_verification(user=self.user, session_id=session_id, account_type='personal',
+                                          document_request={'id_country': '', 'document_types': ['DL', 'ID', 'P']})
+        return decision
+
+    def test_an_extra_document_held_only_for_the_unrun_cpf_check_is_declined_and_pushed(self):
+        decision = self.held('s-held')
+        with patch('security.didit._notify_brazilian_cpf_missing') as push:
+            verification = self.run_sync(decision)
+            self.run_sync(decision)
+        self.assertTrue(verification.is_additional_document)
+        self.assertEqual(verification.status, 'rejected')
+        self.assertEqual(verification.rejected_reason, BRAZILIAN_CPF_MISSING_MESSAGE)
+        self.assertEqual(push.call_count, 1)
+        self.assertEqual(self.posts, [])
+
+    def test_any_other_review_reason_stays_in_review(self):
+        decision = self.held('s-held-other', warnings=('COULD_NOT_PERFORM_DATABASE_VALIDATION', 'POSSIBLE_FRAUD'))
+        verification = self.run_sync(decision)
+        self.assertEqual(verification.status, 'pending')
+
+    def test_a_cpf_that_was_read_stays_in_review(self):
+        verification = self.run_sync(self.held('s-held-cpf', tax_number=CPF))
+        self.assertNotEqual(verification.rejected_reason, BRAZILIAN_CPF_MISSING_MESSAGE)
+        self.assertEqual(verification.status, 'pending')
+
+    def test_a_first_document_in_review_is_left_to_the_review(self):
+        decision = self.held('s-held-primary')
+        IdentityVerification.all_documents.filter(user=self.user).update(is_additional_document=False)
+        verification = self.run_sync(decision)
+        self.assertEqual(verification.status, 'pending')

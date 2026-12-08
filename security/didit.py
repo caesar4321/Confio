@@ -333,6 +333,45 @@ def _require_brazilian_registry_cpf(
     return 'pending', ''
 
 
+CPF_CHECK_NOT_RUN = 'COULD_NOT_PERFORM_DATABASE_VALIDATION'
+
+
+def _reject_unread_brazilian_cpf_in_review(
+    *,
+    status: str,
+    verification: IdentityVerification,
+    extracted: dict[str, Any],
+    response_payload: dict[str, Any],
+    risk_factors: dict[str, Any],
+    account_type: str,
+) -> tuple[str, str]:
+    """(status, rejection reason) for a Brazilian extra document Didit holds in review only because its CPF
+    registry check could not run: no CPF was read, so it can never stand (a Brazilian document needs a
+    registry-matched CPF). The person hears it now, with the CPF message and its push, instead of waiting on a
+    review that can only decline it (Guillermo sent the same residence permit four times, 2026-12-08). Any
+    other warning keeps the review: its reason is never guessed."""
+    if (
+        status != 'pending'
+        or account_type == 'business'
+        or extracted.get('document_issuing_country') != 'BRA'
+        or str(response_payload.get('status') or '') != 'In Review'
+        or normalize_brazilian_cpf(extracted.get('document_number'))
+        or _brazilian_cpfs_from_didit_payload(response_payload)
+    ):
+        return status, ''
+    warnings = (response_payload.get('decision_trace') or {}).get('status_warnings') or []
+    if not warnings or any(not isinstance(w, dict) or w.get('risk') != CPF_CHECK_NOT_RUN for w in warnings):
+        return status, ''
+    if not (verification.is_additional_document or IdentityVerification.all_documents.filter(
+            pk=verification.pk, is_additional_document=True).exists()):
+        return status, ''
+    risk_factors.pop('requires_review', None)
+    risk_factors['brazilian_cpf_validation'] = {
+        'source': 'didit_in_review', 'result': 'no_cpf_read', 'rejected_at': timezone.now().isoformat(),
+    }
+    return 'rejected', BRAZILIAN_CPF_MISSING_MESSAGE
+
+
 def retry_pending_brazilian_cpf() -> int:
     """Hourly: re-sync documents left pending because the CPF registry could
     not answer. Past the window a person reviews them instead."""
@@ -2069,6 +2108,15 @@ def _sync_didit_session(*, session_id: str, expected_user=None, expected_account
         response_payload=response_payload,
         risk_factors=risk_factors,
     )
+    if not review_reason:
+        status, review_reason = _reject_unread_brazilian_cpf_in_review(
+            status=status,
+            verification=verification,
+            extracted=extracted,
+            response_payload=response_payload,
+            risk_factors=risk_factors,
+            account_type=account_type,
+        )
     if not review_reason:
         status, review_reason = _require_brazilian_registry_cpf(
             status=status,
