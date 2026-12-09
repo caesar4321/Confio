@@ -3731,7 +3731,42 @@ def _add_cards(belt, result, loose=False):
             continue
         if call['name'] == 'navigate':
             args['open_now'] = False  # the reply promised a card to tap, never a screen opened over it
+            # The loose pass runs on a word («formulario», «tarjeta») that may be about anything: a card for a
+            # screen the reply never names is a guess (Dirleu, 2026-12-09: Acciones, Preventa and Recargar
+            # under advice about his own online store). A form it offers is not limited by this.
+            if loose and args.get('destination') not in _screens_named(
+                    result.reply, home_chat=conversation_home(belt.viewer.request_meta)):
+                result.tools.append({'name': 'navigate:dropped', 'ok': False, 'args': {
+                    'destination': args.get('destination')}})
+                continue
         _run_tool(belt, result, call['name'], args)
+
+
+# Screens a reply may name in words a loose promise uses: lowercase nouns too ("el formulario para crear tu recarga",
+# Noel 2026-12-02), and the screens _SCREEN_WORDS leaves out. Never «envío» or «pago»: those are about anything.
+_NAMED_LOOSELY = (
+    # Lowercase nouns that only mean Confío's own screen here.
+    (r'(?i)\b(?:recargas?|recargar)\b', 'top_up'), (r'(?i)\b(?:retiros?|retirar)\b', 'withdraw'),
+    (r'(?i)\bverificaci[oó]n\b', 'verification'), (r'(?i)\bpreventa\b', 'presale'),
+    # The rest only as a screen's name, capitalised: «cobrar», «comprar» or «la agenda» are just words.
+    (r'\bCobrar\b', 'charge'), (r'\bMi tienda\b', 'my_store'), (r'\bComprar\b', 'comprar'),
+    (r'(?i:\bCuenta) inteligente\b', 'cuenta_inteligente'), (r'\bAgenda\b', 'agenda'),
+    (r'\bComunidad\b', 'community'), (r'\bInvitar\b', 'invite'), (r'(?i:\bLa) lista de acciones\b', 'stocks'),
+)
+_NAMED_LOOSELY_RE = [(re.compile(pattern), key) for pattern, key in _NAMED_LOOSELY]
+
+
+def _screens_named(reply, home_chat=False):
+    """The screens a reply names: by name (Recargar, la lista de acciones, Verificación…), by «pantalla para
+    recargar», or by the nouns in _NAMED_LOOSELY. In the conversation-home chat Inicio is the chat itself."""
+    reply = reply or ''
+    named = {_PROMISE_SCREEN_WORDS[word] for word in _PROMISE_SCREEN.findall(reply)
+             if not (home_chat and word == 'Inicio')}
+    verbs = {'recargar': 'top_up', 'retirar': 'withdraw', 'enviar': 'send', 'recibir': 'receive',
+             'pagar': 'pay_qr', 'invertir': 'invest'}
+    named |= {verbs[verb.lower()] for verb in _SCREEN_VERB.findall(reply)}
+    named |= {key for pattern, key in _NAMED_LOOSELY_RE if pattern.search(reply)}
+    return named
 
 
 # "Te dejo ambas tarjetas abajo" over one card (Guillermo, 2026-12-08). Only the reply's own words about what is
