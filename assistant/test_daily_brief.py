@@ -284,6 +284,17 @@ class GmailMorningTests(GmailPilotTest):
         sync.nudge(MORNING)
         self.notify.assert_called_once()
 
+    def test_mail_told_in_the_chat_today_is_never_pushed_by_the_counts(self):
+        # Founder 2026-12-09: told in her chat with no push; the follow-ups remind what waits for her. The counts that
+        # go out when the brief gave up count it from tomorrow on, not 15 minutes after it was told.
+        MailNeed.objects.filter(pk=self.need.pk).update(told_at=MORNING - timedelta(minutes=30))
+        cache.set(daily_brief._gave_up_key(self.user.pk, date(2026, 12, 3)), 1)
+        sync.nudge(MORNING)
+        self.notify.assert_not_called()
+        MailNeed.objects.filter(pk=self.need.pk).update(told_at=MORNING - timedelta(hours=14))  # yesterday there
+        sync.nudge(MORNING)
+        self.notify.assert_called_once()
+
     def test_a_sent_brief_is_the_mornings_gmail_push(self):
         from .gmail import config
         with mock.patch('assistant.engine._openai_post', return_value=answer(push='Hoy vuelas a Mendoza')) as model, \

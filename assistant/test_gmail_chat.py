@@ -210,7 +210,9 @@ class ReviewFixTests(GmailChatTest):
         self.assertEqual(assistant_tool.own_only('paga en https://x.co/p a la cuenta 12345678', ['respóndele']),
                          'paga en a la cuenta')
 
-    def test_an_important_mail_is_pushed_at_once_without_its_words(self):
+    def test_an_important_mail_is_told_without_a_push(self):
+        # Founder 2026-12-09, as WhatsApp: Gmail itself just notified her. A reply waiting is pushed 3 hours later if
+        # still unanswered, a date on its day (gmail.followups); the morning count still counts this one.
         from notifications.models import Notification
         connection = self.connect()
         with patch.object(chat.config, 'utc_offset', return_value=0), \
@@ -219,13 +221,10 @@ class ReviewFixTests(GmailChatTest):
             mail = self.mail(subject='Factura')
             mail.sent_at = chat.timezone.now()
             chat.tell(connection, need, mail)
-            chat.tell(connection, self.need(connection, kind='reply'), mail)  # within the hour: no second push
-        pushes = Notification.objects.filter(user=self.user, data__type='assistant_mail')
-        self.assertEqual(pushes.count(), 1)
-        # Who wrote and what about, as the reader summed it up (founder 2026-12-03): not "Tu Gmail trae un pago".
-        self.assertEqual((pushes.get().title, pushes.get().message), ('Ana · Gmail', '«Pregunta si vienes el viernes»'))
+        self.assertFalse(Notification.objects.filter(user=self.user, data__type='assistant_mail').exists())
         need.refresh_from_db()
-        self.assertIsNotNone(need.notified_at)  # the morning notice does not count it again
+        self.assertIsNotNone(need.told_at)
+        self.assertIsNone(need.notified_at)
 
 
 

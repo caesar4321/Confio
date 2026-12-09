@@ -372,7 +372,11 @@ def nudge(now=None):
             continue
         if first and daily_brief.covers(connection, local):
             continue  # «Tu día» tells it this morning; if it gives up, the counts below go out instead
-        needs = connection.needs.filter(dismissed=False, notified_at__isnull=True)
+        # Told in her chat today: Gmail itself notified her, and gmail.followups reminds what waits for her (founder
+        # 2026-12-09). Counted from tomorrow morning on, like the rest.
+        midnight = now - timedelta(hours=local.hour, minutes=local.minute, seconds=local.second,
+                                   microseconds=local.microsecond)
+        needs = connection.needs.filter(dismissed=False, notified_at__isnull=True).exclude(told_at__gte=midnight)
         if first:
             # Undated: since the person's yesterday began, so a late or missed sweep loses none.
             since = now - timedelta(hours=local.hour + 24, minutes=local.minute)

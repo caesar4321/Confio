@@ -1,7 +1,13 @@
-"""Follow-ups for what Confío IA told about her Gmail, until the next day (founder, 2026-11-26).
+"""What Confío IA pushes about her Gmail after it was told (founder 2026-12-09: as WhatsApp, "do only what Gmail
+cannot"; a push on arrival only repeated Gmail's own). Told in her conversation without a push (chat.tell), then:
 
-Someone waiting for her reply, or an appointment: once about 4 hours after it was told (in her daytime), once more
-the next morning, then never. A payment or deadline with a date: once on the morning it is due. Only what was told
+- Someone waiting for her reply, or an appointment: ONE reminder 3 hours after it was told, if those 3 hours end in
+  her daytime, she has not answered and «Tu día» has not told it since; else «Tu día» tells it. From 05:00 the next
+  day it is only checked (no post) until a check works: answered, it is settled, so «Tu día» stops listing it.
+- A payment or deadline with a date: ONE reminder on its day, after «Tu día» (DAY_HOURS), unless it was told that
+  same day, or «Tu día» or the morning count (sync.nudge) told it that day.
+
+Only what was told
 in her conversation (told_at) is followed up, named as it was shown then (chat.tell keeps the sender and subject):
 the mail's text is never read again. Right before, Gmail is asked only for labels and dates (format=minimal): for
 a reply or an appointment, of its whole thread (under the thread consent), and a reply she sent there (from Gmail
@@ -12,7 +18,8 @@ Never a burst: per person and run, ONE message with ONE push, at most MAX_NAMED 
 one, each after its own check), and at most PER_DAY follow-up messages a day. Only
 people with something due now take one of a run's PER_RUN places.
 
-WhatsApp's notices follow the same schedule (whatsapp_link.followups uses `step`, `zone_of` and `when_words`).
+WhatsApp's notices follow the same rules with their own schedule (whatsapp_link.followups; it shares `zone_of` and
+`when_words`).
 """
 import logging
 import time as clock
@@ -30,10 +37,13 @@ from .models import GmailConnection, MailNeed
 
 logger = logging.getLogger(__name__)
 
-FIRST_AFTER = timedelta(hours=4)
-WINDOW = timedelta(hours=36)  # nothing told longer ago than this is followed up
+FIRST_AFTER = timedelta(hours=3)   # founder 2026-12-07: "3시간"
+WAIT_UNTIL = timedelta(hours=8)    # past this unreminded (her night): «Tu día» tells it
+WINDOW = timedelta(hours=36)  # nothing told longer ago than this is followed up or checked
 DAYTIME = range(7, 22)
-MORNING = range(7, 11)
+SETTLE_FROM = 5               # the next day's check of what is still open, before «Tu día» (8–11)
+DAY_HOURS = range(11, 20)     # a date's reminder: after «Tu día»'s morning, before her evening
+SETTLE = 2                    # step's number for "only check it": never posted
 MAX_FOLLOWUPS = 2
 REPLY_KINDS = ('reply', 'appointment')
 DUE_KINDS = ('payment', 'deadline')
@@ -66,15 +76,20 @@ def zone_of(user):
 
 
 def step(told_at, followups, followed_at, now, zone) -> int:
-    """Which follow-up is due now (1 or 2), or 0, on the person's clock (`zone`)."""
+    """1: its one reminder is due now (3 hours after it was told, those hours ending in her daytime, before
+    WAIT_UNTIL); SETTLE: the next day's check, from SETTLE_FROM until one works (never posted); else 0. On her
+    clock (`zone`)."""
     if told_at is None or followups >= MAX_FOLLOWUPS or now - told_at > WINDOW:
         return 0
     local = now.astimezone(zone)
-    if followups == 0:
-        return 1 if now - told_at >= FIRST_AFTER and local.hour in DAYTIME else 0
-    if followed_at is None:
-        return 0
-    return 2 if local.date() > followed_at.astimezone(zone).date() and local.hour in MORNING else 0
+    waited = now - told_at
+    if (followups == 0 and FIRST_AFTER <= waited <= WAIT_UNTIL and local.hour in DAYTIME
+            and (told_at + FIRST_AFTER).astimezone(zone).hour in DAYTIME):
+        return 1
+    last = followed_at or told_at
+    if waited >= FIRST_AFTER and local.date() > last.astimezone(zone).date() and local.hour >= SETTLE_FROM:
+        return SETTLE
+    return 0
 
 
 def when_words(then, now, zone) -> str:
@@ -138,26 +153,47 @@ def _due_for(pending, now):
     user = connection.user
     if not (config.user_allowed(user) and config.consented(connection) and config.chat_consented(connection)):
         return None
+    if cache.get(f'gmail-followup-limited:{connection.pk}'):
+        return None  # over today's reads: an hour's rest, not a try every run
     zone = zone_of(user)
     local = now.astimezone(zone)
+    brief_day = config.local_today(now, config.utc_offset(user))  # «Tu día»'s own clock (daily_brief)
     threads = config.thread_consented(connection)
     due = []
     for need in pending:
         if cache.get(f'gmail-followup-wait:{need.pk}'):
             continue
         if need.kind in DUE_KINDS:
-            # Told this very day: that is today's word on it.
-            if (need.due_date == local.date() and local.hour in MORNING
+            # Told this very day: that is today's word on it. «Tu día» or the morning count told it today: that was
+            # its reminder.
+            if (need.due_date == local.date() and local.hour in DAY_HOURS
                     and need.told_at.astimezone(zone).date() != local.date()):
-                due.append((need, 1))
+                counted = need.notified_at and need.notified_at.astimezone(zone).date() == local.date()
+                if counted or _brief_after(user, need, brief_day):
+                    MailNeed.objects.filter(pk=need.pk, followups=0).update(followups=MAX_FOLLOWUPS, followed_at=now)
+                else:
+                    due.append((need, 1))
         elif crypto.unseal(need.sealed).get('to_a_list'):
             continue  # a mailing: nobody waits for her answer, so nothing to follow up
         elif threads:  # no thread read without that consent, and never a guessed follow-up
-            if number := step(need.told_at, need.followups, need.followed_at, now, zone):
+            number = step(need.told_at, need.followups, need.followed_at, now, zone)
+            if number == 1 and _brief_after(user, need, brief_day):
+                continue  # told before «Tu día», which listed it: no reminder on top; checked tomorrow
+            if number:
                 due.append((need, number))
-    if not due or posted_today(user, 'gmail-followup:', now, zone) >= PER_DAY:
-        return None  # waits for the next window, or expires: never a burst
+    if any(number != SETTLE for _need, number in due) and posted_today(user, 'gmail-followup:', now, zone) >= PER_DAY:
+        due = [(need, number) for need, number in due if number == SETTLE]  # never a burst: only the quiet checks
+    if not due:
+        return None
+    due.sort(key=lambda item: item[1] == SETTLE)  # today's reminders before the checks: they spend the reads first
     return zone, due
+
+
+def _brief_after(user, need, day) -> bool:
+    from assistant.daily_brief import tag_for
+    from inbox.models import SupportMessage
+    return SupportMessage.objects.filter(conversation__user=user, metadata__notice=tag_for(day),
+                                         created_at__gt=need.told_at).exists()
 
 
 def _abouts(needs):
@@ -239,6 +275,7 @@ def _person(connection, due_for, now) -> int:
         except MailRefused as exc:
             logger.info('Gmail follow-up %s skipped: %s', need.pk, exc.code)
             if exc.code == 'rate_limited':
+                cache.set(f'gmail-followup-limited:{connection.pk}', 1, COOLDOWN)
                 break
             return 0  # the connection itself: nothing for this person now
         except GmailError as exc:
@@ -247,6 +284,11 @@ def _person(connection, due_for, now) -> int:
             logger.info('Gmail follow-up %s skipped: %s', need.pk, exc.status)
             if exc.status == 404:
                 resolve(need, now)  # the mail is gone from her Gmail: nothing to follow up
+            continue
+        if number == SETTLE:
+            # Still open the next morning: «Tu día» tells it. Checked, never posted, never checked again.
+            MailNeed.objects.filter(pk=need.pk, followups=need.followups).update(followups=MAX_FOLLOWUPS,
+                                                                                 followed_at=now)
             continue
         if about:
             seen_about.add(about)

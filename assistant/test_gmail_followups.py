@@ -8,7 +8,7 @@ from django.core.cache import cache
 from inbox.models import SupportMessage
 from users.models import Account
 
-from .gmail import chat, config, crypto, followups, sync, text
+from .gmail import chat, config, crypto, followups, text
 from .gmail.errors import GmailError
 from .gmail.models import MailNeed
 from .test_gmail_pilot import GmailPilotTest, gmail_message
@@ -22,20 +22,27 @@ def millis(moment):
 
 class StepTests(GmailPilotTest):
     def test_the_schedule(self):
-        step, utc = followups.step, tz.utc
-        self.assertEqual(step(TOLD, 0, None, TOLD + timedelta(hours=3, minutes=59), utc), 0)
-        self.assertEqual(step(TOLD, 0, None, TOLD + timedelta(hours=4), utc), 1)
-        self.assertEqual(step(TOLD, 0, None, datetime(2026, 11, 26, 22, 30, tzinfo=utc), utc), 0)  # night
-        first = TOLD + timedelta(hours=4)
-        self.assertEqual(step(TOLD, 1, first, TOLD + timedelta(hours=8), utc), 0)  # same day
-        self.assertEqual(step(TOLD, 1, first, datetime(2026, 11, 27, 7, tzinfo=utc), utc), 2)
-        self.assertEqual(step(TOLD, 1, first, datetime(2026, 11, 27, 12, tzinfo=utc), utc), 0)  # mornings only
-        self.assertEqual(step(TOLD, 2, first, datetime(2026, 11, 27, 8, tzinfo=utc), utc), 0)
+        step, utc, settle = followups.step, tz.utc, followups.SETTLE
+        self.assertEqual(step(TOLD, 0, None, TOLD + timedelta(hours=2, minutes=59), utc), 0)
+        self.assertEqual(step(TOLD, 0, None, TOLD + timedelta(hours=3), utc), 1)  # once, 3 hours later
+        self.assertEqual(step(TOLD, 0, None, TOLD + timedelta(hours=8, minutes=1), utc), 0)  # too late: «Tu día»
+        first = TOLD + timedelta(hours=3)
+        self.assertEqual(step(TOLD, 1, first, TOLD + timedelta(hours=6), utc), 0)  # never twice
+        self.assertEqual(step(TOLD, 1, first, datetime(2026, 11, 27, 4, tzinfo=utc), utc), 0)  # night
+        self.assertEqual(step(TOLD, 1, first, datetime(2026, 11, 27, 6, tzinfo=utc), utc), settle)  # checked only
+        self.assertEqual(step(TOLD, 1, first, datetime(2026, 11, 27, 15, tzinfo=utc), utc), settle)  # until it works
+        self.assertEqual(step(TOLD, 2, first, datetime(2026, 11, 27, 6, tzinfo=utc), utc), 0)
         self.assertEqual(step(TOLD, 0, None, TOLD + timedelta(hours=37), utc), 0)
         self.assertEqual(step(None, 0, None, TOLD + timedelta(hours=5), utc), 0)
+        late = datetime(2026, 11, 26, 20, tzinfo=utc)  # its 3 hours end at 23:00: never a reminder
+        self.assertEqual(step(late, 0, None, late + timedelta(hours=3), utc), 0)
+        small = datetime(2026, 11, 26, 2, tzinfo=utc)  # 05:00 is night too: not a 07:00 push either
+        self.assertEqual(step(small, 0, None, datetime(2026, 11, 26, 7, tzinfo=utc), utc), 0)
         caracas = ZoneInfo('America/Caracas')  # UTC-4
-        self.assertEqual(step(TOLD, 0, None, datetime(2026, 11, 27, 1, tzinfo=utc), caracas), 1)  # 21:00 there
-        self.assertEqual(step(TOLD, 0, None, datetime(2026, 11, 27, 2, tzinfo=utc), caracas), 0)  # 22:00 there
+        afternoon = datetime(2026, 11, 26, 18, tzinfo=utc)  # 14:00 there
+        self.assertEqual(step(afternoon, 0, None, afternoon + timedelta(hours=3), caracas), 1)
+        evening = datetime(2026, 11, 26, 23, tzinfo=utc)  # 19:00 there: 22:00 is night there
+        self.assertEqual(step(evening, 0, None, evening + timedelta(hours=3), caracas), 0)
 
     def test_when_by_her_calendar_days(self):
         utc = tz.utc
@@ -93,19 +100,40 @@ class FollowupBase(GmailPilotTest):
 
 
 class FollowupTests(FollowupBase):
-    def test_four_hours_later_then_the_next_morning_then_never(self):
+    def test_three_hours_later_once_then_only_checked(self):
         need = self.need()
-        self.assertEqual(self.sweep(TOLD + timedelta(hours=3)), 0)
-        self.assertEqual(self.sweep(TOLD + timedelta(hours=4)), 1)
+        self.assertEqual(self.sweep(TOLD + timedelta(hours=2)), 0)
+        self.assertEqual(self.sweep(TOLD + timedelta(hours=3)), 1)
         self.assertEqual(self.sweep(TOLD + timedelta(hours=6)), 0)
-        self.assertEqual(self.sweep(datetime(2026, 11, 27, 8, tzinfo=tz.utc)), 1)
+        self.assertEqual(self.sweep(datetime(2026, 11, 27, 6, tzinfo=tz.utc)), 0)  # checked before «Tu día»
         self.assertEqual(self.sweep(datetime(2026, 11, 27, 9, tzinfo=tz.utc)), 0)
-        first, second = self.posts()
+        [first] = self.posts()
+        need.refresh_from_db()
+        self.assertEqual((need.followups, need.resolved_at), (followups.MAX_FOLLOWUPS, None))  # still open
         self.assertIn('«Ana» sigue esperando tu respuesta a «¿Nos vemos el sábado?». ¿Le respondo?', first.body)
         self.assertEqual(first.metadata['actions'], [{'type': 'mail_reply', 'target': str(need.pk), 'label': 'Responder…'}])
         self.assertTrue(first.metadata['gmail'])
-        self.assertEqual(self.pushed.call_count, 2)
+        self.assertEqual(self.pushed.call_count, 1)
         self.assertEqual(self.box.thread_marks.call_args.args[0], 'thread1')  # labels and dates only
+
+    def test_told_before_tu_dia_gets_no_reminder_on_top(self):
+        from assistant.daily_brief import tag_for
+        early = datetime(2026, 11, 26, 6, tzinfo=tz.utc)
+        self.need(told=early)
+        with patch('assistant.gmail.config.utc_offset', return_value=0):
+            brief = chat._post(self.user, 'Tu día', tag_for(date(2026, 11, 26)))
+            SupportMessage.objects.filter(pk=brief.pk).update(created_at=early + timedelta(hours=2))
+            self.assertEqual(self.sweep(early + timedelta(hours=3)), 0)
+        self.pushed.assert_not_called()
+
+    def test_answered_by_the_next_morning_is_settled_quietly(self):
+        need = self.need()
+        self.assertEqual(self.sweep(TOLD + timedelta(hours=3)), 1)
+        self.box.thread_marks.return_value = [{'labelIds': ['SENT'], 'internalDate': millis(TOLD + timedelta(hours=5))}]
+        self.assertEqual(self.sweep(datetime(2026, 11, 27, 6, tzinfo=tz.utc)), 0)
+        need.refresh_from_db()
+        self.assertIsNotNone(need.resolved_at)  # «Tu día» no longer lists it
+        self.assertEqual(self.pushed.call_count, 1)
 
     def test_many_open_ones_are_one_message_and_one_push(self):
         import itertools
@@ -160,12 +188,12 @@ class FollowupTests(FollowupBase):
         self.need(told=None)  # only counted in the morning notice
         self.assertEqual(self.sweep(TOLD + timedelta(hours=4)), 0)
 
-    def test_a_payment_on_the_morning_it_is_due(self):
+    def test_a_payment_on_its_day_after_tu_dia(self):
         self.need(kind='payment', told=TOLD - timedelta(days=1), due=date(2026, 11, 28))
         self.assertEqual(self.sweep(datetime(2026, 11, 27, 8, tzinfo=tz.utc)), 0)  # not due yet
-        self.assertEqual(self.sweep(datetime(2026, 11, 28, 6, tzinfo=tz.utc)), 0)  # before 7
-        self.assertEqual(self.sweep(datetime(2026, 11, 28, 8, tzinfo=tz.utc)), 1)
-        self.assertEqual(self.sweep(datetime(2026, 11, 28, 9, tzinfo=tz.utc)), 0)  # once
+        self.assertEqual(self.sweep(datetime(2026, 11, 28, 9, tzinfo=tz.utc)), 0)  # «Tu día»'s morning
+        self.assertEqual(self.sweep(datetime(2026, 11, 28, 11, tzinfo=tz.utc)), 1)
+        self.assertEqual(self.sweep(datetime(2026, 11, 28, 12, tzinfo=tz.utc)), 0)  # once
         [post] = self.posts()
         self.assertTrue(post.body.startswith(
             'Recordatorio: hoy vence el pago que menciona «¿Nos vemos el sábado?» de «Ana».'))
@@ -178,7 +206,7 @@ class FollowupTests(FollowupBase):
         MailNeed.objects.filter(pk=need.pk).update(sealed=crypto.seal({
             'id': 'abc123', 'sender': 'Equipo Cashea', 'shown_sender': 'Equipo Cashea', 'thread': '',
             'shown_subject': '¡Recibimos tu pago! ✅', 'summary': 'Queda una cuota por pagar.'}))
-        self.assertEqual(self.sweep(datetime(2026, 11, 28, 8, tzinfo=tz.utc)), 1)
+        self.assertEqual(self.sweep(datetime(2026, 11, 28, 11, tzinfo=tz.utc)), 1)
         [post] = self.posts()
         self.assertTrue(post.body.startswith(
             'Recordatorio: hoy vence el pago que menciona «¡Recibimos tu pago! ✅» de «Equipo Cashea».'))
@@ -191,13 +219,34 @@ class FollowupTests(FollowupBase):
 
     def test_a_payment_told_this_morning_is_not_told_again(self):
         self.need(kind='deadline', told=datetime(2026, 11, 28, 7, tzinfo=tz.utc), due=date(2026, 11, 28))
-        self.assertEqual(self.sweep(datetime(2026, 11, 28, 9, tzinfo=tz.utc)), 0)
+        self.assertEqual(self.sweep(datetime(2026, 11, 28, 11, tzinfo=tz.utc)), 0)
+
+    def test_the_morning_count_that_day_was_its_reminder(self):
+        need = self.need(kind='payment', told=TOLD - timedelta(days=1), due=date(2026, 11, 28))
+        MailNeed.objects.filter(pk=need.pk).update(notified_at=datetime(2026, 11, 28, 8, 15, tzinfo=tz.utc))
+        self.assertEqual(self.sweep(datetime(2026, 11, 28, 11, tzinfo=tz.utc)), 0)
+        self.pushed.assert_not_called()
+
+    def test_counted_the_day_before_it_is_still_reminded_on_its_day(self):
+        need = self.need(kind='payment', told=TOLD - timedelta(days=1), due=date(2026, 11, 28))
+        MailNeed.objects.filter(pk=need.pk).update(notified_at=datetime(2026, 11, 27, 8, 15, tzinfo=tz.utc))
+        self.assertEqual(self.sweep(datetime(2026, 11, 28, 11, tzinfo=tz.utc)), 1)
+
+    def test_tu_dia_after_it_was_told_was_its_reminder(self):
+        from assistant.daily_brief import tag_for
+        need = self.need(kind='payment', told=TOLD - timedelta(days=1), due=date(2026, 11, 28))
+        brief = chat._post(self.user, 'Tu día', tag_for(date(2026, 11, 28)))
+        SupportMessage.objects.filter(pk=brief.pk).update(created_at=datetime(2026, 11, 28, 8, 30, tzinfo=tz.utc))
+        self.assertEqual(self.sweep(datetime(2026, 11, 28, 11, tzinfo=tz.utc)), 0)
+        need.refresh_from_db()
+        self.assertEqual(need.followups, followups.MAX_FOLLOWUPS)
+        self.pushed.assert_not_called()
 
     def test_a_copy_of_a_dismissed_payment_is_not_reminded(self):
         first = self.need(kind='payment', told=TOLD - timedelta(days=20), due=date(2026, 11, 28), about='same')
         MailNeed.objects.filter(pk=first.pk).update(dismissed=True)
         copy = self.need(kind='payment', told=TOLD - timedelta(days=1), due=date(2026, 11, 28), about='same')
-        self.assertEqual(self.sweep(datetime(2026, 11, 28, 8, tzinfo=tz.utc)), 0)
+        self.assertEqual(self.sweep(datetime(2026, 11, 28, 11, tzinfo=tz.utc)), 0)
         copy.refresh_from_db()
         self.assertIsNotNone(copy.resolved_at)
 
@@ -271,12 +320,13 @@ class ThreadAndPushTests(FollowupBase):
         older = self.need(thread='th1', about='o')
         self.assertEqual(self.sweep(TOLD + timedelta(hours=4)), 1)  # the older, alone so far
         newer = self.need(thread='th1', about='n', told=TOLD + timedelta(hours=5))
-        self.assertEqual(self.sweep(datetime(2026, 11, 27, 8, tzinfo=tz.utc)), 1)  # the newer one's first
+        self.assertEqual(self.sweep(TOLD + timedelta(hours=8)), 1)  # the newer one's
+        self.assertEqual(self.sweep(datetime(2026, 11, 27, 6, tzinfo=tz.utc)), 0)  # the morning check, no post
         older.refresh_from_db()
         newer.refresh_from_db()
-        self.assertIsNotNone(older.resolved_at)
-        self.assertEqual(older.followups, 1)  # never its second
-        self.assertEqual(newer.followups, 1)
+        self.assertIsNotNone(older.resolved_at)  # spoken for by the newer one
+        self.assertEqual(older.followups, 1)  # never a second
+        self.assertEqual(newer.followups, followups.MAX_FOLLOWUPS)  # checked, still open: «Tu día» tells it
 
     def test_a_follow_up_already_posted_counts_as_posted(self):
         need = self.need()
@@ -291,7 +341,7 @@ class ReminderPushTests(GmailPilotTest):
         connection = self.connect(consent_version=config.CHAT_CONSENT_VERSION)
         need = MailNeed.objects.create(connection=connection, source_key='p', kind='reply', sealed=crypto.seal({}))
         with patch('assistant.gmail.chat.timezone.now', return_value=datetime(2026, 11, 27, 15, tzinfo=tz.utc)), \
-                patch('assistant.gmail.config.utc_offset', return_value=0), \
+                patch('assistant.gmail.followups.zone_of', return_value=tz.utc), \
                 patch('notifications.utils.create_notification') as created:
             self.assertTrue(chat.push_follow_up(connection, 2))
             self.assertFalse(chat.push_follow_up(connection, 1))  # one Gmail push an hour
@@ -304,7 +354,7 @@ class ReminderPushTests(GmailPilotTest):
     def test_never_at_night(self):
         connection = self.connect(consent_version=config.CHAT_CONSENT_VERSION)
         with patch('assistant.gmail.chat.timezone.now', return_value=datetime(2026, 11, 27, 4, tzinfo=tz.utc)), \
-                patch('assistant.gmail.config.utc_offset', return_value=0), \
+                patch('assistant.gmail.followups.zone_of', return_value=tz.utc), \
                 patch('notifications.utils.create_notification') as created:
             self.assertFalse(chat.push_follow_up(connection, 1))
         created.assert_not_called()
@@ -320,7 +370,7 @@ class ThreadConsentTests(FollowupBase):
 
     def test_a_due_payment_still_is(self):
         self.need(kind='payment', told=TOLD - timedelta(days=1), due=date(2026, 11, 28))
-        self.assertEqual(self.sweep(datetime(2026, 11, 28, 8, tzinfo=tz.utc)), 1)
+        self.assertEqual(self.sweep(datetime(2026, 11, 28, 11, tzinfo=tz.utc)), 1)
 
 
 class TellTests(GmailPilotTest):
@@ -329,25 +379,14 @@ class TellTests(GmailPilotTest):
         connection = self.connect(consent_version=config.CHAT_CONSENT_VERSION)
         need = MailNeed.objects.create(connection=connection, source_key='told', kind='reply',
                                        sealed=crypto.seal({'id': 'abc123', 'sender': 'Ana'}))
-        with patch.object(chat, '_push') as push:
+        with patch('notifications.utils.create_notification') as created:
             chat.tell(connection, need, text.parse(gmail_message()))
-        push.assert_called_once()
+        created.assert_not_called()  # no push on arrival (2026-12-09): Gmail itself just told her
         need.refresh_from_db()
         self.assertIsNotNone(need.told_at)
         self.assertIsNone(need.notified_at)
         shown = crypto.unseal(need.sealed)
         self.assertEqual((shown['shown_sender'], shown['shown_subject'], shown['thread']),
-                         ('Ana', 'Factura de luz', 'thread1'))  # only a push that went out settles the morning count (_push)
+                         ('Ana', 'Factura de luz', 'thread1'))  # not pushed: the morning count still counts it
 
 
-class NightPushTests(GmailPilotTest):
-    def test_a_push_at_night_waits_for_the_morning_count(self):
-        connection = self.connect(consent_version=config.CHAT_CONSENT_VERSION)
-        need = MailNeed.objects.create(connection=connection, source_key='n', kind='reply', sealed=crypto.seal({}))
-        with patch('assistant.gmail.chat.timezone.now', return_value=datetime(2026, 11, 27, 4, tzinfo=tz.utc)), \
-                patch('assistant.gmail.config.utc_offset', return_value=0), \
-                patch('notifications.utils.create_notification') as created:
-            chat._push(connection, need)
-        created.assert_not_called()
-        need.refresh_from_db()
-        self.assertIsNone(need.notified_at)
