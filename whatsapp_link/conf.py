@@ -23,7 +23,8 @@ DEFAULTS = {
     'WHATSAPP_LINK_HISTORY_DAYS': 30,
     # Only what the person approved, one at a time, at a person's pace.
     'WHATSAPP_LINK_SENDS_PER_DAY': 20,
-    'WHATSAPP_LINK_NEW_NUMBERS_PER_DAY': 5,
+    # First messages to numbers she has no chat with yet: room for one whole errand (5) after a few cards.
+    'WHATSAPP_LINK_NEW_NUMBERS_PER_DAY': 10,
     # None: kept while the WhatsApp stays linked (founder 2026-11-24); unlinking, from Confío or the phone,
     # erases them, as does dismissing one. A number of days sets a limit again.
     'WHATSAPP_LINK_KEEP_DAYS': None,

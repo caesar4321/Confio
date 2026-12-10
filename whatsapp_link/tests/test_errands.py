@@ -382,11 +382,13 @@ class ErrandTests(ErrandBase):
     def test_a_cap_hit_halfway_gives_back_what_it_took(self):
         from django.core.cache import cache
         belt, _answer = self.propose()
-        with override_settings(WHATSAPP_LINK_NEW_NUMBERS_PER_DAY=1):
+        with override_settings(WHATSAPP_LINK_SENDS_PER_DAY=1):
             _d, _t, extra = errands.confirmed(belt, belt.result.pending_action['data'], 'es')
-            extra['deferred']()
+            done, _text, _extra = extra['deferred']()
+        self.assertFalse(done)
         today = timezone.now().date().isoformat()
         self.assertEqual(cache.get(f'whatsapp-link:send:{self.user.pk}:{today}'), 0)
+        self.assertEqual(cache.get(f'whatsapp-link:new-number:{self.user.pk}:{today}'), 0)
 
     def test_time_up_tells_what_there_is(self):
         errand = self.started()
@@ -424,8 +426,56 @@ class ErrandTests(ErrandBase):
             _d, _t, extra = errands.confirmed(belt, belt.result.pending_action['data'], 'es')
             done, text, _extra = extra['deferred']()
         self.assertFalse(done)
-        self.assertIn('límite', text)
+        self.assertIn('Hoy puedo escribir a 1 número(s) nuevo(s) más (máximo 1 al día) y este encargo necesita 2',
+                      text)
+        self.assertIn('No envié nada', text)
         self.assertFalse(WhatsAppDraft.objects.exists())
+
+    def test_a_number_she_already_wrote_to_is_not_new(self):
+        from django.core.cache import cache
+        made = service.create_draft(self.user, phone=f'+{AGENCY_A}', body='Hola, una consulta')
+        service.send_draft(self.user, made['id'], made['display_hash'])
+        service.send(made['id'])
+        today = timezone.now().date().isoformat()
+        self.assertEqual(cache.get(f'whatsapp-link:new-number:{self.user.pk}:{today}'), 1)
+        belt, _answer = self.propose()
+        with override_settings(WHATSAPP_LINK_NEW_NUMBERS_PER_DAY=2):     # one used: only AGENCY_B is new
+            _d, _t, extra = errands.confirmed(belt, belt.result.pending_action['data'], 'es')
+            done, _text, _extra = extra['deferred']()
+        self.assertTrue(done)
+        self.assertEqual(cache.get(f'whatsapp-link:new-number:{self.user.pk}:{today}'), 2)
+
+    def test_two_spellings_of_one_number_are_one_business(self):
+        belt, _answer = self.propose(businesses=[{'name': 'Tienda', 'phone': '+5215512345678'},
+                                                 {'name': 'Tienda', 'phone': '+525512345678'}],
+                                     shown=('5215512345678', '525512345678'))
+        self.assertEqual(len(belt.result.pending_action['data']['targets']), 1)
+
+    def test_a_card_the_new_number_limit_refuses_keeps_the_send(self):
+        from django.core.cache import cache
+        with override_settings(WHATSAPP_LINK_NEW_NUMBERS_PER_DAY=0):
+            made = service.create_draft(self.user, phone='+51900000009', body='Hola')
+            with self.assertRaises(service.LinkRefused):
+                service.send_draft(self.user, made['id'], made['display_hash'])
+        today = timezone.now().date().isoformat()
+        self.assertIsNone(cache.get(f'whatsapp-link:send:{self.user.pk}:{today}'))
+
+    def test_a_card_to_a_chat_she_has_is_not_a_new_number(self):
+        from django.core.cache import cache
+        self.reply(AGENCY_A, 'Hola, ¿le interesa el tour?', 'IN1')        # the business wrote first
+        made = service.create_draft(self.user, phone=f'+{AGENCY_A}', body='Sí, ¿cuánto cuesta?')
+        service.send_draft(self.user, made['id'], made['display_hash'])
+        today = timezone.now().date().isoformat()
+        self.assertIsNone(cache.get(f'whatsapp-link:new-number:{self.user.pk}:{today}'))
+
+    def test_the_limit_says_which_and_that_nothing_left(self):
+        with override_settings(WHATSAPP_LINK_NEW_NUMBERS_PER_DAY=0):
+            made = service.create_draft(self.user, phone='+51900000009', body='Hola')
+            with self.assertRaises(service.LinkRefused) as caught:
+                service.send_draft(self.user, made['id'], made['display_hash'])
+        self.assertEqual(caught.exception.code, 'rate_limited')
+        self.assertIn('0 números nuevos', caught.exception.message)
+        self.assertIn('A chats que ya tienes sí puedo escribir', caught.exception.message)
 
     def test_finished_errands_are_forgotten(self):
         errand = self.started()

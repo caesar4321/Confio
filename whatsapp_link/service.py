@@ -159,7 +159,43 @@ def _claim(user, action, per_day):
     except Exception:  # noqa: BLE001 - no counter, no call
         count = None
     if not isinstance(count, int) or count > per_day:
-        raise LinkRefused('rate_limited')
+        # A counter that failed is not a limit she reached: only a real count gets the words of a limit.
+        said = LIMIT_WORDS.get(action) if isinstance(count, int) else None
+        raise LinkRefused('rate_limited', said.format(n=per_day) if said else None)
+
+
+# Which daily limit, in her words: nothing was sent.
+LIMIT_WORDS = {
+    'send': 'Hoy ya envié {n} mensajes por tu WhatsApp (el máximo al día). No envié nada; prueba mañana.',
+    'new-number': ('Hoy ya escribí a {n} números nuevos por tu WhatsApp (el máximo al día). No envié nada. A chats '
+                   'que ya tienes sí puedo escribir; a números nuevos, mañana.'),
+}
+
+
+def claimed(user, action) -> int:
+    try:
+        return int(cache.get(f'whatsapp-link:{action}:{user.pk}:{timezone.now().date().isoformat()}') or 0)
+    except Exception:  # noqa: BLE001 - unknown: the claim itself decides
+        return 0
+
+
+def known_number(link, digits) -> bool:
+    """She already has a chat with that number (she wrote to it, or it wrote to her): writing there again is not
+    a first message to a stranger, which is what the new-number limit is for."""
+    from .errands import _spellings
+    spellings = _spellings(digits)
+    keys = [_chat_key(link, f'{each}@s.whatsapp.net') for each in spellings]
+    if WhatsAppInbox.objects.filter(link=link, chat_key__in=keys).exists():
+        return True
+    for draft in WhatsAppDraft.objects.filter(link=link, status__in=(
+            WhatsAppDraft.Status.SENT, WhatsAppDraft.Status.UNKNOWN, WhatsAppDraft.Status.SENDING)):
+        sent = _unseal(draft.sealed, {}) or {}
+        written = re.sub(r'\D', '', str(sent.get('phone') or ''))
+        if not written and str(sent.get('jid') or '').endswith('@s.whatsapp.net'):
+            written = re.sub(r'\D', '', sent['jid'].split('@')[0])
+        if written and written in spellings:
+            return True
+    return False
 
 
 def phone_digits(value) -> str:
@@ -1413,9 +1449,10 @@ def send_draft(user, draft_id, shown_hash):
         fields = _unseal(draft.sealed, {})
         if shown_hash != display_hash(fields):
             raise LinkRefused('changed')
-        _claim(user, 'send', conf.get('WHATSAPP_LINK_SENDS_PER_DAY'))
-        if fields.get('phone'):
+        # The new-number limit first: a card it refuses never uses up one of the day's sends.
+        if fields.get('phone') and not known_number(draft.link, re.sub(r'\D', '', str(fields['phone']))):
             _claim(user, 'new-number', conf.get('WHATSAPP_LINK_NEW_NUMBERS_PER_DAY'))
+        _claim(user, 'send', conf.get('WHATSAPP_LINK_SENDS_PER_DAY'))
         draft.status, draft.reason, draft.sending_at = WhatsAppDraft.Status.SENDING, '', timezone.now()
         # Room to finish: the sweep never deletes a draft while it is being sent.
         draft.expires_at = max(draft.expires_at, timezone.now() + timedelta(hours=1))

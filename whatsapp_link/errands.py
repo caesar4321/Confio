@@ -59,6 +59,8 @@ LINES = {
         'ask': '¿Lo hago?',
         'started': 'Listo, ya les estoy escribiendo. Te traigo sus precios para que elijas.',
         'failed': 'No pude empezar ahora: {why}',
+        'room': ('Hoy puedo escribir a {room} número(s) nuevo(s) más (máximo {cap} al día) y este encargo necesita '
+                 '{new}. No envié nada. Pídemelo con menos negocios, o mañana.'),
         'title': 'Esto conseguí por WhatsApp para «{goal}»:',
         'offer': '{who}: «{summary}»',
         'owner': '{who} te pregunta: «{summary}»',
@@ -82,6 +84,8 @@ LINES = {
         'ask': 'Posso fazer?',
         'started': 'Pronto, já estou escrevendo para eles. Trago os preços para você escolher.',
         'failed': 'Não consegui começar agora: {why}',
+        'room': ('Hoje posso escrever para mais {room} número(s) novo(s) (máximo {cap} por dia) e este pedido precisa '
+                 'de {new}. Não enviei nada. Peça com menos empresas, ou amanhã.'),
         'title': 'Isto consegui pelo WhatsApp para «{goal}»:',
         'offer': '{who}: «{summary}»',
         'owner': '{who} pergunta para você: «{summary}»',
@@ -105,6 +109,8 @@ LINES = {
         'ask': 'Shall I?',
         'started': "Done, I'm writing to them now. I'll bring you their prices to choose from.",
         'failed': "I couldn't start now: {why}",
+        'room': ("Today I can write to {room} more new number(s) (at most {cap} a day) and this errand needs {new}. "
+                 "Nothing was sent. Ask me with fewer businesses, or tomorrow."),
         'title': 'This is what I got on WhatsApp for «{goal}»:',
         'offer': '{who}: «{summary}»',
         'owner': '{who} asks you: «{summary}»',
@@ -204,9 +210,9 @@ def propose(belt, businesses=None, goal=None, share=None, text=None, own_words=(
             # Only a number she wrote, or one an earlier answer found on the web and showed her.
             return {'ok': False, '_denied': True,
                     'motivo': 'Solo escribo a números que ella escribió o que le mostraste antes. Pídele el número.'}
-        if digits in seen:
-            continue
-        seen.add(digits)
+        if _spellings(digits) & seen:
+            continue  # the same business written two ways (+52 1 55… and +52 55…): one first message
+        seen |= _spellings(digits)
         # Its number is shown beside it already: never twice («Tour (+51…) (+51…)»).
         name = re.sub(r'\(?\+?\d[\d\s().-]{6,}\d\)?', '', str(item.get('name') or ''))
         targets.append({'name': _named(name), 'phone': digits})
@@ -272,7 +278,8 @@ def start(user, data, lang):
         link = service._linked_of(user)
         if len(targets) > allowance:
             raise service.LinkRefused('rate_limited')
-        _claim_all(user, len(targets))
+        new = sum(1 for target in targets if not service.known_number(link, target['phone']))
+        _claim_all(user, len(targets), new, words)
     except service.LinkRefused as exc:
         return False, words['failed'].format(why=exc.message), {}
     now = timezone.now()
@@ -292,14 +299,22 @@ def start(user, data, lang):
     return True, words['started'], {}
 
 
-def _claim_all(user, count):
-    """The daily caps for all the first messages, or for none: a cap hit halfway gives back what it took."""
+def _claim_all(user, count, new, words):
+    """The daily caps for all the first messages, or for none: a cap hit halfway gives back what it took. Only
+    numbers she has no chat with yet count as new."""
     from django.core.cache import cache
+    cap = conf.get('WHATSAPP_LINK_NEW_NUMBERS_PER_DAY')
+    room = max(0, cap - service.claimed(user, 'new-number'))
+    if new > room:
+        # Said before anything is counted: how many it can still write to today.
+        raise service.LinkRefused('rate_limited', words['room'].format(room=room, cap=cap, new=new))
     taken = []
     try:
-        for _ in range(count):
-            for action, setting in (('send', 'WHATSAPP_LINK_SENDS_PER_DAY'),
-                                    ('new-number', 'WHATSAPP_LINK_NEW_NUMBERS_PER_DAY')):
+        for index in range(count):
+            claims = [('send', 'WHATSAPP_LINK_SENDS_PER_DAY')]
+            if index < new:
+                claims.append(('new-number', 'WHATSAPP_LINK_NEW_NUMBERS_PER_DAY'))
+            for action, setting in claims:
                 service._claim(user, action, conf.get(setting))
                 taken.append(action)
     except service.LinkRefused:
