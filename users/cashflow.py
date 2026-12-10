@@ -154,6 +154,7 @@ class ViewerContext:
     category_rules: dict = field(default_factory=dict)   # counterparty_key -> category
     category_overrides: dict = field(default_factory=dict)  # unified row id -> category
     market_orders: dict = field(default_factory=dict)  # Comprar order pk -> (status, store_id, store_name)
+    own_id_digits: frozenset = frozenset()  # the owner's verified document numbers, digits only
 
 
 INVESTMENT_PRODUCTS = {
@@ -228,6 +229,19 @@ def _payout_counterparty(row) -> tuple[str | None, str]:
     snap = (journey.destination_snapshot or {}) if journey is not None else {}
     dest = snap.get('destination_internal_id')
     return (f'dest:{dest}' if dest else None), str(snap.get('display_label') or '')
+
+
+def _pagomovil_to_someone_else(rt, ctx: ViewerContext) -> bool:
+    """A Venezuelan Pago Móvil send (ramps.ve_send) pays the person in its beneficiary, not the owner: it read as
+    «retiro a tu banco» and Pedro's «Tu día» took his paid send to family for his own withdrawal (2026-12-09).
+    One to a cédula equal to the owner's verified document stays a withdrawal."""
+    if rt is None or (getattr(rt, 'country_code', '') or '').upper() != 'VE':
+        return False
+    send = (getattr(rt, 'metadata', None) or {}).get('ve_send')
+    if not isinstance(send, dict):
+        return False
+    digits = re.sub(r'\D', '', str((send.get('beneficiary') or {}).get('cedula') or ''))
+    return not (digits and digits in ctx.own_id_digits)
 
 
 def _payout_is_own(row, ctx: ViewerContext) -> bool:
@@ -322,6 +336,8 @@ def classify(row, ctx: ViewerContext, require_confirmed: bool = True) -> Movemen
     if ttype == 'ramp':
         rt = getattr(row, 'ramp_transaction', None)
         kind = 'top_up' if rt is not None and rt.direction == 'on_ramp' else 'withdrawal'
+        if kind == 'withdrawal' and _pagomovil_to_someone_else(rt, ctx):
+            kind = 'p2p_send'
     elif ttype == 'local_transfer':
         if direction == 'received':
             kind = 'top_up' if _payin_reason(row) == 'same_owner' else 'income_person'
@@ -527,9 +543,15 @@ def build_context(user, account, account_type, business_id) -> ViewerContext:
     number = _norm_id(snap.get('document_number'))
     if number:
         kyc = (_doc_family(snap.get('document_type')), number)
+    from django.db.models import Q
+    from security.models import IdentityVerification
+    own_ids = frozenset(
+        digits for digits in (re.sub(r'\D', '', str(number or '')) for number in IdentityVerification.all_documents.filter(
+            Q(status='verified') | Q(verified_at__isnull=False), user_id=owner_id,  # expired after passing: still theirs
+        ).values_list('document_number', flat=True)) if digits)
     return ViewerContext(user=user, account=account, account_type=account_type,
                          business_id=business_id, owner_id=owner_id, owned_business_ids=owned,
-                         kyc_document=kyc)
+                         kyc_document=kyc, own_id_digits=own_ids)
 
 
 def _ramp_arrival_hashes(scope) -> set:

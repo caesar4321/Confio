@@ -65,7 +65,11 @@ INSTRUCTIONS = (
     '"lo_que_hizo" son sus movimientos confirmados en Confío, con día y hora: comparados con la hora de '
     '"tus_respuestas", valen más que lo que una respuesta anterior decía. Si después de esa respuesta ya hizo la '
     'compra, el pago, la recarga o el envío, está hecho: nunca digas que falta, que no figura o que no se registró, '
-    'y no lo cuentes como pendiente. Nunca repitas lo que ya dijo "ultimo_resumen" si no hay nada nuevo. '
+    'y no lo cuentes como pendiente. Un movimiento con "estado" completado (una recarga, un retiro o un envío por '
+    'Pago Móvil) ya se pagó: su fecha es cuando la hizo, y ese "estado" vale más que cualquier respuesta anterior '
+    'sobre esa orden; nunca digas que falta reenviarla ni que alguien le avisará. '
+    'Nunca digas que el equipo de Confío hará algo o le escribirá. '
+    'Nunca repitas lo que ya dijo "ultimo_resumen" si no hay nada nuevo. '
     'contar: false si no hay nada nuevo o útil que valga un mensaje hoy (entonces push y mensaje vacíos); un saludo '
     'sin contenido nunca vale. También false si "sus_palabras" solo trae preguntas que "tus_respuestas" ya contestó '
     'y no queda nada pendiente para hoy o mañana (lo que dijo que haría, un pago, un viaje, algo sin resolver), y no '
@@ -339,6 +343,8 @@ def _done_items(user, now, local):
                 'sentido': row['sentido'], 'monto_usd': row['monto_usd']}
         if row.get('activo'):
             item['activo'] = row['activo']
+        if row.get('estado'):
+            item['estado'] = row['estado']
         items.append(item)
     return items
 

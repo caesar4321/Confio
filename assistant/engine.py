@@ -646,6 +646,7 @@ def movements_data(viewer: Viewer, months_back=0, group='all', search='', limit=
     shown = movements[:limit]
     delivery = _send_delivery([m.row_id for m in shown
                                if m.direction == 'sent' and m.row_id and m.kind in DELIVERED_KINDS])
+    orders = _provider_order_states([m.row_id for m in shown if m.row_id])
     assets = _investment_assets([m for m in shown if getattr(m, 'batch_id', None)])
     return {
         'disponible': True,
@@ -665,10 +666,28 @@ def movements_data(viewer: Viewer, months_back=0, group='all', search='', limit=
                 'categoria': CATEGORY_LABELS.get(m.category) if m.category else (
                     'sin categoría' if m.kind in {'merchant', 'p2p_send', 'payroll_out', 'donation'} else None),
                 **delivery.get(m.row_id, {}),
+                **orders.get(m.row_id, {}),
             }
             for m in shown
         ],
     }
+
+
+def _provider_order_states(row_ids) -> dict:
+    """row id -> {'estado': 'completado: …'} for top-ups, withdrawals and Pago Móvil sends with a provider. Only
+    a COMPLETED order is a confirmed movement (ramps.signals), so a row here was paid; its date is when the order
+    was made. Pedro's «Tu día» repeated an older reply that the team would resend his Pago Móvil, a day after it
+    was paid (2026-12-09)."""
+    if not row_ids:
+        return {}
+    try:
+        from users.models_unified import UnifiedTransactionTable
+        rows = list(UnifiedTransactionTable.objects.filter(
+            pk__in=row_ids, transaction_type='ramp', ramp_transaction__status='COMPLETED').values_list('pk', flat=True))
+    except Exception:  # noqa: BLE001 - the movements stand without it
+        logger.warning('Confio Assistant: provider order states unavailable', exc_info=True)
+        return {}
+    return {pk: {'estado': 'completado: el proveedor ya lo pagó o lo acreditó'} for pk in rows}
 
 
 def _investment_assets(movements) -> dict:

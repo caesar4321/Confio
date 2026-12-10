@@ -671,6 +671,18 @@ def _handle_denied(message, handle):
         any(_bare(word).rstrip('.,;:!?') == 'no' for word in words[max(0, index - 4):index]) for index in places)
 
 
+def _bare_handle_answer(messages, recipient):
+    """The handle the model pointed at, when the owner's newest message is that word alone, without its @."""
+    handle = _normalized(recipient).strip().lstrip('@')
+    latest = _normalized(messages[0] if messages else '').strip().strip('.!¡ ')
+    if len(handle) >= 2 and latest.lower() == handle.lower() and re.fullmatch(r'[\w.]+', handle):
+        from users.models import User
+        # Only a username that exists: never an invitation to type @mamá for a stranger's account.
+        if User.objects.filter(username__iexact=handle, is_active=True).exists():
+            return latest
+    return None
+
+
 def owner_recipient(said, value, rail=None):
     """The recipient the model points at, in the OWNER'S own writing: the
     string that is sent to the rail is theirs, never the model's. None when
@@ -921,6 +933,12 @@ def request_from_words(owner, user, texts, *, rail=None, recipient=None, amount_
         else:
             written = owner_recipient(messages, recipient, rail)
             if written is None:
+                bare = _bare_handle_answer(messages, recipient) if rail == intent_rails.CONFIO_SEND else None
+                if bare:
+                    # The whole message is the username without its @ (Pedro answered «¿A quién?» with
+                    # «pdorellana», 2026-12-09). Still not taken: «pedro» may be a contact, and @pedro a stranger.
+                    raise _refuse('not_said', f'Si es el usuario de Confío @{bare}, escríbelo con la @ delante: '
+                                              f'@{bare}. Si es un contacto, dime su nombre como lo guardaste.')
                 raise _refuse('not_said')
             if rail == 'br_pix' and written.isdigit() and not (_cpf_ok(written) or _cnpj_ok(written)):
                 # Eleven digits that are no CPF are most likely a phone: Pix
