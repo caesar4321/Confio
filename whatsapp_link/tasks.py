@@ -15,6 +15,12 @@ def send(draft_id, tries=0):
     service.send(draft_id, tries)
 
 
+@shared_task(name='whatsapp_link.errand_step', ignore_result=True, soft_time_limit=90, time_limit=120)
+def errand_step(errand_id, phone):
+    from . import errands
+    errands.step(errand_id, phone)
+
+
 @shared_task(name='whatsapp_link.forget', ignore_result=True, soft_time_limit=60, time_limit=80)
 def forget(link_id, tries=0):
     from . import service

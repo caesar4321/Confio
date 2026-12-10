@@ -569,6 +569,9 @@ def answer(conversation, viewer, text, pending, user_message, *, can_navigate=Tr
             if pending.get('step') == 'amount':
                 data = {**data, 'request': {**data['request'], 'amount_usd': f'{amount:.2f}'}}
             return sends.confirmed(belt, data, lang)
+        if kind == 'errand':
+            from whatsapp_link import errands
+            return errands.confirmed(belt, data, lang)
         if kind in ('rule', 'allocation', 'watch') and amount is not None:
             from . import asked
             return getattr(asked, kind)(belt, data, amount, lang)

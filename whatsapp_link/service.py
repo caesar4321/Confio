@@ -472,6 +472,7 @@ def _start_link(user, phone, consent_version, country=''):
                 _track(user.pk, 'cancelled', link, ended_by='restart')  # asked again before the last one ended
             # A new pairing may be another WhatsApp: nothing of the last one carries over.
             link.notices.all().delete()
+            link.errands.all().delete()
             link.drafts.all().delete()
             link.inbox.all().delete()
             for name, value in fields.items():
@@ -522,6 +523,7 @@ def unlink(user, ended_by=WhatsAppLinkRecord.EndedBy.CONFIO, grant=None, only_pe
         if only_pending and not note_pending(link):
             return False  # the note was written meanwhile: nothing to undo
         link.notices.all().delete()
+        link.errands.all().delete()   # with the messages it sent and the businesses' words it kept
         link.drafts.all().delete()
         link.inbox.all().delete()
         # A pairing given up on the code screen, or a WhatsApp that was linked; a failed or gone row is only cleared.
@@ -697,6 +699,14 @@ def _arrived(link, data):
         'sealed': _seal({'chat': chat_id, 'name': row['name'], 'phone': str(data.get('phone') or ''),
                          'text': row['preview'], 'at': int(data.get('at') or 0),
                          'business': _business(data)})})
+    if made:
+        from . import errands
+        try:
+            errands.on_message(link, data, from_me)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001 - by type: the message is kept and looked at either way
+            logger.warning('WhatsApp errand did not take a message: %s', type(exc).__name__)
     if made and not from_me:
         _queue_sync(link.pk)
 
@@ -1040,6 +1050,7 @@ def _gone(link, reason='gone', ended_by=WhatsAppLinkRecord.EndedBy.PHONE):
     _track(link.user_id, 'gone', reason=reason)
     link.notices.all().delete()
     link.inbox.all().delete()
+    link.errands.all().delete()
     link.drafts.exclude(status=WhatsAppDraft.Status.SENDING).delete()
     _end_record(link.user_id, ended_by)
     from . import chat
@@ -1199,6 +1210,12 @@ def _store(link, taken) -> list:
         data = _unseal(row.sealed, {})
         if data.get('chat') and data.get('text'):
             new.setdefault(data['chat'], []).append((row.pk, data))
+    # A business an errand is talking to: its words are the errand's, never told as a notice meanwhile.
+    from . import errands
+    talking = errands.handled(link)
+    new = {chat_id: rows for chat_id, rows in new.items()
+           if not talking or not errands.is_handled(
+               errands.phone_of({'chat': chat_id, 'phone': rows[-1][1].get('phone')}), talking)}
     if not new:
         return []
     looked = []
@@ -1343,11 +1360,13 @@ def create_draft(user, *, chat=None, phone=None, body=None, instructions=None, n
     with transaction.atomic():
         # One message at a time. While one is on its way no new one is written: if the person could not see it
         # (a stalled request, an app closed mid-send), writing it again would send it twice.
-        if WhatsAppDraft.objects.select_for_update().filter(link=link, status=WhatsAppDraft.Status.SENDING).exists():
+        if WhatsAppDraft.objects.select_for_update().filter(link=link, status=WhatsAppDraft.Status.SENDING,
+                                                            errand__isnull=True).exists():
             raise LinkRefused('on_its_way')
         # And a new one replaces the unsent others, so a late "Enviar" for an older version (a request stalled in
         # the network) finds nothing to send instead of sending it too. Locked like send_draft.
-        stale = WhatsAppDraft.objects.select_for_update().filter(link=link, status=WhatsAppDraft.Status.DRAFT)
+        stale = WhatsAppDraft.objects.select_for_update().filter(link=link, status=WhatsAppDraft.Status.DRAFT,
+                                                                errand__isnull=True)
         WhatsAppDraft.objects.filter(pk__in=list(stale.values_list('pk', flat=True))).delete()
         draft = WhatsAppDraft.objects.create(link=link, sealed=_seal(fields),
                                              expires_at=timezone.now() + timedelta(hours=DRAFT_HOURS))
@@ -1356,7 +1375,8 @@ def create_draft(user, *, chat=None, phone=None, body=None, instructions=None, n
 
 def _draft(user, draft_id, lock=False):
     rows = WhatsAppDraft.objects.select_for_update() if lock else WhatsAppDraft.objects
-    draft = rows.filter(pk=draft_id, link__user=user, expires_at__gt=timezone.now()).first()
+    # An errand's message is never a card: no tap can send or change it.
+    draft = rows.filter(pk=draft_id, link__user=user, expires_at__gt=timezone.now(), errand__isnull=True).first()
     if draft is None:
         raise LinkRefused('not_found')
     return draft
@@ -1417,6 +1437,12 @@ def send(draft_id, tries=0):
     if link.state != WhatsAppLink.State.LINKED or link.reason == 'unlinking':
         _sent(draft, WhatsAppDraft.Status.DRAFT, 'gone')
         return
+    if draft.errand_id:
+        from . import errands
+        if not errands.may_send(draft):
+            # She took that chat back meanwhile, or the errand was replaced or unlinked: it never leaves.
+            _sent(draft, WhatsAppDraft.Status.FAILED, '')
+            return
     try:
         result = bridge.send(link.pk, str(link.grant), str(draft.pk), fields['body'],
                              to=fields.get('jid') or fields.get('phone'))
@@ -1452,6 +1478,17 @@ def _sent(draft, status_, reason):
             status=status_, reason=reason, **fields):
         if status_ == WhatsAppDraft.Status.SENT:
             _context_of_sent(draft)
+        from . import errands
+        if draft.errand_id:
+            errands.after_send(draft)  # one of an errand's: no line in her conversation for each
+            return
+        if status_ == WhatsAppDraft.Status.SENT:
+            try:
+                errands.taken_back(draft)  # her own card to a chat an errand talks to: that chat is hers now
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as exc:  # noqa: BLE001 - by type; she still hears how her card went
+                logger.warning('WhatsApp errand take-back failed: %s', type(exc).__name__)
         from . import chat
         chat.outcome(draft.pk)  # Confío IA says how it went
 
@@ -1462,12 +1499,15 @@ def _context_of_sent(draft):
     try:
         sent = _unseal(draft.sealed, {})
         link = WhatsAppLink.objects.filter(pk=draft.link_id, state=WhatsAppLink.State.LINKED).first()
-        if link is None or not sent.get('jid') or not sent.get('body'):
+        jid = sent.get('jid') or ''
+        if not jid and draft.errand_id and sent.get('phone'):
+            jid = f"{sent['phone']}@s.whatsapp.net"  # an errand's first message: the chat its answer comes from
+        if link is None or not jid or not sent.get('body'):
             return
         WhatsAppInbox.objects.get_or_create(link=link, source_key=_key(str(link.user_id), str(link.grant), 'sent', str(draft.pk)),
-                                            defaults={'chat_key': _chat_key(link, sent['jid']), 'from_me': True,
+                                            defaults={'chat_key': _chat_key(link, jid), 'from_me': True,
                                                       'looked_at': timezone.now(),
-                                                      'sealed': _seal({'chat': sent['jid'], 'name': sent.get('chat') or '',
+                                                      'sealed': _seal({'chat': jid, 'name': sent.get('chat') or '',
                                                                        'text': sent['body'][:1000],
                                                                        'at': int(time.time())})})
     except Exception as exc:  # noqa: BLE001 - the send is done either way
@@ -1490,6 +1530,13 @@ def sweep():
     """Erases what must not stay and restarts what a restart lost."""
     from . import tasks
     now = timezone.now()
+    from . import errands
+    try:
+        errands.sweep()
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the rest of the sweep still runs
+        logger.warning('WhatsApp errand sweep failed: %s', type(exc).__name__)
     # A send that never reported back: unknown, so it is never sent twice (and the assistant says so).
     for stuck in WhatsAppDraft.objects.filter(status=WhatsAppDraft.Status.SENDING,
                                               sending_at__lt=now - SENDING_STUCK)[:50]:

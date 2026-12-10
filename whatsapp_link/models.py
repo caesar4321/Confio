@@ -114,6 +114,31 @@ class WhatsAppDraft(models.Model):
     expires_at = models.DateTimeField(db_index=True)
     sending_at = models.DateTimeField(null=True, blank=True)  # the tap: a send silent past minutes is unknown
     created_at = models.DateTimeField(auto_now_add=True)
+    # Sent by an errand she approved once (errands.py), never from a card: no tap can send it.
+    errand = models.ForeignKey('WhatsAppErrand', null=True, blank=True, on_delete=models.CASCADE,
+                               related_name='drafts')
+
+
+class WhatsAppErrand(models.Model):
+    """An errand she approved once, with a typed yes to code's question (errands.py): write to a few businesses
+    and talk with them for her, up to `allowance` messages, then bring her the offers to confirm. Never books,
+    pays or shares anything beyond what the question showed."""
+
+    class Status(models.TextChoices):
+        RUNNING = 'running', 'En curso'
+        DONE = 'done', 'Terminado'
+
+    link = models.ForeignKey(WhatsAppLink, on_delete=models.CASCADE, related_name='errands')
+    grant = models.UUIDField()  # the pairing it was approved on: a later one never continues it
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.RUNNING, db_index=True)
+    reason = models.CharField(max_length=16, blank=True, default='')  # why it ended
+    sealed = models.TextField()  # {goal, share, said, lang, targets: [{name, phone, jid, state, summary}]}
+    allowance = models.PositiveSmallIntegerField(default=10)
+    sent = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField(db_index=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
 
 class WhatsAppLinkRecord(models.Model):

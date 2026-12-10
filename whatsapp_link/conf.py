@@ -28,6 +28,10 @@ DEFAULTS = {
     # erases them, as does dismissing one. A number of days sets a limit again.
     'WHATSAPP_LINK_KEEP_DAYS': None,
     'WHATSAPP_LINK_MODEL': 'gpt-6-luna',
+    # An errand she approves once (errands.py): messages it may send in all, first ones included, and how long it
+    # may go on before it tells her what it got (founder 2026-12-10: "10 WhatsApp messages at maximum").
+    'WHATSAPP_LINK_ERRAND_MESSAGES': 10,
+    'WHATSAPP_LINK_ERRAND_HOURS': 12,
 }
 
 

@@ -32,7 +32,7 @@ KIND_WORDS = {
 }
 
 
-def _post(user, body, tag, actions=(), quotes=None):
+def _post(user, body, tag, actions=(), quotes=None, extra=None):
     """A Confío IA message in the person's own thread (their personal account), once per tag."""
     from assistant.service import lock_user
     from inbox.models import SupportMessage
@@ -51,7 +51,7 @@ def _post(user, body, tag, actions=(), quotes=None):
         message = SupportMessage.objects.create(
             conversation=conversation, sender_type='AGENT', message_type='TEXT', body=body,
             metadata={'ai': True, 'notice': tag, 'whatsapp': True, 'actions': list(actions),
-                      **({'quotes': quotes} if quotes else {})})
+                      **({'quotes': quotes} if quotes else {}), **(extra or {})})
         conversation.last_message_at = message.created_at
         conversation.save(update_fields=['last_message_at', 'updated_at'])
     return message
