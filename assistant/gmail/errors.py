@@ -20,4 +20,5 @@ class GmailError(Exception):
 
 
 class GrantEnded(GmailError):
-    """The refresh token no longer works (revoked, or the 7-day test grant ended)."""
+    """The refresh token no longer works: she revoked access, or Google invalidated it (e.g. a password change).
+    No weekly expiry: the project is in production (unverified) since 2026-11, not Testing."""
