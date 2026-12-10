@@ -33,6 +33,7 @@ HOURS = range(8, 11)          # the person's morning, their clock
 LOOKBACK = timedelta(hours=36)  # "since yesterday", whatever hour yesterday's brief went out
 OPEN_DAYS = 7                 # still open and this recent: worth a word
 CONTEXT_DAYS = 7              # what they talked about with Confío IA, this recent
+QUIET_AFTER_CHAT = timedelta(hours=1)  # no «Tu día» this soon after they wrote to Confío IA
 THIRD_PARTY_MARKS = ['whatsapp', 'gmail', 'whatsapp_read', 'gmail_read', 'whatsapp_follow', 'gmail_follow',
                      'web_note']
 MAX_ITEMS = 8                 # per source
@@ -360,12 +361,17 @@ def _thread_words(user, now, local, sender_type, limit, chars):
             # What carried WhatsApp, Gmail or web text is not Confío IA's own words: it stays out (and so needs no
             # mark that a disconnect would erase it by).
             .exclude(metadata__has_any_keys=THIRD_PARTY_MARKS).order_by('-created_at')
-            .values_list('body', 'created_at')[:limit])
+            .values_list('body', 'created_at')[:limit * 4])
     words = []
     for body, at in rows:
         said = _no_long_numbers(service._shown(service._no_codes(service._shown(body, 1200)), chars))
-        if said and not service._reads_as_code(said):
+        # A person's words that read as a code stay out. Confío IA's own replies are not a code someone sent: nearly
+        # every one has «confirma», «verifica» or «clave» and a number (BEP20, C2P, US$1), and dropping them made
+        # «Tu día» call answered questions unanswered (Pedro, Famaya 2026-12-10).
+        if said and (sender_type == 'AGENT' or not service._reads_as_code(said)):
             words.append({'cuando': _ago(at, local), 'hora': _clock(at, local), 'texto': said})
+            if len(words) >= limit:
+                break
     return list(reversed(words))
 
 
@@ -513,6 +519,16 @@ def _post(user, body, tag, marks, connection=None, link=None):
     return message
 
 
+def _just_talked(user, now) -> bool:
+    """Wrote to Confío IA within the hour. Francisco got «Tu día» two minutes after his chat, telling him to top up
+    his first dollars when he just had (2026-12-10): the chat has it, a summary then only repeats it."""
+    from inbox.models import SupportMessage
+    return SupportMessage.objects.filter(conversation__user=user, conversation__account__account_type='personal',
+                                         sender_type='USER',
+                                         created_at__gte=now - QUIET_AFTER_CHAT,
+                                         created_at__lte=now).exists()
+
+
 def _already(user, tag) -> bool:
     from inbox.models import SupportMessage
     return SupportMessage.objects.filter(conversation__user=user, metadata__notice=tag).exists()
@@ -535,6 +551,10 @@ def send(user, now) -> str:
     if not _personal(user) or _banned(user) or _quiet(user):
         _give_up(user, day)  # nobody to write to: no model call, and the Gmail counts are not held for it
         return 'nothing'
+    if _just_talked(user, now):
+        if local.hour == HOURS[-1]:
+            _give_up(user, day)  # none today: the Gmail morning push takes over while it still counts the calendar
+        return 'later'  # mid-conversation: a later hour of their morning
     claim = f'daily-brief-claim:{user.pk}:{day.isoformat()}'
     if not cache.add(claim, 1, 50 * 60):
         return 'later'  # another worker has it this hour
