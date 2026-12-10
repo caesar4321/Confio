@@ -321,7 +321,9 @@ def _need_by_sender(connection, name):
     exact = [need for need, sender, _key in named if sender == wanted]
     if exact:
         # A name is the sender's choice: two addresses under one name ("Banco") are never guessed between.
-        return exact[0] if len({key for need, sender, key in named if sender == wanted}) == 1 else None
+        if len({key for need, sender, key in named if sender == wanted}) != 1:
+            raise MailRefused('source', 'Hay más de un correo con ese nombre. Dime a qué dirección escribo.')
+        return exact[0]
     close = {key: need for need, sender, key in named if sender and wanted in sender}
     return next(iter(close.values())) if len(close) == 1 else None
 
@@ -346,12 +348,19 @@ def prepare(user, instructions, *, need_id=None, about=None, to=None):
         need = connection.needs.filter(pk=need_id).first() if str(need_id).isdigit() else None
         if need is None:
             raise MailRefused('not_found', 'Ese aviso ya no existe.')
-    elif about and not to:
+    source = None
+    if need_id is None and about and not to:
         need = _need_by_sender(connection, about)
         if need is None:
-            raise MailRefused('source', 'No encuentro ese correo. Dime a qué dirección escribo.')
-    draft = compose.create(connection, instructions, to=None if need else to,
-                           source=_handle(connection, need) if need else None)
+            # Named by the first look (her own sent mail, or one in her inbox): answered in its thread.
+            from .first_look import named
+            message_id = named(connection, about)
+            if message_id is None:
+                raise MailRefused('source', 'No encuentro ese correo. Dime a qué dirección escribo.')
+            source = signing.dumps({'g': str(connection.grant), 'm': message_id}, salt=compose._HANDLE_SALT)
+    if need is not None:
+        source = _handle(connection, need)
+    draft = compose.create(connection, instructions, to=None if source else to, source=source)
     if not draft.get('id'):
         raise MailRefused('reconnect', 'Conecta tu Gmail para preparar el correo.')
     asked = _unquoted(text.one_line(instructions, 200))

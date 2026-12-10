@@ -141,7 +141,12 @@ class CompleteAssistantMailConnect(_Result, graphene.Mutation):
     @classmethod
     @login_required
     def mutate(cls, root, info, code, state, verifier):
-        return _run(cls, info, lambda user: {'can_send': oauth.complete(user, code, state, verifier).can_send})
+        def action(user):
+            row = oauth.complete(user, code, state, verifier)
+            from . import first_look
+            first_look.start(user)  # what Confío IA finds, told right away in the conversation
+            return {'can_send': row.can_send}
+        return _run(cls, info, action)
 
 
 class DisconnectAssistantMail(_Result, graphene.Mutation):

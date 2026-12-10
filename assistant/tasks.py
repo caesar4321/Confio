@@ -1,4 +1,8 @@
+import logging
+
 from celery import shared_task
+
+logger = logging.getLogger(__name__)
 
 
 @shared_task(name='assistant.enforce_voice_sessions')
@@ -62,3 +66,18 @@ def gmail_sweep():
 def gmail_sync(connection_id):
     from .gmail import sync
     sync.sync(connection_id)
+
+
+@shared_task(name='assistant.gmail_first_look', soft_time_limit=150, time_limit=180, ignore_result=True)
+def gmail_first_look(connection_id, grant):
+    """Right after a Gmail connect: what Confío IA found in her mail and calendar (gmail.first_look)."""
+    from .gmail import first_look
+    try:
+        return first_look.run(connection_id, grant)
+    except Exception as exc:  # noqa: BLE001 - by type only: a message can quote mail
+        logger.warning('Gmail first look failed: %s', type(exc).__name__)
+        try:
+            first_look.failed(connection_id, grant)
+        except Exception as again:  # noqa: BLE001
+            logger.warning('Gmail first look failure not told: %s', type(again).__name__)
+        return 'failed'
