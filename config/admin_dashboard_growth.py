@@ -268,17 +268,18 @@ def share_cards(w):
         by_product[product] += 1
         by_surface[surface] += 1
 
+    from users.funnel import referral_click_channel  # a typed utm_source never becomes a row of its own
     clicks = Counter()
     for props in FunnelEvent.objects.filter(event_name='referral_link_clicked', created_at__gte=since,
                                             properties__utm_medium='share_card').order_by() \
             .values_list('properties', flat=True):
-        clicks[str((props or {}).get('utm_source') or '?')] += 1
+        clicks[referral_click_channel((props or {}).get('utm_source')) or '?'] += 1
 
     referred = defaultdict(set)
     for user, data in UserReferral.objects.filter(created_at__gte=since, deleted_at__isnull=True,
                                                   attribution_data__utm_medium='share_card').order_by() \
             .values_list('referred_user_id', 'attribution_data'):
-        referred[str((data or {}).get('utm_source') or '?')].add(user)
+        referred[referral_click_channel((data or {}).get('utm_source')) or '?'].add(user)
 
     funded, verified, investors = _cohort_milestones(set().union(*referred.values()) if referred else set())
     rows = []

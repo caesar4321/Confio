@@ -91,3 +91,22 @@ class ShareCardPlacementTests(TestCase):
         self.assertEqual(activation.index('admin/dash/_share_cards.html'),
                          activation.index('admin/dash/_referral_funnel.html') + 1)
         self.assertNotIn('admin/dash/_share_cards.html', pages['community'])
+
+
+class ShareCardChannelLabelTests(TestCase):
+    def test_a_typed_utm_source_folds_into_a_known_row(self):
+        sharer, a, b = make('sharer'), make('a'), make('b')
+        for source in ('"><svg/onload=alert(1)>', 'WhatsApp', ''):
+            FunnelEvent.objects.create(event_name='referral_link_clicked', source_type='referral_link',
+                                       properties={'utm_medium': 'share_card', 'utm_source': source})
+        UserReferral.objects.create(referred_user=a, referrer_user=sharer, referrer_identifier='SHARER',
+                                    attribution_data={'utm_medium': 'share_card', 'utm_source': '<x>'})
+        UserReferral.objects.create(referred_user=b, referrer_user=sharer, referrer_identifier='SHARER',
+                                    attribution_data={'utm_medium': 'share_card', 'utm_source': 'WhatsApp'})
+        with patch.object(growth, '_cohort_milestones', return_value=(set(), set(), set())):
+            data = growth.share_cards(None)['share_cards']
+        rows = {r['label']: r for r in data['rows']}
+        self.assertEqual(set(rows), {'Other', 'Whatsapp', '?', 'All'})
+        self.assertEqual((rows['Other']['clicks'], rows['Other']['signups']), (1, 1))
+        self.assertEqual((rows['Whatsapp']['clicks'], rows['Whatsapp']['signups']), (1, 1))
+        self.assertEqual((rows['All']['clicks'], rows['All']['signups']), (3, 2))

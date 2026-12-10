@@ -516,25 +516,7 @@ class UserReferral(SoftDeleteModel):
                 return
 
             attribution = self.attribution_data or {}
-            click_keys = {
-                'click_id',
-                'session_id',
-                'click_channel',
-                'click_platform',
-                'click_country',
-                'source_type',
-                'invitation_id',
-                'utm_source',
-                'utm_medium',
-                'utm_campaign',
-                'utm_content',
-                'utm_term',
-                'ttclid',
-                'fbclid',
-                'gclid',
-                'signup_ip_address',
-                'signup_user_agent',
-            }
+            from users.funnel import REFERRAL_EVENT_ATTRIBUTION_KEYS as click_keys
             click_properties = {
                 key: str(value)[:255]
                 for key, value in attribution.items()

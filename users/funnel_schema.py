@@ -144,9 +144,12 @@ class TrackFunnelEvent(graphene.Mutation):
             except Exception:
                 properties = {}
 
+        from users.funnel import REFERRAL_CLIENT_EVENTS, REFERRAL_SOURCE_TYPES, plain_token
+        # Referral events are bounded after their check, keeping their ids (bounded_properties).
+        is_referral = plain_token(source_type) in REFERRAL_SOURCE_TYPES or event_name in REFERRAL_CLIENT_EVENTS
         if isinstance(properties, dict):
             try:
-                if len(json.dumps(properties)) > 2048:
+                if not is_referral and len(json.dumps(properties)) > 2048:
                     properties = {'_truncated': True}
             except Exception:
                 properties = {}
@@ -204,6 +207,25 @@ class TrackFunnelEvent(graphene.Mutation):
             # Server-stamped (never the client's word): which pitch the build had.
             from users.paid_offers import app_version
             properties['app_version'] = app_version(getattr(info.context, 'META', {}))
+
+        from users.funnel import (bounded_properties, clean_referral_properties, country_code, opaque_id,
+                                  referral_click_channel)
+        # What a client typed is kept under *_given only by the server, never sent in.
+        properties = {key: value for key, value in properties.items() if not str(key).endswith('_given')}
+        if is_referral:
+            # A referral's channel, as the Worker's clicks: allowlisted, an unknown one kept beside 'other'.
+            given_channel = str(channel or '').strip()
+            channel = referral_click_channel(given_channel)
+            properties = clean_referral_properties(properties)
+            if channel == 'other':
+                properties = {**properties, 'channel_given': given_channel[:64]}
+            properties = bounded_properties(properties)
+        else:
+            channel = plain_token(channel)
+        country = country_code(country)
+        session_id = opaque_id(session_id)
+        source_type = plain_token(source_type)
+        platform = plain_token(platform, 16)
 
         user = getattr(info.context, 'user', None)
         if user is not None and not getattr(user, 'is_authenticated', False):

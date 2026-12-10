@@ -276,12 +276,18 @@ def _normalize_attribution_data(attribution_data, info) -> dict:
         raw = attribution_data
     else:
         raw = {}
+    if not isinstance(raw, dict):
+        raw = {}  # JSON that is not an object ('[1]', '"x"', '5')
 
-    def pick(*keys, max_len=128):
+    def pick(*keys, max_len=128, ad_id=False):
         for key in keys:
             value = raw.get(key)
             if value is not None:
-                value = str(value).strip()
+                value = str(value)
+                if ad_id:
+                    # Whole, spaces included: checked_ids reads a space as the '+' it was.
+                    return value[:max_len] if value.strip() else ''
+                value = value.strip()
                 if value:
                     return value[:max_len]
         return ''
@@ -289,21 +295,24 @@ def _normalize_attribution_data(attribution_data, info) -> dict:
     meta = {
         'click_id': pick('click_id', 'clickId', max_len=64),
         'session_id': pick('session_id', 'sessionId', max_len=64),
-        'click_channel': pick('channel', max_len=32),
+        'click_channel': pick('channel', max_len=64),
         'click_platform': pick('platform', max_len=16),
-        'click_country': pick('country', max_len=2).upper(),
-        'source_type': pick('source_type', 'sourceType', max_len=32),
-        'invitation_id': pick('invitation_id', 'invitationId', max_len=64),
+        'click_country': pick('country', max_len=64),
+        'source_type': pick('source_type', 'sourceType', max_len=64),
+        'invitation_id': pick('invitation_id', 'invitationId', max_len=80),
         'utm_source': pick('utm_source', 'utmSource', max_len=128),
         'utm_medium': pick('utm_medium', 'utmMedium', max_len=128),
         'utm_campaign': pick('utm_campaign', 'utmCampaign', max_len=128),
         'utm_content': pick('utm_content', 'utmContent', max_len=128),
         'utm_term': pick('utm_term', 'utmTerm', max_len=128),
-        'ttclid': pick('ttclid', max_len=256),
-        'fbclid': pick('fbclid', max_len=256),
-        'gclid': pick('gclid', max_len=256),
+        'ttclid': pick('ttclid', max_len=256, ad_id=True),
+        'fbclid': pick('fbclid', max_len=256, ad_id=True),
+        'gclid': pick('gclid', max_len=256, ad_id=True),
         'attach_method': pick('attach_method', 'attachMethod', max_len=64),
     }
+
+    from users.funnel import clean_click_attribution
+    meta = clean_click_attribution(meta)
 
     request = getattr(info, 'context', None)
     meta['signup_ip_address'] = (getattr(request, 'META', {}) or {}).get('REMOTE_ADDR', '')[:64]

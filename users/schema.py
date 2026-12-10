@@ -5495,6 +5495,16 @@ class SubmitReferralRewardClaim(graphene.Mutation):
 		return SubmitReferralRewardClaim(success=True, error=None, tx_id=tx_id)
 
 
+def _influencer_attribution(attribution_data, info) -> dict:
+	"""The app's attribution for an influencer referral, read as SetReferrer reads it
+	(without the signup IP and user agent, which nothing here uses)."""
+	from users.referral_mutations import _normalize_attribution_data
+	data = _normalize_attribution_data(attribution_data, info)
+	data.pop('signup_ip_address', None)
+	data.pop('signup_user_agent', None)
+	return data
+
+
 class CreateInfluencerReferral(graphene.Mutation):
 	class Arguments:
 		referrer_identifier = graphene.String(required=True)
@@ -5529,8 +5539,9 @@ class CreateInfluencerReferral(graphene.Mutation):
 			)
 
 		try:
-			# Clean the referrer identifier (remove @ if present for TikTok usernames)
-			clean_username = referrer_identifier.lstrip('@').strip()
+			# Clean the referrer identifier (remove @ if present for TikTok usernames); a code or nothing.
+			from users.funnel import referral_code
+			clean_username = referral_code(referrer_identifier)
 			
 			if not clean_username:
 				return CreateInfluencerReferral(
@@ -5551,7 +5562,7 @@ class CreateInfluencerReferral(graphene.Mutation):
 				referred_user=user,
 				referrer_identifier=clean_username,
 				status='pending',
-				attribution_data=attribution_data or {}
+				attribution_data=_influencer_attribution(attribution_data, info)
 			)
 			try:
 				from users.funnel import emit_referral_signup_step
