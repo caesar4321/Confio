@@ -58,6 +58,10 @@ LINES = {
                   'datos tuyos. Cuando tenga sus precios te los traigo para que elijas y confirmes.'),
         'ask': '¿Lo hago?',
         'started': 'Listo, ya les estoy escribiendo. Te traigo sus precios para que elijas.',
+        'one_left': ('Hoy me queda 1 mensaje de WhatsApp y un encargo necesita al menos {n} por negocio. No envié '
+                     'nada; prueba mañana.'),
+        'partial': ('{started}\n\nCon los mensajes de WhatsApp que me quedan hoy no alcanza para: {names}. A ellos no '
+                    'les escribí; pídemelo mañana si los quieres.'),
         'failed': 'No pude empezar ahora: {why}',
         'room': ('Hoy puedo escribir a {room} número(s) nuevo(s) más (máximo {cap} al día) y este encargo necesita '
                  '{new}. No envié nada. Pídemelo con menos negocios, o mañana.'),
@@ -83,6 +87,10 @@ LINES = {
                   'outros dados seus. Quando tiver os preços, trago para você escolher e confirmar.'),
         'ask': 'Posso fazer?',
         'started': 'Pronto, já estou escrevendo para eles. Trago os preços para você escolher.',
+        'one_left': ('Hoje me resta 1 mensagem de WhatsApp e um pedido precisa de pelo menos {n} por empresa. Não '
+                     'enviei nada; tente amanhã.'),
+        'partial': ('{started}\n\nAs mensagens de WhatsApp que me restam hoje não dão para: {names}. Para eles não '
+                    'escrevi; peça amanhã se quiser.'),
         'failed': 'Não consegui começar agora: {why}',
         'room': ('Hoje posso escrever para mais {room} número(s) novo(s) (máximo {cap} por dia) e este pedido precisa '
                  'de {new}. Não enviei nada. Peça com menos empresas, ou amanhã.'),
@@ -108,6 +116,10 @@ LINES = {
                   "other details of yours. When I have their prices I'll bring them to you to choose and confirm."),
         'ask': 'Shall I?',
         'started': "Done, I'm writing to them now. I'll bring you their prices to choose from.",
+        'one_left': ("I have 1 WhatsApp message left today and an errand needs at least {n} per business. Nothing "
+                     "was sent; try tomorrow."),
+        'partial': ("{started}\n\nThe WhatsApp messages I have left today don't cover: {names}. I didn't write to "
+                    "them; ask me tomorrow if you want them."),
         'failed': "I couldn't start now: {why}",
         'room': ("Today I can write to {room} more new number(s) (at most {cap} a day) and this errand needs {new}. "
                  "Nothing was sent. Ask me with fewer businesses, or tomorrow."),
@@ -278,7 +290,21 @@ def start(user, data, lang):
         link = service._linked_of(user)
         if len(targets) > allowance:
             raise service.LinkRefused('rate_limited')
-        new = sum(1 for target in targets if not service.known_number(link, target['phone']))
+        targets, left_out = _fitting(user, link, targets)
+        if not targets:
+            # Not even one fits today: said before anything is counted, with the limit that was reached.
+            sends = conf.get('WHATSAPP_LINK_SENDS_PER_DAY')
+            left = max(0, sends - service.claimed(user, 'send'))
+            if left == 0:
+                raise service.LinkRefused('rate_limited', service.LIMIT_WORDS['send'].format(n=sends))
+            if left < SENDS_PER_BUSINESS:
+                raise service.LinkRefused('rate_limited', words['one_left'].format(n=SENDS_PER_BUSINESS))
+            cap = conf.get('WHATSAPP_LINK_NEW_NUMBERS_PER_DAY')
+            room = max(0, cap - service.claimed(user, 'new-number'))
+            raise service.LinkRefused('rate_limited', words['room'].format(room=room, cap=cap, new=len(left_out)))
+        new = sum(1 for target in targets if not target.pop('known', False))
+        for target in left_out:
+            target.pop('known', None)
         _claim_all(user, len(targets), new, words)
     except service.LinkRefused as exc:
         return False, words['failed'].format(why=exc.message), {}
@@ -296,7 +322,38 @@ def start(user, data, lang):
         for index, target in enumerate(targets):
             _queue(errand, target, opener, OPENER_GAP * index + random.randint(2, 8))
     service._track(user.pk, 'errand_started', link, businesses=len(targets))
+    if left_out:
+        return True, words['partial'].format(
+            started=words['started'], names=', '.join(_who(target) for target in left_out)), {}
     return True, words['started'], {}
+
+
+SENDS_PER_BUSINESS = 2
+
+
+def _fitting(user, link, targets):
+    """(kept, left_out): what today's limits leave room for, in the order she approved. Chats she already has never
+    count as new numbers, so they come first; new numbers fill what room there is. Each kept business leaves room for
+    two sends. Writing to
+    fewer than she approved is still within what she approved: who was left out is said."""
+    room_new = max(0, conf.get('WHATSAPP_LINK_NEW_NUMBERS_PER_DAY') - service.claimed(user, 'new-number'))
+    room_send = max(0, conf.get('WHATSAPP_LINK_SENDS_PER_DAY') - service.claimed(user, 'send'))
+    for target in targets:
+        target['known'] = service.known_number(link, target['phone'])
+    kept, left_out = [], []
+    for known_first in (True, False):
+        for target in targets:
+            if target['known'] != known_first:
+                continue
+            # Each business kept leaves room for its first message and at least one more (to ask for a better
+            # price); otherwise it is told who was left out, never a negotiation that stops at once.
+            if SENDS_PER_BUSINESS * (len(kept) + 1) <= room_send and (target['known'] or room_new > 0):
+                kept.append(target)
+                room_new -= 0 if target['known'] else 1
+            else:
+                left_out.append(target)
+    order = {id(target): index for index, target in enumerate(targets)}
+    return sorted(kept, key=lambda t: order[id(t)]), sorted(left_out, key=lambda t: order[id(t)])
 
 
 def _claim_all(user, count, new, words):

@@ -382,7 +382,9 @@ class ErrandTests(ErrandBase):
     def test_a_cap_hit_halfway_gives_back_what_it_took(self):
         from django.core.cache import cache
         belt, _answer = self.propose()
-        with override_settings(WHATSAPP_LINK_SENDS_PER_DAY=1):
+        # Another send took the room between the look and the claims: nothing of this one stays counted.
+        with override_settings(WHATSAPP_LINK_SENDS_PER_DAY=1), \
+                mock.patch('whatsapp_link.service.claimed', return_value=-5):
             _d, _t, extra = errands.confirmed(belt, belt.result.pending_action['data'], 'es')
             done, _text, _extra = extra['deferred']()
         self.assertFalse(done)
@@ -425,11 +427,58 @@ class ErrandTests(ErrandBase):
         with override_settings(WHATSAPP_LINK_NEW_NUMBERS_PER_DAY=1):
             _d, _t, extra = errands.confirmed(belt, belt.result.pending_action['data'], 'es')
             done, text, _extra = extra['deferred']()
+        self.assertTrue(done)                         # one fits: it starts with that one
+        self.assertIn('Listo, ya les estoy escribiendo', text)
+        self.assertIn(f'no alcanza para: Agencia Dos (+{AGENCY_B[:2]}', text)
+        self.assertEqual(WhatsAppDraft.objects.count(), 1)
+        self.assertEqual(list(self.targets(WhatsAppErrand.objects.get())), [AGENCY_A])
+
+    def test_none_fitting_starts_nothing_and_says_so(self):
+        belt, _answer = self.propose()
+        with override_settings(WHATSAPP_LINK_NEW_NUMBERS_PER_DAY=0):
+            _d, _t, extra = errands.confirmed(belt, belt.result.pending_action['data'], 'es')
+            done, text, _extra = extra['deferred']()
         self.assertFalse(done)
-        self.assertIn('Hoy puedo escribir a 1 número(s) nuevo(s) más (máximo 1 al día) y este encargo necesita 2',
-                      text)
+        self.assertIn('Hoy puedo escribir a 0 número(s) nuevo(s) más (máximo 0 al día) y este encargo necesita 2', text)
         self.assertIn('No envié nada', text)
         self.assertFalse(WhatsAppDraft.objects.exists())
+
+    def test_each_business_kept_has_room_to_negotiate(self):
+        belt, _answer = self.propose()
+        with override_settings(WHATSAPP_LINK_SENDS_PER_DAY=3):          # 2 for one business, not 1 each for two
+            _d, _t, extra = errands.confirmed(belt, belt.result.pending_action['data'], 'es')
+            done, text, _extra = extra['deferred']()
+        self.assertTrue(done)
+        self.assertEqual(list(self.targets(WhatsAppErrand.objects.get())), [AGENCY_A])
+        self.assertIn('no alcanza para: Agencia Dos', text)
+
+    def test_with_no_sends_left_it_says_that_limit(self):
+        belt, _answer = self.propose()
+        with override_settings(WHATSAPP_LINK_SENDS_PER_DAY=0):
+            _d, _t, extra = errands.confirmed(belt, belt.result.pending_action['data'], 'es')
+            done, text, _extra = extra['deferred']()
+        self.assertFalse(done)
+        self.assertIn('Hoy ya envié 0 mensajes por tu WhatsApp', text)
+        self.assertFalse(WhatsAppDraft.objects.exists())
+
+    def test_with_one_send_left_it_says_so(self):
+        belt, _answer = self.propose()
+        with override_settings(WHATSAPP_LINK_SENDS_PER_DAY=1), \
+                mock.patch('whatsapp_link.service.claimed', return_value=0):
+            _d, _t, extra = errands.confirmed(belt, belt.result.pending_action['data'], 'es')
+            done, text, _extra = extra['deferred']()
+        self.assertFalse(done)
+        self.assertIn('Hoy me queda 1 mensaje de WhatsApp', text)
+
+    def test_a_chat_she_has_fits_before_new_numbers(self):
+        self.reply(AGENCY_B, 'Hola, tenemos tours', 'IN1')     # the second business already wrote to her
+        belt, _answer = self.propose()
+        with override_settings(WHATSAPP_LINK_NEW_NUMBERS_PER_DAY=0):
+            _d, _t, extra = errands.confirmed(belt, belt.result.pending_action['data'], 'es')
+            done, text, _extra = extra['deferred']()
+        self.assertTrue(done)
+        self.assertEqual(list(self.targets(WhatsAppErrand.objects.get())), [AGENCY_B])
+        self.assertIn('Agencia Uno', text)
 
     def test_a_number_she_already_wrote_to_is_not_new(self):
         from django.core.cache import cache
