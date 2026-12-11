@@ -509,6 +509,24 @@ class ErrandTests(ErrandBase):
         today = timezone.now().date().isoformat()
         self.assertIsNone(cache.get(f'whatsapp-link:send:{self.user.pk}:{today}'))
 
+    def test_the_question_marks_a_business_she_already_wrote_to(self):
+        made = service.create_draft(self.user, phone=f'+{AGENCY_A}', body='Hola, una consulta')
+        service.send_draft(self.user, made['id'], made['display_hash'])
+        service.send(made['id'])
+        belt, answer = self.propose()
+        question = answer['pregunta_enviada']
+        self.assertIn(f'Agencia Uno (+{AGENCY_A[:2]}', question)
+        line_a = next(line for line in question.splitlines() if 'Agencia Uno' in line)
+        line_b = next(line for line in question.splitlines() if 'Agencia Dos' in line)
+        self.assertIn('ya tienes un chat con este número', line_a)
+        self.assertNotIn('ya tienes un chat', line_b)
+        self.assertEqual(len(answer['ya_tiene_chat_con']), 1)
+        self.assertEqual(belt.result.whatsapp_read, str(self.link.grant))   # erased with the link
+
+    def test_a_question_with_no_chat_she_has_is_not_marked_as_read(self):
+        belt, _answer = self.propose()
+        self.assertIsNone(getattr(belt.result, 'whatsapp_read', None))
+
     def test_a_card_to_a_chat_she_has_is_not_a_new_number(self):
         from django.core.cache import cache
         self.reply(AGENCY_A, 'Hola, ¿le interesa el tour?', 'IN1')        # the business wrote first

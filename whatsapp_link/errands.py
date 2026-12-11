@@ -51,6 +51,7 @@ OPEN = (WRITING, WAITING, TALKING)
 LINES = {
     'es': {
         'intro': 'Les escribo por WhatsApp y negocio por ti con:',
+        'known': ' — ya tienes un chat con este número',
         'first': 'Primer mensaje:',
         'goal': 'Busco:',
         'share': 'De ti solo cuento:',
@@ -80,6 +81,7 @@ LINES = {
     },
     'pt': {
         'intro': 'Eu escrevo no WhatsApp e negocio por você com:',
+        'known': ' — você já tem uma conversa com este número',
         'first': 'Primeira mensagem:',
         'goal': 'Procuro:',
         'share': 'Sobre você só conto:',
@@ -109,6 +111,7 @@ LINES = {
     },
     'en': {
         'intro': "I'll write on WhatsApp and negotiate for you with:",
+        'known': ' — you already have a chat with this number',
         'first': 'First message:',
         'goal': "I'm looking for:",
         'share': 'About you I only say:',
@@ -242,15 +245,34 @@ def propose(belt, businesses=None, goal=None, share=None, text=None, own_words=(
     lang = confirm.language(said)
     words = LINES[_lang(lang)]
     allowance = conf.get('WHATSAPP_LINK_ERRAND_MESSAGES')
-    lines = [words['intro'], *[f'• {_who(target)}' for target in targets], '',
+    # Chats she already has (she wrote to them, or they to her) are marked by code: she sees it before her yes.
+    known = _known_of(belt, targets)
+    lines = [words['intro'],
+             *[f"• {_who(target)}{words['known'] if target['phone'] in known else ''}" for target in targets], '',
              f"{words['first']} «{opener}»", '', f"{words['goal']} {goal}"]
     if share:
         lines.append(f"{words['share']} {share}")
     lines += ['', words['rules'].format(n=allowance), '', words['ask']]
-    return confirm.ask(belt.result, 'errand', '\n'.join(lines),
+    asked = confirm.ask(belt.result, 'errand', '\n'.join(lines),
                        {'targets': targets, 'goal': goal, 'share': share, 'text': opener, 'said': _tokens(said),
                         'allowance': allowance},
                        lang if lang in ('es', 'pt', 'en') else 'es')
+    if known and isinstance(asked, dict):
+        asked['ya_tiene_chat_con'] = [_who(target) for target in targets if target['phone'] in known]
+    return asked
+
+
+def _known_of(belt, targets) -> set:
+    try:
+        link = service._linked_of(belt.viewer.user)
+        known = {target['phone'] for target in targets if service.known_number(link, target['phone'])}
+        if known:
+            # The question now says something learned from her WhatsApp: it goes with that link, as an answer that
+            # read her chats does (assistant.service, whatsapp_link.chat.erase).
+            belt.result.whatsapp_read = str(link.grant)
+        return known
+    except Exception:  # noqa: BLE001 - unmarked is how it was before; the question still shows every number
+        return set()
 
 
 def confirmed(belt, data, lang):
