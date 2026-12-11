@@ -175,7 +175,7 @@ func TestPastKeepsOnlyRecentOneToOneText(t *testing.T) {
 				Messages: []*waHistorySync.HistorySyncMsg{webText("L1", recent, false, "hola desde lid")}},
 		},
 	}
-	rows := past(context.Background(), parseWeb, func(types.MessageInfo) string { return "+0" }, blob, now, "59170000009")
+	rows := past(context.Background(), parseWeb, func(types.MessageInfo) string { return "+0" }, nil, blob, now, "59170000009")
 	got := map[string]map[string]any{}
 	for _, row := range rows {
 		got[row["id"].(string)] = row
@@ -191,7 +191,7 @@ func TestPastKeepsOnlyRecentOneToOneText(t *testing.T) {
 		t.Fatalf("lid row %v", got["L1"])
 	}
 	push := &waHistorySync.HistorySync{SyncType: waHistorySync.HistorySync_PUSH_NAME.Enum(), Conversations: blob.Conversations}
-	if len(past(context.Background(), parseWeb, func(types.MessageInfo) string { return "" }, push, now)) != 0 {
+	if len(past(context.Background(), parseWeb, func(types.MessageInfo) string { return "" }, nil, push, now)) != 0 {
 		t.Fatal("a push-name blob is not messages")
 	}
 }
@@ -234,7 +234,7 @@ func TestBusinessSendersAreMarked(t *testing.T) {
 		},
 	}
 	got := map[string]any{}
-	for _, row := range past(ctx, parseWeb, named, blob, now) {
+	for _, row := range past(ctx, parseWeb, named, nil, blob, now) {
 		got[row["id"].(string)] = row["business"]
 	}
 	if got["B1"] != "api" || got["C1"] != "app" || got["P1"] != "" {
@@ -698,5 +698,74 @@ func TestReadOfNamesTheChatByItsNumber(t *testing.T) {
 	}
 	if _, ok := readOf(pn, types.EmptyJID, time.Time{}, none); ok {
 		t.Fatal("no time, nothing")
+	}
+}
+
+func TestALidChatTakesTheNumberTheStoreKnows(t *testing.T) {
+	pn := types.NewJID("59170000001", types.DefaultUserServer)
+	lid := types.NewJID("123456789", types.HiddenUserServer)
+	known := func(j types.JID) types.JID {
+		if j == lid {
+			return pn
+		}
+		return types.EmptyJID
+	}
+	theirs := types.MessageInfo{MessageSource: types.MessageSource{Chat: lid, Sender: lid}, ID: "A",
+		Timestamp: time.Unix(1700000000, 0)}
+	withNumber(&theirs, known)
+	data, ok := incoming(context.Background(), named, message(theirs, "¿me confirmas?"), "59170000009")
+	if !ok || data["chat"] != pn.String() || data["lid"] != lid.String() {
+		t.Fatalf("the contact's message goes by the number: %v %v", data, ok)
+	}
+	mine := types.MessageInfo{MessageSource: types.MessageSource{Chat: lid, Sender: types.NewJID("987", types.HiddenUserServer),
+		IsFromMe: true, SenderAlt: types.NewJID("59170000009", types.DefaultUserServer)}, ID: "B", Timestamp: time.Unix(1700000100, 0)}
+	withNumber(&mine, known)
+	if data, ok := incoming(context.Background(), named, message(mine, "sí"), "59170000009", "987"); !ok || data["chat"] != pn.String() {
+		t.Fatalf("her answer is the same chat, never her own number: %v %v", data, ok)
+	}
+	unknown := types.MessageInfo{MessageSource: types.MessageSource{Chat: lid, Sender: lid}, ID: "C", Timestamp: time.Unix(1700000000, 0)}
+	withNumber(&unknown, func(types.JID) types.JID { return types.EmptyJID })
+	if data, _ := incoming(context.Background(), named, message(unknown, "hola"), ""); data["chat"] != lid.String() {
+		t.Fatalf("no number known: the LID: %v", data)
+	}
+}
+
+func TestAnsweredTellsOnlyTheChatOfHerAnswerWithoutWords(t *testing.T) {
+	mine := person("59171234567")
+	mine.IsFromMe = true
+	mine.Sender = types.NewJID("59170000009", types.DefaultUserServer)
+	voice := &events.Message{Info: mine, Message: &waE2E.Message{AudioMessage: &waE2E.AudioMessage{PTT: proto.Bool(true)}}}
+	data, ok := answeredOf(voice, "59170000009")
+	if !ok || data["chat"] != "59171234567@s.whatsapp.net" || data["at"] != mine.Timestamp.Unix() || len(data) != 2 {
+		t.Fatalf("a voice note answers, with nothing of it: %v %v", data, ok)
+	}
+	byNumber := mine
+	byNumber.RecipientAlt = types.NewJID("555", types.HiddenUserServer)
+	if data, ok := answeredOf(&events.Message{Info: byNumber, Message: voice.Message}, "59170000009"); !ok ||
+		data["lid"] != "555@lid" || data["chat"] != "59171234567@s.whatsapp.net" {
+		t.Fatalf("a chat named by its number keeps the LID alongside: %v %v", data, ok)
+	}
+	if data, _ := incoming(context.Background(), named, message(byNumber, "sí"), "59170000009"); data["lid"] != "555@lid" {
+		t.Fatalf("her text too: %v", data)
+	}
+	like := &events.Message{Info: mine, Message: &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: proto.String("👍")}}}
+	if _, ok := answeredOf(like, "59170000009"); !ok {
+		t.Fatal("a reaction answers")
+	}
+	undone := &events.Message{Info: mine, Message: &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: proto.String("")}}}
+	deleted := &events.Message{Info: mine, Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{}}}
+	theirs := &events.Message{Info: person("59171234567"), Message: voice.Message}
+	self := mine
+	self.Chat = self.Sender
+	group := mine
+	group.IsGroup = true
+	for name, evt := range map[string]*events.Message{
+		"reaction taken back": undone, "deletion": deleted, "theirs": theirs,
+		"her own chat":        {Info: self, Message: voice.Message},
+		"group":               {Info: group, Message: voice.Message},
+	} {
+		if _, ok := answeredOf(evt, "59170000009"); ok {
+			t.Fatalf("%s is no answer", name)
+		}
 	}
 }

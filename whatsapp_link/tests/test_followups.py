@@ -161,6 +161,58 @@ class FollowupTests(LinkTestBase):
         notice.refresh_from_db()
         self.assertIsNotNone(notice.resolved_at)
 
+    def answered_event(self, at, **data):
+        service._on_event({'link': str(self.link.pk), 'grant': str(self.link.grant), 'kind': 'answered',
+                           'data': {'at': int(at.timestamp()), **data}})
+
+    def test_a_voice_note_sticker_or_reaction_of_hers_settles_it(self):
+        # 2026-12-11: answered chats (a voice note, a sticker, a 👍) were reminded as still waiting.
+        notice = self.notice()
+        self.answered_event(TOLD + timedelta(hours=1), chat=JID)
+        self.assertEqual(followups.run(TOLD + timedelta(hours=3)), 0)
+        self.assertEqual(self.posts(), [])
+        self.pushes.assert_not_called()
+        notice.refresh_from_db()
+        self.assertIsNotNone(notice.resolved_at)
+
+    def test_her_answer_by_the_lid_settles_a_notice_kept_under_the_lid(self):
+        # The contact's messages kept under the LID, her answer named by the number with the LID alongside.
+        notice = self.notice(jid='123456@lid', phone='')
+        self.answered_event(TOLD + timedelta(hours=1), chat=JID, lid='123456@lid')
+        self.assertEqual(followups.run(TOLD + timedelta(hours=3)), 0)
+        notice.refresh_from_db()
+        self.assertIsNotNone(notice.resolved_at)
+
+    def test_her_text_by_the_lid_settles_it_too(self):
+        notice = self.notice(jid='123456@lid', phone='')
+        service._on_event({'link': str(self.link.pk), 'grant': str(self.link.grant), 'kind': 'message', 'data': {
+            'chat': JID, 'lid': '123456@lid', 'id': 'M1', 'text': 'ya te mando', 'from_me': True,
+            'at': int((TOLD + timedelta(hours=1)).timestamp())}})
+        self.assertEqual(followups.run(TOLD + timedelta(hours=3)), 0)
+        notice.refresh_from_db()
+        self.assertIsNotNone(notice.resolved_at)
+
+    def test_her_answer_that_comes_with_history_settles_it(self):
+        notice = self.notice()
+        self.link.linked_at = TOLD - timedelta(days=1)
+        self.link.save(update_fields=['linked_at'])
+        service._on_event({'link': str(self.link.pk), 'grant': str(self.link.grant), 'kind': 'history', 'data': {
+            'messages': [{'answered': True, 'chat': JID, 'at': int((TOLD + timedelta(hours=1)).timestamp())}]}})
+        self.assertFalse(WhatsAppInbox.objects.filter(link=self.link).exists())  # only when, nothing kept
+        self.assertEqual(followups.run(TOLD + timedelta(hours=3)), 0)
+        notice.refresh_from_db()
+        self.assertIsNotNone(notice.resolved_at)
+
+    def test_an_answer_before_it_another_chat_or_garbage_does_not(self):
+        self.notice()
+        self.answered_event(TOLD - timedelta(hours=1), chat=JID)  # before the message
+        self.answered_event(TOLD + timedelta(hours=1), chat='5919@s.whatsapp.net')  # another chat
+        for at in (float('nan'), -5, 'x', True):
+            service._answered(self.link, {'chat': JID, 'at': at})
+        service._on_event({'link': str(self.link.pk), 'grant': '00000000-0000-4000-8000-000000000000',
+                           'kind': 'answered', 'data': {'chat': JID, 'at': int((TOLD + timedelta(hours=1)).timestamp())}})
+        self.assertEqual(followups.run(TOLD + timedelta(hours=3)), 1)
+
     def test_a_business_is_never_reminded_but_still_settles(self):
         # A shop's payment (Carlos's BCP and Entel Perú bots never get a notice at all, service._store).
         notice = self.notice(kind='payment', business='app')

@@ -231,8 +231,11 @@ func (b *bridge) handle(d *device, raw any) {
 		if d.client.Store.ID != nil {
 			own = append(own, d.client.Store.ID.User)
 		}
+		withNumber(&evt.Info, d.number(ctx))
 		if data, ok := incoming(ctx, func(info types.MessageInfo) string { return nameOf(ctx, d.client, info) }, evt, own...); ok {
 			b.enqueue(ctx, d.link, d.grant, "message", data)
+		} else if data, ok := answeredOf(evt, own...); ok {
+			b.enqueue(ctx, d.link, d.grant, "answered", data)
 		}
 	case *events.HistorySync:
 		b.mu.Lock()
@@ -246,7 +249,7 @@ func (b *bridge) handle(d *device, raw any) {
 			own = append(own, d.client.Store.ID.User)
 		}
 		rows := past(ctx, d.client.ParseWebMessage, func(info types.MessageInfo) string { return nameOf(ctx, d.client, info) },
-			evt.Data, time.Now(), own...)
+			d.number(ctx), evt.Data, time.Now(), own...)
 		for start := 0; start < len(rows); start += historyBatch {
 			end := min(start+historyBatch, len(rows))
 			b.enqueue(ctx, d.link, d.grant, "history", map[string]any{"messages": rows[start:end]})
@@ -303,15 +306,19 @@ func (b *bridge) read(ctx context.Context, d *device, chat, alt types.JID, at ti
 	if d.client.Store.ID != nil {
 		own = append(own, d.client.Store.ID.User)
 	}
-	number := func(lid types.JID) types.JID {
+	if data, ok := readOf(chat, alt, at, d.number(ctx), own...); ok {
+		b.enqueue(ctx, d.link, d.grant, "read", data)
+	}
+}
+
+// number: the phone number the store knows for a LID, or EmptyJID.
+func (d *device) number(ctx context.Context) func(types.JID) types.JID {
+	return func(lid types.JID) types.JID {
 		pn, err := d.client.Store.LIDs.GetPNForLID(ctx, lid)
 		if err != nil {
 			return types.EmptyJID
 		}
 		return pn
-	}
-	if data, ok := readOf(chat, alt, at, number, own...); ok {
-		b.enqueue(ctx, d.link, d.grant, "read", data)
 	}
 }
 

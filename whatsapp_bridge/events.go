@@ -241,28 +241,99 @@ func incoming(ctx context.Context, nameFn func(types.MessageInfo) string, evt *e
 	if runes := []rune(text); len(runes) > 1000 {
 		text = string(runes[:1000])
 	}
+	chat := chatOf(info, own...)
 	phone := ""
-	if info.Chat.Server == types.DefaultUserServer {
-		phone = info.Chat.User
-	} else if info.SenderAlt.Server == types.DefaultUserServer {
-		phone = info.SenderAlt.User
+	if chat.Server == types.DefaultUserServer {
+		phone = chat.User // the other person's number, never hers
 	}
-	// One chat, one id: the phone-number form when WhatsApp gives it, so her messages and the contact's (which may
-	// be addressed by LID on one side) are the same conversation.
-	chat := info.Chat.ToNonAD()
-	if chat.Server == types.HiddenUserServer {
-		for _, alt := range []types.JID{info.SenderAlt, info.RecipientAlt} {
-			if alt.Server == types.DefaultUserServer && (!info.IsFromMe || alt.User != info.Sender.User) {
-				chat = alt.ToNonAD()
-				break
-			}
-		}
-	}
-	return map[string]any{
+	data := map[string]any{
 		"chat": chat.String(), "name": name, "phone": phone, "text": text,
 		"id": string(info.ID), "at": info.Timestamp.Unix(), "from_me": info.IsFromMe,
 		"business": businessOf(info),
-	}, true
+	}
+	if lid := lidOf(info, own...); !lid.IsEmpty() {
+		data["lid"] = lid.String() // Django matches either form, as it does a read's
+	}
+	return data, true
+}
+
+// chatOf: one chat, one id: the phone-number form when WhatsApp gives it (withNumber fills it from the store), so
+// her messages and the contact's (which may be addressed by LID on one side) are the same conversation. Never her
+// own number.
+func chatOf(info types.MessageInfo, own ...string) types.JID {
+	chat := info.Chat.ToNonAD()
+	if alt := otherAlt(info); chat.Server == types.HiddenUserServer && alt.Server == types.DefaultUserServer &&
+		alt.User != "" && !slices.Contains(own, alt.User) {
+		return alt.ToNonAD()
+	}
+	return chat
+}
+
+// lidOf: the other person's LID, whichever side WhatsApp names it on (the chat, or alongside a number), or EmptyJID.
+func lidOf(info types.MessageInfo, own ...string) types.JID {
+	for _, jid := range []types.JID{info.Chat, otherAlt(info)} {
+		if jid.Server == types.HiddenUserServer && jid.User != "" && !slices.Contains(own, jid.User) {
+			return jid.ToNonAD()
+		}
+	}
+	return types.EmptyJID
+}
+
+// otherAlt: the other person's number form, as WhatsApp sends it alongside a LID: the sender's on their message,
+// the recipient's on hers (her own SenderAlt is her number, never the chat).
+func otherAlt(info types.MessageInfo) types.JID {
+	if info.IsFromMe {
+		return info.RecipientAlt
+	}
+	return info.SenderAlt
+}
+
+// withNumber: a chat WhatsApp names by its LID with no number alongside gets the number the store knows for that
+// LID, so the contact's messages and hers land in the same chat (Julian's link, 2026-12-11: a contact's messages
+// under the LID, his replies under the number, every reply missed and "sigue esperando tu respuesta" pushed).
+func withNumber(info *types.MessageInfo, number func(types.JID) types.JID) {
+	if number == nil || info.Chat.Server != types.HiddenUserServer {
+		return
+	}
+	if otherAlt(*info).Server == types.DefaultUserServer {
+		return // WhatsApp gave it
+	}
+	pn := number(info.Chat.ToNonAD())
+	if pn.Server != types.DefaultUserServer || pn.User == "" {
+		return
+	}
+	info.RecipientAlt = pn.ToNonAD()
+	if !info.IsFromMe {
+		info.SenderAlt = pn.ToNonAD()
+	}
+}
+
+// answeredOf: she answered a one-to-one chat on her phone with something incoming() does not pass on (a voice note,
+// a sticker, a photo without words, a reaction, a code): only the chat and when, never what it was. Django settles
+// "espera tu respuesta" with it.
+func answeredOf(evt *events.Message, own ...string) (map[string]any, bool) {
+	info := evt.Info
+	m := evt.Message
+	if !info.IsFromMe || info.IsGroup || evt.IsEdit || m == nil || info.Timestamp.IsZero() ||
+		(info.Chat.Server != types.DefaultUserServer && info.Chat.Server != types.HiddenUserServer) {
+		return nil, false
+	}
+	// Something she sent the person (a reaction taken back, a deletion or a key share is no answer).
+	if m.GetReactionMessage().GetText() == "" && m.GetAudioMessage() == nil && m.GetStickerMessage() == nil &&
+		m.GetImageMessage() == nil && m.GetVideoMessage() == nil && m.GetPtvMessage() == nil &&
+		m.GetDocumentMessage() == nil && m.GetLocationMessage() == nil && m.GetContactMessage() == nil &&
+		m.GetConversation() == "" && m.GetExtendedTextMessage().GetText() == "" {
+		return nil, false
+	}
+	chat := chatOf(info, own...)
+	if info.Chat.User == info.Sender.User || slices.Contains(own, info.Chat.User) || slices.Contains(own, chat.User) {
+		return nil, false // her chat with herself
+	}
+	data := map[string]any{"chat": chat.String(), "at": info.Timestamp.Unix()}
+	if lid := lidOf(info, own...); !lid.IsEmpty() {
+		data["lid"] = lid.String()
+	}
+	return data, true
 }
 
 // readOf: the chat she read, by its number as incoming() names it (a LID resolved to its number), and when. Only a
@@ -323,8 +394,8 @@ type webParser func(types.JID, *waWeb.WebMessageInfo) (*events.Message, error)
 // filtered exactly as incoming() filters a new message (groups, status, channels, her own chat, no text, codes:
 // never). Django keeps them to be asked about; only one written after the link is looked at (and may be told),
 // as a new message would have been.
-func past(ctx context.Context, parse webParser, nameFn func(types.MessageInfo) string, blob *waHistorySync.HistorySync,
-	now time.Time, own ...string) []map[string]any {
+func past(ctx context.Context, parse webParser, nameFn func(types.MessageInfo) string, lookup func(types.JID) types.JID,
+	blob *waHistorySync.HistorySync, now time.Time, own ...string) []map[string]any {
 	if blob == nil || blob.GetSyncType() == waHistorySync.HistorySync_PUSH_NAME {
 		return nil
 	}
@@ -365,6 +436,7 @@ func past(ctx context.Context, parse webParser, nameFn func(types.MessageInfo) s
 					evt.Info.SenderAlt = number
 				}
 			}
+			withNumber(&evt.Info, lookup)
 			named := func(info types.MessageInfo) string {
 				if saved != "" {
 					return saved // the chat as her phone names it: the contacts may not be synced yet
@@ -372,6 +444,9 @@ func past(ctx context.Context, parse webParser, nameFn func(types.MessageInfo) s
 				return nameFn(info)
 			}
 			if data, ok := incoming(ctx, named, evt, own...); ok {
+				out = append(out, data)
+			} else if data, ok := answeredOf(evt, own...); ok {
+				data["answered"] = true // that she answered, never what: Django keeps only the time
 				out = append(out, data)
 			}
 		}

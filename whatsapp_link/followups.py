@@ -11,8 +11,8 @@ push on arrival only repeated WhatsApp's own notification). Told in her conversa
   same chat (moved, cancelled) replaces it.
 - Everything else is gathered in «Tu día» (assistant.daily_brief).
 
-Right before a reminder of a wait, her chat is checked: a message of hers after it (written on her phone, or sent
-from Confío's card and kept as hers), a reply sent or of unknown outcome, or a newer told message of that chat settles
+Right before a reminder of a wait, her chat is checked: a message of hers after it (written on her phone, any kind:
+a voice note, a sticker or a reaction too; or sent from Confío's card and kept as hers), a reply sent or of unknown outcome, or a newer told message of that chat settles
 it for good. A business is never waited on (service._store), only settled. Never a burst: per person and run ONE
 message with ONE push, at most PER_DAY reminders of waits and DUE_PER_DAY of dates a day; only people with something
 due now take one of a run's PER_RUN places.
@@ -71,6 +71,9 @@ def replied(link, notice, data) -> bool:
     if not jid and not phone:
         return False
     since = _message_time(data, notice.created_at)  # the newest message the notice told
+    # Anything of hers in that chat after it: a voice note, a sticker, a reaction count as much as words.
+    if jid and service.answered_at(link, jid) > since.timestamp():
+        return True
     if jid:
         # Hers in that chat, by each message's own time (a row's arrival can lag it, or come from history).
         mine = WhatsAppInbox.objects.filter(link=link, chat_key=service._chat_key(link, jid), from_me=True,

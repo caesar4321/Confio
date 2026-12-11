@@ -670,6 +670,8 @@ def _on_event(event):
         _past(link, data)
     elif kind == 'read':
         _read(link, data)
+    elif kind == 'answered':
+        _answered(link, data)
 
 
 def _queue_logout(link_id, grant):
@@ -745,6 +747,8 @@ def _arrived(link, data):
             logger.warning('WhatsApp errand did not take a message: %s', type(exc).__name__)
     if made and not from_me:
         _queue_sync(link.pk)
+    if from_me:
+        _answered(link, data)
 
 
 HISTORY_PER_EVENT = 500
@@ -777,6 +781,13 @@ def _past(link, data):
     for item in items[:HISTORY_PER_EVENT]:
         if not isinstance(item, dict):
             continue
+        if item.get('answered') is True or item.get('from_me') is True:
+            # Her answer after the link (a voice note, a sticker, a reaction: only when) settles a wait like a live one.
+            at = item.get('at')
+            if isinstance(at, (int, float)) and not isinstance(at, bool) and at >= linked:
+                _answered(link, item)
+            if item.get('answered') is True:
+                continue
         row = {'name': str(item.get('name') or '')[:MAX_NAME], 'preview': str(item.get('text') or '')[:1000]}
         chat_id = str(item.get('chat') or '')
         try:
@@ -1198,6 +1209,35 @@ READS_ON = 30 * 86400  # how long one read receipt shows this link's bridge send
 
 def _read_key(link, chat_id):
     return f'whatsapp-link:read:{_chat_key(link, chat_id)}'
+
+
+def _answered_key(link, chat_id):
+    return f'whatsapp-link:answered:{_chat_key(link, chat_id)}'
+
+
+ANSWERED_FOR = 3 * 86400  # longer than any wait is followed up (followups.SETTLE_WINDOW)
+
+
+def _answered(link, data):
+    """She wrote in a chat on her phone (a voice note, a sticker, a photo, a reaction: the bridge passes on only that
+    she did and when; or a text, kept as a message too). Kept by the chat's number and its LID, so a notice of either
+    form is settled by it (founder 2026-12-11: answered chats were reminded as still waiting)."""
+    chats = {str(value) for value in (data.get('chat'), data.get('lid')) if isinstance(value, str) and value}
+    at = data.get('at')
+    if (link.state != WhatsAppLink.State.LINKED or not chats or isinstance(at, bool)
+            or not isinstance(at, (int, float)) or not math.isfinite(at) or at <= 0):
+        return
+    at = min(float(at), timezone.now().timestamp())
+    for chat_id in chats:
+        key = _answered_key(link, chat_id)
+        if at > (cache.get(key) or 0):
+            cache.set(key, at, ANSWERED_FOR)
+
+
+def answered_at(link, chat_id):
+    """When she last wrote in that chat on her phone (any kind of message), as a timestamp, or 0."""
+    value = cache.get(_answered_key(link, chat_id)) if chat_id else None
+    return value if isinstance(value, (int, float)) else 0
 
 
 def reads_known(link) -> bool:
