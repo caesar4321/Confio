@@ -846,6 +846,9 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         metadata['gmail_follow'] = True
     if result.rule_proposal:
         metadata['rule_proposal'] = result.rule_proposal
+    if result.pending_action:
+        # The server asked her a question a payment or a card waits on: «Tu día» never brings it up again.
+        metadata['asked'] = True
     if result.payment_intent:
         # Only the id: the app draws the card from the server's row
         # (assistantPaymentIntent), never from this reply's text.
@@ -1191,6 +1194,8 @@ def _answer_to_question(conversation, viewer, user_message, turn, pending, answe
                 metadata['refused_code'] = extra['refused_code']     # the code this answered (sends._warned)
             if extra.get('rule_proposal'):
                 metadata['rule_proposal'] = extra['rule_proposal']     # the proposal they review and sign
+            if extra.get('ask_again'):
+                metadata['asked'] = True     # «Tu día» never brings it up again
             reply = _append(conversation, sender_type='AGENT', body=text, metadata=metadata)
         if made and not extra.get('payment_intent'):
             _retire_unshown(made)

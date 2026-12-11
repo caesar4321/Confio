@@ -20,7 +20,7 @@ import logging
 import random
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.core.cache import cache
@@ -37,6 +37,9 @@ QUIET_AFTER_CHAT = timedelta(hours=1)  # no «Tu día» this soon after they wro
 THIRD_PARTY_MARKS = ['whatsapp', 'gmail', 'whatsapp_read', 'gmail_read', 'whatsapp_follow', 'gmail_follow',
                      'web_note']
 MAX_ITEMS = 8                 # per source
+OFFER_DAYS = 3                # an offer of Confío IA she never answered, this recent: brought up once
+# Replies before this carry no 'asked' mark (a payment question the server asked): none of them is an offer.
+OFFERS_SINCE = datetime(2026, 12, 11, 14, 0, tzinfo=dt_timezone.utc)
 TRIES = 3                     # failed writes in a morning before the Gmail counts take over again
 RUN_SECONDS = 25 * 60
 TITLE = 'Tu día · Confío IA'
@@ -71,6 +74,14 @@ INSTRUCTIONS = (
     'sobre esa orden; nunca digas que falta reenviarla ni que alguien le avisará. '
     'Nunca digas que el equipo de Confío hará algo o le escribirá. '
     'Nunca repitas lo que ya dijo "ultimo_resumen" si no hay nada nuevo. '
+    '"oferta_sin_respuesta" es lo último que Confío IA le ofreció o le preguntó, y ella no contestó. Si es algo '
+    'concreto que puedes hacer por ella (avisarle o recordarle algo, responderle a alguien, buscarle algo) y sigue '
+    'teniendo sentido hoy (no lo hizo ya según "lo_que_hizo", no pasó su fecha), termina con una sola frase corta '
+    'que lo retome sin presionar, como "Si todavía quieres que le responda a Carlos, solo dime."; es una oferta '
+    'tuya, no una tarea de ella: no digas que quedó pendiente ni que alguien espera si los datos no lo dicen, y '
+    'nunca la repitas tal cual ni insistas. Nunca retomes un envío, pago, recarga, compra o reserva: eso se hace '
+    'solo cuando ella lo vuelve a pedir. Si era un saludo, una pregunta general o ya no aplica, ignórala. Por sí sola vale un '
+    'mensaje corto solo si es concreta y sigue en pie. '
     'contar: false si no hay nada nuevo o útil que valga un mensaje hoy (entonces push y mensaje vacíos); un saludo '
     'sin contenido nunca vale. También false si "sus_palabras" solo trae preguntas que "tus_respuestas" ya contestó '
     'y no queda nada pendiente para hoy o mañana (lo que dijo que haría, un pago, un viaje, algo sin resolver), y no '
@@ -398,9 +409,63 @@ def _last_brief(user, tag):
     return row[0], {mark: True for mark in ('whatsapp', 'gmail') if (row[1] or {}).get(mark)}
 
 
+def _open_offer(user, now, local):
+    """(message id, {'cuando', 'hora', 'texto'}) of Confío IA's last own words when they asked or offered something
+    and she never wrote after them; (None, None) otherwise. Once: an offer a brief already carried is never brought up
+    again. Pickle's «If you still want me to put your renewal on your calendar, just say the word» (2026-12-11):
+    Confío IA offered and then never came back to it."""
+    from inbox.models import SupportMessage
+    from whatsapp_link import service
+    from .service import is_human_mode
+    # The thread «Tu día» posts to (_post): the personal account #0.
+    thread = SupportMessage.objects.filter(conversation__user=user, conversation__account__account_type='personal',
+                                           conversation__account__account_index=0,
+                                           conversation__account__deleted_at__isnull=True,
+                                           created_at__gte=now - timedelta(days=OFFER_DAYS), created_at__lte=now)
+    last_user = thread.filter(sender_type='USER').order_by('-created_at').values_list('created_at', flat=True).first()
+    # Confío IA's own reply only: never a person of the team, a team notice, a line the phone relayed or a limit.
+    row = (thread.filter(sender_type='AGENT', sender_user__isnull=True, metadata__ai=True,
+                         created_at__gte=OFFERS_SINCE).exclude(body='')
+           .exclude(metadata__has_any_keys=THIRD_PARTY_MARKS + ['daily_brief', 'notice', 'client_reported', 'limit',
+                                                                'lead_part', 'asked', 'payment_intent',
+                                                                'rule_proposal'])
+           .order_by('-created_at').values_list('pk', 'body', 'created_at', 'metadata', 'conversation').first())
+    if row is None:
+        return None, None
+    pk, body, at, metadata, conversation_id = row
+    # A card still on screen asks by itself (a payment to confirm, a draft to send): «Tu día» never pushes it.
+    if (metadata or {}).get('actions') or (last_user is not None and last_user >= at):
+        return None, None
+    # Kept apart from the brief too: a disconnect erases the brief, never what it already brought up.
+    if cache.get(_offer_key(pk)) or SupportMessage.objects.filter(conversation__user=user,
+                                                                  metadata__offer_followed=pk).exists():
+        return None, None
+    from inbox.models import SupportConversation
+    try:
+        if is_human_mode(SupportConversation.objects.get(pk=conversation_id)):
+            return None, None   # the team has the thread
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001 - unknown: no offer, the brief goes on without it
+        logger.warning('Daily brief human-mode check failed: %s', type(exc).__name__)
+        return None, None
+    # The question closes a reply: read its end.
+    said = service._no_codes(service._shown(body[-1200:], 1200))
+    if '?' not in said:
+        return None, None
+    said = _no_long_numbers(said)
+    if len(said) > 300:
+        said = '…' + said[-300:].split(' ', 1)[-1]
+    return pk, {'cuando': _ago(at, local), 'hora': _clock(at, local), 'texto': said}
+
+
+def _offer_key(message_id) -> str:
+    return f'daily-brief-offer:{message_id}'
+
+
 def gather(user, now, local):
-    """(bundle, marks, mail_need_ids, connection, link, calendar_read): marks say which sources it drew on. Empty bundle: nothing
-    to tell."""
+    """(bundle, marks, mail_need_ids, connection, link, calendar_read, offer_id): marks say which sources it drew on.
+    Empty bundle: nothing to tell."""
     bundle, marks, used, calendar_read = {}, {}, [], False
     link = _whatsapp(user)
     if link is not None:
@@ -429,13 +494,16 @@ def gather(user, now, local):
         done = _done_items(user, now, local)
         if done:
             bundle['lo_que_hizo'] = done
+    offer_id, offer = _open_offer(user, now, local)
+    if offer:
+        bundle['oferta_sin_respuesta'] = offer
     if not bundle:
-        return {}, {}, [], connection, link, False
+        return {}, {}, [], connection, link, False, None
     last, last_marks = _last_brief(user, tag_for(local.date()))
     if last:
         bundle['ultimo_resumen'] = last[:1200]
         marks.update(last_marks)
-    return bundle, marks, used, connection, link, calendar_read
+    return bundle, marks, used, connection, link, calendar_read, offer_id
 
 
 # ------------------------------------------------------------------ writing
@@ -503,7 +571,7 @@ def _sources_still_there(user, marks, connection, link) -> bool:
     return True
 
 
-def _post(user, body, tag, marks, connection=None, link=None):
+def _post(user, body, tag, marks, connection=None, link=None, offer_id=None):
     """The brief as a Confío IA message in the personal thread, once per day's tag. None: no personal account,
     already there, or a source it drew on is gone."""
     from assistant.service import lock_user
@@ -521,12 +589,21 @@ def _post(user, body, tag, marks, connection=None, link=None):
         conversation = get_or_create_support_conversation(user, personal, None)
         if conversation.messages.filter(metadata__notice=tag).exists():
             return None
+        if offer_id:
+            # She wrote while it was being written: its «si todavía quieres…» may already be answered.
+            offered_at = SupportMessage.objects.filter(pk=offer_id).values_list('created_at', flat=True).first()
+            if offered_at is not None and conversation.messages.filter(sender_type='USER',
+                                                                       created_at__gt=offered_at).exists():
+                return None
+            transaction.on_commit(lambda: cache.set(_offer_key(offer_id), 1, (OFFER_DAYS + 1) * 86400))
         # The *_read marks too: an answer to the brief that retells it is marked to go with the source as well
         # (assistant.service._follows_*_answer), and a disconnect erases the brief itself by its source mark.
         reads = {f'{mark}_read': True for mark in marks}
         message = SupportMessage.objects.create(
             conversation=conversation, sender_type='AGENT', message_type='TEXT', body=body,
-            metadata={'ai': True, 'notice': tag, 'daily_brief': True, 'actions': [], **marks, **reads})
+            metadata={'ai': True, 'notice': tag, 'daily_brief': True, 'actions': [], **marks, **reads,
+                      # The offer it was given goes with it, whether or not it was brought up: once, never again.
+                      **({'offer_followed': offer_id} if offer_id else {})})
         conversation.last_message_at = message.created_at
         conversation.save(update_fields=['last_message_at', 'updated_at'])
     return message
@@ -572,7 +649,7 @@ def send(user, now) -> str:
     if not cache.add(claim, 1, 50 * 60):
         return 'later'  # another worker has it this hour
     try:
-        bundle, marks, used, connection, link, calendar_read = gather(user, now, local)
+        bundle, marks, used, connection, link, calendar_read, offer_id = gather(user, now, local)
         if not bundle:
             _give_up(user, day)  # nothing today: the Gmail counts (if any) are not waited for either
             return 'nothing'
@@ -582,7 +659,7 @@ def send(user, now) -> str:
             return 'nothing'
         if not written:
             raise ValueError('empty brief')
-        message = _post(user, written['mensaje'], tag, marks, connection, link)
+        message = _post(user, written['mensaje'], tag, marks, connection, link, offer_id)
     except SoftTimeLimitExceeded:
         cache.delete(claim)  # cut by the run's limit, not a failed try: the next hour takes it
         raise

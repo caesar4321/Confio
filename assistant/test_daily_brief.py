@@ -314,3 +314,117 @@ class GmailMorningTests(GmailPilotTest):
         self.assertIsNotNone(self.need.notified_at)
         sync.nudge(MORNING + timedelta(hours=1))
         self.notify.assert_not_called()   # no second morning push
+
+
+class OpenOfferTests(BriefBase):
+    """Founder 2026-12-11, on Pickle's «If you still want me to …, just say the word»: an offer of Confío IA she never
+    answered is brought up once in the next «Tu día»."""
+
+    def agent(self, body, at, metadata=None):
+        from inbox.schema import get_or_create_support_conversation
+        from users.models import Account
+        conversation = get_or_create_support_conversation(
+            self.user, Account.objects.get(user=self.user, account_type='personal'), None)
+        message = SupportMessage.objects.create(conversation=conversation, sender_type='AGENT', message_type='TEXT',
+                                                body=body, metadata=metadata or {'ai': True})
+        SupportMessage.objects.filter(pk=message.pk).update(created_at=at)
+        return message
+
+    say = DailyBriefTests.say
+
+    def setUp(self):
+        super().setUp()
+        self.patch('assistant.daily_brief.OFFERS_SINCE', new=MORNING - timedelta(days=30))
+        self.link.delete()
+        self.say('Me vence Google AI Pro el 30 de diciembre', at=MORNING - timedelta(hours=14))
+
+    def test_an_unanswered_offer_is_brought_up_once(self):
+        offer = self.agent('Anotado. ¿Quieres que te avise el 29 para cancelarlo?', MORNING - timedelta(hours=13))
+        self.assertEqual(daily_brief.send(self.user, MORNING), 'sent')
+        self.assertEqual(self.bundle()['oferta_sin_respuesta']['texto'],
+                         'Anotado. ¿Quieres que te avise el 29 para cancelarlo?')
+        self.assertEqual(self.posts()[0].metadata['offer_followed'], offer.pk)
+        cache.clear()
+        daily_brief.send(self.user, MORNING + timedelta(days=1))
+        self.assertNotIn('oferta_sin_respuesta', self.bundle())
+
+    def test_an_offer_she_answered_is_not_brought_up(self):
+        self.agent('¿Quieres que te avise el 29?', MORNING - timedelta(hours=15))
+        daily_brief.send(self.user, MORNING)
+        self.assertNotIn('oferta_sin_respuesta', self.bundle())
+
+    def test_words_without_a_question_a_card_or_a_notice_are_not_offers(self):
+        self.agent('Listo, te avisé.', MORNING - timedelta(hours=13))
+        daily_brief.send(self.user, MORNING)
+        self.assertNotIn('oferta_sin_respuesta', self.bundle())
+        for metadata in ({'ai': True, 'actions': [{'type': 'confirm'}]}, {'ai': True, 'whatsapp': True}):
+            cache.clear()
+            SupportMessage.objects.filter(metadata__daily_brief=True).delete()
+            self.agent('¿Confirmas el envío de 20 dólares?', MORNING - timedelta(hours=12), metadata)
+            daily_brief.send(self.user, MORNING)
+            self.assertNotIn('oferta_sin_respuesta', self.bundle())
+
+    def test_an_old_offer_is_left_alone(self):
+        self.agent('¿Te ayudo con algo más?', MORNING - timedelta(days=4))
+        daily_brief.send(self.user, MORNING)
+        self.assertNotIn('oferta_sin_respuesta', self.bundle())
+
+    def test_an_offer_alone_is_enough_to_ask_the_model(self):
+        SupportMessage.objects.filter(sender_type='USER').delete()
+        self.agent('¿Quieres que le responda a Carlos?', MORNING - timedelta(hours=13))
+        self.assertEqual(daily_brief.send(self.user, MORNING), 'sent')
+        self.assertIn('oferta_sin_respuesta', self.bundle())
+
+    def test_only_confio_ias_own_words_are_offers(self):
+        from users.models import User
+        staff = User.objects.create(username='staff-offer', firebase_uid='staff-offer-uid')
+        for metadata, sender in (({}, staff), ({'notice': 'team-x'}, None), ({'ai': True, 'client_reported': True}, None),
+                                 ({'ai': True, 'notice': 'whatsapp-errand:1'}, None)):
+            cache.clear()
+            SupportMessage.objects.filter(sender_type='AGENT').delete()
+            message = self.agent('¿Nos envías el comprobante?', MORNING - timedelta(hours=12), metadata)
+            SupportMessage.objects.filter(pk=message.pk).update(sender_user=sender)
+            daily_brief.send(self.user, MORNING)
+            self.assertNotIn('oferta_sin_respuesta', self.bundle())
+
+    def test_while_the_team_has_the_thread_no_offer(self):
+        self.agent('¿Quieres que te avise el 29?', MORNING - timedelta(hours=13))
+        with mock.patch('assistant.service.is_human_mode', return_value=True):
+            daily_brief.send(self.user, MORNING)
+        self.assertNotIn('oferta_sin_respuesta', self.bundle())
+
+    def test_an_erased_brief_never_brings_its_offer_back(self):
+        self.agent('¿Quieres que te avise el 29?', MORNING - timedelta(hours=13))
+        daily_brief.send(self.user, MORNING)
+        SupportMessage.objects.filter(metadata__daily_brief=True).delete()   # a disconnect erased it
+        daily_brief.send(self.user, MORNING + timedelta(days=1))
+        self.assertNotIn('oferta_sin_respuesta', self.bundle())
+
+    def test_she_answered_while_it_was_written_no_brief(self):
+        self.agent('¿Quieres que te avise el 29?', MORNING - timedelta(hours=13))
+
+        def write(*args, **kwargs):
+            self.say('no, gracias')
+            return answer()
+        self.model.side_effect = write
+        self.assertEqual(daily_brief.send(self.user, MORNING), 'nothing')
+        self.assertEqual(self.posts(), [])
+
+    def test_a_long_reply_is_read_from_its_closing_question(self):
+        self.agent('Te explico. ' + 'Detalle. ' * 300 + '¿Quieres que te avise el 29?', MORNING - timedelta(hours=13))
+        daily_brief.send(self.user, MORNING)
+        self.assertTrue(self.bundle()['oferta_sin_respuesta']['texto'].endswith('¿Quieres que te avise el 29?'))
+
+    def test_a_question_a_payment_waits_on_is_never_an_offer(self):
+        for key in ('asked', 'payment_intent', 'rule_proposal'):
+            cache.clear()
+            SupportMessage.objects.filter(sender_type='AGENT').delete()
+            self.agent('¿Cuánto le envío a Ana?', MORNING - timedelta(hours=12), {'ai': True, key: True})
+            daily_brief.send(self.user, MORNING)
+            self.assertNotIn('oferta_sin_respuesta', self.bundle())
+
+    def test_replies_from_before_the_asked_mark_are_never_offers(self):
+        self.agent('¿Cuánto le envío a Ana?', MORNING - timedelta(hours=12))
+        with mock.patch('assistant.daily_brief.OFFERS_SINCE', MORNING - timedelta(hours=1)):
+            daily_brief.send(self.user, MORNING)
+        self.assertNotIn('oferta_sin_respuesta', self.bundle())
