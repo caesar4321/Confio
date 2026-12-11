@@ -70,6 +70,10 @@ DIDIT_AWAITING_PERSON = {
     'awaiting user', 'awaiting_user',
 }
 GENERIC_RESUBMISSION_DETAIL = 'Necesitamos que repitas un paso de tu verificación. No tienes que empezar de nuevo.'
+# Didit is still waiting on the person: they opened the session and stopped,
+# or never opened it. Nobody is reviewing anything yet.
+DIDIT_UNFINISHED_SESSION = {'not started', 'in progress'}
+UNFINISHED_DETAIL = 'No terminaste esta verificación. Continúa donde la dejaste para completarla.'
 
 # Didit's raw status → why an attempt we store as 'expired' ended.
 DIDIT_EXPIRED_REASONS = {
@@ -316,6 +320,8 @@ class IdentityVerification(SoftDeleteModel):
                 if is_business:
                     return 'Se necesita información adicional. Continúa la verificación de tu negocio en Didit.'
                 return self.action_detail
+            if self.is_unfinished and not is_business:
+                return UNFINISHED_DETAIL
             return 'Didit recibió tu sesión. Te avisaremos cuando termine la revisión.'
         if self.status == 'expired':
             return EXPIRED_DETAILS.get(self.expired_reason, EXPIRED_DETAILS[''])
@@ -327,6 +333,25 @@ class IdentityVerification(SoftDeleteModel):
             return False
         raw = str(((self.risk_factors or {}).get('didit') or {}).get('raw_status') or '').strip().lower()
         return raw in DIDIT_AWAITING_PERSON
+
+    @property
+    def is_unfinished(self) -> bool:
+        """A pending attempt Didit still waits on the person to finish (not
+        one in review): the app must not say "En revisión" for it."""
+        if self.status != 'pending' or self.requires_manual_review:
+            return False
+        raw = str(((self.risk_factors or {}).get('didit') or {}).get('raw_status') or '').strip().lower()
+        return raw in DIDIT_UNFINISHED_SESSION
+
+    @property
+    def can_continue(self) -> bool:
+        """The person can reopen the same Didit session: sent back by a
+        reviewer, or left unfinished."""
+        return self.needs_person_action or self.is_unfinished
+
+    @property
+    def continue_detail(self) -> str:
+        return self.action_detail or (UNFINISHED_DETAIL if self.is_unfinished else '')
 
     @property
     def action_detail(self) -> str:

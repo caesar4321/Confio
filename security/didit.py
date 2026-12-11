@@ -2225,8 +2225,8 @@ def _sync_didit_session(*, session_id: str, expected_user=None, expected_account
 
 
 def resume_didit_resubmission(*, user, verification_id: Any) -> str:
-    """The hosted link back into a session a reviewer sent back: Didit keeps it
-    open for the requested steps, so the person never starts over. Asks Didit
+    """The hosted link back into a session a reviewer sent back, or one the
+    person left unfinished: Didit keeps it open, so they never start over. Asks Didit
     first, so a stale screen never reopens a session that already moved on."""
     gone = 'Esta verificación ya no necesita ningún paso.'
     verification = None
@@ -2234,13 +2234,13 @@ def resume_didit_resubmission(*, user, verification_id: Any) -> str:
         verification = IdentityVerification.all_documents.filter(
             pk=int(verification_id), user=user, status='pending',
         ).first()
-    if (verification is None or not verification.needs_person_action
+    if (verification is None or not verification.can_continue
             or (verification.risk_factors or {}).get('account_type') == 'business'):
         raise DiditAPIError(gone)
     session_id = str(((verification.risk_factors or {}).get('didit') or {}).get('session_id') or '')
     verification, response_payload = sync_didit_session(
         session_id=session_id, expected_user=user, expected_account_type='personal')
-    if not verification.needs_person_action:
+    if not verification.can_continue:
         raise DiditAPIError(gone)
     return _validated_didit_session_url(response_payload.get('session_url'))
 

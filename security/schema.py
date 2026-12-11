@@ -438,12 +438,12 @@ class SecurityQuery(graphene.ObjectType):
                 documents.append(latest)
         # A document that passed and was sent back: losing it is not a stale
         # attempt, whatever came after it.
-        documents += [row for row in rows if row.needs_person_action and row.verified_at and row not in documents]
+        documents += [row for row in rows if row.can_continue and row.verified_at and row not in documents]
         return [IdentityDocumentType(
             id=str(row.pk), document_type=row.document_type or '', issuing_country=_iso2(row.document_issuing_country),
             status=row.status, is_additional=bool(row.is_additional_document), verified_at=row.verified_at,
             rejected_reason=row.rejected_reason if row.status == 'rejected' else None,
-            action_required=row.needs_person_action, action_detail=row.action_detail or None,
+            action_required=row.can_continue, action_detail=row.continue_detail or None,
             local_countries=_local_countries(row),
         ) for row in documents]
 

@@ -571,6 +571,10 @@ const VerificationScreen = () => {
               disabled={isBusy}
               icon={<Icon name="arrow-up-right" size={18} color={colors.white} />}
             />
+            <TouchableOpacity onPress={retry} disabled={isBusy} accessibilityRole="button" style={styles.inlineAction}>
+              <Icon name="refresh-cw" size={15} color={colors.primaryDark} />
+              <Text style={styles.inlineActionText}>¿Prefieres empezar de nuevo? Envía otra verificación</Text>
+            </TouchableOpacity>
           </>
         ) : status === 'pending' ? (
           <>
