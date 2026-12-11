@@ -74,10 +74,14 @@ LINES = {
         'talking': '{who}: no terminó de responder.',
         'so_far': '{who}: «{summary}» (todavía no cerró su precio)',
         'hers': '{who}: lo seguiste tú.',
+        'hers_so_far': '{who}: «{summary}» (lo seguiste tú)',
         'failed_one': '{who}: no pude escribirle.',
         'choose': '¿Con cuál confirmo? Dime y te preparo el mensaje para que lo envíes.',
         'none': 'Nadie me dio un precio todavía. Si quieres, les escribo a otros.',
         'push': 'Ya tengo respuestas de WhatsApp para «{goal}».',
+        'needs_you': '{who} te pregunta: «{summary}»\n\nRespóndeme aquí y sigo negociando con ellos.',
+        'needs_you_push': 'Un negocio de tu encargo te pregunta algo.',
+        'resumed': 'Se lo cuento a {names} y sigo negociando.',
     },
     'pt': {
         'intro': 'Eu escrevo no WhatsApp e negocio por você com:',
@@ -104,10 +108,14 @@ LINES = {
         'talking': '{who}: não terminou de responder.',
         'so_far': '{who}: «{summary}» (ainda não fechou o preço)',
         'hers': '{who}: você continuou.',
+        'hers_so_far': '{who}: «{summary}» (você continuou)',
         'failed_one': '{who}: não consegui escrever.',
         'choose': 'Com qual eu confirmo? Me diga e preparo a mensagem para você enviar.',
         'none': 'Ninguém me deu um preço ainda. Se quiser, escrevo para outros.',
         'push': 'Já tenho respostas do WhatsApp para «{goal}».',
+        'needs_you': '{who} pergunta: «{summary}»\n\nMe responda aqui e eu continuo negociando com eles.',
+        'needs_you_push': 'Uma empresa do seu pedido tem uma pergunta.',
+        'resumed': 'Vou contar para {names} e continuo negociando.',
     },
     'en': {
         'intro': "I'll write on WhatsApp and negotiate for you with:",
@@ -134,10 +142,14 @@ LINES = {
         'talking': "{who}: didn't finish answering.",
         'so_far': '{who}: «{summary}» (no final price yet)',
         'hers': '{who}: you took it from there.',
+        'hers_so_far': '{who}: «{summary}» (you took it from there)',
         'failed_one': "{who}: I couldn't write to them.",
         'choose': "Which one shall I confirm? Tell me and I'll prepare the message for you to send.",
         'none': "Nobody gave me a price yet. If you want, I'll write to others.",
         'push': 'I have WhatsApp answers for «{goal}».',
+        'needs_you': '{who} asks: «{summary}»\n\nAnswer me here and I will keep negotiating with them.',
+        'needs_you_push': 'A business in your errand has a question for you.',
+        'resumed': "I'll tell {names} and keep negotiating.",
     },
 }
 
@@ -285,15 +297,6 @@ def confirmed(belt, data, lang):
 
 
 # ------------------------------------------------------------------ running
-
-# What the errand says to close a chat: written by code, never by the model (a business's words could make the
-# model accept, book or promise in her name).
-CLOSING = {
-    'es': {'offer': 'Muchas gracias, lo consulto y les confirmo.', 'owner': 'Gracias, lo consulto y les aviso.'},
-    'pt': {'offer': 'Muito obrigado, vou ver e confirmo.', 'owner': 'Obrigado, vou ver e aviso.'},
-    'en': {'offer': "Thank you, I'll check and confirm.", 'owner': "Thanks, I'll check and let you know."},
-}
-
 
 def start(user, data, lang):
     """(done, reply, extra) for her conversation. The first messages leave a few seconds apart."""
@@ -507,7 +510,9 @@ def on_message(link, data, from_me):
                 continue
             fields = _fields(row)
             target = _target(fields, phone, jid)
-            if target is None or target.get('state') not in OPEN:
+            # Her own message takes back a chat the errand talks to, or one waiting for her (an offer, a question).
+            if target is None or (target.get('state') not in OPEN
+                                  and not (from_me and target.get('state') in (OWNER, OFFER))):
                 continue
             if from_me:
                 target['state'] = HERS
@@ -540,7 +545,9 @@ def taken_back(draft):
                 continue
             fields = _fields(row)
             target = _target(fields, phone, sent.get('jid') or '')
-            if target is None or target.get('state') not in OPEN:
+            # Her own message takes back a chat the errand talks to, or one waiting for her (an offer, a question).
+            if target is None or (target.get('state') not in OPEN
+                                  and target.get('state') not in (OWNER, OFFER)):
                 continue
             target['state'] = HERS
             row.sealed = service._seal(fields)
@@ -620,25 +627,31 @@ def _decide(fields, target, lines, left, today):
         'dijeron que es su último precio o que no hay descuento. Un detalle menor que falte no es razón para '
         'seguir preguntando.\n'
         '- preguntar_a_ella: el contacto pide algo que solo ella puede dar o decidir: confirmar o reservar, pagar '
-        'o dejar un anticipo, datos o documentos suyos, elegir una fecha u opción que no está en "busca".\n'
+        'o dejar un anticipo, datos o documentos suyos, o una fecha u opción sin la cual no da ningún precio. Si '
+        'pregunta por una opción (por ejemplo un día o tres días) o una fecha que no está en "busca" ni en '
+        '"puedes_contar", primero pide, con preguntas, el precio de cada opción y sus fechas disponibles (enviar), '
+        'una sola vez: si ya lo pediste y vuelven a pedir que ella elija o diga la fecha, preguntar_a_ella.\n'
         '- esperar: el contacto dijo que ya responde o no hay nada nuevo que contestar.\n'
         'Con oferta_final, preguntar_a_ella o esperar, "mensaje" va vacío. Nunca repitas una pregunta ya '
         'respondida ni pidas confirmar lo que ya dijeron: cada mensaje cuesta. Siempre, en "resumen" (hasta 35 '
         'palabras, en español): lo que ofrece hasta ahora (precio total y moneda, qué incluye, condiciones) y, si '
-        'es preguntar_a_ella, qué pide. Nunca inventes datos, nunca pongas enlaces ni números que no estén en la '
+        'es preguntar_a_ella, qué pide. Con preguntar_a_ella, en "pregunta": lo que el contacto le pide, dicho a ella '
+        'de tú, breve, en español y sin datos nuevos (por ejemplo "¿Para qué fecha y prefieres un día o tres '
+        'días?"); si no, vacío. Nunca inventes datos, nunca pongas enlaces ni números que no estén en la '
         'conversación o en el encargo. Si "te_quedan" es 0 no puedes enviar: elige oferta_final, preguntar_a_ella '
         'o esperar.',
-        {'hoy': today, 'busca': fields.get('goal') or '', 'puedes_contar': fields.get('share') or '',
+        {'hoy': today, 'busca': fields.get('goal') or '', 'puedes_contar': _share_for(fields, target),
          'negocio': target.get('name') or '', 'te_quedan': left, 'conversacion': lines},
         'whatsapp_errand_step',
-        {'type': 'object', 'additionalProperties': False, 'required': ['accion', 'mensaje', 'resumen'],
+        {'type': 'object', 'additionalProperties': False, 'required': ['accion', 'mensaje', 'resumen', 'pregunta'],
          'properties': {'accion': {'type': 'string',
                                    'enum': ['enviar', 'oferta_final', 'preguntar_a_ella', 'esperar']},
-                        'mensaje': {'type': 'string'}, 'resumen': {'type': 'string'}}})
+                        'mensaje': {'type': 'string'}, 'resumen': {'type': 'string'},
+                        'pregunta': {'type': 'string'}}})
     return found if isinstance(found, dict) else {}
 
 
-def _allowed(body, fields):
+def _allowed(body, fields, target):
     """A second, separate look at a message before it leaves in her name: only questions and asking for a better
     price pass. Anything else, or no answer, does not."""
     found = classify._ask(
@@ -649,7 +662,7 @@ def _allowed(body, fields):
         'dejar un anticipo; si da o promete enviar documentos, fotos o datos personales (nombre, documento, '
         'pasaporte, correo, teléfono, dirección, datos de pago); o si afirma algo de la persona que no está en '
         '"puede_contar".',
-        {'mensaje': body, 'puede_contar': fields.get('share') or ''}, 'whatsapp_errand_check',
+        {'mensaje': body, 'puede_contar': _share_for(fields, target)}, 'whatsapp_errand_check',
         {'type': 'object', 'additionalProperties': False, 'required': ['permitido'],
          'properties': {'permitido': {'type': 'boolean'}}})
     return isinstance(found, dict) and found.get('permitido') is True
@@ -662,10 +675,10 @@ def _summary(value):
     return ' '.join(text.split())[:MAX_SUMMARY]
 
 
-def _clean(text, fields, lines):
+def _clean(text, fields, lines, target):
     """The message as it may leave: a number or a link only if her words, the errand or this chat have it."""
     from .assistant_tool import own_only
-    known = [*(fields.get('said') or []), fields.get('goal') or '', fields.get('share') or '',
+    known = [*(fields.get('said') or []), fields.get('goal') or '', _share_for(fields, target),
              *[line.get('texto') or '' for line in lines]]
     return own_only(text, known).strip()[:MAX_TEXT]
 
@@ -726,8 +739,8 @@ def step(errand_id, phone):
     try:
         decision = _decide(fields, target, lines, left, today)
         action = decision.get('accion')
-        body = _clean(decision.get('mensaje'), fields, lines) if action == 'enviar' else ''
-        refused = bool(body) and not _allowed(body, fields)
+        body = _clean(decision.get('mensaje'), fields, lines, target) if action == 'enviar' else ''
+        refused = bool(body) and not _allowed(body, fields, target)
     except Exception as exc:  # noqa: BLE001 - by type: a message can quote a chat
         logger.warning('WhatsApp errand %s step failed: %s', errand.pk, type(exc).__name__)
         tries = cache.get(f'whatsapp-errand:tries:{errand_id}:{phone}') or 0
@@ -737,6 +750,7 @@ def step(errand_id, phone):
         return
     cache.delete(f'whatsapp-errand:tries:{errand_id}:{phone}')
     summary = _summary(decision.get('resumen'))
+    question = _summary(decision.get('pregunta'))
     lang = _lang(fields.get('lang'))
     with transaction.atomic():
         errand = WhatsAppErrand.objects.select_for_update().filter(
@@ -760,13 +774,10 @@ def step(errand_id, phone):
         if action == 'enviar' and not (body and left > 0):
             action, body = ('stuck' if summary else 'esperar'), ''
         state = {'oferta_final': OFFER, 'preguntar_a_ella': OWNER, 'stuck': STUCK}.get(action)
-        if state == OFFER:
-            body = CLOSING[lang]['offer']
-        elif state == OWNER:
-            body = CLOSING[lang]['owner']
-        elif state == STUCK:
-            body = ''
         if state:
+            # Nothing is said to the business: their offer waits for her choice, their question for her answer
+            # (founder 12-11: a "lo consulto y les aviso" read as an odd reply). What she decides goes next.
+            body = ''
             target['state'] = state
         if body and left > 0:
             try:
@@ -780,7 +791,125 @@ def step(errand_id, phone):
                 target['sent'] = (target.get('sent') or 0) + 1
         errand.sealed = service._seal(fields)
         errand.save(update_fields=['sealed', 'sent', 'updated_at'])
+        if state == OWNER:
+            # A business needs her: she hears it now, and the errand waits for her answer.
+            asked, steps = dict(target, question=question or summary), fields['steps']
+            transaction.on_commit(lambda: _ask_her(errand_id, asked, lang, steps))
         _finish_if_done(errand, fields)
+
+
+def _ask_her(errand_id, target, lang, steps):
+    errand = WhatsAppErrand.objects.select_related('link__user').filter(pk=errand_id).first()
+    if errand is None or not _usable(errand) or not target.get('question'):
+        return
+    words = LINES[_lang(lang)]
+    try:
+        posted = chat._post(errand.link.user, words['needs_you'].format(
+            who=_who(target), summary=chat._quote(target['question'], MAX_SUMMARY)),
+            f'whatsapp-errand:{errand.pk}:ask:{target["phone"]}:{steps}',
+            extra={'web_numbers': [target['phone']], 'errand_ask': True})
+    except Exception as exc:  # noqa: BLE001 - by type: it quotes a business
+        logger.warning('WhatsApp errand %s question not posted: %s', errand.pk, type(exc).__name__)
+        return
+    if posted is not None:
+        service._notify(errand.link.user, words['needs_you_push'], {'kind': 'messages'})
+
+
+# ------------------------------------------------------------------ her answer
+
+ANSWER_NAME = 'answer_whatsapp_errand'
+
+
+def answer_spec():
+    return {
+        'type': 'function', 'name': ANSWER_NAME, 'strict': True,
+        'description': (
+            'Úsalo cuando ella responde a lo que un negocio de su encargo de WhatsApp le preguntó, o te da un dato '
+            'para ese encargo (una fecha, una opción, cuántos días). Su mensaje, tal como lo escribió, pasa a lo que se puede contar de ella y la '
+            'negociación con esos negocios sigue. No hace falta repetir nada: el servidor usa sus palabras. Nunca '
+            'confirma, reserva ni paga: eso siempre se lo traes a ella.'),
+        'parameters': {'type': 'object', 'additionalProperties': False, 'required': [], 'properties': {}},
+    }
+
+
+def _asked_post(history):
+    """(errand id, phone) when the message right before hers is the errand's question to her (_ask_her); None when
+    it is not; 'several' when more than one business asked her since her last message (which one is unclear)."""
+    def asked(message):
+        metadata = getattr(message, 'metadata', None) or {}
+        found = re.fullmatch(r'whatsapp-errand:(\d+):ask:(\d{8,15}):\d+', str(metadata.get('notice') or ''))
+        return (int(found.group(1)), found.group(2)) if metadata.get('errand_ask') and found else None
+
+    messages = list(history or [])
+    while messages and getattr(messages[-1], 'sender_type', '') == 'USER':
+        messages.pop()                                   # hers, this turn
+    if not messages or asked(messages[-1]) is None:
+        return None
+    since = []
+    while messages and getattr(messages[-1], 'sender_type', '') != 'USER':
+        since.append(messages.pop())
+    if len({asked(message)[1] for message in since if asked(message)}) > 1:
+        return 'several'
+    return asked(since[0])
+
+
+def _answer_text(text):
+    """What of her answer a business may hear: no link, no email, no long number (an account, a document, a phone).
+    Dates, prices and small counts stay."""
+    text = re.sub(r'https?://\S+|www\.\S+|\S+@\S+\.\S+', '', str(text or ''))
+    text = re.sub(r'\d[\d\s.-]{4,}\d', lambda m: m.group(0) if len(re.sub(r'\D', '', m.group(0))) < 6 else '', text)
+    return _plain(text, MAX_SHARE)
+
+
+MAX_ANSWERS = 3
+
+
+def answer(belt, own_words=(), history=()):
+    """Her typed message right after the errand asked her for something answers that one business: what of it may be
+    told (_answer_text) is added for that chat, and it goes on. Any other message is never passed on."""
+    asked = _asked_post(history)
+    if asked == 'several':
+        return {'ok': False, '_denied': True,
+                'motivo': 'Más de un negocio le preguntó algo: pregúntale a cuál le responde y que lo escriba otra vez.'}
+    if asked is None:
+        return {'ok': False, '_denied': True,
+                'motivo': 'Solo paso su respuesta justo después de que un negocio del encargo le preguntó algo. Si '
+                          'quiere escribirle a un negocio, prepárale el mensaje con prepare_whatsapp_reply.'}
+    said = [str(word) for word in own_words or () if str(word or '').strip()]
+    reply = _answer_text(said[0]) if said else ''   # her latest message (assistant.engine.payment_texts puts it first)
+    if not reply:
+        return {'ok': False, '_denied': True, 'motivo': 'Pídele que te lo diga con sus palabras.'}
+    errand_id, phone = asked
+    try:
+        link = service._linked_of(belt.viewer.user)
+    except service.LinkRefused as exc:
+        return {'ok': False, '_denied': True, 'motivo': exc.message}
+    with transaction.atomic():
+        errand = WhatsAppErrand.objects.select_for_update().filter(
+            pk=errand_id, link=link, grant=link.grant, status=WhatsAppErrand.Status.RUNNING).first()
+        fields = _fields(errand) if errand is not None else {}
+        target = _target(fields, phone) if errand is not None else None
+        if target is None or target.get('state') != OWNER:
+            return {'ok': False, '_denied': True,
+                    'motivo': 'Ese encargo ya terminó o ese negocio ya no espera su respuesta. Si quiere escribirle, '
+                              'prepárale el mensaje con prepare_whatsapp_reply.'}
+        # Hers for that business only, newest kept: a budget she gives one never reaches the others.
+        answers = (list(target.get('answers') or []) + [reply])[-MAX_ANSWERS:]
+        target['answers'] = answers
+        target['state'] = TALKING
+        target['seen'] = 0       # their question is answered now: the next turn reads that chat again
+        _queue_step(errand.pk, target['phone'], countdown=5)
+        errand.sealed = service._seal(fields)
+        errand.save(update_fields=['sealed', 'updated_at'])
+    service._track(belt.viewer.user.pk, 'errand_answered', link, businesses=1)
+    words = LINES[_lang(fields.get('lang'))]
+    return {'ok': True, 'hecho': words['resumed'].format(names=_who(target))}
+
+
+def _share_for(fields, target):
+    """What may be told of her in one chat: the errand's, and what she answered that business."""
+    answers = '; '.join(target.get('answers') or [])
+    return f"{fields.get('share') or ''}. Ella dice: {answers}".strip('. ') if answers else fields.get('share') or ''
 
 
 # ------------------------------------------------------------------ ending
@@ -794,7 +923,8 @@ def _usable(errand):
 def _finish_if_done(errand, fields):
     """Every chat has its answer (or is over): she hears it now."""
     targets = fields.get('targets') or []
-    if targets and all(t.get('state') not in OPEN for t in targets):
+    # A business waiting for her answer keeps it open (its time and the quiet rule still end it).
+    if targets and all(t.get('state') not in OPEN and t.get('state') != OWNER for t in targets):
         errand_id = errand.pk
         transaction.on_commit(lambda: finish(errand_id, 'done'))
 
@@ -835,6 +965,8 @@ def _tell(errand_id):
             key = 'talking'
         elif key in ('talking', 'failed_one') and summary:
             key = 'so_far'      # what they offered so far is still worth telling
+        elif key == 'hers' and summary:
+            key = 'hers_so_far'
         lines.append('• ' + words[key].format(who=_who(target), summary=summary))
     lines += ['', words['choose'] if any(t.get('summary') for t in targets) else words['none']]
     try:

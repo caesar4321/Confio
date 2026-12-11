@@ -241,15 +241,15 @@ class ErrandTests(ErrandBase):
         self.decide.return_value = {'accion': 'oferta_final', 'mensaje': 'Confirmo la reserva y pago hoy.',
                                     'resumen': '160 dólares por persona con descuento de estudiante'}
         errands.step(errand.pk, AGENCY_A)
-        closing = WhatsAppDraft.objects.get(errand=errand, status=WhatsAppDraft.Status.SENDING)
-        self.assertEqual(service._unseal(closing.sealed)['body'], errands.CLOSING['es']['offer'])   # code's words
-        self.deliver(errand)
+        # Nothing is said to the business: the offer waits for her choice.
+        self.assertFalse(WhatsAppDraft.objects.filter(errand=errand, status=WhatsAppDraft.Status.SENDING).exists())
         self.reply(AGENCY_B, 'Para reservar necesito el pasaporte', 'R2')
         self.decide.return_value = {'accion': 'preguntar_a_ella', 'mensaje': '',
                                     'resumen': '170 dólares; pide pasaporte para reservar'}
         errands.step(errand.pk, AGENCY_B)
         errand.refresh_from_db()
-        self.assertEqual(errand.status, WhatsAppErrand.Status.DONE)
+        self.assertEqual(errand.status, WhatsAppErrand.Status.RUNNING)     # it waits for her answer
+        errands.finish(errand.pk, 'quiet')
         summary = [m for m in self.thread() if (m.metadata or {}).get('notice') == f'whatsapp-errand:{errand.pk}']
         self.assertEqual(len(summary), 1)
         body = summary[0].body
@@ -258,7 +258,7 @@ class ErrandTests(ErrandBase):
         self.assertIn('¿Con cuál confirmo?', body)
         self.assertTrue(summary[0].metadata['whatsapp'])            # third parties' words: erased on unlink
         self.assertEqual(set(shown_numbers(summary)), {AGENCY_A, AGENCY_B})
-        self.assertEqual(self.pushes.call_count, 1)
+        self.assertEqual(self.pushes.call_count, 2)                 # her question, then the summary
 
     def test_a_message_the_check_refuses_never_leaves_and_the_chat_comes_to_her(self):
         errand = self.started()
@@ -268,9 +268,8 @@ class ErrandTests(ErrandBase):
                                     'resumen': 'Piden confirmar y anticipo'}
         self.allowed.return_value = False
         errands.step(errand.pk, AGENCY_A)
-        bodies = [service._unseal(d.sealed)['body'] for d in
-                  WhatsAppDraft.objects.filter(errand=errand, status=WhatsAppDraft.Status.SENDING)]
-        self.assertEqual(bodies, [errands.CLOSING['es']['owner']])
+        self.assertFalse(WhatsAppDraft.objects.filter(errand=errand, status=WhatsAppDraft.Status.SENDING).exists())
+        self.assertIn('te pregunta', self.thread()[-1].body)               # asked of her instead
         self.assertEqual(self.targets(errand)[AGENCY_A]['state'], errands.OWNER)
 
     def test_a_message_queued_before_she_took_the_chat_back_never_leaves(self):
@@ -391,6 +390,96 @@ class ErrandTests(ErrandBase):
         today = timezone.now().date().isoformat()
         self.assertEqual(cache.get(f'whatsapp-link:send:{self.user.pk}:{today}'), 0)
         self.assertEqual(cache.get(f'whatsapp-link:new-number:{self.user.pk}:{today}'), 0)
+
+    def owner_waiting(self):
+        errand = self.started()
+        self.deliver(errand)
+        self.reply(AGENCY_A, 'Para qué fecha? Desea un día o tres días?', 'R1')
+        self.decide.return_value = {'accion': 'preguntar_a_ella', 'mensaje': '',
+                                    'resumen': 'Sin precio; pide la fecha y la duración',
+                                    'pregunta': '¿Para qué fecha y prefieres un día o tres días?'}
+        errands.step(errand.pk, AGENCY_A)
+        self.deliver(errand)
+        return errand
+
+    def test_a_business_that_needs_her_is_told_at_once(self):
+        errand = self.owner_waiting()
+        body = self.thread()[-1].body
+        self.assertIn(f'Agencia Uno (+{AGENCY_A[:2]}', body)
+        self.assertIn('te pregunta: «¿Para qué fecha y prefieres un día o tres días?»', body)
+        self.assertIn('Respóndeme aquí y sigo negociando', body)
+        self.assertTrue(self.thread()[-1].metadata['whatsapp'])            # erased with the link
+        errand.refresh_from_db()
+        self.assertEqual(errand.status, WhatsAppErrand.Status.RUNNING)    # the other business is still on
+
+    def test_her_answer_goes_on_with_her_words_only(self):
+        errand = self.owner_waiting()
+        self.tasks.errand_step.apply_async.reset_mock()
+        found = errands.answer(self.belt(), own_words=['El 20 de diciembre, un solo día', 'otra cosa antes'],
+                               history=self.thread())
+        self.assertTrue(found['ok'])
+        self.assertIn('sigo negociando', found['hecho'])
+        fields = errands._fields(WhatsAppErrand.objects.get(pk=errand.pk))
+        mine = errands._share_for(fields, self.targets(errand)[AGENCY_A])
+        self.assertIn('Ella dice: El 20 de diciembre, un solo día', mine)
+        self.assertNotIn('otra cosa', mine)
+        self.assertNotIn('Ella dice', errands._share_for(fields, self.targets(errand)[AGENCY_B]))   # that one only
+        self.assertEqual(self.targets(errand)[AGENCY_A]['state'], errands.TALKING)
+        self.tasks.errand_step.apply_async.assert_called_once()
+        self.decide.return_value = {'accion': 'enviar', 'mensaje': 'Sería el 20 de diciembre, un día. ¿Qué precio tienen?',
+                                    'resumen': 'Esperando precio'}
+        errands.step(errand.pk, AGENCY_A)                                  # runs again though ours was last
+        self.assertEqual(self.decide.call_count, 2)
+        self.assertIn('Ella dice: El 20 de diciembre', errands._share_for(self.decide.call_args[0][0],
+                                                                          self.decide.call_args[0][1]))
+
+    def test_only_the_message_right_after_its_question_is_passed_on(self):
+        errand = self.owner_waiting()
+        later = SimpleNamespace(sender_type='AGENT', metadata={'ai': True}, body='Otra respuesta')
+        found = errands.answer(self.belt(), own_words=['tengo 3000 ahorrados'], history=[*self.thread(), later])
+        self.assertFalse(found['ok'])
+        self.assertEqual(self.targets(errand)[AGENCY_A]['state'], errands.OWNER)
+
+    def test_two_businesses_asking_makes_her_answer_unclear(self):
+        errand = self.owner_waiting()
+        self.reply(AGENCY_B, '¿Cuántas personas?', 'R9')
+        self.decide.return_value = {'accion': 'preguntar_a_ella', 'mensaje': '', 'resumen': 'sin precio',
+                                    'pregunta': '¿Cuántas personas son?'}
+        errands.step(errand.pk, AGENCY_B)
+        found = errands.answer(self.belt(), own_words=['El 20 de diciembre'], history=self.thread())
+        self.assertFalse(found['ok'])
+        self.assertIn('a cuál le responde', found['motivo'])
+        self.assertEqual(self.targets(errand)[AGENCY_A]['state'], errands.OWNER)
+
+    def test_her_own_reply_on_the_phone_takes_a_waiting_chat_back(self):
+        errand = self.owner_waiting()
+        self.reply(AGENCY_A, 'El 20, un día', 'H1', from_me=True)
+        self.assertEqual(self.targets(errand)[AGENCY_A]['state'], errands.HERS)
+        found = errands.answer(self.belt(), own_words=['El 20 de diciembre'], history=self.thread())
+        self.assertFalse(found['ok'])
+
+    def test_an_offer_she_took_over_is_still_in_the_summary(self):
+        errand = self.started()
+        self.deliver(errand)
+        self.reply(AGENCY_A, 'Último precio 160', 'R1')
+        self.decide.return_value = {'accion': 'oferta_final', 'mensaje': '', 'resumen': '160 dólares'}
+        errands.step(errand.pk, AGENCY_A)
+        self.reply(AGENCY_A, 'Va, lo tomo', 'H1', from_me=True)
+        errands.finish(errand.pk, 'time')
+        self.assertIn(f'Agencia Uno (+{AGENCY_A}): «160 dólares» (lo seguiste tú)', self.thread()[-1].body)
+
+    def test_the_question_is_quoted_as_a_business_s_words(self):
+        self.owner_waiting()
+        self.assertIn('te pregunta: «¿Para qué fecha y prefieres un día o tres días?»', self.thread()[-1].body)
+
+    def test_long_numbers_links_and_mail_never_pass(self):
+        self.assertEqual(errands._answer_text('El 20/12, 2 días, mi DNI 45781236 y mi correo a@b.co, www.x.pe'),
+                         'El 20/12, 2 días, mi DNI y mi correo')
+
+    def test_an_answer_with_nothing_waiting_is_refused(self):
+        self.started()
+        found = errands.answer(self.belt(), own_words=['El 20 de diciembre'], history=self.thread())
+        self.assertFalse(found['ok'])
 
     def test_time_up_tells_what_there_is(self):
         errand = self.started()

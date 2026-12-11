@@ -189,8 +189,8 @@ PAYMENT_CHIP = {'type': 'navigate', 'destination': 'pay_qr', 'target': 'payment_
 _NOTHING_AFTER_A_NO = frozenset({'prepare_payment', 'propose_stock_trade', 'propose_topup', 'ask_details',
                                  'start_store_task', 'propose_smart_account_rule', 'propose_target_allocation',
                                  'smart_account_alerts', 'categorize_transactions', 'act_here',
-                                 'prepare_whatsapp_reply', 'start_whatsapp_errand', 'prepare_mail',
-                                 'propose_comprar_purchase'})
+                                 'prepare_whatsapp_reply', 'start_whatsapp_errand', 'answer_whatsapp_errand',
+                                 'prepare_mail', 'propose_comprar_purchase'})
 PAYMENT_CODE_WINDOW = timedelta(minutes=15)
 # Replies code writes when the model left none.
 DONE_REPLY = 'Listo.'
@@ -1805,6 +1805,7 @@ class Toolbelt:
             specs.append(whatsapp_tool.history_spec())
             from whatsapp_link import errands as whatsapp_errands
             specs.append(whatsapp_errands.spec())
+            specs.append(whatsapp_errands.answer_spec())
         if self.mail_ready():
             from assistant.gmail import assistant_tool as mail_tool
             specs.append(mail_tool.spec())
@@ -2077,12 +2078,14 @@ class Toolbelt:
             'start_store_task': self.start_store_task,
             'prepare_whatsapp_reply': self.prepare_whatsapp_reply,
             'start_whatsapp_errand': self.start_whatsapp_errand,
+            'answer_whatsapp_errand': self.answer_whatsapp_errand,
             'search_whatsapp_messages': self.search_whatsapp_messages,
             'prepare_mail': self.prepare_mail,
             'ask_my_mail': self.ask_my_mail,
             'get_my_calendar': self.get_my_calendar,
         }.get(name)
-        if name in ('prepare_whatsapp_reply', 'start_whatsapp_errand') and not self.whatsapp_ready():
+        if name in ('prepare_whatsapp_reply', 'start_whatsapp_errand', 'answer_whatsapp_errand') \
+                and not self.whatsapp_ready():
             handler = None
         if name == 'search_whatsapp_messages' and not self.whatsapp_ready():
             handler = None
@@ -2420,7 +2423,8 @@ class Toolbelt:
         'get_month_summary', 'get_transactions', 'get_portfolio', 'get_futures', 'analyze_finances',
         'get_topup_status', 'categorize_transactions', 'smart_account_rules', 'smart_account_review', 'propose_smart_account_rule',
         'propose_target_allocation', 'smart_account_alerts', 'prepare_payment',
-        'start_store_task', 'withdraw_payment_card', 'prepare_whatsapp_reply', 'start_whatsapp_errand', 'prepare_mail',
+        'start_store_task', 'withdraw_payment_card', 'prepare_whatsapp_reply', 'start_whatsapp_errand',
+        'answer_whatsapp_errand', 'prepare_mail',
         # Her chats are hers and third parties': after reading them, no free-text web query leaves either.
         'search_whatsapp_messages',
         # Her mail and calendar, the same: hers and third parties'.
@@ -2605,6 +2609,25 @@ class Toolbelt:
             # Its card is in the conversation: nothing else to approve joins this reply (confirm.busy).
             self.result.whatsapp_card = True
         return answer
+
+    def answer_whatsapp_errand(self):
+        # Her answer to what a business of her errand asked her (whatsapp_link/errands.answer): her own typed words
+        # only, never the model's, and never in the turn that read a page.
+        if self.saw_web:
+            return {'ok': False, '_denied': True, 'motivo': 'Pregúntale primero; lo paso cuando ella responda.'}
+        if 'answer_whatsapp_errand' in self.paid_used:
+            return {'ok': False, '_denied': True, 'motivo': 'Ya lo pasé.'}
+        own = self.payment_texts   # typed only: a misheard voice note is never passed on
+        if not own:
+            return {'ok': False, '_denied': True, 'motivo': 'Pídele que lo escriba.'}
+        self.paid_used.add('answer_whatsapp_errand')
+        from whatsapp_link import errands as whatsapp_errands
+        try:
+            return whatsapp_errands.answer(self, own_words=own,
+                                           history=getattr(self, 'turn_history', None) or [])
+        except Exception as exc:  # noqa: BLE001 - by type: nothing was sent
+            logger.warning('Confio Assistant: WhatsApp errand answer failed: %s', type(exc).__name__)
+            return {'ok': False, '_denied': True, 'motivo': 'No pude pasarlo ahora.'}
 
     def start_whatsapp_errand(self, businesses=None, goal=None, share=None, text=None):
         # Writing to businesses and talking with them for her (whatsapp_link/errands.py). The model only proposes:
