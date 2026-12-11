@@ -1076,6 +1076,12 @@ def on_owner_saved(sender, instance, update_fields=None, **kwargs):
     if getattr(instance, 'deleted_at', None) is None:
         return
     lookup = {'User': 'user', 'Account': 'account', 'Business': 'business'}[instance._meta.object_name]
+    if lookup == 'user':
+        try:
+            from .models import PhoneCalendarUse
+            PhoneCalendarUse.objects.filter(user_id=instance.pk).delete()
+        except Exception as exc:  # noqa: BLE001 - never block a deletion; the nightly sweep repeats it
+            logger.warning('phone calendar use not erased (%s)', type(exc).__name__)
     try:
         with transaction.atomic():
             erase(list(AssistantMemory.objects.filter(**{f'{lookup}_id': instance.pk})))
@@ -1085,6 +1091,11 @@ def on_owner_saved(sender, instance, update_fields=None, **kwargs):
 
 def sweep() -> int:
     """Nightly: what a queryset update() deleted without a signal. Runs with the switches off."""
+    try:
+        from .models import PhoneCalendarUse
+        PhoneCalendarUse.objects.filter(user__deleted_at__isnull=False).delete()
+    except Exception as exc:  # noqa: BLE001 - the memory sweep goes on
+        logger.warning('phone calendar use sweep failed (%s)', type(exc).__name__)
     gone = AssistantMemory.objects.filter(
         Q(user__deleted_at__isnull=False) | Q(account__deleted_at__isnull=False)
         | Q(business__deleted_at__isnull=False))

@@ -1485,6 +1485,9 @@ confio_admin_site.register(AssistantGuideEvent, AssistantGuideEventAdmin)
 from assistant.models import AssistantNeed
 from assistant.admin import AssistantNeedAdmin
 confio_admin_site.register(AssistantNeed, AssistantNeedAdmin)
+from assistant.models import PhoneCalendarUse
+from assistant.admin import PhoneCalendarUseAdmin
+confio_admin_site.register(PhoneCalendarUse, PhoneCalendarUseAdmin)
 
 
 # Wallet recovery diagnostics: what a device saw when sign-in recovery failed.

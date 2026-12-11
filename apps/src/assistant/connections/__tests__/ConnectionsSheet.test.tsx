@@ -18,7 +18,15 @@ jest.mock('../../mail/MailSheet', () => 'MailSheet');
 jest.mock('../../mail/session', () => ({ mailSession: () => ({ open: false }), closeMailSession: jest.fn() }));
 jest.mock('../store', () => ({
   closeConnections: jest.fn(), useConnectionsOpen: () => true, keepTypedEmail: jest.fn(),
-  typedEmail: () => mockTyped,
+  typedEmail: () => mockTyped, takeCalendarRequest: () => false,
+}));
+let mockMemory: { connectedBefore: boolean; googleCalendarViaGmail: boolean } | null = null;
+const mockTellCalendar = jest.fn(async () => true);
+jest.mock('../../calendar/relink', () => ({
+  useRememberedCalendar: () => ({
+    known: !!mockMemory, remembered: !!mockMemory?.connectedBefore, googleCalendarViaGmail: !!mockMemory?.googleCalendarViaGmail,
+  }),
+  useRememberCalendar: () => mockTellCalendar,
 }));
 jest.mock('../useConnections', () => ({ useConnections: jest.fn() }));
 let mockLink: any = null;
@@ -32,13 +40,13 @@ jest.mock('../../whatsapp/session', () => ({
 jest.mock('../../calendar/consent', () => ({ readCalendarConsent: jest.fn(async () => null) }));
 jest.mock('../../calendar/deviceCalendar', () => ({ hasCalendarAccess: jest.fn(async () => true), calendarSupported: () => true }));
 
-function show(gmail: GmailState, mail = false) {
+function show(gmail: GmailState, mail = false, calendar = false) {
   const data: Connections = {
     gmail, gmailAnswered: false, googleEmail: null, suggestedEmail: 'ana@gmail.com', calendar: 'soon', calendarAnswered: false,
   };
   let tree: any;
   act(() => {
-    tree = create(<ConnectionsSheet userId="1" data={data} build={{ mail, calendar: false }} refresh={jest.fn()} />);
+    tree = create(<ConnectionsSheet userId="1" data={data} build={{ mail, calendar }} refresh={jest.fn()} />);
   });
   const words = () => JSON.stringify(tree.toJSON());
   const press = async (label: string) => {
@@ -54,6 +62,7 @@ function show(gmail: GmailState, mail = false) {
 }
 
 beforeEach(() => {
+  mockMemory = null;
   mockAnswer.mockClear();
   mockTyped = undefined;
   mockLink = null;
@@ -122,4 +131,24 @@ it('back from the app lock: what they typed, not the sign-in Gmail', async () =>
   const { press } = show('request');
   await press('Pedir un cupo');
   expect(mockAnswer).toHaveBeenCalledWith({ variables: { feature: 'gmail', wants: true, googleEmail: 'second@gmail.com' } });
+});
+
+it('a calendar connected before, lost on this phone: says so and offers it back', async () => {
+  mockMemory = { connectedBefore: true, googleCalendarViaGmail: true };
+  const { words } = show('connected', true, true);
+  await act(async () => {
+    await new Promise<void>((resolve) => { setImmediate(() => resolve()); });
+  });
+  expect(words()).toContain('Ya no está conectado en este teléfono');
+  expect(words()).toContain('Volver a conectar');
+  expect(words()).toContain('Tu Google Calendar ya lo leo a través de tu Gmail.');
+});
+
+it('never connected: the plain way in', async () => {
+  const { words } = show('connected', true, true);
+  await act(async () => {
+    await new Promise<void>((resolve) => { setImmediate(() => resolve()); });
+  });
+  expect(words()).toContain('Conectar calendario');
+  expect(words()).not.toContain('Ya no está conectado');
 });

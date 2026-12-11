@@ -11,6 +11,7 @@ import { colors } from '../../config/theme';
 import CalendarConnectSheet from '../calendar/CalendarConnectSheet';
 import { readCalendarConsent } from '../calendar/consent';
 import { hasCalendarAccess } from '../calendar/deviceCalendar';
+import { useRememberCalendar, useRememberedCalendar } from '../calendar/relink';
 import MailSheet from '../mail/MailSheet';
 import { closeMailSession, mailSession } from '../mail/session';
 import WhatsAppLogo from '../../assets/svg/WhatsApp.svg';
@@ -23,7 +24,7 @@ import { useWhatsApp } from '../whatsapp/useWhatsApp';
 import { ANSWER_CONNECTION, type Connections } from './api';
 import { gmailView, type Build } from './rules';
 import {
-  closeConnections, keepTypedEmail, openConnections, takeWhatsAppRequest, typedEmail, useConnectionsOpen,
+  closeConnections, keepTypedEmail, openConnections, takeCalendarRequest, takeWhatsAppRequest, typedEmail, useConnectionsOpen,
   useWhatsAppRequested, type Where,
 } from './store';
 import { useConnections, useViewer } from './useConnections';
@@ -36,7 +37,14 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
   const [message, setMessage] = useState<{ feature: 'gmail' | 'calendar'; text: string } | null>(null);
   // The mail sheet's own open state survives the lock (mail/session.ts).
   const [mailOpen, setMailOpen] = useState(() => build.mail && mailSession(userId).open);
-  const [calendarOpen, setCalendarOpen] = useState(false);
+  // "Volver a conectar" on the assistant's card opens the calendar sheet right away.
+  const [calendarOpen, setCalendarOpen] = useState(() => {
+    const asked = takeCalendarRequest(userId);
+    return build.calendar && asked;
+  });
+  const calendarMemory = useRememberedCalendar(userId, build.calendar);
+  const calendarRemembered = calendarMemory.remembered;
+  const tellCalendar = useRememberCalendar(userId);
   // WhatsApp's sheet is opened from its row; its open state survives the lock (whatsapp/session.ts).
   const [whatsAppOpen, setWhatsAppOpenState] = useState(() => whatsAppSession(userId).open);
   const setWhatsAppOpen = (value: boolean) => {
@@ -63,6 +71,10 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
         if (current) {
           setCalendars(access && ids ? ids.length : 0);
         }
+        if (access && calendarMemory.known && !calendarMemory.remembered) {
+          // Connected before the server kept anything: it gets its yes, so a reinstall can offer it back.
+          void tellCalendar(true);
+        }
       } catch {
         if (current) {
           setCalendars(0);
@@ -70,7 +82,7 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
       }
     })();
     return () => { current = false; };
-  }, [build.calendar, calendarOpen, userId]);
+  }, [build.calendar, calendarOpen, userId, calendarMemory.known, calendarMemory.remembered, tellCalendar]);
 
   useEffect(refresh, [refresh]);
   // Only when a place can be given: until then it is a plain yes or no.
@@ -227,8 +239,19 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
                       <Text style={styles.text}>
                         {calendars === 1 ? 'Confío lee 1 calendario de este teléfono.' : `Confío lee ${calendars} calendarios de este teléfono.`}
                       </Text>
+                    ) : calendars === 0 && calendarRemembered ? (
+                      <Text style={styles.text}>
+                        Ya no está conectado en este teléfono (por ejemplo, si reinstalaste Confío).
+                      </Text>
                     ) : null}
-                    {button('Calendario', calendars ? 'Ver mi calendario' : 'Conectar calendario', () => setCalendarOpen(true))}
+                    {calendarMemory.googleCalendarViaGmail ? (
+                      <Text style={styles.detail}>Tu Google Calendar ya lo leo a través de tu Gmail.</Text>
+                    ) : null}
+                    {button(
+                      'Calendario',
+                      calendars ? 'Ver mi calendario' : calendarRemembered ? 'Volver a conectar' : 'Conectar calendario',
+                      () => setCalendarOpen(true),
+                    )}
                   </>
                 ) : data.calendar === 'waiting' ? (
                   <>

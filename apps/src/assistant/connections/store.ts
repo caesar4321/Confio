@@ -8,6 +8,8 @@ import { SNOOZE_DAYS } from './rules';
 export type Where = 'home' | 'box';
 
 let openFor: string | null = null;
+// The calendar card's "Volver a conectar": the screen opens with the calendar sheet already up.
+let calendarFor: string | null = null;
 const drafts = new Map<string, string>();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
@@ -24,6 +26,7 @@ export function openConnections(userId: string, where: Where) {
 
 export function closeConnections() {
   openFor = null;
+  calendarFor = null;
   drafts.clear();
   listeners.forEach((listener) => listener());
 }
@@ -44,6 +47,17 @@ export function takeWhatsAppRequest(): boolean {
   return was;
 }
 
+
+export function requestCalendar(userId: string) {
+  calendarFor = userId;
+}
+
+export function takeCalendarRequest(userId: string): boolean {
+  const was = calendarFor === userId;
+  calendarFor = null;
+  return was;
+}
+
 export const useConnectionsOpen = (userId: string | null, where: Where) =>
   useSyncExternalStore(subscribe, () => !!userId && openFor === `${where}:${userId}`);
 
@@ -55,10 +69,11 @@ export const keepTypedEmail = (userId: string, email: string) => {
 
 // "Ahora no", on this phone, one per source: putting off WhatsApp never hides the mail card, nor the reverse.
 // Read once: the keystore has one lock and can be slow.
-export type Source = 'mail' | 'whatsapp';
+export type Source = 'mail' | 'whatsapp' | 'calendar';
 const SERVICES: Record<Source, string> = {
   mail: 'com.confio.assistant.connections.snooze',
   whatsapp: 'com.confio.assistant.connections.snooze.whatsapp',
+  calendar: 'com.confio.assistant.connections.snooze.calendar',
 };
 const known = new Map<string, number>();
 const keyOf = (userId: string, source: Source) => `${source}:${userId}`;

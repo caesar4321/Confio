@@ -22,3 +22,17 @@ export const KIND_LABELS: Record<CalendarKind, string | null> = {
   deadline: 'Parece un vencimiento',
   none: null,
 };
+
+// Only whether she connected her phone calendar (no calendar or event), kept by the server so a reinstall or a new
+// phone offers it back (Privacy §8). Own documents: an older server rejects only these, and nothing is offered.
+export const GET_PHONE_CALENDAR = gql`
+  query GetAssistantPhoneCalendar {
+    assistantPhoneCalendar { connectedBefore googleCalendarViaGmail }
+  }
+`;
+
+export const REMEMBER_PHONE_CALENDAR = gql`
+  mutation RememberAssistantPhoneCalendar($connected: Boolean!) {
+    rememberAssistantPhoneCalendar(connected: $connected) { success }
+  }
+`;

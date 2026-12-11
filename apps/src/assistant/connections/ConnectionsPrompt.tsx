@@ -11,7 +11,8 @@ import {
   cardText, mentionsConnections, offersWhatsApp, promptKind, unanswered, WHATSAPP_CARD, WHATSAPP_CONSENT_CARD, WHATSAPP_RELINK_CARD,
 } from './rules';
 import { whatsAppSession } from '../whatsapp/session';
-import { openConnections, readSnooze, snooze, useKnownSnooze, type Where } from './store';
+import { useCalendarRelink } from '../calendar/relink';
+import { openConnections, readSnooze, requestCalendar, snooze, useKnownSnooze, type Where } from './store';
 import { useConnections, useViewer } from './useConnections';
 import { REFRESH_WHATSAPP } from '../whatsapp/api';
 import { useWhatsApp } from '../whatsapp/useWhatsApp';
@@ -50,6 +51,9 @@ function Prompt({ userId, where, starters }: { userId: string; where: Where; sta
   // One per source: putting WhatsApp off never hides the mail card, nor the reverse.
   const until = useKnownSnooze(userId, 'mail');
   const untilWhatsApp = useKnownSnooze(userId, 'whatsapp');
+  // A calendar connected before that this phone lost (a reinstall, a new phone): offered back once.
+  const relink = useCalendarRelink(userId, starters && build.calendar);
+  const untilCalendar = useKnownSnooze(userId, 'calendar');
   const mailMatters = starters && !!connections && unanswered(connections);
   const whatsAppMatters = starters && !!connections && whatsApp;
 
@@ -60,7 +64,10 @@ function Prompt({ userId, where, starters }: { userId: string; where: Where; sta
     if (whatsAppMatters && untilWhatsApp === undefined) {
       void readSnooze(userId, 'whatsapp');
     }
-  }, [mailMatters, whatsAppMatters, until, untilWhatsApp, userId]);
+    if (relink && untilCalendar === undefined) {
+      void readSnooze(userId, 'calendar');
+    }
+  }, [mailMatters, whatsAppMatters, relink, until, untilWhatsApp, untilCalendar, userId]);
 
   // Inicio stays mounted: a place given meanwhile shows on coming back to the app.
   const shows = starters && !!connections;
@@ -76,10 +83,36 @@ function Prompt({ userId, where, starters }: { userId: string; where: Where; sta
     return () => subscription?.remove();
   }, [shows, refetch]);
 
+  const now = Date.now();
+  if (relink && untilCalendar !== undefined && untilCalendar <= now) {
+    return (
+      <View style={styles.card}>
+        <View style={styles.titleRow}>
+          <Icon name="calendar" size={16} color={colors.successText} />
+          <Text style={styles.title}>Tu calendario ya no está conectado</Text>
+        </View>
+        <Text style={styles.body}>
+          Pasa al reinstalar Confío o cambiar de teléfono. Vuelve a conectarlo en un momento.
+        </Text>
+        <View style={styles.actions}>
+          <Pressable
+            style={styles.primary}
+            onPress={() => { requestCalendar(userId); openConnections(userId, where); }}
+            accessibilityRole="button"
+          >
+            <Text style={styles.primaryText}>Volver a conectar</Text>
+          </Pressable>
+          {/* Asked once: the calendar card keeps the way back. */}
+          <Pressable style={styles.later} onPress={() => void snooze(userId, 365, 'calendar')} accessibilityRole="button">
+            <Text style={styles.laterText}>Ahora no</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
   if (!connections || (mailMatters && until === undefined) || (whatsAppMatters && untilWhatsApp === undefined)) {
     return null;
   }
-  const now = Date.now();
   const offerWhatsApp = whatsApp && (untilWhatsApp ?? 0) <= now;
   const kind = promptKind({ data: connections, build, starters, snoozedUntil: until ?? 0, now, whatsApp: offerWhatsApp });
   const open = () => openConnections(userId, where);

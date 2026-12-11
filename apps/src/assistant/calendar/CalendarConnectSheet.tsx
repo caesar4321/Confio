@@ -21,6 +21,7 @@ import {
 } from './deviceCalendar';
 import { calendarColor, calendarName, groupByAccount, groupByDay, timeLabel } from './display';
 import { cleanTitle, MAX_SENT, reminderTime, upcoming, WINDOW_DAYS } from './events';
+import { usePhoneCalendarMemory, useRememberCalendar } from './relink';
 import { cancelAllReminders, cancelReminder, pruneReminders, scheduleReminder } from './reminders';
 
 type Step = 'loading' | 'intro' | 'calendars' | 'events';
@@ -31,18 +32,19 @@ const INTRO_POINTS = [
   { icon: 'bell', text: 'Te aviso antes de lo importante, con avisos en este teléfono.' },
   { icon: 'zap', text: 'Si quieres, Confío IA te dice qué parece un pago, un viaje o un vencimiento.' },
 ];
-const INTRO_DATA = 'La lectura ocurre en este teléfono. Solo salen de él los títulos que tú marques, hacia Confío y '
-  + 'OpenAI (Estados Unidos), y no se guardan.';
+const INTRO_DATA = 'La lectura ocurre en este teléfono. De tus eventos solo salen los títulos que tú marques, hacia '
+  + 'Confío y OpenAI (Estados Unidos), y no se guardan.';
 // The full consent: every rule the screen keeps.
 const INTRO_DETAILS = [
   'Confío lee solo los calendarios de este teléfono que tú elijas (iCloud, Google u otros). La lectura ocurre en tu teléfono.',
   'Confío no crea, cambia ni borra eventos.',
   `Te muestro tus próximos ${WINDOW_DAYS} días, con los números y enlaces de los títulos ocultos.`,
   'Si me lo pides, te aviso con una notificación de este teléfono. El aviso no muestra tu evento.',
-  `Nada sale del teléfono hasta que marques títulos y toques Enviar. Solo envío esos títulos (hasta ${MAX_SENT}), tal como los ves, a Confío y a OpenAI (Estados Unidos).`,
+  'Confío guarda solo que conectaste tu calendario (sí o no, sin calendarios ni eventos), para ofrecerte volver a conectarlo si reinstalas la app o cambias de teléfono.',
+  `Ningún evento sale del teléfono hasta que marques títulos y toques Enviar. Solo envío esos títulos (hasta ${MAX_SENT}), tal como los ves, a Confío y a OpenAI (Estados Unidos).`,
   'No enviamos fechas, lugares ni invitados.',
   'Confío no guarda los títulos que envías.',
-  'Puedes desconectar cuando quieras: borro tu elección y los avisos. El permiso se quita en los ajustes del teléfono.',
+  'Puedes desconectar cuando quieras: borro tu elección, los avisos y lo que Confío guarda. El permiso se quita en los ajustes del teléfono.',
   'Confío IA puede equivocarse y nunca paga por ti.',
 ];
 const SEND_DISCLOSURE = 'Al tocar el botón, aceptas enviar a Confío y a OpenAI (Estados Unidos) solo los títulos '
@@ -77,6 +79,20 @@ export default function CalendarConnectSheet({ userId, onClose }: Props) {
   const [connected, setConnected] = useState(false);
   // no-cache: titles and answers never land in the Apollo store.
   const [analyze] = useMutation(ANALYZE_ASSISTANT_CALENDAR, { fetchPolicy: 'no-cache' });
+  // The server keeps only that she connected it, so a reinstall or a new phone offers it back. Never blocks.
+  const memory = usePhoneCalendarMemory(true);
+  // Disconnected here: what the cache still says is not offered back.
+  const [forgot, setForgot] = useState(false);
+  const remembered = !forgot && !!memory?.connectedBefore;
+  const tell = useRememberCalendar(userId);
+  // Connected before the server kept anything: it gets its yes now, once.
+  const told = useRef(false);
+  useEffect(() => {
+    if (step === 'events' && memory && !memory.connectedBefore && !forgot && !told.current) {
+      told.current = true;
+      void tell(true);
+    }
+  }, [step, memory, forgot, tell]);
   const [reviewed, setReviewed] = useState<{ count: number; found: { id: string; title: string; label: string }[] } | null>(null);
   // Closing or revoking drops whatever was still on its way.
   const generation = useRef(0);
@@ -119,7 +135,8 @@ export default function CalendarConnectSheet({ userId, onClose }: Props) {
         return;
       }
       if (saved) {
-        // The permission was removed in the phone's settings: that is a revoke.
+        // The permission is gone (removed in settings, or an iPhone reinstall kept the choice but not the
+        // permission): the choice here goes. The server's yes stays, so it can be offered back.
         setConnected(true);
         await clearCalendarConsent();
       }
@@ -172,6 +189,8 @@ export default function CalendarConnectSheet({ userId, onClose }: Props) {
 
   const save = () => attempt(async () => {
     await saveCalendarConsent(userId, allowed);
+    setForgot(false);
+    void tell(true);
     setConnected(true);
     try {
       await loadEvents(allowed);
@@ -183,6 +202,8 @@ export default function CalendarConnectSheet({ userId, onClose }: Props) {
   const revoke = () => attempt(async () => {
     generation.current += 1;
     await forgetCalendar();
+    setForgot(true);
+    void tell(false);
     setStep('intro');
     setAllowed([]);
     setEvents([]);
@@ -263,9 +284,16 @@ export default function CalendarConnectSheet({ userId, onClose }: Props) {
   let footer: React.ReactNode = null;
 
   if (step === 'intro') {
-    hero = { title: 'Tu calendario, en Confío', chip: 'Paso 1 de 2' };
+    const relink = remembered && !connected;
+    hero = { title: relink ? 'Vuelve a conectar tu calendario' : 'Tu calendario, en Confío', chip: 'Paso 1 de 2' };
     content = (
       <>
+        {relink ? (
+          <Text style={setupStyles.text}>
+            Tu calendario ya no está conectado en este teléfono (por ejemplo, si reinstalaste Confío). Da el permiso
+            y elige tus calendarios otra vez.
+          </Text>
+        ) : null}
         <Points points={INTRO_POINTS} />
         <Notes data={INTRO_DATA} />
         <Details lines={INTRO_DETAILS} />
@@ -275,7 +303,7 @@ export default function CalendarConnectSheet({ userId, onClose }: Props) {
     );
     footer = (
       <>
-        <Action label="Permitir acceso al calendario" onPress={chooseCalendars} busy={busy} />
+        <Action label={relink ? 'Volver a conectar' : 'Permitir acceso al calendario'} onPress={chooseCalendars} busy={busy} />
         <Fine text="Luego eliges qué calendarios leo. No creo ni cambio eventos." />
       </>
     );

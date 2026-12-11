@@ -12,9 +12,14 @@ jest.mock('react-native-vector-icons/Feather', () => 'Icon');
 jest.mock('../../../components/common/AppText', () => ({ Text: require('react-native').Text }));
 let mockUntil: number | undefined;
 let mockUntilWhatsApp: number | undefined;
+let mockUntilCalendar: number | undefined;
 jest.mock('../store', () => ({
-  useKnownSnooze: (_user: string, source: string) => (source === 'whatsapp' ? mockUntilWhatsApp : mockUntil), readSnooze: jest.fn(async () => 0), openConnections: jest.fn(), snooze: jest.fn(),
+  useKnownSnooze: (_user: string, source: string) => (
+    source === 'whatsapp' ? mockUntilWhatsApp : source === 'calendar' ? mockUntilCalendar : mockUntil),
+  readSnooze: jest.fn(async () => 0), openConnections: jest.fn(), snooze: jest.fn(), requestCalendar: jest.fn(),
 }));
+let mockRelink: boolean | undefined;
+jest.mock('../../calendar/relink', () => ({ useCalendarRelink: () => mockRelink }));
 let mockLink: any = null;
 jest.mock('../../whatsapp/useWhatsApp', () => ({ useWhatsApp: () => ({ link: mockLink, refetch: jest.fn() }) }));
 jest.mock('../useConnections', () => ({
@@ -32,6 +37,8 @@ beforeEach(() => {
   mockLink = null;
   mockUntil = undefined;
   mockUntilWhatsApp = undefined;
+  mockUntilCalendar = undefined;
+  mockRelink = undefined;
 });
 
 it('an ordinary turn asks the server and the keystore nothing', async () => {
@@ -174,4 +181,62 @@ it('putting mail off never hides the WhatsApp card', async () => {
     build: { mail: false, calendar: false }, refetch: jest.fn(),
   });
   expect(await words(<ConnectionsPrompt where="box" starters />)).toContain('Vincula tu WhatsApp');
+});
+
+describe('a calendar this phone lost (founder 2026-12-11: a reinstall dropped it without a word)', () => {
+  beforeEach(() => {
+    mockUntil = 0;
+    mockUntilWhatsApp = 0;
+    (useConnections as jest.Mock).mockReturnValue({
+      connections: { gmail: 'connected', gmailAnswered: true, googleEmail: null, suggestedEmail: null, calendar: 'soon', calendarAnswered: true },
+      build: { mail: true, calendar: true }, refetch: jest.fn(),
+    });
+  });
+
+  it('the opening offers it back, and the button opens the calendar', async () => {
+    const { openConnections, requestCalendar } = require('../store');
+    mockRelink = true;
+    mockUntilCalendar = 0;
+    let tree: any;
+    await act(async () => {
+      tree = create(<ConnectionsPrompt where="home" starters />);
+    });
+    expect(JSON.stringify(tree.toJSON())).toContain('Tu calendario ya no está conectado');
+    const button = tree.root.findAll((node: any) => typeof node.props.onPress === 'function'
+      && node.findAll((child: any) => child.props.children === 'Volver a conectar').length > 0).pop();
+    await act(async () => { button.props.onPress(); });
+    expect(requestCalendar).toHaveBeenCalledWith('1');
+    expect(openConnections).toHaveBeenCalledWith('1', 'home');
+  });
+
+  it('asked once: "Ahora no" puts it off for a year', async () => {
+    const { snooze } = require('../store');
+    mockRelink = true;
+    mockUntilCalendar = 0;
+    let tree: any;
+    await act(async () => {
+      tree = create(<ConnectionsPrompt where="home" starters />);
+    });
+    const later = tree.root.findAll((node: any) => typeof node.props.onPress === 'function'
+      && node.findAll((child: any) => child.props.children === 'Ahora no').length > 0).pop();
+    await act(async () => { later.props.onPress(); });
+    expect(snooze).toHaveBeenCalledWith('1', 365, 'calendar');
+    mockUntilCalendar = Date.now() + 365 * 86400000;
+    await act(async () => {
+      tree = create(<ConnectionsPrompt where="home" starters />);
+    });
+    expect(JSON.stringify(tree.toJSON())).not.toContain('Tu calendario ya no está conectado');
+  });
+
+  it('not lost, or not known yet: no card', async () => {
+    for (const value of [false, undefined]) {
+      mockRelink = value;
+      mockUntilCalendar = 0;
+      let tree: any;
+      await act(async () => {
+        tree = create(<ConnectionsPrompt where="home" starters />);
+      });
+      expect(JSON.stringify(tree.toJSON())).not.toContain('Tu calendario ya no está conectado');
+    }
+  });
 });

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.cache import cache
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from . import calendar_context as cal
 from . import calendar_schema
@@ -126,3 +126,74 @@ class CalendarContextTests(SimpleTestCase):
     def test_registered_in_the_schema(self):
         from config.schema import schema
         self.assertIn('analyzeAssistantCalendar', str(schema))
+
+
+@override_settings(CONFIO_ASSISTANT_ENABLED=True, ASSISTANT_CALENDAR_ALLOWED_USER_IDS='*')
+class PhoneCalendarMemoryTests(TestCase):
+    """Founder 2026-12-11: reinstalling dropped the phone calendar with no word. The server keeps only that she
+    connected it (Privacy §8), so the phone can offer it back."""
+
+    def setUp(self):
+        from users.models import User
+        self.user = User.objects.create(username='calendar-memory', firebase_uid='calendar-memory-uid')
+        self.account = SimpleNamespace(pk=1)
+        self.info = SimpleNamespace(context=SimpleNamespace(user=self.user))
+        self.context = PERSONAL
+
+    def models(self):
+        return patch.object(calendar_schema, 'get_context_models',
+                            return_value=(self.user, self.account, None, self.context))
+
+    def remember(self, connected):
+        with self.models():
+            return calendar_schema.RememberAssistantPhoneCalendar.mutate.__wrapped__(
+                calendar_schema.RememberAssistantPhoneCalendar, None, self.info, connected)
+
+    def read(self):
+        with self.models():
+            return calendar_schema.Query.resolve_assistant_phone_calendar.__wrapped__(None, self.info)
+
+    def test_remembered_then_read_back_then_forgotten(self):
+        self.assertFalse(self.read().connected_before)
+        self.assertTrue(self.remember(True).success)
+        self.assertTrue(self.remember(True).success)
+        self.assertTrue(self.read().connected_before)
+        self.assertFalse(self.read().google_calendar_via_gmail)
+        self.assertTrue(self.remember(False).success)
+        self.assertFalse(self.read().connected_before)
+
+    def test_forgetting_is_never_gated_by_the_switch(self):
+        self.assertTrue(self.remember(True).success)
+        with override_settings(ASSISTANT_CALENDAR_ALLOWED_USER_IDS=''):
+            self.assertFalse(self.remember(True).success)
+            self.assertTrue(self.remember(False).success)
+        from .models import PhoneCalendarUse
+        self.assertFalse(PhoneCalendarUse.objects.exists())
+
+    def test_only_for_the_personal_account(self):
+        self.context = {'account_type': 'business'}
+        self.assertFalse(self.remember(True).success)
+        self.assertFalse(self.remember(False).success)
+        self.assertIsNone(self.read())
+
+    def test_a_deleted_account_takes_it_along(self):
+        from django.utils import timezone
+        from .models import PhoneCalendarUse
+        self.remember(True)
+        self.user.deleted_at = timezone.now()
+        self.user.save(update_fields=['deleted_at'])
+        self.assertFalse(PhoneCalendarUse.objects.exists())
+
+    def test_a_gmail_that_reads_the_google_calendar_is_said(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from .gmail.models import GmailConnection
+        GmailConnection.objects.create(user=self.user, email_key='k', consent_version=1, connected_at=timezone.now(),
+                                       next_sync_at=timezone.now() + timedelta(hours=1), can_calendar=True)
+        self.assertTrue(self.read().google_calendar_via_gmail)
+
+    def test_registered_in_the_schema(self):
+        from config.schema import schema
+        text = str(schema)
+        self.assertIn('assistantPhoneCalendar', text)
+        self.assertIn('rememberAssistantPhoneCalendar', text)

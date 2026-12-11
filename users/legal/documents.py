@@ -221,8 +221,8 @@ TERMS = {
 
 PRIVACY = {
     'title': 'Política de Privacidad',
-    'version': '1.20.0',
-    'last_updated': '2026-12-06',
+    'version': '1.21.0',
+    'last_updated': '2026-12-11',
     'is_legally_binding': True,
     'sections': [
         {
@@ -415,11 +415,12 @@ PRIVACY = {
             'title': '8. Calendario de su teléfono (opcional)',
             'content': [
                 'Qué es: si usted lo activa en Confío IA, la app lee en su teléfono los calendarios que usted elija (de Apple, Google u otros) para mostrarle sus eventos de los próximos 14 días y programar los avisos que usted pida. Confío no puede crear, cambiar ni borrar eventos',
-                'Qué se queda en su teléfono: la lista de calendarios elegidos y los avisos programados. La lectura ocurre en el dispositivo y no se envía a nuestros servidores. Los avisos tienen un texto genérico y nunca muestran un evento',
+                'Qué se queda en su teléfono: la lista de calendarios elegidos y los avisos programados. La lectura ocurre en el dispositivo y sus calendarios y eventos no se envían a nuestros servidores. Los avisos tienen un texto genérico y nunca muestran un evento',
+                'Qué guardamos: solo que usted conectó el calendario (sí o no), sin ningún calendario ni evento, para ofrecerle volver a conectarlo si reinstala la app o cambia de teléfono. Se borra con «Desconectar y borrar» y al eliminar su cuenta',
                 'Qué sale de su teléfono, y solo si usted lo pide: cuando marca eventos y toca el botón para clasificarlos, enviamos a Confío y a OpenAI (Estados Unidos) únicamente los títulos marcados (como máximo 12 por vez), sin los enlaces, direcciones de correo, códigos largos ni números que detectamos. No enviamos fechas, lugares, invitados ni notas. Usted ve el texto exacto antes de enviarlo',
                 'Para qué: para indicarle si un evento parece un pago, un pasaje o entrada, un viaje o un vencimiento. Confío IA puede equivocarse y nunca paga por usted',
                 'Conservación: Confío no guarda esos títulos ni la respuesta; se usan para esa sola solicitud. OpenAI puede conservarlos por un tiempo breve según sus propias condiciones para prevenir abusos, y no los usa para entrenar sus modelos',
-                'Cómo retirarlo: con «Desconectar y borrar» en la misma pantalla, que borra la elección y cancela los avisos, o quitando el permiso de calendario en los ajustes del teléfono. Al cerrar sesión también se borran',
+                'Cómo retirarlo: con «Desconectar y borrar» en la misma pantalla, que borra la elección y cancela los avisos, o quitando el permiso de calendario en los ajustes del teléfono. Al cerrar sesión también se borran la elección y los avisos de ese teléfono',
                 'Quién puede usarlo: solo cuentas personales'
             ]
         },

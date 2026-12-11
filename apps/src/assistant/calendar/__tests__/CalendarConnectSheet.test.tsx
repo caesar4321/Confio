@@ -2,7 +2,10 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 
 const mockAnalyze = jest.fn();
+const mockTell = jest.fn(async () => true);
+let mockMemory: { connectedBefore: boolean; googleCalendarViaGmail: boolean } | null = null;
 jest.mock('@apollo/client', () => ({ gql: () => ({}), useMutation: () => [mockAnalyze] }));
+jest.mock('../relink', () => ({ usePhoneCalendarMemory: () => mockMemory, useRememberCalendar: () => mockTell }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaProvider: ({ children }: any) => children,
   SafeAreaView: ({ children }: any) => children,
@@ -72,6 +75,7 @@ async function press(label: string) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockMemory = null;
   (device.hasCalendarAccess as jest.Mock).mockResolvedValue(true);
   (device.listDeviceCalendars as jest.Mock).mockResolvedValue([{ id: 'c', title: 'Personal', account: 'iCloud' }]);
   (device.listDeviceEvents as jest.Mock).mockResolvedValue([
@@ -235,4 +239,41 @@ it('shows the events by day and closes to the conversation when nothing is ticke
   await press('Médico');
   expect(text()).toContain('Al tocar el botón, aceptas enviar a Confío y a OpenAI (Estados Unidos)');
   expect(text()).not.toContain('Ir a mi conversación');
+});
+
+describe('a calendar the server remembers (founder 2026-12-11: a reinstall dropped it without a word)', () => {
+  it('connecting tells the server yes, and disconnecting tells it to forget', async () => {
+    await open(null);
+    await press('Permitir acceso al calendario');
+    await press('Listo');
+    expect(mockTell).toHaveBeenCalledWith(true);
+    await press('Desconectar y borrar');
+    expect(mockTell).toHaveBeenLastCalledWith(false);
+    expect(text()).not.toContain('Vuelve a conectar tu calendario');
+  });
+
+  it('connected before the server kept anything: it gets its yes once', async () => {
+    mockMemory = { connectedBefore: false, googleCalendarViaGmail: false };
+    await open(['c']);
+    expect(mockTell).toHaveBeenCalledTimes(1);
+    expect(mockTell).toHaveBeenCalledWith(true);
+  });
+
+  it('after a reinstall it says so, and the choice starts fresh', async () => {
+    mockMemory = { connectedBefore: true, googleCalendarViaGmail: false };
+    (device.listDeviceCalendars as jest.Mock).mockResolvedValue(SAMSUNG);
+    await open(null);
+    expect(text()).toContain('Vuelve a conectar tu calendario');
+    await press('Volver a conectar');
+    expect(text()).toContain('4 de 4 elegidos');
+  });
+
+  it('a permission gone (an iPhone reinstall keeps the choice, not the permission) clears this phone only', async () => {
+    mockMemory = { connectedBefore: true, googleCalendarViaGmail: false };
+    (device.hasCalendarAccess as jest.Mock).mockResolvedValue(false);
+    await open(['c']);
+    expect(consent.clearCalendarConsent).toHaveBeenCalled();
+    expect(mockTell).not.toHaveBeenCalled();
+    expect(text()).toContain('Vuelve a conectar tu calendario');
+  });
 });

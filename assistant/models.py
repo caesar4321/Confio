@@ -354,5 +354,14 @@ class AssistantNeed(models.Model):
 
 
 # Gmail pilot (assistant/gmail/): off unless configured.
+class PhoneCalendarUse(models.Model):
+    """She connected her phone's calendar: a yes, nothing else (no calendar, title or event; Privacy §8). Reinstalling
+    or a new phone wipes the choice kept on the phone without a word (founder 2026-12-11); this row lets the app offer
+    it back. Deleted by «Desconectar y borrar» and when the account is deleted (on_owner_saved)."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                                related_name='phone_calendar_use')
+    updated_at = models.DateTimeField(auto_now=True)
+
+
 from .gmail.models import GmailConnection, GmailOAuthState, MailDraft, MailNeed  # noqa: E402,F401
 from .connections_models import AssistantConnectionRequest  # noqa: E402,F401
