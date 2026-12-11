@@ -297,6 +297,17 @@ def found_numbers(reply, web_texts, known=()):
     return numbers
 
 
+def _errand_numbers(user):
+    """The businesses of her recent WhatsApp errands: she approved writing to each by number. Julian was asked to type
+    Cusco 180 Travel's number, the one his own errand had written to (2026-12-11)."""
+    try:
+        from whatsapp_link import errands
+        return errands.recent_numbers(user)
+    except Exception:  # noqa: BLE001 - only the numbers an answer showed her
+        logger.warning('Confio Assistant: errand numbers unavailable', exc_info=True)
+        return []
+
+
 def shown_numbers(history):
     """Numbers Confío IA's own recent answers showed her from a web search (a posada, a bus line, a tattoo artist):
     stored on those answers' metadata when they were written (TurnResult.web_numbers), never read from text."""
@@ -2604,7 +2615,8 @@ class Toolbelt:
         self.paid_used.add('prepare_whatsapp_reply')
         from whatsapp_link import assistant_tool as whatsapp_tool
         answer = whatsapp_tool.call(self.viewer, chat_name=chat, phone=phone, text=text, own_words=own,
-                                    shown_numbers=shown_numbers(getattr(self, 'turn_history', None) or []))
+                                    shown_numbers=shown_numbers(getattr(self, 'turn_history', None) or [])
+                                    + (_errand_numbers(self.viewer.user) if phone else []))
         if answer.get('ok'):
             # Its card is in the conversation: nothing else to approve joins this reply (confirm.busy).
             self.result.whatsapp_card = True
@@ -3822,6 +3834,9 @@ _NAMED_LOOSELY = (
     (r'\bCobrar\b', 'charge'), (r'\bMi tienda\b', 'my_store'), (r'\bComprar\b', 'comprar'),
     (r'(?i:\bCuenta) inteligente\b', 'cuenta_inteligente'), (r'\bAgenda\b', 'agenda'),
     (r'\bComunidad\b', 'community'), (r'\bInvitar\b', 'invite'), (r'(?i:\bLa) lista de acciones\b', 'stocks'),
+    # Its wallet screen goes by the product's name: Pedro's «abrir tu billetera de Confío Dollar+ con esta tarjeta»
+    # lost its card (2026-12-10).
+    (r'\bConf[ií]o Dollar(?:\+|\b)', 'wallet_dollar'),
 )
 _NAMED_LOOSELY_RE = [(re.compile(pattern), key) for pattern, key in _NAMED_LOOSELY]
 

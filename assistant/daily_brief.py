@@ -81,7 +81,20 @@ INSTRUCTIONS = (
 
 
 def _lang(user) -> str:
+    """The language they write to Confío IA in; the country only when they have not written. Emil, a Bolivian whose
+    account still read Brazil, got «Tu día» in Portuguese (2026-12-11)."""
     try:
+        from inbox.models import SupportMessage
+
+        from .confirm import _language_of, language
+        from .suggestions import _is_chip
+        said = [body for body in SupportMessage.objects.filter(
+            conversation__user=user, conversation__account__account_type='personal', sender_type='USER')
+            .exclude(body='').order_by('-created_at').values_list('body', flat=True)[:10] if not _is_chip(body)]
+        # As suggestions.person_language: a tapped chip is not their words, and "oi", "pix" or a number say no
+        # language, so then the country decides.
+        if said and _language_of(said[:5]):
+            return 'pt' if language(said[:5]) == 'pt' else 'es'
         from security.geo import country_of
         return 'pt' if (country_of(user) or '').upper() == 'BR' else 'es'
     except Exception:  # noqa: BLE001

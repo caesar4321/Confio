@@ -162,6 +162,26 @@ def _fields(errand):
     return service._unseal(errand.sealed, {}) or {}
 
 
+RECENT_ERRAND_DAYS = 3
+
+
+def recent_numbers(user):
+    """Digits of every business of her errands on her current pairing, started in the last RECENT_ERRAND_DAYS: she
+    approved each number with her typed yes (start), so a reply to one may go to it."""
+    try:
+        link = service._linked_of(user)
+    except service.LinkRefused:
+        return []
+    numbers = []
+    for errand in WhatsAppErrand.objects.filter(
+            link=link, grant=link.grant, created_at__gte=timezone.now() - timedelta(days=RECENT_ERRAND_DAYS)):
+        for target in _fields(errand).get('targets') or ():
+            digits = re.sub(r'\D', '', str(target.get('phone') or ''))
+            if digits:
+                numbers.extend(_spellings(digits))  # the model may write Mexico's 521… as 52…
+    return numbers
+
+
 def _shown_phone(digits):
     return f'+{digits}'
 
