@@ -53,7 +53,7 @@ RAILS = (
     PayRail('spei', 'MX', 'SPEI a una CLABE', ('mx_clabe',), 'words', 'mx_clabe', 'send_mx_clabe'),
     PayRail('breb_key', 'CO', 'Bre-B a una llave Bre-B', ('co_breb',), 'words', 'co_breb', 'send_co_breb'),
     PayRail('breb_qr', 'CO', 'un QR Bre-B', ('co_qr',), 'code', probe='send_co_breb'),
-    PayRail('ar_cvu', 'AR', 'una transferencia a un CVU o CBU (22 dígitos; un alias de texto todavía no)',
+    PayRail('ar_cvu', 'AR', 'pagar a un CVU o CBU de otra persona (22 dígitos; un alias de texto todavía no)',
             ('ar_cvu',), 'words', 'ar_cvu', 'send_ar_alias'),
     PayRail('ar_qr', 'AR', 'un QR interoperable de Argentina', ('ar_qr',), 'code', probe='send_ar_alias'),
     PayRail('pagomovil', 'VE', 'Pago Móvil (bolívares)', way='form', probe='send_ve_pagomovil'),
@@ -335,7 +335,9 @@ def section(viewer, belt=None):
             'QR de su país no está disponible, díselo antes de nada (y que los QR de cobro de Confío sí se pagan con el '
             'botón de QR); no abras el escáner como si su QR se pudiera pagar. Si a un medio le falta un paso de la '
             'persona (recargar, abrir su cuenta local), dile qué le falta y en qué orden antes de cualquier otra cosa '
-            'de ese pago.\n'
+            'de ese pago. Estas líneas son solo para pagar o enviar a otra persona o a un comercio: recargar y retirar a una '
+            'cuenta a su propio nombre (Recargar; Enviar → A mi propia cuenta) es otra cosa, sigue las respuestas '
+            'aprobadas de recargas y retiros, y nunca digas que está en pausa porque una de estas líneas lo esté.\n'
             + '\n'.join(lines) + '\n') if lines else ''
     # Someone between steps tops up or opens the account and asks again at once: their lines are read fresh.
     if not stepping:

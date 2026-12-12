@@ -129,8 +129,8 @@ def specs(viewer, belt=None):
         'type': 'function',
         'name': 'customize_pet',
         'description': ('Tu propio aspecto y nombre en esta app (la mascota de la persona). Con `name`: deja un '
-                        'botón que te pone ese nombre al tocarlo (úsalo solo con el nombre que la persona '
-                        f'escribió, hasta {PET_NAME_MAX} caracteres). Sin `name`: deja un botón que abre aquí '
+                        'botón que te pone ese nombre al tocarlo (úsalo solo cuando la persona pide ponerte un '
+                        f'nombre, con el que escribió, hasta {PET_NAME_MAX} caracteres). Sin `name`: deja un botón que abre aquí '
                         'mismo el selector, donde elige el personaje (Confi, llama, capibara, gato, perro), el '
                         'color, o crea uno propio desde una foto o una idea.'),
         'parameters': {

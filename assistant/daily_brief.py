@@ -37,6 +37,7 @@ QUIET_AFTER_CHAT = timedelta(hours=1)  # no «Tu día» this soon after they wro
 THIRD_PARTY_MARKS = ['whatsapp', 'gmail', 'whatsapp_read', 'gmail_read', 'whatsapp_follow', 'gmail_follow',
                      'web_note']
 MAX_ITEMS = 8                 # per source
+AGENT_WORDS = 40              # Confío IA's replies since her oldest word: 10 words answered in 2-3 bubbles each fit
 OFFER_DAYS = 3                # an offer of Confío IA she never answered, this recent: brought up once
 # Replies before this carry no 'asked' mark (a payment question the server asked): none of them is an offer.
 OFFERS_SINCE = datetime(2026, 12, 11, 14, 0, tzinfo=dt_timezone.utc)
@@ -374,13 +375,17 @@ def _done_items(user, now, local):
     return items
 
 
-def _thread_words(user, now, local, sender_type, limit, chars):
-    """Recent words of the personal Confío IA thread, oldest first, codes covered: {'cuando', 'texto'}."""
+def _thread_words(user, now, local, sender_type, limit, chars, since=None, stamps=None):
+    """Recent words of the personal Confío IA thread, oldest first, codes covered: {'cuando', 'texto'}. `since`
+    narrows the window further; `stamps`, a list, gets each kept word's time (oldest first)."""
     from inbox.models import SupportMessage
     from whatsapp_link import service
+    start = now - timedelta(days=CONTEXT_DAYS)
+    if since is not None and since > start:
+        start = since
     rows = (SupportMessage.objects.filter(conversation__user=user, conversation__account__account_type='personal',
                                           sender_type=sender_type,
-                                          created_at__gte=now - timedelta(days=CONTEXT_DAYS))
+                                          created_at__gte=start)
             .exclude(body='').exclude(metadata__has_key='daily_brief')
             # What carried WhatsApp, Gmail or web text is not Confío IA's own words: it stays out (and so needs no
             # mark that a disconnect would erase it by).
@@ -394,8 +399,12 @@ def _thread_words(user, now, local, sender_type, limit, chars):
         # «Tu día» call answered questions unanswered (Pedro, Famaya 2026-12-10).
         if said and (sender_type == 'AGENT' or not service._reads_as_code(said)):
             words.append({'cuando': _ago(at, local), 'hora': _clock(at, local), 'texto': said})
+            if stamps is not None:
+                stamps.append(at)
             if len(words) >= limit:
                 break
+    if stamps is not None:
+        stamps.reverse()
     return list(reversed(words))
 
 
@@ -487,10 +496,15 @@ def gather(user, now, local):
             events = []
         if events:
             bundle['calendario'], marks['gmail'] = events, True
-    words = _thread_words(user, now, local, 'USER', 10, 240)
+    stamps = []
+    words = _thread_words(user, now, local, 'USER', 10, 240, stamps=stamps)
     if words:
         bundle['sus_palabras'] = words
-        bundle['tus_respuestas'] = _thread_words(user, now, local, 'AGENT', 4, 300)
+        # Every reply since the oldest of her words, so each question she sees comes with its answer: only the last
+        # 4 bubbles (one answer is two or three) left a question answered at 16:42 "sin respuesta" (Rolando 2026-12-12).
+        replies = _thread_words(user, now, local, 'AGENT', AGENT_WORDS, 240, since=stamps[0])
+        # Her oldest word may answer something said before it: never fewer than the last 4 replies.
+        bundle['tus_respuestas'] = replies if len(replies) >= 4 else _thread_words(user, now, local, 'AGENT', 4, 300)
         done = _done_items(user, now, local)
         if done:
             bundle['lo_que_hizo'] = done
