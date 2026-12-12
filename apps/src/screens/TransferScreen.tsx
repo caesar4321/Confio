@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, memo, useRef } from 'react';
-import { View, StyleSheet, TouchableOpacity, Platform, Modal, Image, RefreshControl, ActivityIndicator, SectionList, Alert, Linking } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Platform, Modal, Image, RefreshControl, ActivityIndicator, SectionList, Alert, Linking, AppState, InteractionManager } from 'react-native';
 import { Text, TextInput } from '../components/common/AppText';
 import Contacts from 'react-native-contacts';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
@@ -21,7 +21,9 @@ import ContactService, {
   getDefaultPhoneRegion,
   hasDefaultPhoneRegion,
   type ContactSyncProgress as ContactSyncProgressState,
+  type ContactReadResult,
 } from '../services/contactService';
+import { androidBlockedIsSettingsOnly, nextNeverAskInARow, quietReadAllowed, returnFloor, since } from '../utils/contactReadRules';
 import { ContactSyncProgress } from '../components/common/ContactSyncProgress';
 import { ContactPermissionModal } from '../components/ContactPermissionModal';
 import { InviteEmployeeModal } from '../components/InviteEmployeeModal';
@@ -263,8 +265,63 @@ const typedNumberE164 = (text: string): string => {
   }
 };
 
-// Last silent address-book read (module-level: survives remounts).
+// Address-book reads, kept per contacts owner (module-level: survive
+// remounts). The last successful read spaces out the quiet refreshes; the
+// last failed quiet read waits a minute before the next try, so one that
+// fails every time does not re-read the whole address book on every focus.
 let lastSilentContactSync = 0;
+let lastSilentContactSyncOwner: string | null = null;
+let lastFailedSilentContactRead = 0;
+let lastFailedSilentContactReadOwner: string | null = null;
+const SILENT_CONTACT_RETRY_MS = 60 * 1000;
+// How long a spinner or the loading overlay waits for a read. The read itself
+// is never cancelled (native reads cannot be): past this the screen lets go,
+// keeps its list, and shows the read's list when it ends.
+const CONTACT_READ_SCREEN_WAIT_MS = 45 * 1000;
+// One failure alert for one failed read, even when several waits end on it.
+let lastContactFailureAlertAt = 0;
+// Android "never ask again" answers in a row: the second one means Settings
+// only, even on a phone too slow for the 500 ms rule.
+let androidNeverAskInARow = 0;
+// When the app last went to the background: a read that started before it
+// cannot have the contact she just added, so a pull or return reads afresh.
+let readSeqAtLastBackground = 0;
+// Recorded app-wide, whichever screen is open: a contact added in the phone's
+// Contacts app while Enviar was not in front must still be picked up.
+// Marked on leaving and again on coming back: a read that started while the
+// app was away (JS keeps running on Android) cannot have what she added then.
+// One subscription per module load (Fast Refresh re-runs this file).
+const markHolder = globalThis as { __confioContactsBackgroundMark?: { remove: () => void } };
+markHolder.__confioContactsBackgroundMark?.remove();
+// Only a real trip to the background counts: on iOS 'inactive' alone
+// (Control Center, a system alert, Face ID) is not one.
+let lastAppStateForMark: string | null = AppState?.currentState ?? null;
+let wentToBackgroundAt = 0;
+let lastTripAwayMs = 0;
+markHolder.__confioContactsBackgroundMark = AppState?.addEventListener?.('change', (next) => {
+  if (next === 'background') {
+    readSeqAtLastBackground = contactService.nextReadSeq;
+    wentToBackgroundAt = Date.now();
+  } else if (next === 'active' && lastAppStateForMark === 'background') {
+    const now = Date.now();
+    // A clock moved back counts as a long trip.
+    lastTripAwayMs = since(now, wentToBackgroundAt);
+    readSeqAtLastBackground = contactService.nextReadSeq;
+  }
+  lastAppStateForMark = next;
+});
+
+// A failed read the person started counts like a failed quiet one: the quiet
+// reads then wait a minute instead of re-reading on every focus.
+const markContactsReadFailed = () => {
+  lastFailedSilentContactRead = Date.now();
+  lastFailedSilentContactReadOwner = contactService.contactListKey;
+};
+
+const markContactsRead = () => {
+  lastSilentContactSync = Date.now();
+  lastSilentContactSyncOwner = contactService.contactListKey;
+};
 
 // Create isolated SearchInput component to prevent keyboard issues
 const SearchInput = React.memo(({
@@ -398,6 +455,50 @@ export const TransferScreen = () => {
   const [isLoadingContacts, setIsLoadingContacts] = useState(false);
   const [syncProgress, setSyncProgress] = useState<ContactSyncProgressState | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  // The personal pull's own spinner: a contacts read must not hold the
+  // business list's spinner or refresh button after an account switch.
+  const [contactsRefreshing, setContactsRefreshing] = useState(false);
+  // This screen is showing a sync the person started (pull, button,
+  // permission grant): a second tap does nothing, and quiet reads wait. The
+  // read itself is shared through contactService.readContacts().
+  const foregroundContactSyncRef = useRef(false);
+  const wentToBackgroundRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  // Alerts only while Enviar is the screen in front: it stays mounted under
+  // the screens it opens. The list itself still updates behind them.
+  const focusedRef = useRef(false);
+  useFocusEffect(useCallback(() => {
+    focusedRef.current = true;
+    return () => { focusedRef.current = false; };
+  }, []));
+  // Contacts alerts belong to the personal account's list: not after a
+  // switch to a business account (a ref: async paths outlive the render).
+  const personalAccountRef = useRef(isPersonalAccount);
+  personalAccountRef.current = isPersonalAccount;
+  const canAlert = () => mountedRef.current && focusedRef.current && personalAccountRef.current;
+  // An alert right after the permission explainer closes: iOS drops an alert
+  // shown while a modal is still animating away, so it waits for that.
+  const explainerClosingUntilRef = useRef(0);
+  const alertAfterExplainer = (show: () => void) => {
+    setTimeout(() => {
+      InteractionManager.runAfterInteractions(() => { if (canAlert()) show(); });
+    }, 450);
+  };
+  // Every contacts alert goes through here.
+  const showContactAlert = (show: () => void) => {
+    if (Date.now() < explainerClosingUntilRef.current) alertAfterExplainer(show);
+    else if (canAlert()) show();
+  };
+  const showProfileNotReadyAlert = () => {
+    Alert.alert(
+      'País del teléfono no disponible',
+      'Espera a que termine de cargar tu perfil e intenta sincronizar de nuevo. Confío no adivinará el país de tus contactos.',
+    );
+  };
   const [contactsFromDevice, setContactsFromDevice] = useState<any[]>([]);
   const [hasContactPermission, setHasContactPermission] = useState<boolean | null>(null);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
@@ -488,8 +589,11 @@ export const TransferScreen = () => {
   // No longer need the query here since contacts are checked during sync
 
   // Display contacts from cache or fresh sync - OPTIMIZED WITH SINGLE STATE UPDATE
+  // Whose saved list (owner and phone country) is on screen.
+  const displayedContactListKeyRef = useRef<string | null>(null);
   const displayContacts = async (allContacts: any[]) => {
     const startTime = Date.now();
+    displayedContactListKeyRef.current = contactService.contactListKey;
 
     if (allContacts.length === 0) {
       setContactsData({ friends: [], nonConfioFriends: [], allContacts: [], isLoaded: true });
@@ -552,13 +656,151 @@ export const TransferScreen = () => {
 
   };
 
-  const restoreContactsAfterFailedSync = async () => {
-    const cachedContacts = await contactService.getAllContacts();
-    await displayContacts(cachedContacts);
-    Alert.alert(
-      'No pudimos actualizar tus contactos',
-      'Conservamos la última lista verificada. Revisa tu conexión e inténtalo de nuevo.',
+  // The last list stays. Only a real failure to read the address book is
+  // told; a sync that stopped because something was not ready, or because a
+  // newer one replaced it, stays quiet.
+  const restoreContactsAfterFailedSync = async (failed: boolean) => {
+    if (failed) markContactsReadFailed();
+    try {
+      const cached = await contactService.getAllContacts();
+      // An empty answer here means the saved list is not loaded yet (a
+      // changed phone country): the list on screen stays rather than empty,
+      // and the saved list is shown once its load from storage ends.
+      if (cached.length > 0) {
+        await displayContacts(cached);
+      } else if (contactService.hasLoadedContacts
+          && displayedContactListKeyRef.current !== contactService.contactListKey) {
+        // Loaded and truly empty for her now (a new phone country): a list
+        // read for another person or country must not stay on screen.
+        if (mountedRef.current) await displayContacts([]);
+      } else if (contactService.contactOwner && !contactService.hasLoadedContacts) {
+        // Waits for the load already running (no new one per try); stops
+        // once it ends, even with an empty list.
+        for (let tries = 0; tries < 5 && mountedRef.current; tries += 1) {
+          await new Promise(resolve => setTimeout(resolve, 400));
+          if (!contactService.hasLoadedContacts) continue;
+          const loaded = await contactService.getAllContacts();
+          // Empty, too, when the list on screen is another owner's/country's.
+          if (mountedRef.current && (loaded.length > 0
+              || displayedContactListKeyRef.current !== contactService.contactListKey)) {
+            await displayContacts(loaded);
+          }
+          break;
+        }
+      }
+    } catch {
+      // The list on screen stays.
+    }
+    if (failed && since(Date.now(), lastContactFailureAlertAt) > 5000) {
+      // Counted only when it is really shown: a dropped one blocks nothing.
+      showContactAlert(() => {
+        if (since(Date.now(), lastContactFailureAlertAt) <= 5000) return;
+        lastContactFailureAlertAt = Date.now();
+        Alert.alert(
+          'No pudimos leer tus contactos',
+          'Conservamos la última lista. Inténtalo de nuevo en un momento.',
+        );
+      });
+    }
+  };
+
+  // Waits for a read, but at most CONTACT_READ_SCREEN_WAIT_MS: 'slow' then.
+  // After that the screen stops taking its progress, and the read's end is
+  // still handled: the list is shown (or a real failure told) if this screen
+  // is still there.
+  // Asked for by her (pull, button, grant): only a read started now counts
+  // (one already running may predate an edit she made in another window).
+  const readContactsForScreen = async (
+    onProgress?: (progress: ContactSyncProgressState) => void,
+  ): Promise<ContactReadResult | 'slow'> => {
+    let listening = true;
+    const read = contactService.readContacts(
+      onProgress ? (progress) => { if (listening) onProgress(progress); } : undefined,
+      { fromSeq: contactService.nextReadSeq },
     );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = new Promise<'slow'>((resolve) => {
+      timer = setTimeout(() => resolve('slow'), CONTACT_READ_SCREEN_WAIT_MS);
+    });
+    try {
+      const result = await Promise.race([read, slow]);
+      if (result === 'slow') {
+        listening = false;
+        read.then(async (late) => {
+          if (late === 'ok') markContactsRead();
+          if (!mountedRef.current) {
+            if (late === 'failed') markContactsReadFailed();
+            return;
+          }
+          if (late === 'ok') {
+            await displayContacts(await contactService.getAllContacts());
+          } else {
+            // Not read after all: the saved list, and a real failure told.
+            await restoreContactsAfterFailedSync(late === 'failed');
+          }
+        }).catch(() => {});
+      }
+      return result;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  // A quiet read asked for while a sync she started held the screen (she
+  // came back to the app meanwhile) runs once that sync ends: the sync may
+  // have started before she left, so it can miss what she added.
+  // The smallest gap asked for while owed (null: none owed).
+  const quietReadOwedRef = useRef<number | null>(null);
+  const silentSyncRef = useRef<(minGapMs: number, owed?: boolean) => Promise<void>>(async () => {});
+  const releaseForegroundContactSync = () => {
+    foregroundContactSyncRef.current = false;
+    const owedGap = quietReadOwedRef.current;
+    if (owedGap !== null) {
+      quietReadOwedRef.current = null;
+      // Owed: the sync that just ended stamped the success gap, but if it
+      // started before she came back it does not count against this read.
+      if (mountedRef.current) setTimeout(() => { silentSyncRef.current(owedGap, true).catch(() => {}); }, 0);
+    }
+  };
+
+  // A sync the person is waiting for (button, permission just granted): the
+  // loading overlay with its progress. The caller holds
+  // foregroundContactSyncRef.
+
+  const runForegroundContactSync = async () => {
+    setIsLoadingContacts(true);
+    setSyncProgress(null);
+    try {
+      const result = await readContactsForScreen(setSyncProgress);
+      // Recorded even if she left Enviar: the quiet reads' waits count it.
+      if (result === 'ok') markContactsRead();
+      else if (result === 'failed') markContactsReadFailed();
+      if (!mountedRef.current) return;
+      if (result === 'slow') {
+        showContactAlert(() => Alert.alert(
+          'Seguimos leyendo tus contactos',
+          'Tu lista se actualizará sola cuando termine.',
+        ));
+      } else if (result === 'ok') {
+        await displayContacts(await contactService.getAllContacts());
+      } else if (result === 'not_ready' && (!hasDefaultPhoneRegion() || !contactService.contactOwner)) {
+        // The phone country or the profile is not loaded yet: say so.
+        showContactAlert(showProfileNotReadyAlert);
+      } else if (result === 'not_ready') {
+        // Not read for another reason (the permission check answered no):
+        // the saved list stays, nothing wrong is claimed.
+        await restoreContactsAfterFailedSync(false);
+      } else {
+        await restoreContactsAfterFailedSync(result === 'failed');
+      }
+    } catch (error) {
+      // The read reports its failure as a result; a throw here came after
+      // it (showing the list), so nothing is counted as a failed read.
+      await restoreContactsAfterFailedSync(false);
+    } finally {
+      setIsLoadingContacts(false);
+      setSyncProgress(null);
+    }
   };
 
   // Sync contacts with device
@@ -569,50 +811,100 @@ export const TransferScreen = () => {
     }
 
     if (!hasDefaultPhoneRegion()) {
-      Alert.alert(
-        'País del teléfono no disponible',
-        'Espera a que termine de cargar tu perfil e intenta sincronizar de nuevo. Confío no adivinará el país de tus contactos.',
-      );
+      showContactAlert(showProfileNotReadyAlert);
       return;
     }
 
-    setIsLoadingContacts(true);
-    setSyncProgress(null);
+    if (foregroundContactSyncRef.current) return;
+    foregroundContactSyncRef.current = true;
     try {
-      const success = await contactService.syncContacts(setSyncProgress);
-
-      if (success) {
-        // Get all contacts from device
-        const allContacts = await contactService.getAllContacts();
-
-        await displayContacts(allContacts);
-      } else {
-        await restoreContactsAfterFailedSync();
-      }
-    } catch (error) {
-      await restoreContactsAfterFailedSync();
+      await runForegroundContactSync();
     } finally {
-      setIsLoadingContacts(false);
-      setSyncProgress(null);
-      setRefreshing(false);
+      releaseForegroundContactSync();
     }
+  };
+
+  const showContactSettingsAlert = () => {
+    if (!canAlert()) return;
+    Alert.alert(
+      'Permisos de Contactos',
+      Platform.OS === 'android'
+        ? 'Para sincronizar contactos, ve a Ajustes > Aplicaciones > Confío > Permisos > Contactos y permite el acceso.'
+        : 'Para sincronizar contactos, ve a Configuración > Confío > Contactos y activa el acceso.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Abrir Configuración', onPress: () => Linking.openSettings() }
+      ]
+    );
   };
 
   // Handle permission allow
   const handlePermissionAllow = async () => {
     setShowPermissionModal(false);
-    const granted = await contactService.requestContactPermission();
-
-    if (granted) {
-      setHasContactPermission(true);
-      await contactService.storePermissionStatus('granted');
-      await syncContacts();
-    } else {
-      setHasContactPermission(false);
-      await contactService.storePermissionStatus('denied');
-      // Do not immediately redirect users to Settings after denial.
-      // If the user later tries to use a feature that requires contacts,
-      // we can inform them and provide a Settings link at that time.
+    explainerClosingUntilRef.current = Date.now() + 1000;
+    try {
+      // Android also answers "never ask again" when a first dialog is just
+      // dismissed. Settings-only means no dialog could be answered: the
+      // answer came back faster than a person can tap. (Android still opens
+      // and closes its permission screen then, so leaving the front proves
+      // nothing.)
+      const startedAt = Date.now();
+      let result = await contactService.requestContactPermissionResult();
+      if (Platform.OS === 'android') {
+        androidNeverAskInARow = nextNeverAskInARow(result, androidNeverAskInARow);
+        if (result === 'blocked' && !androidBlockedIsSettingsOnly(since(Date.now(), startedAt), androidNeverAskInARow)) {
+          result = 'denied';
+        }
+      }
+      if (result === 'error') {
+        // Nothing is known: the state on screen stays, no downgrade.
+        alertAfterExplainer(() => {
+          Alert.alert('No pudimos pedir el permiso', 'Inténtalo de nuevo en un momento.');
+        });
+        return;
+      }
+      if (result === 'granted') {
+        const grantReadSeq = contactService.nextReadSeq;
+        // The read after a grant counts as after her return (Android's
+        // permission dialog sent the app away and back before the answer).
+        readSeqAtLastBackground = grantReadSeq;
+        setIsInitialLoad(false);
+        setHasContactPermission(true);
+        contactService.storePermissionStatus('granted').catch(() => {});
+        // The account may have switched while the system dialog was up.
+        if (personalAccountRef.current) {
+          if (hasDefaultPhoneRegion()) {
+            // Taken only now: a request that never answers (the activity was
+            // recreated) must not hold every refresh on this screen.
+            if (!foregroundContactSyncRef.current) {
+              foregroundContactSyncRef.current = true;
+              try {
+                await runForegroundContactSync();
+              } finally {
+                releaseForegroundContactSync();
+              }
+            } else {
+              // A sync already showing started before the grant: read again,
+              // after it if it is still running (it may have found no access).
+              contactService.readContacts(undefined, { fromSeq: grantReadSeq }).then(async (late) => {
+                if (late === 'failed') markContactsReadFailed();
+                if (late !== 'ok') return;
+                markContactsRead();
+                if (mountedRef.current) await displayContacts(await contactService.getAllContacts());
+              }).catch(() => {});
+            }
+          } else {
+            alertAfterExplainer(showProfileNotReadyAlert);
+          }
+        }
+      } else {
+        setHasContactPermission(false);
+        contactService.storePermissionStatus('denied').catch(() => {});
+        // Asking again would show nothing: only Settings can turn it on.
+        if (result === 'blocked') alertAfterExplainer(showContactSettingsAlert);
+      }
+    } catch {
+      // The state on screen stays; the buttons can ask again.
     }
   };
 
@@ -626,90 +918,218 @@ export const TransferScreen = () => {
     }
   };
 
-  // Handle test user creation (DEBUG only)
+  // Access turned on outside this screen (Settings, another screen): only a
+  // definite grant counts, and it is stored. True when access is on now.
+  const adoptSystemContactGrant = async (): Promise<boolean> => {
+    let granted = false;
+    try {
+      granted = await contactService.hasContactPermission();
+    } catch {
+      granted = false;
+    }
+    if (granted) {
+      setIsInitialLoad(false);
+      setHasContactPermission(true);
+      contactService.storePermissionStatus('granted').catch(() => {});
+    }
+    return granted;
+  };
 
-  // Handle pull to refresh
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    if (isPersonalAccount) refetchSendPeople().catch(() => {});
+  // Contacts permission is missing: the same path as the shield button.
+  // Never the OS prompt directly: the explainer comes first.
+  // The real system status decides, not the stored flag (the keychain
+  // survives a reinstall).
+  const askForContactPermission = async () => {
+    let sysStatus: string;
+    try {
+      sysStatus = await Contacts.checkPermission();
+    } catch {
+      sysStatus = 'undefined';
+    }
+    if (sysStatus === 'authorized') {
+      contactService.storePermissionStatus('granted').catch(() => {});
+      setIsInitialLoad(false);
+      setHasContactPermission(true);
+      await syncContacts();
+      return;
+    }
+    if (sysStatus === 'denied' && Platform.OS === 'ios') {
+      showContactAlert(showContactSettingsAlert);
+    } else {
+      setShowPermissionModal(true);
+    }
+  };
 
+  // Pull to refresh (fromButton = false) and the refresh buttons
+  // (fromButton = true). A pull refreshes quietly what it can, keeping the
+  // list on screen; a button press shows the loading overlay and explains
+  // what is missing.
+  const handleRefresh = async (fromButton: boolean = true) => {
     if (isBusinessAccount) {
       // Use the dedicated employee refresh function for business accounts
-      await refreshEmployees();
+      setRefreshing(true);
+      try {
+        await refreshEmployees();
+      } finally {
+        setRefreshing(false);
+      }
       return;
     }
 
-    if (!isPersonalAccount) {
-      setRefreshing(false);
+    if (!isPersonalAccount) return;
+
+    // A sync the person started is already running: it ends the spinner.
+    if (foregroundContactSyncRef.current) return;
+
+    refetchSendPeople().catch(() => {});
+
+    if (hasContactPermission !== true) {
+      // The pull's spinner stays while access is checked.
+      if (!fromButton) setContactsRefreshing(true);
+      const adopted = await adoptSystemContactGrant();
+      if (!adopted) {
+        if (fromButton) await askForContactPermission();
+        else setContactsRefreshing(false);
+        return;
+      }
+    }
+
+    if (fromButton) {
+      await syncContacts();
       return;
     }
 
-    if (!hasDefaultPhoneRegion()) {
-      setRefreshing(false);
-      Alert.alert(
-        'País del teléfono no disponible',
-        'Espera a que termine de cargar tu perfil e intenta sincronizar de nuevo. Confío no adivinará el país de tus contactos.',
-      );
+    // A button may have started a sync while this pull was checking access.
+    if (!hasDefaultPhoneRegion() || foregroundContactSyncRef.current) {
+      setContactsRefreshing(false);
       return;
     }
-
-    setIsLoadingContacts(true);
-    setSyncProgress(null);
-
-    // Clear existing contacts to show loading state
-    setContactsData({ friends: [], nonConfioFriends: [], allContacts: [], isLoaded: false });
-
-    if (hasContactPermission) {
-      // Manual refresh - always sync
-      const success = await contactService.syncContacts(setSyncProgress);
-      if (success) {
-        const allContacts = await contactService.getAllContacts();
-        await displayContacts(allContacts);
+    foregroundContactSyncRef.current = true;
+    setContactsRefreshing(true);
+    try {
+      const result = await readContactsForScreen();
+      if (result === 'slow') {
+        // The list stays; it updates itself when the read ends.
+      } else if (result === 'ok') {
+        markContactsRead();
+        await displayContacts(await contactService.getAllContacts());
       } else {
-        await restoreContactsAfterFailedSync();
+        await restoreContactsAfterFailedSync(result === 'failed');
       }
-    } else {
-      // If no permission, try requesting again
-      const granted = await contactService.requestContactPermission();
-      if (granted) {
-        setHasContactPermission(true);
-        const success = await contactService.syncContacts(setSyncProgress);
-        if (success) {
-          const allContacts = await contactService.getAllContacts();
-          await displayContacts(allContacts);
-        } else {
-          await restoreContactsAfterFailedSync();
-        }
-      }
+    } catch {
+      // The read reports its failure as a result; a throw here came after
+      // it (showing the list), so nothing is counted as a failed read.
+      await restoreContactsAfterFailedSync(false);
+    } finally {
+      releaseForegroundContactSync();
+      setContactsRefreshing(false);
     }
-
-    setRefreshing(false);
-    setIsLoadingContacts(false);
-    setSyncProgress(null);
   };
 
   // Contacts stay on the phone, so reading the address book is cheap: it
-  // refreshes on its own when Enviar opens (at most every 10 minutes),
-  // silently. No refresh button and no pull-to-refresh any more: those were
-  // for the old server matching. A failed read keeps the last list quietly.
-  const silentSyncContacts = useCallback(async () => {
+  // refreshes on its own, silently, when Enviar opens (at most every 10
+  // minutes) and when the app comes back to the front while Enviar is open
+  // (at most every minute; that is when someone has just added a contact).
+  // Pull-to-refresh reads it at once. A failed silent read keeps the last
+  // list quietly and is retried after a minute.
+  const silentSyncContacts = useCallback(async (minGapMs: number, owed = false) => {
     if (!isPersonalAccount || !hasContactPermission || !hasDefaultPhoneRegion()) return;
-    if (Date.now() - lastSilentContactSync < 10 * 60 * 1000) return;
-    lastSilentContactSync = Date.now();
+    if (foregroundContactSyncRef.current) {
+      quietReadOwedRef.current = Math.min(quietReadOwedRef.current ?? Infinity, minGapMs);
+      return;
+    }
+    // Gaps are kept per person and phone country.
+    const owner = contactService.contactListKey;
+    const now = Date.now();
+    // A read already running (another screen, a slow one left behind):
+    // join it, so this screen shows its list.
+    // (Only a read started since she last left the app counts: an older one
+    // is waited for and then read afresh.)
+    const joining = contactService.isReadingFrom(readSeqAtLastBackground);
+    // Only a successful read for this same person spaces them out: one made
+    // for another login does not count. A failed one waits a minute; one
+    // that only stopped ('skipped': not ready, replaced) does not.
+    // The last good read started before she left the app: it cannot have a
+    // contact she added meanwhile, so the gap holds this one at most a
+    // minute, and an owed one not at all (the failure wait still holds).
+    const lastOkPredatesBackground = !contactService.lastOkReadStartedFrom(readSeqAtLastBackground);
+    if (!quietReadAllowed({
+      joining, owner, now, minGapMs,
+      lastOkPredatesBackground,
+      returnFloorMs: returnFloor(owed, lastTripAwayMs, SILENT_CONTACT_RETRY_MS),
+      lastOk: lastSilentContactSync, lastOkOwner: lastSilentContactSyncOwner,
+      lastFailed: lastFailedSilentContactRead, lastFailedOwner: lastFailedSilentContactReadOwner,
+      failedRetryMs: SILENT_CONTACT_RETRY_MS,
+    })) return;
     try {
-      if (await contactService.syncContacts()) {
-        await displayContacts(await contactService.getAllContacts());
+      const result = await contactService.readContacts(undefined, { fromSeq: readSeqAtLastBackground });
+      if (result === 'ok') {
+        markContactsRead();
+        if (mountedRef.current) await displayContacts(await contactService.getAllContacts());
+      } else {
+        if (result === 'failed') markContactsReadFailed();
+        // The saved list, quietly (the read may have kept it from loading).
+        if (mountedRef.current) await restoreContactsAfterFailedSync(false);
       }
     } catch {
       // The cached list stays.
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPersonalAccount, hasContactPermission]);
+  silentSyncRef.current = silentSyncContacts;
 
   useFocusEffect(
     useCallback(() => {
-      silentSyncContacts();
-    }, [silentSyncContacts])
+      silentSyncContacts(10 * 60 * 1000);
+      // Access may have been turned on while Enviar was hidden under another
+      // screen; a grant re-runs this effect, which then reads.
+      let cancelledCheck = false;
+      if (isPersonalAccount && hasContactPermission === false) {
+        contactService.hasContactPermission().then((granted) => {
+          if (cancelledCheck || !granted) return;
+          setIsInitialLoad(false);
+          setHasContactPermission(true);
+          contactService.storePermissionStatus('granted').catch(() => {});
+        }).catch(() => {});
+      }
+      // Back to the front after going to the background: the person may have
+      // added a contact or changed the permission in Settings. On iOS,
+      // Control Center and system alerts only pass through 'inactive' and do
+      // not count; on Android any pause (a permission dialog, a share sheet)
+      // reports 'background', which costs at most one quiet read a minute.
+      let cancelled = false;
+      // Back in front while another screen was on top: that return is over.
+      if (AppState.currentState === 'active') wentToBackgroundRef.current = false;
+      const subscription = AppState.addEventListener('change', (next) => {
+        if (next === 'background') {
+          // A ref: a dependency change while in the background re-subscribes
+          // and must not forget it.
+          wentToBackgroundRef.current = true;
+          return;
+        }
+        if (next !== 'active' || !wentToBackgroundRef.current) return;
+        wentToBackgroundRef.current = false;
+        if (!isPersonalAccount) return;
+        contactService.hasContactPermission().then((granted) => {
+          if (cancelled) return;
+          // A "no" here proves nothing (never asked, or a read error; a
+          // revoked permission restarts the app anyway): only a grant counts.
+          if (granted && hasContactPermission !== true) {
+            // The changed permission re-runs this effect, which reads again.
+            setIsInitialLoad(false);
+            setHasContactPermission(true);
+            contactService.storePermissionStatus('granted').catch(() => {});
+          } else if (granted) {
+            silentSyncContacts(60 * 1000);
+          }
+        }).catch(() => {});
+      });
+      return () => {
+        cancelled = true;
+        cancelledCheck = true;
+        subscription.remove();
+      };
+    }, [silentSyncContacts, isPersonalAccount, hasContactPermission])
   );
 
   // The USDT send option is an EXIT and stays visible whenever the user
@@ -1317,34 +1737,8 @@ export const TransferScreen = () => {
           {isPersonalAccount && hasContactPermission === false && contactsData.friends.length === 0 && contactsData.nonConfioFriends.length === 0 && (
             <TouchableOpacity
               style={styles.permissionPrompt}
-              onPress={async () => {
-                // Always check real system status to avoid stale stored flags after reinstall
-                const sysStatus = await Contacts.checkPermission();
-                if (sysStatus === 'undefined') {
-                  // Show explainer and then trigger system prompt
-                  setShowPermissionModal(true);
-                  return;
-                }
-                if (sysStatus === 'authorized') {
-                  setHasContactPermission(true);
-                  await syncContacts();
-                  return;
-                }
-                // sysStatus is 'denied' or 'restricted' on iOS -> guide to Settings
-                if (Platform.OS === 'ios') {
-                  Alert.alert(
-                    'Permisos de Contactos',
-                    'Para ver los nombres de tus amigos, ve a Configuración > Confío > Contactos y activa el acceso.',
-                    [
-                      { text: 'Cancelar', style: 'cancel' },
-                      { text: 'Abrir Configuración', onPress: () => Linking.openSettings() }
-                    ]
-                  );
-                } else {
-                  // On Android, re-request via modal flow
-                  setShowPermissionModal(true);
-                }
-              }}
+              disabled={contactsRefreshing || isLoadingContacts}
+              onPress={askForContactPermission}
               accessibilityRole="button"
               accessibilityLabel="Activar contactos"
             >
@@ -1434,7 +1828,7 @@ export const TransferScreen = () => {
     );
 
     return HeaderContent;
-  }, [searchTerm, hasContactPermission, isLoadingContacts, refreshing, contactsData.friends.length, contactsData.nonConfioFriends.length, cryptoSendOptions, handleRefresh, isBusinessAccount, isPersonalAccount, sendPrimary, sendMore, openWithdrawFlow, isRampBlocked, koyweReplaced.withdraw, activeAccount?.isEmployee, navigation]);
+  }, [searchTerm, hasContactPermission, isLoadingContacts, refreshing, contactsRefreshing, contactsData.friends.length, contactsData.nonConfioFriends.length, cryptoSendOptions, handleRefresh, isBusinessAccount, isPersonalAccount, sendPrimary, sendMore, openWithdrawFlow, isRampBlocked, koyweReplaced.withdraw, activeAccount?.isEmployee, navigation]);
 
   const ListEmptyComponent = useCallback(() => {
     // For business accounts
@@ -1531,32 +1925,8 @@ export const TransferScreen = () => {
             {hasContactPermission === false ? (
               <TouchableOpacity
                 style={styles.permissionButton}
-                onPress={async () => {
-                  // Use actual system status to decide next step
-                  const sysStatus = await Contacts.checkPermission();
-                  if (sysStatus === 'undefined') {
-                    setShowPermissionModal(true);
-                    return;
-                  }
-                  if (sysStatus === 'authorized') {
-                    setHasContactPermission(true);
-                    await syncContacts();
-                    return;
-                  }
-                  // sysStatus is 'denied' or 'restricted'
-                  if (Platform.OS === 'ios') {
-                    Alert.alert(
-                      'Permisos de Contactos',
-                      'Para usar los contactos, ve a Configuración > Confío > Contactos y activa el acceso.',
-                      [
-                        { text: 'Cancelar', style: 'cancel' },
-                        { text: 'Abrir Configuración', onPress: () => Linking.openSettings() }
-                      ]
-                    );
-                  } else {
-                    setShowPermissionModal(true);
-                  }
-                }}
+                disabled={contactsRefreshing || isLoadingContacts}
+                onPress={askForContactPermission}
                 accessibilityRole="button"
                 accessibilityLabel="Permitir acceso a contactos"
               >
@@ -1566,7 +1936,8 @@ export const TransferScreen = () => {
             ) : (
               <TouchableOpacity
                 style={styles.permissionButton}
-                onPress={handleRefresh}
+                onPress={() => handleRefresh(true)}
+                disabled={contactsRefreshing || isLoadingContacts}
                 accessibilityRole="button"
                 accessibilityLabel="Sincronizar contactos"
               >
@@ -1579,19 +1950,13 @@ export const TransferScreen = () => {
             {hasContactPermission === false && (
               <TouchableOpacity
                 style={styles.secondaryButton}
-                onPress={async () => {
-                  const status = await contactService.getStoredPermissionStatus();
-                  if (status === 'denied' && Platform.OS === 'ios') {
-                    Linking.openSettings();
-                  } else {
-                    setShowPermissionModal(true);
-                  }
-                }}
+                disabled={contactsRefreshing || isLoadingContacts}
+                onPress={() => setShowPermissionModal(true)}
                 accessibilityRole="button"
-                accessibilityLabel={Platform.OS === 'ios' ? 'Abrir configuración' : 'Ver información de privacidad'}
+                accessibilityLabel="Ver información de privacidad"
               >
                 <Text style={styles.secondaryButtonText}>
-                  {Platform.OS === 'ios' ? 'Abrir Configuración' : 'Ver información de privacidad'}
+                  Ver información de privacidad
                 </Text>
               </TouchableOpacity>
             )}
@@ -1601,7 +1966,7 @@ export const TransferScreen = () => {
     }
 
     return null;
-  }, [searchTerm, isInitialLoad, isLoadingContacts, hasContactPermission, handleRefresh, isBusinessAccount, isPersonalAccount, activeAccount, employeesError, invitationsError, refetchEmployees, refetchInvitations]);
+  }, [searchTerm, isInitialLoad, isLoadingContacts, refreshing, contactsRefreshing, hasContactPermission, handleRefresh, isBusinessAccount, isPersonalAccount, activeAccount, employeesError, invitationsError, refetchEmployees, refetchInvitations]);
 
   // Enviar is a pushed screen now, so an account switch can leave it mounted
   // under an employee who may not send (it used to be a tab that unmounted
@@ -1645,7 +2010,7 @@ export const TransferScreen = () => {
               onPress={async () => {
                 if (isBusinessAccount) {
                   // For business accounts, refresh employees
-                  handleRefresh();
+                  handleRefresh(true);
                   return;
                 }
 
@@ -1654,34 +2019,19 @@ export const TransferScreen = () => {
                 }
 
                 if (hasContactPermission) {
-                  handleRefresh(); // This will sync contacts
+                  handleRefresh(true); // This will sync contacts
                 } else {
-                  // Check if permission was previously denied
-                  const status = await contactService.getStoredPermissionStatus();
-                  if (status === 'denied' && Platform.OS === 'ios') {
-                    // On iOS, guide to settings
-                    Alert.alert(
-                      'Permisos de Contactos',
-                      'Para sincronizar contactos, ve a Configuración > Confío > Contactos y activa el acceso.',
-                      [
-                        { text: 'Cancelar', style: 'cancel' },
-                        { text: 'Abrir Configuración', onPress: () => Linking.openSettings() }
-                      ]
-                    );
-                  } else {
-                    // First time or Android, show modal
-                    setShowPermissionModal(true);
-                  }
+                  await askForContactPermission();
                 }
               }}
-              disabled={isLoadingContacts || refreshing}
+              disabled={isBusinessAccount ? refreshing : (isLoadingContacts || contactsRefreshing)}
               accessibilityRole="button"
               accessibilityLabel={isBusinessAccount || hasContactPermission ? 'Actualizar contactos' : 'Permisos de contactos'}
             >
               <Icon
                 name={isBusinessAccount || hasContactPermission ? "refresh-cw" : "shield"}
                 size={20}
-                color={isLoadingContacts || refreshing ? colors.text.light : colors.primary}
+                color={(isBusinessAccount ? refreshing : (isLoadingContacts || contactsRefreshing)) ? colors.text.light : colors.primary}
               />
             </TouchableOpacity>
             )}
@@ -1712,10 +2062,10 @@ export const TransferScreen = () => {
           )}
           stickySectionHeadersEnabled={false}
           contentContainerStyle={{ paddingBottom: 24 }}
-          refreshControl={isBusinessAccount ? (
+          refreshControl={(isBusinessAccount || isPersonalAccount) ? (
             <RefreshControl
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
+              refreshing={isBusinessAccount ? refreshing : contactsRefreshing}
+              onRefresh={() => handleRefresh(false)}
               tintColor={colors.primary}
             />
           ) : undefined}

@@ -1,0 +1,83 @@
+diff --git a/node_modules/react-native-contacts/ios/RCTContacts/RCTContacts.m b/node_modules/react-native-contacts/ios/RCTContacts/RCTContacts.m
+index a303aff..e37a095 100644
+--- a/node_modules/react-native-contacts/ios/RCTContacts/RCTContacts.m
++++ b/node_modules/react-native-contacts/ios/RCTContacts/RCTContacts.m
+@@ -4,6 +4,18 @@
+ #import <AssetsLibrary/AssetsLibrary.h>
+ #import <React/RCTLog.h>
+ 
++// iOS 18 limited access: the person chose which contacts the app reads.
++// It counts as access granted (CNAuthorizationStatusLimited is 4, not 3).
++// Needs the iOS 18 SDK (Xcode 16 or newer) to compile.
++// JS cannot tell limited from full access; offering more contacts to a person
++// who chose a few is a separate, not yet built step.
++static BOOL RCTContactsIsLimited(CNAuthorizationStatus status) {
++    if (@available(iOS 18.0, *)) {
++        return status == CNAuthorizationStatusLimited;
++    }
++    return NO;
++}
++
+ @implementation RCTContacts {
+     CNContactStore * contactStore;
+ 
+@@ -49,7 +61,9 @@ - (NSDictionary *)constantsToExport
+     CNAuthorizationStatus authStatus = [CNContactStore authorizationStatusForEntityType:CNEntityTypeContacts];
+     if (authStatus == CNAuthorizationStatusDenied || authStatus == CNAuthorizationStatusRestricted){
+         resolve(@"denied");
+-    } else if (authStatus == CNAuthorizationStatusAuthorized){
++    } else if (authStatus == CNAuthorizationStatusAuthorized || RCTContactsIsLimited(authStatus)){
++        // Limited access (iOS 18) reads the contacts the person chose: treat it
++        // as authorized, or those people never see their contacts at all.
+         resolve(@"authorized");
+     } else {
+         resolve(@"undefined");
+@@ -217,7 +231,10 @@ -(void) getAllContactsCount:(RCTPromiseResolveBlock) resolve
+     NSMutableArray *contacts = [[NSMutableArray alloc] init];
+ 
+     NSError* contactError;
+-    [contactStore containersMatchingPredicate:[CNContainer predicateForContainersWithIdentifiers: @[contactStore.defaultContainerIdentifier]] error:&contactError];
++    // Limited access may have no default container: @[nil] would crash.
++    if (contactStore.defaultContainerIdentifier) {
++        [contactStore containersMatchingPredicate:[CNContainer predicateForContainersWithIdentifiers: @[contactStore.defaultContainerIdentifier]] error:&contactError];
++    }
+ 
+ 
+     NSMutableArray *keysToFetch = [[NSMutableArray alloc]init];
+@@ -553,7 +570,8 @@ - (NSString *)getPathForDirectory:(int)directory
+             }
+         }];
+     }
+-    else if( [CNContactStore authorizationStatusForEntityType:entityType]== CNAuthorizationStatusAuthorized)
++    else if( [CNContactStore authorizationStatusForEntityType:entityType]== CNAuthorizationStatusAuthorized
++            || RCTContactsIsLimited([CNContactStore authorizationStatusForEntityType:entityType]))
+     {
+         resolve([self getFilePathForThumbnailImage:recordID addressBook:contactStore]);
+     }
+@@ -591,7 +609,8 @@ -(NSString *) getFilePathForThumbnailImage:(NSString *)recordID
+             }
+         }];
+     }
+-    else if( [CNContactStore authorizationStatusForEntityType:entityType]== CNAuthorizationStatusAuthorized)
++    else if( [CNContactStore authorizationStatusForEntityType:entityType]== CNAuthorizationStatusAuthorized
++            || RCTContactsIsLimited([CNContactStore authorizationStatusForEntityType:entityType]))
+     {
+         resolve([self getContact:recordID addressBook:contactStore withThumbnails:false]);
+     }
+@@ -1232,10 +1251,14 @@ -(CNContactStore*) contactsStore: (RCTPromiseRejectBlock) reject {
+ 
+         contactStore = store;
+     }
+-    if(!contactStore.defaultContainerIdentifier) {
++    CNAuthorizationStatus currentStatus = [CNContactStore authorizationStatusForEntityType:CNEntityTypeContacts];
++    // Limited access (iOS 18) may report no default container; reading the
++    // chosen contacts still works, so only limited access skips this check
++    // (full access without a container is refused as before).
++    if(!contactStore.defaultContainerIdentifier && !RCTContactsIsLimited(currentStatus)) {
+         RCTLog(@"warn - no contact store container id");
+ 
+-        CNAuthorizationStatus authStatus = [CNContactStore authorizationStatusForEntityType:CNEntityTypeContacts];
++        CNAuthorizationStatus authStatus = currentStatus;
+         if (authStatus == CNAuthorizationStatusDenied || authStatus == CNAuthorizationStatusRestricted){
+             reject(@"Error", @"denied", nil);
+         } else {

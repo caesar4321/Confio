@@ -7886,7 +7886,7 @@ react-native-buffer@^6.0.3:
     ieee754 "^1.2.1"
     react-native-fast-base64 "^0.1.1"
 
-react-native-contacts@^7.0.8:
+react-native-contacts@7.0.8:
   version "7.0.8"
   resolved "https://registry.npmjs.org/react-native-contacts/-/react-native-contacts-7.0.8.tgz"
   integrity sha512-Zfkdpw1uQVRb8v1m+ogknzjyfEs9k63o2sPAYvxZ8ZJff31D45G8+uZb6VcM4tIe3ELH9EDvh93nd515kFvRYQ==

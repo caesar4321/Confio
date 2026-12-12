@@ -53,6 +53,13 @@ export interface ContactSyncProgress {
 
 export type ContactSyncProgressListener = (progress: ContactSyncProgress) => void;
 
+export type ContactSyncResult = 'ok' | 'failed' | 'skipped';
+// 'not_ready' (nothing to read yet: no phone country, owner or permission) is
+// told apart from 'skipped' (replaced by a newer read), which is the only one
+// worth retrying. readContacts() reports it so a screen can explain it.
+export type ContactReadResult = ContactSyncResult | 'not_ready';
+type RunSyncResult = ContactReadResult;
+
 // A tight loop over thousands of contacts freezes the JS thread, which is what
 // makes a big address book feel hung. Yield every chunk so progress can paint.
 const NORMALIZE_CHUNK_SIZE = 150;
@@ -112,6 +119,34 @@ export class ContactService {
   private contactOwnerRegion: CountryCode | null = null;
   private cacheGeneration = 0;
   private activeSyncGeneration: number | null = null;
+  // The address-book read running now and whose contacts it reads, shared by
+  // every screen: native reads are serial and cannot be cancelled, so a second
+  // request for the same person joins this one instead of queueing behind it.
+  // Each read keeps its own listeners: a caller hears only the read it waits on.
+  private currentRead: {
+    owner: string | null;
+    promise: Promise<RunSyncResult>;
+    seq: number;
+    listeners: Set<ContactSyncProgressListener>;
+  } | null = null;
+  private readProgressListenerTotal = 0;
+  // The last read that ended 'ok' (a later failure does not replace it).
+  private lastOkRead: { key: string | null; seq: number } | null = null;
+  // Reads are numbered as they start (no clock: a changed phone clock must
+  // not reorder them). clearCount rises on clearContacts: a read it replaced
+  // is not read again.
+  private readSeq = 0;
+  private clearCount = 0;
+
+  /** The user whose contacts are loaded (null before login). */
+  get contactOwner(): string | null {
+    return this.contactOwnerUserId;
+  }
+
+  /** Whose list, in which phone country: a list read for another is not hers. */
+  get contactListKey(): string | null {
+    return this.contactOwnerUserId ? `${this.contactOwnerUserId}:${this.contactOwnerRegion ?? ''}` : null;
+  }
 
   private constructor() {}
 
@@ -162,6 +197,9 @@ export class ContactService {
 
     this.contactOwnerUserId = nextOwnerUserId;
     this.contactOwnerRegion = nextPhoneRegion;
+    this.lastOkRead = null;
+    // A read for the person before is not joined by anyone after.
+    this.currentRead = null;
     const ownerGeneration = ++this.cacheGeneration;
     this.activeSyncGeneration = null;
     this.contactsCache = null;
@@ -190,6 +228,16 @@ export class ContactService {
    * Request contact permission from the user
    */
   async requestContactPermission(): Promise<boolean> {
+    return (await this.requestContactPermissionResult()) === 'granted';
+  }
+
+  /**
+   * Request contact permission, telling a plain "no" ('denied') from a "no"
+   * only Settings can undo ('blocked': Android "don't ask again", iOS denied),
+   * and from 'error' (the request itself failed: nothing is known, so nothing
+   * should be downgraded).
+   */
+  async requestContactPermissionResult(): Promise<'granted' | 'denied' | 'blocked' | 'error'> {
     try {
       if (Platform.OS === 'android') {
         const granted = await PermissionsAndroid.request(
@@ -201,19 +249,26 @@ export class ContactService {
             buttonNegative: 'Cancelar',
           }
         );
-        return granted === PermissionsAndroid.RESULTS.GRANTED;
+        if (granted === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
+        // Android shows no dialog any more: only Settings can turn it on.
+        return granted === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN ? 'blocked' : 'denied';
       } else {
         // iOS
         const permission = await Contacts.checkPermission();
         if (permission === 'undefined') {
           const newPermission = await Contacts.requestPermission();
-          return newPermission === 'authorized';
+          // A fresh "no" stays 'denied' on purpose: no Settings prompt right
+          // on top of the answer she just gave. The next tap finds the
+          // system status 'denied' and offers Settings then.
+          return newPermission === 'authorized' ? 'granted' : 'denied';
         }
-        return permission === 'authorized';
+        if (permission === 'authorized') return 'granted';
+        // Denied before: iOS never asks twice, only Settings can.
+        return 'blocked';
       }
     } catch (error) {
       console.error('Error requesting contact permission:', error);
-      return false;
+      return 'error';
     }
   }
 
@@ -271,20 +326,176 @@ export class ContactService {
 
 
   /**
-   * Sync contacts from device and store in keychain
+   * Re-read the phone's address book (or join the read running for the
+   * same person). True when that read's list is now the saved one.
    */
   async syncContacts(onProgress?: ContactSyncProgressListener): Promise<boolean> {
+    return (await this.readContacts(onProgress)) === 'ok';
+  }
+
+  /**
+   * Like syncContacts, with the reason when it did not finish: 'failed' (the
+   * address book could not be read or saved) or 'skipped' (permission or the
+   * phone country missing, or a newer sync replaced it). Screens tell the
+   * person only about 'failed'. There is no timeout: the native read cannot
+   * be cancelled and runs on a serial queue, so giving up early would only
+   * queue more reads behind a stuck one.
+   */
+  async syncContactsResult(onProgress?: ContactSyncProgressListener): Promise<ContactSyncResult> {
+    // Raw: one read, never joined or retried. Screens use readContacts(),
+    // which a raw read running alongside would make read again.
+    const result = await this.runSync(this.contactOwnerUserId, onProgress);
+    return result === 'not_ready' ? 'skipped' : result;
+  }
+
+  /**
+   * The read screens use: like syncContactsResult, but a read already running
+   * for the same person is joined (its progress goes to every listener), and
+   * if it ended 'skipped' (replaced) the newer read, or a fresh one, is used.
+   */
+  async readContacts(
+    onProgress?: ContactSyncProgressListener,
+    options: { fromSeq?: number } = {},
+  ): Promise<ContactReadResult> {
+    // Each call its own entry: two calls with the same function each remove
+    // only their own.
+    const listener: ContactSyncProgressListener | null = onProgress
+      ? progress => onProgress(progress)
+      : null;
+    const listen = (listeners: Set<ContactSyncProgressListener>) => {
+      if (!listener) return () => {};
+      listeners.add(listener);
+      this.readProgressListenerTotal += 1;
+      return () => {
+        if (listeners.delete(listener)) this.readProgressListenerTotal -= 1;
+      };
+    };
+    // A read replaced while the person stays the same (a new phone country,
+    // a newer read) is read again, whoever started it; a few tries at most.
+    let result: RunSyncResult = 'skipped';
+    const clearsAtStart = this.clearCount;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const owner = this.contactOwnerUserId;
+      const pending = this.isJoinable(this.currentRead, owner) ? this.currentRead : null;
+      if (pending && options.fromSeq !== undefined && pending.seq < options.fromSeq) {
+        // Started before the change this read is for (she came back from
+        // adding a contact): wait for it to end, then read afresh. Its
+        // progress is not this call's (the bar would jump back).
+        await pending.promise;
+        if (this.contactOwnerUserId !== owner || this.clearCount !== clearsAtStart) return 'skipped';
+        // Waiting is not one of the tries (it happens at most once: every
+        // later read is numbered from fromSeq on).
+        attempt -= 1;
+        continue;
+      }
+      if (pending) {
+        const stop = listen(pending.listeners);
+        try {
+          result = await pending.promise;
+        } finally {
+          stop();
+        }
+      } else {
+        const listeners = new Set<ContactSyncProgressListener>();
+        const stop = listen(listeners);
+        const run: Promise<RunSyncResult> = this.runSync(owner, progress => {
+          listeners.forEach((each) => {
+            // One listener's error must not fail the read for everyone.
+            try { each(progress); } catch { /* ignored */ }
+          });
+        }).catch((): RunSyncResult => 'failed');
+        const listKey = this.contactListKey;
+        this.readSeq += 1;
+        const entry = { owner, promise: run, listeners, seq: this.readSeq };
+        // (An ended read is never joined: its starter clears currentRead in
+        // the same turn the read ends, before anyone else runs.)
+        run.then((ended) => {
+          // Kept for the person and phone country it was read for ('ok'
+          // only comes back while both are unchanged).
+          if (ended === 'ok') this.lastOkRead = { key: listKey, seq: entry.seq };
+        }).catch(() => {});
+        this.currentRead = entry;
+        try {
+          result = await run;
+        } finally {
+          stop();
+          if (this.currentRead === entry) this.currentRead = null;
+        }
+      }
+      if (result !== 'skipped' || this.contactOwnerUserId !== owner) return result;
+      if (this.clearCount !== clearsAtStart) return 'skipped';
+    }
+    // Three replaced reads in a row: give up quietly.
+    return 'skipped';
+  }
+
+  /** How many progress listeners are attached (for tests). */
+  get readProgressListenerCount(): number {
+    return this.readProgressListenerTotal;
+  }
+
+  /** Whether the saved list is in memory (false while it still loads). */
+  get hasLoadedContacts(): boolean {
+    return this.contactsArray !== null;
+  }
+
+  /** Whether a read for the signed-in person is running now. */
+  get isReadingContacts(): boolean {
+    return this.isJoinable(this.currentRead, this.contactOwnerUserId);
+  }
+
+  /** Whether a read that started at or after fromSeq is running now. */
+  isReadingFrom(fromSeq: number): boolean {
+    const read = this.currentRead;
+    return this.isJoinable(read, this.contactOwnerUserId) && read.seq >= fromSeq;
+  }
+
+  /** The number the next read will get: reads from it on start later. */
+  get nextReadSeq(): number {
+    return this.readSeq + 1;
+  }
+
+  /**
+   * Whether the last finished read for the signed-in person started at or
+   * after fromSeq (so it can include what changed before then).
+   */
+  lastOkReadStartedFrom(fromSeq: number): boolean {
+    const last = this.lastOkRead;
+    return !!last && last.key === this.contactListKey && last.seq >= fromSeq;
+  }
+
+  // A read is joined while it runs for the same person. One that hangs is
+  // still joined: the phone reads contacts one at a time, so a new read
+  // would only wait behind it.
+  private isJoinable(read: ContactService['currentRead'], owner: string | null): read is NonNullable<ContactService['currentRead']> {
+    return !!read && read.owner === owner;
+  }
+
+  private async runSync(
+    expectedOwner: string | null,
+    onProgress?: ContactSyncProgressListener,
+  ): Promise<RunSyncResult> {
+    // Not ready (no phone country, no owner, no permission): stop before
+    // taking a generation, so loads of the saved list in flight are kept.
+    // A bare national number has no globally correct interpretation. Wait
+    // for the authenticated user's verified phone country instead of
+    // silently assigning an unrelated fallback country.
+    // The read is for the person it was started for: if the owner changed
+    // while permission was checked, it is not this read's to do.
+    // A clear while permission is checked also stops it.
+    const clearsAtStart = this.clearCount;
+    const notReady = () => (
+      !defaultPhoneRegion || !this.contactOwnerUserId || this.contactOwnerRegion !== defaultPhoneRegion
+      || this.contactOwnerUserId !== expectedOwner
+    );
+    if (notReady()) return 'not_ready';
+    if (!(await this.hasContactPermission()) || notReady()) return 'not_ready';
+    if (this.clearCount !== clearsAtStart) return 'skipped';
     const syncGeneration = ++this.cacheGeneration;
     this.activeSyncGeneration = syncGeneration;
     try {
-      // A bare national number has no globally correct interpretation. Wait
-      // for the authenticated user's verified phone country instead of
-      // silently assigning an unrelated fallback country.
-      const phoneRegion = defaultPhoneRegion;
-      const ownerUserId = this.contactOwnerUserId;
-      if (!phoneRegion || !ownerUserId || this.contactOwnerRegion !== phoneRegion) {
-        return false;
-      }
+      const phoneRegion = defaultPhoneRegion as CountryCode;
+      const ownerUserId = this.contactOwnerUserId as string;
       const syncContextIsCurrent = () => (
         defaultPhoneRegion === phoneRegion
         && this.contactOwnerUserId === ownerUserId
@@ -298,16 +509,12 @@ export class ContactService {
         if (onProgress && syncContextIsCurrent()) onProgress({ phase, processed, total });
       };
 
-      const hasPermission = await this.hasContactPermission();
-      if (!hasPermission) {
-        return false;
-      }
-      if (!syncContextIsCurrent()) return false;
+      if (!syncContextIsCurrent()) return 'skipped';
 
       // Get all contacts from device
       report('reading', 0, 0);
       const contacts = await Contacts.getAll();
-      if (!syncContextIsCurrent()) return false;
+      if (!syncContextIsCurrent()) return 'skipped';
 
       if (!contacts || contacts.length === 0) {
         await Keychain.setInternetCredentials(
@@ -315,16 +522,16 @@ export class ContactService {
           CONTACTS_KEYCHAIN_KEY,
           JSON.stringify({}),
         );
-        if (!syncContextIsCurrent()) return false;
+        if (!syncContextIsCurrent()) return 'skipped';
         await Keychain.setInternetCredentials(
           contactsArrayService,
           CONTACTS_KEYCHAIN_KEY,
           JSON.stringify([]),
         );
-        if (!syncContextIsCurrent()) return false;
+        if (!syncContextIsCurrent()) return 'skipped';
         this.contactsCache = {};
         this.contactsArray = [];
-        return true;
+        return 'ok';
       }
 
       // Process and normalize contacts
@@ -339,7 +546,7 @@ export class ContactService {
         if (index > 0 && index % NORMALIZE_CHUNK_SIZE === 0) {
           report('normalizing', index, contacts.length);
           await yieldToUiThread();
-          if (!syncContextIsCurrent()) return false;
+          if (!syncContextIsCurrent()) return 'skipped';
         }
         if (!contact || !contact.phoneNumbers || contact.phoneNumbers.length === 0) {
           continue; // Skip contacts without phone numbers
@@ -417,7 +624,7 @@ export class ContactService {
       // number reaches is asked one number at a time, when the person picks
       // a contact to pay (resolveRecipientForPhone).
 
-      if (!syncContextIsCurrent()) return false;
+      if (!syncContextIsCurrent()) return 'skipped';
 
       // Store in keychain
       report('saving', 0, 0);
@@ -427,7 +634,7 @@ export class ContactService {
         CONTACTS_KEYCHAIN_KEY,
         contactsData
       );
-      if (!syncContextIsCurrent()) return false;
+      if (!syncContextIsCurrent()) return 'skipped';
 
       // Update cache
       this.contactsCache = contactMap;
@@ -455,10 +662,11 @@ export class ContactService {
         CONTACTS_KEYCHAIN_KEY,
         arrayData
       );
-      return syncContextIsCurrent();
+      return syncContextIsCurrent() ? 'ok' : 'skipped';
     } catch (error) {
       console.error('Error syncing contacts:', error);
-      return false;
+      // A replaced sync's error is not the current one's.
+      return this.cacheGeneration === syncGeneration ? 'failed' : 'skipped';
     } finally {
       if (this.activeSyncGeneration === syncGeneration) this.activeSyncGeneration = null;
     }
@@ -910,6 +1118,8 @@ export class ContactService {
    * Clear cached contacts
    */
   async clearContacts(): Promise<void> {
+    this.clearCount += 1;
+    this.lastOkRead = null;
     const clearGeneration = ++this.cacheGeneration;
     this.activeSyncGeneration = null;
     try {
