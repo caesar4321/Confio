@@ -512,7 +512,7 @@ def classify_journey(journey) -> tuple[str, str | None]:
     - out, paying a scanned QR (method co_qr / ar_qr / br_qr) → PAY;
     - out, to the member's own account (R2 document match) → WITHDRAW;
     - out, to anyone else → SEND ("Envió por Bre-B / transferencia");
-    - in, from the member's own name (pay-in admission 'same_owner') → TOP_UP;
+    - in, from the member's own name (pay-in admission OWN_MONEY_REASONS) → TOP_UP;
     - in, from anyone else → RECEIVE ("Recibió por cuenta local")."""
     from payment_accounts.models import PayoutDestination
 
@@ -532,7 +532,8 @@ def classify_journey(journey) -> tuple[str, str | None]:
     rail = 'QR' if 'QR' in payin.upper() else PAYIN_RAIL_NAMES.get(payin.upper(), payin or 'transferencia')
     credit = journey.funding_credit
     reason = getattr(getattr(credit, 'payin_admission', None), 'reason', None) if credit else None
-    return (TOP_UP if reason == 'same_owner' else RECEIVE), rail
+    from payment_accounts.payin_admission import OWN_MONEY_REASONS
+    return (TOP_UP if reason in OWN_MONEY_REASONS else RECEIVE), rail
 
 
 def _local_transfer_snapshot(row, user) -> Snapshot | None:

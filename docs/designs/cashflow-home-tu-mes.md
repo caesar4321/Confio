@@ -585,7 +585,7 @@ External-address crypto inbound = Recibido de persona (Entró); Infinia pay-ins 
 
 State: approved
 Actual answer: Other (free text): "I think Recarga should be only on ramp with the same name", D9 answer 2026-10-04
-Accepted scope: Recarga = same-name on-ramp only: Koywe on_ramp, and Infinia pay-ins with PayinAdmission.reason='same_owner'. Every other inbound (Infinia third_party_enabled keyed bank:<bank_code>:<account_number>; Confío user/business senders; external-address crypto keyed by normalized address) = Recibido de persona (Entró). Interpretation recorded: unknown crypto counts as income; no separate bucket.
+Accepted scope: Recarga = same-name on-ramp only: Koywe on_ramp, and Infinia pay-ins with PayinAdmission.reason in OWN_MONEY_REASONS ('same_owner', or 'same_owner_via_third_party' where same-name receipt is not_applicable, added 2026-12-12). Every other inbound (Infinia third_party_enabled keyed bank:<bank_code>:<account_number>; Confío user/business senders; external-address crypto keyed by normalized address) = Recibido de persona (Entró). Interpretation recorded: unknown crypto counts as income; no separate bucket.
 History: D8 asked external-inbound default (A Recarga / B Recibido de persona) without distinguishing Infinia pay-ins; answer 2026-10-04 Other: "There could be third party pay ins like Infinia". Split: Infinia rule accepted; crypto default re-asked as D9.
 
 ### R7: Caching and failure policy for the protection buy quote
@@ -956,7 +956,7 @@ Approval readiness: PASS — R1 (D3), R2 (D4), R3 (D5), R4 (D6), R5 (D7), R6 (D8
 - **Receipt dedup** (payment_accounts/activity.py:205-236): reused; no new dedup.
 - **JWT account scoping** (users/graphql_views.py:693, current_account_transactions): reused (R1), including its user-level personal scope (R12 Keep).
 - **amount_for_direction** (users/models_unified.py:344): reused for gross vs net (C2).
-- **PayinAdmission.reason** same_owner / third_party_enabled (payment_accounts/payin_admission.py:96-114): reused for inbound ownership (R6).
+- **PayinAdmission.reason** same_owner (or same_owner_via_third_party) / third_party_enabled (payment_accounts/payin_admission.py `decision`, `OWN_MONEY_REASONS`): reused for inbound ownership (R6).
 - **PayoutDestination.holder_id_type/number** (payment_accounts/models.py:256-257): reused for outbound ownership (R2).
 - **BusinessEmployee.DEFAULT_PERMISSIONS view_analytics** (users/models_employee.py:28): reused for employee labeling (R4).
 - **KoyweClient.create_preview_quote** (ramps/koywe_client.py:489): reused for the buy rate (R7, R14). exchange_rates.ExchangeRate is explicitly NOT used.
@@ -988,7 +988,7 @@ Approval readiness: PASS — R1 (D3), R2 (D4), R3 (D5), R4 (D6), R5 (D7), R6 (D8
       │  USD tokens only; amount_for_direction(viewer side) (C2)
       ▼
  kind_for(row) ── ramp on_ramp ─────────────→ Recarga
-      │          ├ local payin same_owner ──→ Recarga            (R6)
+      │          ├ local payin own money ───→ Recarga             (R6)
       │          ├ local payin third_party ─→ Recibido de persona (R6)
       │          ├ ramp off_ramp ───────────→ Retiro             (R2)
       │          ├ local payout, ID match ──→ Retiro             (R2)

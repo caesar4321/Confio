@@ -154,6 +154,8 @@ class ClassifyTests(SimpleTestCase):
         own = row('local_transfer', sender_type='external', local_money_flow=payin('same_owner'))
         third = row('local_transfer', sender_type='external', local_money_flow=payin('third_party_enabled'))
         self.assertEqual(classify(own, ctx()).kind, 'top_up')
+        via = row('local_transfer', sender_type='external', local_money_flow=payin('same_owner_via_third_party'))
+        self.assertEqual(classify(via, ctx()).kind, 'top_up')
         m = classify(third, ctx())
         self.assertEqual((m.kind, m.counterparty_key), ('income_person', 'bank:001:1234'))
 

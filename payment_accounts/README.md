@@ -196,13 +196,16 @@ semantic mapping with Cobre before production activation.
 # Third-party pay-in admission (Infinia)
 
 Confío's controls are independent of Infinia's capabilities. All third-party
-receiving is **on by default outside Brazil**, for existing and new users, when
-Infinia supports it and sender evidence is present. Explicit country, rail, or
-recipient stops still take precedence. Brazil remains off by default.
+receiving is **on by default outside the explicit-grant countries**
+(`INFINIA_THIRD_PARTY_EXPLICIT_GRANT_COUNTRIES`: Brazil and Colombia in code,
+overridable by environment), for existing and new users, when Infinia supports it
+and sender evidence is present. Explicit country, rail, or recipient stops still
+take precedence. Explicit-grant countries remain off by default; that includes an
+owner's own payments on an account where same-name receipt is `not_applicable`.
 `INFINIA_THIRD_PARTY_PAYIN_DEFAULT_ENABLED=False` restores explicit approval
 requirements everywhere. No user rows need to be seeded for the default.
 
-In Brazil, create three enabled `ThirdPartyPayinSwitch` rows in Django admin:
+In an explicit-grant country, create three enabled `ThirdPartyPayinSwitch` rows in Django admin:
 
 | Scope | Country | Rail | Confío account |
 | --- | --- | --- | --- |
@@ -227,13 +230,18 @@ authorization must not be described as proof of enhanced KYC or provider approva
 Configure `FinancialAccount.payin_rail` only after verifying the issued rail.
 Do not assign a single rail to an account with ambiguous/multiple receiving
 rails: leave blank and hold deposits until event-level rail evidence is supported.
-`payin_document_country` must identify the verified jurisdiction of sender
-document numbers on that rail. It is deliberately blank by default. Never infer
-it from phone country or a depositor's nationality.
+`payin_document_country` (legacy, no longer gates admission) identified the
+verified jurisdiction of sender document numbers on that rail. It is deliberately
+blank by default. Never infer it from phone country or a depositor's nationality.
 
-Same-owner admission requires verified personal identity, exact normalized name,
-document number and document type, comparable document jurisdiction, and an
-enabled provider same-name capability. Names alone never authorize a deposit.
+Same-owner admission requires verified personal identity, an exact normalized
+full-name match on a verified receiving rail, and an enabled provider same-name
+capability; document fields are not admission evidence (INFINIA_JOURNEYS.md).
+Where same-name receipt is `not_applicable` (reported by Infinia, or the default
+when the owner is not domiciled in the account's country), the owner's payment is
+admitted only where a stranger's would be, as `same_owner_via_third_party`, and
+held with the stranger's reason prefixed `own_name_` (INFINIA_JOURNEYS.md). A name
+match alone never bypasses those gates.
 Business representatives cannot be matched as business owners. Type aliases and
 truncated/missing identities require review; third-party grants do not bypass
 missing sender identity. Provider data must come from authenticated movements.
@@ -254,7 +262,9 @@ requires correlation to Confío's recorded provider operation and the correct
 same-owner destination (or refund source). Switches are read in one database
 snapshot. Name matching preserves word boundaries and rejects non-string
 identity values. Both controls are registered on the custom Confío admin site;
-the reassessment action updates decisions only and never moves funds.
+the reassessment action updates decisions only and never moves funds. It skips
+deposits whose journey completed, so it never rewrites the decision a converted
+deposit was converted under.
 Customer fiat submissions must belong to a payment journey: a provider balance
 without a screened funding credit is not spend authorization. Standalone
 customer fiat operations are rejected, including when their ledger is empty

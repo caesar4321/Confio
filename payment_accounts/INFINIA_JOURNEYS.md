@@ -28,10 +28,21 @@ field is retained but no longer gates admission.
 
 A name match bypasses third-party grants, while verified identity, active profile,
 known receiving rail, and enabled `receive_same_name` capability remain required.
-Different names are allowed by default outside Brazil, unless an explicit country,
-rail, or recipient stop applies. Brazil still requires all three approval scopes.
+The one exception is an account where same-name receipt does not exist
+(`receive_same_name` is `not_applicable`: Infinia reports it, or it defaults so
+when the owner is not domiciled in the account's country). There the owner's own
+payment is admitted only where a stranger's would be: every Confío grant open and
+enabled `receive_third_party`. It is recorded as `same_owner_via_third_party`
+(still a top-up for Tu mes and activity shares); held, as the stranger's reason
+with an `own_name_` prefix (`own_name_country_not_enabled`, `own_name_rail_not_enabled`,
+`own_name_user_not_enabled`, `own_name_provider_third_party_not_enabled`). A
+pending, disabled or missing `receive_same_name` still stops the owner's payments.
+Different names are allowed by default outside the explicit-grant countries
+(`INFINIA_THIRD_PARTY_EXPLICIT_GRANT_COUNTRIES`: Brazil and Colombia in code,
+overridable by environment), unless an explicit country, rail, or recipient stop
+applies. Explicit-grant countries require all three approval scopes.
 Provider capability and a nonempty sender name remain required; document fields
-are optional. The receiving account country determines the Brazil exception. Business
+are optional. The receiving account country determines the explicit-grant exception. Business
 representative names never establish first-party business ownership. Name matching
 cannot distinguish unrelated people with identical names. These rules do not add
 automatic refunds or a historical sweep. Existing pending automatic-pay-in jobs

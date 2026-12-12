@@ -424,6 +424,31 @@ class JourneyTests(TestCase):
         self.api.create_transfer_quote.assert_not_called()
         self.submit.assert_not_called()
 
+    @override_settings(INFINIA_THIRD_PARTY_PAYIN_DEFAULT_ENABLED=True)
+    def test_revocation_stops_worker_even_with_third_party_receipt_open(self):
+        AccountCapability.objects.update_or_create(financial_account=self.local,
+            capability='receive_third_party', defaults={'status': 'enabled'})
+        j = self.inbound()
+        AccountCapability.objects.filter(financial_account=self.local, capability='receive_same_name').update(status='disabled')
+        advance_journey(j.pk, client=self.api)
+        j.refresh_from_db()
+        self.assertEqual((j.stage, j.failure_code), ('needs_review', 'payin_provider_same_name_not_enabled'))
+        self.api.create_transfer_quote.assert_not_called()
+
+    @override_settings(INFINIA_THIRD_PARTY_PAYIN_DEFAULT_ENABLED=True)
+    def test_worker_holds_own_name_deposit_when_a_grant_closes(self):
+        from payment_accounts.models import ThirdPartyPayinSwitch
+        AccountCapability.objects.update_or_create(financial_account=self.local,
+            capability='receive_third_party', defaults={'status': 'enabled'})
+        j = self.inbound()
+        AccountCapability.objects.filter(financial_account=self.local, capability='receive_same_name').update(status='not_applicable')
+        ThirdPartyPayinSwitch.objects.create(provider='infinia', country=self.local.country[:2], rail='',
+            confio_account=None, enabled=False, evidence='Stop')
+        advance_journey(j.pk, client=self.api)
+        j.refresh_from_db()
+        self.assertEqual((j.stage, j.failure_code), ('needs_review', 'payin_own_name_country_not_enabled'))
+        self.api.create_transfer_quote.assert_not_called()
+
     def test_revocation_stops_submission_after_quote(self):
         from payment_accounts.services import submit_money_operation
         j = self.inbound()

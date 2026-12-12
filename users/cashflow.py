@@ -340,7 +340,8 @@ def classify(row, ctx: ViewerContext, require_confirmed: bool = True) -> Movemen
             kind = 'p2p_send'
     elif ttype == 'local_transfer':
         if direction == 'received':
-            kind = 'top_up' if _payin_reason(row) == 'same_owner' else 'income_person'
+            from payment_accounts.payin_admission import OWN_MONEY_REASONS
+            kind = 'top_up' if _payin_reason(row) in OWN_MONEY_REASONS else 'income_person'
         else:
             kind = 'withdrawal' if _payout_is_own(row, ctx) else 'p2p_send'
     elif ttype == 'conversion':

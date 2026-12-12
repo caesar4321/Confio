@@ -222,6 +222,174 @@ class AdmissionTests(TestCase):
         self.profile.identity_verification.status = 'pending'
         self.assertEqual(assess(self.entry).reason, 'identity_not_verified')
 
+    def test_own_name_payment_falls_back_to_third_party_gates(self):
+        # A foreign owner's account: same-name receipt is not applicable at the
+        # provider, receipt from anyone is. Their own payment follows the latter.
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Owner'}}
+        AccountCapability.objects.filter(capability='receive_same_name').update(status='not_applicable')
+        # Held by a missing grant: an own-name reason, never "not from an account in your name".
+        self.assertEqual(assess(self.entry).reason, 'own_name_country_not_enabled')
+        self.assertFalse(assess(self.entry).allowed)
+        self.grants()
+        ThirdPartyPayinSwitch.objects.filter(confio_account=self.owner).update(enabled=False)
+        self.assertEqual(assess(self.entry).reason, 'own_name_user_not_enabled')
+        ThirdPartyPayinSwitch.objects.filter(confio_account=self.owner).update(enabled=True)
+        ThirdPartyPayinSwitch.objects.filter(confio_account=None, rail='BANK').update(enabled=False)
+        self.assertEqual(assess(self.entry).reason, 'own_name_rail_not_enabled')
+        ThirdPartyPayinSwitch.objects.filter(confio_account=None, rail='BANK').update(enabled=True)
+        result = assess(self.entry)
+        self.assertTrue(result.allowed)
+        self.assertEqual(result.reason, 'same_owner_via_third_party')
+        AccountCapability.objects.filter(capability='receive_third_party').update(status='pending')
+        self.assertEqual(assess(self.entry).reason, 'own_name_provider_third_party_not_enabled')
+        self.assertFalse(assess(self.entry).allowed)
+        AccountCapability.objects.filter(capability='receive_third_party').delete()
+        self.assertEqual(assess(self.entry).reason, 'own_name_provider_third_party_not_enabled')
+        self.assertFalse(assess(self.entry).allowed)
+
+    @override_settings(INFINIA_THIRD_PARTY_PAYIN_DEFAULT_ENABLED=True, INFINIA_THIRD_PARTY_EXPLICIT_GRANT_COUNTRIES=[])
+    def test_own_name_payment_on_foreign_owned_account_with_open_default(self):
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Owner'}}
+        AccountCapability.objects.filter(capability='receive_same_name').update(status='not_applicable')
+        result = assess(self.entry)
+        self.assertTrue(result.allowed)
+        self.assertEqual(result.reason, 'same_owner_via_third_party')
+
+    def test_own_name_payment_admitted_exactly_where_a_strangers_is(self):
+        self.grants()
+        AccountCapability.objects.filter(capability='receive_same_name').update(status='not_applicable')
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Owner'}}
+        result = assess(self.entry)
+        self.assertEqual((result.allowed, result.reason), (True, 'same_owner_via_third_party'))
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Other'}}
+        result = assess(self.entry)
+        self.assertEqual((result.allowed, result.reason), (True, 'third_party_enabled'))
+        # Held, the owner gets the stranger's reason with an own_name_ prefix.
+        ThirdPartyPayinSwitch.objects.filter(confio_account=None, rail='').update(enabled=False)
+        self.assertEqual(assess(self.entry).reason, 'country_not_enabled')
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Owner'}}
+        self.assertEqual(assess(self.entry).reason, 'own_name_country_not_enabled')
+        ThirdPartyPayinSwitch.objects.filter(confio_account=None, rail='').update(enabled=True)
+        AccountCapability.objects.filter(capability='receive_third_party').update(status='pending')
+        self.assertEqual(assess(self.entry).reason, 'own_name_provider_third_party_not_enabled')
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Other'}}
+        self.assertEqual(assess(self.entry).reason, 'provider_third_party_not_enabled')
+
+    def test_held_or_revoked_same_name_still_stops_the_owner(self):
+        # Only an account where same-name receipt does not exist falls back.
+        self.grants()
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Owner'}}
+        for status in ('pending', 'disabled'):
+            AccountCapability.objects.filter(capability='receive_same_name').update(status=status)
+            result = assess(self.entry)
+            self.assertEqual((result.allowed, result.reason), (False, 'provider_same_name_not_enabled'), status)
+        AccountCapability.objects.filter(capability='receive_same_name').delete()
+        self.assertEqual(assess(self.entry).reason, 'provider_same_name_not_enabled')
+
+    def test_business_owner_name_never_becomes_same_owner_on_the_fallback(self):
+        self.grants()
+        self.profile.owner_type = 'business'
+        self.profile.save()
+        AccountCapability.objects.filter(capability='receive_same_name').update(status='not_applicable')
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Owner'}}
+        result = assess(self.entry)
+        self.assertEqual((result.allowed, result.reason), (True, 'third_party_enabled'))
+
+    def test_business_owner_name_with_the_fallback_closed_is_a_third_party_hold(self):
+        self.profile.owner_type = 'business'
+        self.profile.save()
+        AccountCapability.objects.filter(capability='receive_same_name').update(status='not_applicable')
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Owner'}}
+        self.assertEqual((assess(self.entry).allowed, assess(self.entry).reason), (False, 'country_not_enabled'))
+
+    def test_own_name_on_unverified_rail_is_held_as_unverified(self):
+        self.grants()
+        AccountCapability.objects.filter(capability='receive_same_name').update(status='not_applicable')
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Owner'}}
+        self.entry.save(update_fields=['provider_data'])
+        for rail in ('', '*'):
+            self.account.payin_rail = rail
+            self.account.save(update_fields=['payin_rail'])
+            self.entry.refresh_from_db()
+            self.assertEqual(self.entry.provider_data['third_party']['full_name'], 'Owner')
+            self.assertEqual((assess(self.entry).allowed, assess(self.entry).reason), (False, 'unverified_rail'), rail)
+
+    def test_admin_reassess_leaves_converted_deposits_as_they_were_converted(self):
+        import uuid
+        from django.contrib.admin.sites import AdminSite
+        from payment_accounts.admin import PayinAdmissionAdmin
+        from payment_accounts.models import InfiniaJourney, PayinAdmission
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Owner'}}
+        self.entry.save()
+        self.assertEqual(assess(self.entry).reason, 'same_owner')
+        pending = LedgerEntry.objects.create(provider='infinia', financial_account=self.account,
+            provider_entry_id='pending', direction='credit', asset='PEN', amount=Decimal('5'),
+            occurred_at=timezone.now(), provider_data={'third_party': {'type': 'FIAT', 'full_name': 'Owner'}})
+        assess(pending)
+        review = LedgerEntry.objects.create(provider='infinia', financial_account=self.account,
+            provider_entry_id='review', direction='credit', asset='PEN', amount=Decimal('6'),
+            occurred_at=timezone.now(), provider_data={'third_party': {'type': 'FIAT', 'full_name': 'Owner'}})
+        assess(review)
+        review_flow = MoneyFlow.objects.create(confio_account=self.owner, kind='fund', source_asset='PEN', source_amount='6')
+        InfiniaJourney.objects.create(confio_account=self.owner, money_flow=review_flow, request_id=uuid.uuid4(),
+            local_account=self.account, crypto_account=self.account, direction='to_wallet', funding_credit=review,
+            minimum_fx_output='1', stage='needs_review', wallet_address='0x' + '2' * 40)
+        moving = LedgerEntry.objects.create(provider='infinia', financial_account=self.account,
+            provider_entry_id='moving', direction='credit', asset='PEN', amount=Decimal('7'),
+            occurred_at=timezone.now(), provider_data={'third_party': {'type': 'FIAT', 'full_name': 'Owner'}})
+        assess(moving)
+        moving_flow = MoneyFlow.objects.create(confio_account=self.owner, kind='fund', source_asset='PEN', source_amount='7')
+        InfiniaJourney.objects.create(confio_account=self.owner, money_flow=moving_flow, request_id=uuid.uuid4(),
+            local_account=self.account, crypto_account=self.account, direction='to_wallet', funding_credit=moving,
+            minimum_fx_output='1', stage='converting', wallet_address='0x' + '3' * 40)
+        failed = LedgerEntry.objects.create(provider='infinia', financial_account=self.account,
+            provider_entry_id='failed', direction='credit', asset='PEN', amount=Decimal('8'),
+            occurred_at=timezone.now(), provider_data={'third_party': {'type': 'FIAT', 'full_name': 'Owner'}})
+        assess(failed)
+        failed_flow = MoneyFlow.objects.create(confio_account=self.owner, kind='fund', source_asset='PEN', source_amount='8')
+        InfiniaJourney.objects.create(confio_account=self.owner, money_flow=failed_flow, request_id=uuid.uuid4(),
+            local_account=self.account, crypto_account=self.account, direction='to_wallet', funding_credit=failed,
+            minimum_fx_output='1', stage='failed', wallet_address='0x' + '4' * 40)
+        flow = MoneyFlow.objects.create(confio_account=self.owner, kind='fund', source_asset='PEN', source_amount='10')
+        InfiniaJourney.objects.create(confio_account=self.owner, money_flow=flow, request_id=uuid.uuid4(),
+            local_account=self.account, crypto_account=self.account, direction='to_wallet', funding_credit=self.entry,
+            minimum_fx_output='1', stage='completed', wallet_address='0x' + '1' * 40)
+        AccountCapability.objects.filter(capability='receive_same_name').update(status='not_applicable')
+        model_admin = PayinAdmissionAdmin(PayinAdmission, AdminSite())
+        with mock.patch.object(model_admin, 'log_change'), mock.patch.object(model_admin, 'message_user') as said:
+            model_admin.reassess_deposits(mock.Mock(), PayinAdmission.objects.all())
+        self.assertEqual(PayinAdmission.objects.get(entry=self.entry).reason, 'same_owner')
+        self.assertEqual(PayinAdmission.objects.get(entry=pending).reason, 'own_name_country_not_enabled')
+        self.assertEqual(PayinAdmission.objects.get(entry=review).reason, 'own_name_country_not_enabled')
+        from payment_accounts.journey_schema import deposit_admission
+        self.assertEqual(deposit_admission(review), (False, 'own_name_country_not_enabled'))
+        self.assertEqual(PayinAdmission.objects.get(entry=moving).reason, 'own_name_country_not_enabled')
+        self.assertEqual(PayinAdmission.objects.get(entry=failed).reason, 'own_name_country_not_enabled')
+        self.assertIn('Reassessed 4 deposits. Skipped 1 already converted', said.call_args[0][1])
+
+    @override_settings(INFINIA_THIRD_PARTY_PAYIN_DEFAULT_ENABLED=True, INFINIA_THIRD_PARTY_EXPLICIT_GRANT_COUNTRIES=['BR'])
+    def test_own_name_in_an_explicit_grant_country_waits_for_its_switches(self):
+        self.account.country, self.account.asset, self.account.payin_rail = 'BRA', 'BRL', 'PIX'
+        self.account.save()
+        self.entry.asset = 'BRL'
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Owner'}}
+        AccountCapability.objects.filter(capability='receive_same_name').update(status='not_applicable')
+        for rail, owner, reason in (('', None, 'own_name_country_not_enabled'), ('PIX', None, 'own_name_rail_not_enabled'),
+                                    ('PIX', self.owner, 'own_name_user_not_enabled')):
+            self.assertEqual((assess(self.entry).allowed, assess(self.entry).reason), (False, reason))
+            ThirdPartyPayinSwitch.objects.create(provider='infinia', country='BR', rail=rail,
+                confio_account=owner, enabled=True, evidence='Approved')
+        self.assertEqual(assess(self.entry).reason, 'same_owner_via_third_party')
+
+    def test_receive_screen_permissions_on_a_not_applicable_account(self):
+        # What the receive screen says ("de cualquier persona") is what admission does.
+        self.grants()
+        AccountCapability.objects.filter(capability='receive_same_name').update(status='not_applicable')
+        self.assertEqual(receiving_capabilities(self.account),
+            {'receive_same_name': 'disabled', 'receive_third_party': 'enabled'})
+        self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Owner'}}
+        self.assertTrue(assess(self.entry).allowed)
+
     def test_third_party_without_documents_requires_all_switches(self):
         self.entry.provider_data = {'third_party': {'type': 'FIAT', 'full_name': 'Other'}}
         self.assertFalse(assess(self.entry).allowed)

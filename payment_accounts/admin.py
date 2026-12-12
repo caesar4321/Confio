@@ -21,11 +21,18 @@ class PayinAdmissionAdmin(admin.ModelAdmin):
     def reassess_deposits(self, request, queryset):
         from .payin_admission import assess
         count = 0
-        for admission in queryset.select_related('entry__financial_account__provider_profile__identity_verification'):
+        # This action never rewrites the decision of a deposit whose journey
+        # completed: Tu mes and activity shares read it (own top-up or money from
+        # someone), and a later switch change must not rewrite that history.
+        # Journeys still in flight are reassessed by the worker on every pass.
+        pending = queryset.exclude(entry__funded_journey__stage='completed')
+        skipped = queryset.count() - pending.count()
+        for admission in pending.select_related('entry__financial_account__provider_profile__identity_verification'):
             assess(admission.entry)
             self.log_change(request, admission, 'Reassessed pay-in admission; no funds moved.')
             count += 1
-        self.message_user(request, f'Reassessed {count} deposits. No funds moved or journeys resumed.')
+        note = f' Skipped {skipped} already converted.' if skipped else ''
+        self.message_user(request, f'Reassessed {count} deposits.{note} No funds moved or journeys resumed.')
 
     def has_add_permission(self, request):
         return False

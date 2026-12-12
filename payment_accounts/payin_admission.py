@@ -9,6 +9,12 @@ from .models import AccountCapability, MoneyOperation, PayinAdmission, ThirdPart
 from .providers.common import iso_alpha2, same_country
 
 
+# The owner's own money, admitted either way: Tu mes and activity shares count
+# these as top-ups, every other admitted reason as money from someone else.
+SAME_OWNER_VIA_THIRD_PARTY = 'same_owner_via_third_party'
+OWN_MONEY_REASONS = frozenset({'same_owner', SAME_OWNER_VIA_THIRD_PARTY})
+
+
 def normalized_name(value):
     """Preserve complete name components, ignoring formatting and their order."""
     if not isinstance(value, str):
@@ -95,11 +101,34 @@ def decision(entry):
     sender = payload.get('third_party')
     # Snapshot identifies the actual provisioned owner. Do not compare a business
     # bank sender against the personal identity of its representative.
+    def capability_enabled(name):
+        return AccountCapability.objects.filter(financial_account=account,
+            capability=name, status='enabled').exists()
     if profile.owner_type == 'individual' and rail not in {'', '*'} and sender_matches(
             sender, profile.identity_snapshot or {}):
-        permitted = AccountCapability.objects.filter(financial_account=account,
-            capability='receive_same_name', status='enabled').exists()
-        return permitted, 'same_owner' if permitted else 'provider_same_name_not_enabled', country, rail
+        same_name = AccountCapability.objects.filter(financial_account=account,
+            capability='receive_same_name').values_list('status', flat=True).first()
+        if same_name == 'enabled':
+            return True, 'same_owner', country, rail
+        # Same-name receipt does not exist on some accounts ('not_applicable':
+        # Infinia reports it, or services.py defaults it when the owner is not
+        # domiciled in the account's country). There the owner's own payment is
+        # admitted only where a stranger's would be, through the same checks in
+        # the same order: every Confío grant open, then receipt from anyone
+        # enabled. Admitted, it is still the owner's money (OWN_MONEY_REASONS:
+        # Tu mes and activity shares count it as a top-up) under its own reason,
+        # which keeps which permission let it in; held, its reason is the
+        # stranger's with an 'own_name_' prefix. A same-name capability that is
+        # pending or disabled (a provider hold or an operator's revocation)
+        # still stops the owner's payments.
+        if same_name != 'not_applicable':
+            return False, 'provider_same_name_not_enabled', country, rail
+        grant_reason = third_party_grant_reason(profile, country, rail)
+        if grant_reason:
+            return False, f'own_name_{grant_reason}', country, rail
+        if not capability_enabled('receive_third_party'):
+            return False, 'own_name_provider_third_party_not_enabled', country, rail
+        return True, SAME_OWNER_VIA_THIRD_PARTY, country, rail
     if rail in {'', '*'}:
         return False, 'unverified_rail', country, rail
     grant_reason = third_party_grant_reason(profile, country, rail)
@@ -109,8 +138,7 @@ def decision(entry):
     # blanket bypass, even for an approved third-party recipient.
     if not isinstance(sender, dict) or sender.get('type') != 'FIAT' or not normalized_name(sender.get('full_name')):
         return False, 'sender_identity_missing', country, rail
-    permitted = AccountCapability.objects.filter(financial_account=account,
-        capability='receive_third_party', status='enabled').exists()
+    permitted = capability_enabled('receive_third_party')
     return permitted, 'third_party_enabled' if permitted else 'provider_third_party_not_enabled', country, rail
 
 

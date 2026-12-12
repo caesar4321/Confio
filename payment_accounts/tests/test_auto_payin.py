@@ -350,6 +350,39 @@ class AutomaticPayinTests(TestCase):
         self.assertEqual(row.status, 'pending')
 
     @override_settings(INFINIA_THIRD_PARTY_PAYIN_DEFAULT_ENABLED=True)
+    def test_owner_not_domiciled_converts_own_deposit_through_third_party_receipt(self):
+        from payment_accounts.models import AccountCapability, PayinAdmission
+        AccountCapability.objects.update_or_create(financial_account=self.local,
+            capability='receive_same_name', defaults={'status': 'not_applicable'})
+        AccountCapability.objects.update_or_create(financial_account=self.local,
+            capability='receive_third_party', defaults={'status': 'enabled'})
+        owner_name = self.local.provider_profile.identity_snapshot['full_name']
+        entry = self.credit(self.local, provider_data={'third_party': {'type': 'FIAT', 'full_name': owner_name}})
+        row = enqueue(entry)
+        with mock.patch('payment_accounts.local_money._active_pair', return_value=(self.local, self.crypto)), \
+             mock.patch('payment_accounts.local_money.deposit_quote', return_value={
+                 'minimum_fx_output': '2', 'minimum_wallet_output': '2.4'}):
+            process(row.pk)
+        row.refresh_from_db()
+        self.assertEqual((row.status, row.reason), ('started', ''))
+        self.assertEqual(InfiniaJourney.objects.filter(funding_credit=entry).count(), 1)
+        self.assertEqual(PayinAdmission.objects.get(entry=entry).reason, 'same_owner_via_third_party')
+
+    def test_owner_not_domiciled_own_deposit_waits_while_grants_are_closed(self):
+        from payment_accounts.models import AccountCapability
+        AccountCapability.objects.update_or_create(financial_account=self.local,
+            capability='receive_same_name', defaults={'status': 'not_applicable'})
+        AccountCapability.objects.update_or_create(financial_account=self.local,
+            capability='receive_third_party', defaults={'status': 'enabled'})
+        owner_name = self.local.provider_profile.identity_snapshot['full_name']
+        entry = self.credit(self.local, provider_data={'third_party': {'type': 'FIAT', 'full_name': owner_name}})
+        row = enqueue(entry)
+        process(row.pk)
+        row.refresh_from_db()
+        self.assertEqual((row.status, row.reason), ('pending', 'own_name_country_not_enabled'))
+        self.assertFalse(InfiniaJourney.objects.filter(funding_credit=entry).exists())
+
+    @override_settings(INFINIA_THIRD_PARTY_PAYIN_DEFAULT_ENABLED=True)
     def test_non_brazil_third_party_deposit_starts_without_recipient_grants(self):
         from payment_accounts.models import AccountCapability, ThirdPartyPayinSwitch
         AccountCapability.objects.update_or_create(financial_account=self.local,

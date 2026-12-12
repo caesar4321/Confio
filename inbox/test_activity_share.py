@@ -700,6 +700,8 @@ class LocalTransferClassificationTests(CommunityTestBase):
         other = SimpleNamespace(payin_admission=SimpleNamespace(reason='third_party_enabled'))
         self.assertEqual(self.classify(self.journey('to_wallet', funding_credit=own))[0], 'top_up')
         self.assertEqual(self.classify(self.journey('to_wallet', funding_credit=other))[0], 'receive')
+        via = SimpleNamespace(payin_admission=SimpleNamespace(reason='same_owner_via_third_party'))
+        self.assertEqual(self.classify(self.journey('to_wallet', funding_credit=via))[0], 'top_up')
         self.assertEqual(self.classify(self.journey('to_wallet'))[0], 'receive')
 
     def test_incoming_rails_read_as_people_know_them(self):
