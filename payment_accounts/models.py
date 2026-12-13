@@ -995,11 +995,14 @@ class PaymentIntent(models.Model):
     what is signed. Money moves only through the bridge the owner signs and
     the journey that carries this row's `request_id`.
     """
-    CREATED_BY = [('assistant', 'Assistant'), ('scan', 'Scan'), ('share', 'Share'), ('paste', 'Paste')]
+    CREATED_BY = [('assistant', 'Assistant'), ('scan', 'Scan'), ('share', 'Share'), ('paste', 'Paste'),
+                  ('contact', 'Picked from the phone contacts')]
     SOURCES = [('pasted_code', 'Pasted code'), ('shared_qr', 'Shared QR'), ('scanned_qr', 'Scanned QR'),
                ('owner_words', 'Details in the owner\'s own words'), ('form', 'Details typed in the app'),
                ('saved_payee', 'A saved recipient'),
-               ('agent_checkout', 'A checkout the owner finished in the assistant browser')]
+               ('agent_checkout', 'A checkout the owner finished in the assistant browser'),
+               # Server-only: a phone contact the owner picked from a contact card in the chat.
+               ('contact_pick', 'A contact the owner picked in the chat')]
     # How far the rail vouches for who is paid (payment_intents.LEVELS and the rails).
     PAYEE_LEVELS = [('holder_verified', 'Registered holder, verified by the bank lookup'),
                     ('confio_account', 'A Confío account'),
