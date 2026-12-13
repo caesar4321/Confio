@@ -998,6 +998,9 @@ class LocalMoneyTests(TestCase):
             self.fx('212.40')
             quote = local_money.deposit_quote(self.owner, credit, client=self.client_api)
             self.assertEqual(quote['source_amount'], Decimal('4250'))
+            # Exactly the GraphQL type's fields: the estimate's extra details never leak into it.
+            from payment_accounts.local_money_schema import LocalDepositQuoteType
+            self.assertEqual(set(quote), set(LocalDepositQuoteType._meta.fields))
             self.assertEqual(self.client_api.create_transfer_quote.call_args.args[0]['source_amount'], 4250.0)
             self.assertEqual(quote['minimum_fx_output'], Decimal('210.276000'))
             self.assertEqual(quote['minimum_wallet_output'], Decimal('204.880000'))
@@ -1006,6 +1009,35 @@ class LocalMoneyTests(TestCase):
             with override_settings(PAYMENT_BRIDGE_MAX_USDT='200'):
                 with self.assertRaisesRegex(PaymentAccountError, 'máximo por conversión'):
                     local_money.deposit_quote(self.owner, credit, client=self.client_api)
+
+    def test_estimate_carries_both_fees_and_the_quote_drops_them(self):
+        # Confío IA's get_ramp_quote reads these; the GraphQL quote never carries them.
+        from cusd_plus.cusd_vault import ConversionPreview
+        from payment_accounts.models import LedgerEntry
+        from django.utils import timezone
+        self.owner.bsc_address = '0x' + '11' * 20
+        local, _ = self.pair('MEX', 'MXN')
+        credit = LedgerEntry.objects.create(
+            provider='infinia', financial_account=local, provider_entry_id='fees', direction='credit', asset='MXN',
+            amount='4250', occurred_at=timezone.now(), provider_data={'operation': {'type': 'INTERNAL_TRANSFER'}})
+        preview = ConversionPreview(gross_wei=204_880 * 10**15, fee_wei=1_843_920 * 10**12,
+                                    net_wei=203_036_080 * 10**12, fee_bps=90)
+        with mock.patch('payment_accounts.payin_admission.is_external_fiat_credit', return_value=False), \
+                mock.patch('payment_accounts.bridge_routing.quote_routes', return_value=[{
+                    'messenger': 'relay', 'amountOut': str(209 * 10**18), 'amountOutMin': str(208 * 10**18)}]), \
+                mock.patch('payment_accounts.infinia_fee_policy.price', return_value={'units': 10**18}), \
+                mock.patch('payment_accounts.infinia_fee_policy.disclosure', return_value={'total_usd': '1.00'}), \
+                mock.patch('cusd_plus.cusd_vault.preview_mint_wei', return_value=preview) as mint:
+            self.fx('212.40')
+            estimate = local_money.deposit_estimate(self.owner, local, Decimal('4250'), client=self.client_api)
+            quote = local_money.deposit_quote(self.owner, credit, client=self.client_api)
+        self.assertEqual(mint.call_args.args[0], 204_880 * 10**15)
+        self.assertEqual(estimate['confio_fee'], Decimal('1.84392'))
+        self.assertEqual(estimate['processor_fee'], {'total_usd': '1.00'})
+        self.assertEqual(estimate['minimum_net_wallet_receipt'], Decimal('202.03608'))
+        self.assertNotIn('confio_fee', quote)
+        self.assertNotIn('processor_fee', quote)
+        self.assertEqual(quote['minimum_net_wallet_receipt'], estimate['minimum_net_wallet_receipt'])
 
     @override_settings(PAYMENT_BRIDGE_MAX_USDT='')
     def test_bridge_has_no_per_transfer_cap_by_default(self):

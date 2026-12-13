@@ -1739,9 +1739,23 @@ def deposit_quote(owner, credit, *, client=None):
     from .payin_admission import decision, is_external_fiat_credit
     if is_external_fiat_credit(credit) and not decision(credit)[0]:
         raise PaymentAccountError('Este depósito está en revisión.')
+    quote = deposit_estimate(owner, local, credit.amount, client=client)
+    return {key: value for key, value in quote.items() if key not in ESTIMATE_DETAILS}
+
+
+# What deposit_estimate adds for Confío IA, beyond the app's deposit quote.
+ESTIMATE_DETAILS = ('processor_fee', 'confio_fee')
+
+
+def deposit_estimate(owner, local, amount, *, client=None):
+    """What converting `amount` of local money arriving in the owner's local
+    account would leave in their wallet, priced the way a received deposit is
+    (deposit_quote): the provider's live rate, bridge minimums, the processor's
+    fee and Confío's. processor_fee is its disclosure (or None), confio_fee the
+    vault's fee in dollars."""
     _, crypto = _active_pair(owner, local.country, local.asset)
     from .infinia_journeys import fx_source_amount
-    source = fx_source_amount(credit.amount)
+    source = fx_source_amount(amount)
     target, expires = _quote(client or InfiniaClient(), local, crypto, source)
     from .bridge import bridge_cap, exceeds_bridge_cap
     if exceeds_bridge_cap(target):
@@ -1761,9 +1775,10 @@ def deposit_quote(owner, credit, *, client=None):
     bridge_minimum = Decimal(bridge_route_minimum(routes[0])) / Decimal(10 ** 18)
     wallet_minimum = (bridge_minimum * (1 - _tolerance('LOCAL_MONEY_BRIDGE_TOLERANCE_BPS', 150))).quantize(
         USDC_UNIT, rounding=ROUND_DOWN)
-    from .infinia_fee_policy import price as fee_price
+    from .infinia_fee_policy import disclosure, price as fee_price
     fee = fee_price(local, 'to_wallet')
     net_wallet_receipt = None
+    confio_fee = None
     if fee:
         from cusd_plus import cusd_vault
         preview = cusd_vault.preview_mint_wei(int(wallet_minimum * 10**18))
@@ -1771,10 +1786,12 @@ def deposit_quote(owner, credit, *, client=None):
         if not 0 <= preview.fee_bps <= 90 or preview.net_wei <= 0:
             raise PaymentAccountError('El monto no alcanza para cubrir los costos de conversión.')
         net_wallet_receipt = Decimal(net_units) / Decimal(10**18)
+        confio_fee = preview.fee
     return {'source_amount': source, 'asset': local.asset, 'target_amount': target,
             'minimum_fx_output': fx_minimum, 'minimum_wallet_output': wallet_minimum,
             'minimum_net_wallet_receipt': net_wallet_receipt,
-            'rate': (source / target).quantize(Decimal('0.0001')), 'expires_at': expires}
+            'rate': (source / target).quantize(Decimal('0.0001')), 'expires_at': expires,
+            'processor_fee': disclosure(fee), 'confio_fee': confio_fee}
 
 
 # --------------------------------------------------------------------- limits

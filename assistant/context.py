@@ -41,7 +41,7 @@ RECALL = 'recall_memory'
 # analyze_finances is not here: it is paid and takes free text of the model's.
 SAFE_WITH_CONTEXT = frozenset({
     'navigate', 'show_steps', 'get_month_summary', 'get_transactions', 'get_portfolio', 'get_futures',
-    'get_exchange_rate',
+    'get_exchange_rate', 'get_ramp_quote',
     'get_topup_status', 'get_topup_limits', 'read_public_document', 'get_stock_quote', 'smart_account_rules',
     'smart_account_review',
 })

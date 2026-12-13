@@ -2124,167 +2124,9 @@ class Query(graphene.ObjectType):
         return queryset.select_related('country', 'bank', 'legacy_payment_method')
 
     def resolve_ramp_quote(self, info, direction, amount, country_code=None, fiat_currency=None, payment_method_code=None, destination=None):
-        resolved_country_code = _resolve_ramp_country_code(info, country_code)
-        user = getattr(info.context, "user", None)
-        normalized_direction = (direction or "").strip().upper()
-        if normalized_direction not in {"ON_RAMP", "OFF_RAMP"}:
-            raise ValidationError("direction must be ON_RAMP or OFF_RAMP")
-
-        try:
-            decimal_amount = Decimal(str(amount))
-        except (InvalidOperation, TypeError):
-            raise ValidationError("Invalid amount")
-
-        if not decimal_amount.is_finite() or decimal_amount <= 0:
-            raise ValidationError("Amount must be greater than zero")
-
-        if normalized_direction == "ON_RAMP" and not (payment_method_code or "").strip():
-            raise ValidationError("paymentMethodCode is required for on-ramp quotes")
-
-        destination_l = (destination or '').strip().lower()
-        is_bsc_dollar = destination_l == 'cusd_plus'
-        fee_enabled = is_bsc_dollar and getattr(settings, 'CUSD_CONVERSION_FEE_ENABLED', False)
-        provider_amount = decimal_amount
-        fee_preview = None
-        if fee_enabled and normalized_direction == 'OFF_RAMP':
-            try:
-                from cusd_plus.cusd_vault import WAD, preview_redeem_wei
-                gross_wei = int((decimal_amount * WAD).to_integral_value(rounding=ROUND_DOWN))
-                fee_preview = preview_redeem_wei(gross_wei)
-                provider_amount = _koywe_provider_amount(fee_preview.net)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning('cUSD fee preview failed for off-ramp quote', exc_info=True)
-                raise ValidationError('No pudimos calcular la comisión de Confío.') from exc
-
-        from ramps import koywe_polygon
-        polygon_route = is_bsc_dollar and koywe_polygon.enabled()
-        client = (KoyweClient(crypto_symbol=koywe_polygon.crypto_symbol()) if is_bsc_dollar
-                  else KoyweClient())
-        if not client.is_configured:
-            raise ValidationError("Koywe credentials are not configured on the server")
-
-        resolved_fiat_symbol = fiat_currency  # until the country's currency is known
-        try:
-            resolved_fiat_symbol = fiat_currency or _get_country_fiat_currency(resolved_country_code)
-            if normalized_direction == "ON_RAMP":
-                try:
-                    _validate_koywe_on_ramp_quote_limits(
-                        client=client,
-                        amount=decimal_amount,
-                        fiat_symbol=resolved_fiat_symbol,
-                    )
-                except KoyweError as exc:
-                    if isinstance(exc, (KoyweMinimumAmountError, KoyweMaximumAmountError)):
-                        raise
-                    logger.warning(
-                        "Koywe public limit preflight failed for %s %s: %s",
-                        normalized_direction,
-                        resolved_country_code,
-                        exc,
-                    )
-            koywe_email = _get_koywe_auth_email(
-                user=user,
-                country_code=resolved_country_code,
-            ) if user and getattr(user, "is_authenticated", False) else None
-            quote = client.get_ramp_quote(
-                direction=normalized_direction,
-                amount=provider_amount,
-                fiat_symbol=resolved_fiat_symbol,
-                payment_method_code=payment_method_code,
-                email=koywe_email,
-            )
-        except KoyweMinimumAmountError as exc:
-            logger.info(
-                "Koywe ramp quote below minimum for %s %s: %s",
-                normalized_direction,
-                resolved_country_code,
-                exc,
-            )
-            _note_ramp_quote(user, normalized_direction, resolved_country_code, 'below_minimum',
-                             amount=decimal_amount, fiat=getattr(exc, 'currency', None) or resolved_fiat_symbol)
-            if normalized_direction == 'ON_RAMP':
-                _record_koywe_top_up_limit_view(user, resolved_country_code, decimal_amount, resolved_fiat_symbol)
-            raise ValidationError(_format_minimum_amount_error(exc, normalized_direction))
-        except KoyweMaximumAmountError as exc:
-            logger.info(
-                "Koywe ramp quote above maximum for %s %s: %s",
-                normalized_direction,
-                resolved_country_code,
-                exc,
-            )
-            _note_ramp_quote(user, normalized_direction, resolved_country_code, 'above_maximum',
-                             amount=decimal_amount, fiat=getattr(exc, 'currency', None) or resolved_fiat_symbol)
-            if normalized_direction == 'ON_RAMP':
-                _record_koywe_top_up_limit_view(user, resolved_country_code, decimal_amount, resolved_fiat_symbol)
-            raise ValidationError(_format_maximum_amount_error(exc, normalized_direction))
-        except KoyweError as exc:
-            logger.warning(
-                "Koywe ramp quote failed for %s %s: %s",
-                normalized_direction,
-                resolved_country_code,
-                exc,
-            )
-            _note_ramp_quote(user, normalized_direction, resolved_country_code, 'provider_error',
-                             amount=decimal_amount, fiat=resolved_fiat_symbol, error_kind=_koywe_error_kind(exc))
-            raise ValidationError(_format_koywe_error(exc, normalized_direction))
-
-        if polygon_route:
-            try:
-                quote = koywe_polygon.adjust_quote(quote, normalized_direction)
-            except koywe_polygon.KoywePolygonError as exc:
-                raise ValidationError(str(exc)) from exc
-
-        if fee_enabled and normalized_direction == 'ON_RAMP':
-            try:
-                from cusd_plus.cusd_vault import WAD, preview_mint_wei
-                gross_wei = int((Decimal(str(quote['amount_out'])) * WAD).to_integral_value(rounding=ROUND_DOWN))
-                fee_preview = preview_mint_wei(gross_wei)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning('cUSD fee preview failed for on-ramp quote', exc_info=True)
-                raise ValidationError('No pudimos calcular la comisión de Confío.') from exc
-
-        confio_fee = fee_preview.fee if fee_preview else Decimal('0')
-        gross_crypto = fee_preview.gross if fee_preview else (
-            Decimal(str(quote['amount_out'])) if normalized_direction == 'ON_RAMP' else decimal_amount
-        )
-        net_crypto = fee_preview.net if fee_preview else gross_crypto
-        amount_in = decimal_amount if normalized_direction == 'OFF_RAMP' else Decimal(str(quote['amount_in']))
-        amount_out = (
-            net_crypto if normalized_direction == 'ON_RAMP'
-            else Decimal(str(quote['amount_out']))
-        )
-
-        def _plain(value):
-            return format(Decimal(value), 'f')
-
-        result = RampQuoteType(
-            direction=quote["direction"],
-            country_code=quote.get("country_code") or resolved_country_code,
-            fiat_currency=quote.get("fiat_currency") or (fiat_currency or _get_country_fiat_currency(resolved_country_code)),
-            amount_in=_plain(amount_in),
-            amount_out=_plain(amount_out),
-            exchange_rate=str(quote["exchange_rate"]),
-            fee_amount=str(quote["fee_amount"]),
-            fee_currency=fee_display_unit(quote["fee_currency"]),
-            network_fee_amount=str(quote["network_fee_amount"]),
-            network_fee_currency=fee_display_unit(quote["network_fee_currency"]),
-            rate_display=quote["rate_display"],
-            total_change_display=quote["total_change_display"],
-            token_symbol=quote["token_symbol"],
-            network_symbol=quote["network_symbol"],
-            network_display=quote["network_display"],
-            asset_note=quote["asset_note"],
-            confio_fee_amount=_plain(confio_fee),
-            confio_fee_bps=fee_preview.fee_bps if fee_preview else 0,
-            gross_crypto_amount=_plain(gross_crypto),
-            net_crypto_amount=_plain(net_crypto),
-        )
-        _note_ramp_quote(user, normalized_direction, resolved_country_code, 'ok',
-                         amount=decimal_amount, fiat=result.fiat_currency)
-        if normalized_direction == 'ON_RAMP':
-            _record_koywe_top_up_view(user, resolved_country_code, amount_in, quote.get('exchange_rate'), net_crypto,
-                                      fiat_currency=result.fiat_currency)
-        return result
+        return koywe_ramp_quote(getattr(info.context, "user", None), direction, amount,
+                                _resolve_ramp_country_code(info, country_code), fiat_currency,
+                                payment_method_code, destination)
 
     def resolve_ramp_order_status(self, info, order_id, country_code=None):
         user = getattr(info.context, "user", None)
@@ -2464,6 +2306,179 @@ class Query(graphene.ObjectType):
         if not (user and getattr(user, "is_authenticated", False)):
             return None
         return _build_effective_ramp_address_snapshot(user)
+
+
+def koywe_ramp_quote(user, direction, amount, resolved_country_code, fiat_currency=None, payment_method_code=None,
+                     destination=None, *, record=True):
+    """Koywe's quote for a top-up (ON_RAMP, amount in local money) or a
+    withdrawal (OFF_RAMP, amount in dollars), as the top-up and withdrawal
+    screens show it. record=False keeps it out of the screens' quote funnel
+    (Confío IA quoting in chat). Raises ValidationError with the message the
+    person sees."""
+    normalized_direction = (direction or "").strip().upper()
+    if normalized_direction not in {"ON_RAMP", "OFF_RAMP"}:
+        raise ValidationError("direction must be ON_RAMP or OFF_RAMP")
+
+    try:
+        decimal_amount = Decimal(str(amount))
+    except (InvalidOperation, TypeError):
+        raise ValidationError("Invalid amount")
+
+    if not decimal_amount.is_finite() or decimal_amount <= 0:
+        raise ValidationError("Amount must be greater than zero")
+
+    if normalized_direction == "ON_RAMP" and not (payment_method_code or "").strip():
+        raise ValidationError("paymentMethodCode is required for on-ramp quotes")
+
+    destination_l = (destination or '').strip().lower()
+    is_bsc_dollar = destination_l == 'cusd_plus'
+    fee_enabled = is_bsc_dollar and getattr(settings, 'CUSD_CONVERSION_FEE_ENABLED', False)
+    provider_amount = decimal_amount
+    fee_preview = None
+    if fee_enabled and normalized_direction == 'OFF_RAMP':
+        try:
+            from cusd_plus.cusd_vault import WAD, preview_redeem_wei
+            gross_wei = int((decimal_amount * WAD).to_integral_value(rounding=ROUND_DOWN))
+            fee_preview = preview_redeem_wei(gross_wei)
+            provider_amount = _koywe_provider_amount(fee_preview.net)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('cUSD fee preview failed for off-ramp quote', exc_info=True)
+            raise ValidationError('No pudimos calcular la comisión de Confío.') from exc
+
+    from ramps import koywe_polygon
+    polygon_route = is_bsc_dollar and koywe_polygon.enabled()
+    client = (KoyweClient(crypto_symbol=koywe_polygon.crypto_symbol()) if is_bsc_dollar
+              else KoyweClient())
+    if not client.is_configured:
+        raise ValidationError("Koywe credentials are not configured on the server")
+
+    resolved_fiat_symbol = fiat_currency  # until the country's currency is known
+    try:
+        resolved_fiat_symbol = fiat_currency or _get_country_fiat_currency(resolved_country_code)
+        if normalized_direction == "ON_RAMP":
+            try:
+                _validate_koywe_on_ramp_quote_limits(
+                    client=client,
+                    amount=decimal_amount,
+                    fiat_symbol=resolved_fiat_symbol,
+                )
+            except KoyweError as exc:
+                if isinstance(exc, (KoyweMinimumAmountError, KoyweMaximumAmountError)):
+                    raise
+                logger.warning(
+                    "Koywe public limit preflight failed for %s %s: %s",
+                    normalized_direction,
+                    resolved_country_code,
+                    exc,
+                )
+        koywe_email = _get_koywe_auth_email(
+            user=user,
+            country_code=resolved_country_code,
+        ) if user and getattr(user, "is_authenticated", False) else None
+        quote = client.get_ramp_quote(
+            direction=normalized_direction,
+            amount=provider_amount,
+            fiat_symbol=resolved_fiat_symbol,
+            payment_method_code=payment_method_code,
+            email=koywe_email,
+        )
+    except KoyweMinimumAmountError as exc:
+        logger.info(
+            "Koywe ramp quote below minimum for %s %s: %s",
+            normalized_direction,
+            resolved_country_code,
+            exc,
+        )
+        if record:
+            _note_ramp_quote(user, normalized_direction, resolved_country_code, 'below_minimum',
+                             amount=decimal_amount, fiat=getattr(exc, 'currency', None) or resolved_fiat_symbol)
+        if record and normalized_direction == 'ON_RAMP':
+            _record_koywe_top_up_limit_view(user, resolved_country_code, decimal_amount, resolved_fiat_symbol)
+        raise ValidationError(_format_minimum_amount_error(exc, normalized_direction))
+    except KoyweMaximumAmountError as exc:
+        logger.info(
+            "Koywe ramp quote above maximum for %s %s: %s",
+            normalized_direction,
+            resolved_country_code,
+            exc,
+        )
+        if record:
+            _note_ramp_quote(user, normalized_direction, resolved_country_code, 'above_maximum',
+                             amount=decimal_amount, fiat=getattr(exc, 'currency', None) or resolved_fiat_symbol)
+        if record and normalized_direction == 'ON_RAMP':
+            _record_koywe_top_up_limit_view(user, resolved_country_code, decimal_amount, resolved_fiat_symbol)
+        raise ValidationError(_format_maximum_amount_error(exc, normalized_direction))
+    except KoyweError as exc:
+        logger.warning(
+            "Koywe ramp quote failed for %s %s: %s",
+            normalized_direction,
+            resolved_country_code,
+            exc,
+        )
+        if record:
+            _note_ramp_quote(user, normalized_direction, resolved_country_code, 'provider_error',
+                             amount=decimal_amount, fiat=resolved_fiat_symbol, error_kind=_koywe_error_kind(exc))
+        raise ValidationError(_format_koywe_error(exc, normalized_direction))
+
+    if polygon_route:
+        try:
+            quote = koywe_polygon.adjust_quote(quote, normalized_direction)
+        except koywe_polygon.KoywePolygonError as exc:
+            raise ValidationError(str(exc)) from exc
+
+    if fee_enabled and normalized_direction == 'ON_RAMP':
+        try:
+            from cusd_plus.cusd_vault import WAD, preview_mint_wei
+            gross_wei = int((Decimal(str(quote['amount_out'])) * WAD).to_integral_value(rounding=ROUND_DOWN))
+            fee_preview = preview_mint_wei(gross_wei)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('cUSD fee preview failed for on-ramp quote', exc_info=True)
+            raise ValidationError('No pudimos calcular la comisión de Confío.') from exc
+
+    confio_fee = fee_preview.fee if fee_preview else Decimal('0')
+    gross_crypto = fee_preview.gross if fee_preview else (
+        Decimal(str(quote['amount_out'])) if normalized_direction == 'ON_RAMP' else decimal_amount
+    )
+    net_crypto = fee_preview.net if fee_preview else gross_crypto
+    amount_in = decimal_amount if normalized_direction == 'OFF_RAMP' else Decimal(str(quote['amount_in']))
+    amount_out = (
+        net_crypto if normalized_direction == 'ON_RAMP'
+        else Decimal(str(quote['amount_out']))
+    )
+
+    def _plain(value):
+        return format(Decimal(value), 'f')
+
+    result = RampQuoteType(
+        direction=quote["direction"],
+        country_code=quote.get("country_code") or resolved_country_code,
+        fiat_currency=quote.get("fiat_currency") or (fiat_currency or _get_country_fiat_currency(resolved_country_code)),
+        amount_in=_plain(amount_in),
+        amount_out=_plain(amount_out),
+        exchange_rate=str(quote["exchange_rate"]),
+        fee_amount=str(quote["fee_amount"]),
+        fee_currency=fee_display_unit(quote["fee_currency"]),
+        network_fee_amount=str(quote["network_fee_amount"]),
+        network_fee_currency=fee_display_unit(quote["network_fee_currency"]),
+        rate_display=quote["rate_display"],
+        total_change_display=quote["total_change_display"],
+        token_symbol=quote["token_symbol"],
+        network_symbol=quote["network_symbol"],
+        network_display=quote["network_display"],
+        asset_note=quote["asset_note"],
+        confio_fee_amount=_plain(confio_fee),
+        confio_fee_bps=fee_preview.fee_bps if fee_preview else 0,
+        gross_crypto_amount=_plain(gross_crypto),
+        net_crypto_amount=_plain(net_crypto),
+    )
+    if not record:
+        return result
+    _note_ramp_quote(user, normalized_direction, resolved_country_code, 'ok',
+                     amount=decimal_amount, fiat=result.fiat_currency)
+    if normalized_direction == 'ON_RAMP':
+        _record_koywe_top_up_view(user, resolved_country_code, amount_in, quote.get('exchange_rate'), net_crypto,
+                                  fiat_currency=result.fiat_currency)
+    return result
 
 
 def _resolve_ramp_country_code(info, country_code=None):

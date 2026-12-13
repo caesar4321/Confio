@@ -1255,10 +1255,10 @@ def exchange_rate_data(viewer: Viewer, currency=None):
                          'Es el tipo de cambio de referencia que la app muestra junto a tu saldo. En una recarga o un '
                          'retiro el proveedor aplica su propio cambio y sus costos, que ves antes de confirmar: no '
                          'uses esta cifra para calcular cuánto llegará en una recarga, un retiro o un envío. Nunca '
-                         'conviertas un monto en ninguna dirección: ni su moneda a dólares ("¿cuánto me dan por 10 '
-                         'bolivianos?") ni dólares a su moneda ("si envío 50 dólares, ¿cuánto llega?"), ni siquiera '
-                         '"como referencia": da solo un_dolar_son y di que la app muestra el monto exacto antes de '
-                         'confirmar. No predigas '
+                         'conviertas un monto con esta cifra en ninguna dirección: ni su moneda a dólares ("¿cuánto me '
+                         'dan por 10 bolivianos?") ni dólares a su moneda ("si retiro 50 dólares, ¿cuánto llega?"), ni '
+                         'siquiera "como referencia": para eso está get_ramp_quote (recargas y retiros), con el cambio '
+                         'y los costos del proveedor. No predigas '
                          'cómo va a cambiar.' + (' Este dato tiene más de dos días: dilo.' if stale else '')),
             }
     return {'disponible': False, 'motivo': f'No tengo un tipo de cambio para {code}.'}
@@ -1697,7 +1697,7 @@ class Toolbelt:
                 'description': (
                     'Tipo de cambio de referencia del dólar en una moneda local, el mismo que la app muestra junto a '
                     'tu saldo. Úsala para "¿a cuánto está el dólar?" o para pasar un monto a su moneda ("¿cuánto es en '
-                    'bolivianos?"), nunca para calcular cuánto llega en una recarga o un retiro. `currency` es el código ISO (BOB, VES, ARS…); null = la moneda de su país. Di siempre '
+                    'bolivianos?"), nunca para calcular cuánto llega en una recarga o un retiro (eso es get_ramp_quote). `currency` es el código ISO (BOB, VES, ARS…); null = la moneda de su país. Di siempre '
                     'el nombre completo de la moneda que devuelve ("bolívares venezolanos", "pesos argentinos"), '
                     'para que la persona note si quería otra.'
                 ),
@@ -2003,7 +2003,9 @@ class Toolbelt:
             from . import here, topup_limits, trades
             specs += here.specs(self.viewer, self)
             if not self.viewer.is_employee:
+                from . import ramp_quotes
                 specs.append(topup_limits.SPEC)
+                specs.append(ramp_quotes.SPEC)
             if topup_limits.offered(self):
                 specs.append(topup_limits.PROPOSE_SPEC)
             # A stock bought or sold from a card in the chat.
@@ -2036,6 +2038,11 @@ class Toolbelt:
         if name == 'get_topup_limits':
             return ({'error': f'herramienta desconocida: {name}'} if self.waiting_for_team
                     else topup_limits.data(self.viewer))
+        if name == 'get_ramp_quote':
+            from . import ramp_quotes
+            if self.waiting_for_team or self.viewer.is_employee:
+                return {'error': f'herramienta desconocida: {name}'}
+            return ramp_quotes.data(self.viewer, **args, texts=self.payment_texts)
         if name in here.TOOLS:
             offered = not self.waiting_for_team and name in {s['name'] for s in here.specs(self.viewer, self)}
             return here.call(self, name, args) if offered else {'error': f'herramienta desconocida: {name}'}
