@@ -53,6 +53,9 @@ logger = logging.getLogger(__name__)
 
 CENT = Decimal('0.01')
 UNSIGNED_SEND_WINDOW = timedelta(minutes=15)
+# A Confío send: Enviar's minimum, and the most a card shows.
+CONFIO_SEND_MIN = Decimal('1.00')
+CONFIO_SEND_MAX = Decimal('9999999.99')
 VE_PAGOMOVIL, BO_QR, CONFIO_SEND = 've_pagomovil_send', 'bo_qr', 'confio_send'
 INFINIA_METHODS = tuple(m.id for m in local_money.METHODS.values() if m.direction == 'send')
 
@@ -882,17 +885,42 @@ def order_status(intent):
 
 # ---------------------------------------------------------- Confío to Confío
 
+def _confio_receiver_ok(target):
+    from users.models import Account
+    return Account.objects.filter(user=target, account_type='personal', account_index=0,
+                                  deleted_at__isnull=True).exclude(bsc_address__isnull=True).exclude(
+                                      bsc_address='').exists()
+
+
+def _confio_recipient_by_id(user, request):
+    """The recipient a card already names, read by its user id (a re-quote,
+    a confirmation): a renamed @usuario never moves the payment to whoever
+    took the old name. Only the server sets `_by_id`."""
+    from users.models import User
+    try:
+        target = User.objects.filter(pk=int(request.get('recipient_user_id')), is_active=True).first()
+    except (TypeError, ValueError):
+        target = None
+    if target is None:
+        raise _refuse('recipient_unavailable', 'Esa persona ya no está disponible en Confío.')
+    if target.pk == user.pk:
+        raise _refuse('recipient_self', 'No puedes enviarte a ti mismo.')
+    if not _confio_receiver_ok(target):
+        raise _refuse('recipient_cannot_receive', 'Esa persona todavía no puede recibir en Confío.')
+    return target
+
+
 def _confio_recipient(user, request):
-    from users.models import Account, User
+    from users.models import User
+    if request.get('_by_id'):
+        return _confio_recipient_by_id(user, request)
     raw = str(request.get('recipient') or '').strip().lstrip('@')
     if not raw or len(raw) > 64:
         raise _refuse('no_payee', 'Dime a qué usuario de Confío quieres enviarle (su @usuario).')
     target = User.objects.filter(username__iexact=raw, is_active=True).first()
     if target is None or target.pk == user.pk:
         raise _refuse('no_payee', 'No encontré ese @usuario en Confío.')
-    if not Account.objects.filter(user=target, account_type='personal', account_index=0,
-                                  deleted_at__isnull=True).exclude(bsc_address__isnull=True).exclude(
-                                      bsc_address='').exists():
+    if not _confio_receiver_ok(target):
         raise _refuse('no_payee', 'Esa persona todavía no puede recibir en Confío.')
     return target
 
@@ -903,11 +931,23 @@ def read_confio_send(owner, user, request, *, client=None):
         raise _refuse('rail', 'Los envíos entre cuentas Confío no están disponibles ahora.')
     amount = usd_amount(request.get('amount_usd'))
     if amount is None:
+        try:
+            too_much = Decimal(str(request.get('amount_usd'))) > CONFIO_SEND_MAX
+        except (ArithmeticError, TypeError, ValueError):
+            too_much = False
+        if too_much:
+            raise _refuse('above_maximum', 'El máximo para un envío es US$9,999,999.99.')
         raise _refuse('no_amount', 'Dime cuántos dólares quieres enviar.')
+    # Enviar's own minimum, for every way a send card is made.
+    if amount < CONFIO_SEND_MIN:
+        raise _refuse('below_minimum', 'El mínimo para enviar es US$1.')
+    if amount > CONFIO_SEND_MAX:
+        raise _refuse('above_maximum', 'El máximo para un envío es US$9,999,999.99.')
     target = _confio_recipient(user, request)
     from users import direct_receive
     if direct_receive.is_blocked(target):
-        raise _refuse('no_payee', 'Esa persona solo recibe con su propio QR. Pídele su QR y págalo desde Pagar.')
+        raise _refuse('recipient_qr_only' if request.get('_by_id') else 'no_payee',
+                      'Esa persona solo recibe con su propio QR. Pídele su QR y págalo desde Pagar.')
     return {
         'family': 'confio_send', 'destination': None, 'provider': CONFIO,
         # The same rule as everywhere in the app: a short name only once the
@@ -923,7 +963,10 @@ def read_confio_send(owner, user, request, *, client=None):
 
 def reread_confio_send(owner, user, intent):
     params = intent.params or {}
-    facts = read_confio_send(owner, user, {'recipient': params.get('username'), 'amount_usd': intent.total_usd})
+    # Read by the user id the card was made for, never by the @usuario,
+    # which its owner can give up and someone else can take.
+    facts = read_confio_send(owner, user, {'recipient_user_id': params.get('recipient_user_id'),
+                                           '_by_id': True, 'amount_usd': intent.total_usd})
     if facts['params']['recipient_user_id'] != params.get('recipient_user_id') or any(
             facts[key] != getattr(intent, key) for key in ('payee_name', 'payee_level', 'payee_account')):
         # The @usuario now belongs to someone else, or reads differently.
@@ -965,6 +1008,25 @@ def _send_row(intent):
     if not intent.order_ref:
         return None
     return SendTransaction.objects.filter(internal_id=intent.order_ref, sender_user_id=intent.user_id).first()
+
+
+def send_holds_card(intent):
+    """Whether a Confío send card's money moved, is moving or is held for
+    review (a hash, a signed or sponsored send, a batch, AML review, or a
+    submitted card with no send row): no other card for the same payment may
+    be quoted beside it."""
+    if intent.state != 'submitted':
+        return False
+    send = _send_row(intent)
+    if send is None:
+        return True
+    state = str(send.status)
+    if state in ('CONFIRMED', 'SUBMITTED', 'SIGNED', 'SPONSORING', 'AML_REVIEW'):
+        return True
+    if state == 'PENDING':
+        from send.bsc_flow import send_has_batch
+        return bool(getattr(send, 'transaction_hash', '') or '') or send_has_batch(send)
+    return False
 
 
 def close_created(intent, ref):

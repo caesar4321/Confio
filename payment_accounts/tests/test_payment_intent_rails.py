@@ -566,7 +566,7 @@ class ConfioSendTests(PaymentIntentBase):
         self.info = SimpleNamespace(context=SimpleNamespace(user=self.user, META={}))
 
     def send(self, recipient='@Ana.Silva', amount='15'):
-        return payment_intents.prepare(self.owner, self.user, created_by='scan', source='form', request={
+        return payment_intents.prepare(self.owner, self.user, created_by='assistant', source='owner_words', request={
             'method_id': 'confio_send', 'recipient': recipient, 'amount_usd': amount})
 
     def test_a_confio_account_is_shown_by_the_apps_own_name_rule(self):
@@ -677,7 +677,9 @@ class ConfioSendTests(PaymentIntentBase):
                     self.assertRaises(IntentRefused) as refused:
                 payment_intents.requote(self.owner, self.user, intent.internal_id)
             self.assertEqual(refused.exception.code, 'in_progress')
-            with mock.patch.object(intent_rails, 'retire_unsigned_send', return_value=True) as retire:
+            # (The mocked send has no row: the gate would read it as held for review.)
+            with mock.patch.object(intent_rails, 'retire_unsigned_send', return_value=True) as retire, \
+                    mock.patch.object(intent_rails, 'send_holds_card', return_value=False):
                 fresh = payment_intents.requote(self.owner, self.user, intent.internal_id)
             retire.assert_called_once()
         self.assertEqual(fresh.state, 'quoted')
@@ -708,6 +710,180 @@ class ConfioSendTests(PaymentIntentBase):
             payment_intents.confirm_any(self.owner, self.user, intent.internal_id, intent.display_hash, self.info)
         self.assertEqual(refused.exception.code, 'charge_changed')
         mutate.assert_not_called()
+
+    def test_a_requote_pays_the_same_person_after_a_rename(self):
+        intent = self.send()
+        payment_intents.PaymentIntent.objects.filter(pk=intent.pk).update(state='expired')
+        from users.models import Account, User
+        User.objects.filter(pk=self.ana.pk).update(username='ana.nueva')
+        other = User.objects.create_user(username='ana.silva', firebase_uid='otra')
+        Account.objects.create(user=other, account_type='personal', account_index=0, bsc_address='0x' + '3' * 40)
+        fresh = payment_intents.requote(self.owner, self.user, intent.internal_id)
+        # Read by user id: the person the card was for, under her new @usuario,
+        # never whoever took the old name.
+        self.assertEqual((fresh.params['recipient_user_id'], fresh.payee_account), (self.ana.pk, '@ana.nueva'))
+
+    def test_a_client_can_never_name_a_payee_by_id(self):
+        from users.models import Account, User
+        other = User.objects.create_user(username='otra.persona', firebase_uid='otra')
+        Account.objects.create(user=other, account_type='personal', account_index=0, bsc_address='0x' + '3' * 40)
+        for source in ('owner_words', 'contact_pick'):
+            with self.subTest(source=source):
+                intent = payment_intents.prepare(self.owner, self.user, created_by='assistant', source=source, request={
+                    'method_id': 'confio_send', 'recipient': 'ana.silva', 'amount_usd': '15',
+                    'recipient_user_id': other.pk, '_by_id': True})
+                self.assertEqual(intent.params['recipient_user_id'], self.ana.pk)
+
+    def test_a_client_form_never_prepares_a_send(self):
+        for source in ('form', 'saved_payee', 'agent_checkout', 'pasted_code'):
+            with self.subTest(source=source), self.assertRaises(IntentRefused) as refused:
+                payment_intents.prepare(self.owner, self.user, created_by='scan', source=source, request={
+                    'method_id': 'confio_send', 'recipient': 'ana.silva', 'amount_usd': '15'})
+            self.assertEqual(refused.exception.code, 'rail_not_allowed')
+
+    def test_a_send_has_enviars_minimum_and_a_maximum(self):
+        for amount, code in (('0.99', 'below_minimum'), ('0', 'no_amount'), ('10000000', 'above_maximum'),
+                             ('5000000000', 'above_maximum')):
+            with self.subTest(amount=amount), self.assertRaises(IntentRefused) as refused:
+                self.send(amount=amount)
+            self.assertEqual(refused.exception.code, code)
+        self.assertEqual(self.send(amount='1').total_usd, Decimal('1.00'))
+
+    def test_a_requote_refuses_by_id_with_its_own_codes(self):
+        from django.utils import timezone
+        intent = self.send()
+        payment_intents.PaymentIntent.objects.filter(pk=intent.pk).update(state='expired')
+        type(self.ana).objects.filter(pk=self.ana.pk).update(direct_receive_blocked_at=timezone.now())
+        with self.assertRaises(IntentRefused) as refused:
+            payment_intents.requote(self.owner, self.user, intent.internal_id)
+        self.assertEqual(refused.exception.code, 'recipient_qr_only')
+        type(self.ana).objects.filter(pk=self.ana.pk).update(direct_receive_blocked_at=None, is_active=False)
+        with self.assertRaises(IntentRefused) as refused:
+            payment_intents.requote(self.owner, self.user, intent.internal_id)
+        self.assertEqual(refused.exception.code, 'recipient_unavailable')
+
+    def test_a_stale_requote_never_revives_a_card_beside_its_successor(self):
+        intent = self.send()
+        payment_intents.PaymentIntent.objects.filter(pk=intent.pk).update(state='expired')
+        successor = payment_intents.requote(self.owner, self.user, intent.internal_id)
+        # The first card again (a stale device): its re-quote already exists.
+        with self.assertRaises(IntentRefused) as refused:
+            payment_intents.requote(self.owner, self.user, intent.internal_id)
+        self.assertEqual(refused.exception.code, 'not_open')
+        # The successor was signed and is moving: neither card is quoted again.
+        from send.models import SendTransaction
+        send = SendTransaction.objects.create(
+            sender_user=self.user, recipient_user=self.ana, amount=Decimal('15'), token_type='CUSD',
+            status='SUBMITTED', transaction_hash='0x' + 'a' * 64, sender_address='0x' + '1' * 40,
+            recipient_address='0x' + '2' * 40)
+        payment_intents.PaymentIntent.objects.filter(pk=successor.pk).update(
+            state='submitted', order_ref=str(send.internal_id))
+        with self.assertRaises(IntentRefused) as refused:
+            payment_intents.requote(self.owner, self.user, successor.internal_id)
+        self.assertEqual(refused.exception.code, 'in_progress')
+        with self.assertRaises(IntentRefused) as refused:
+            payment_intents.requote(self.owner, self.user, intent.internal_id)
+        self.assertEqual(refused.exception.code, 'not_open')
+
+    def test_the_gate_refuses_beside_a_card_whose_money_moves(self):
+        older, _send = self._submitted_with_send(status='SUBMITTED', transaction_hash='0x' + 'c' * 64)
+        later = self.send()
+        payment_intents.PaymentIntent.objects.filter(pk__in=[older.pk, later.pk]).update(message_id=987654)
+        payment_intents.PaymentIntent.objects.filter(pk=later.pk).update(state='expired')
+        later.refresh_from_db()
+        with self.assertRaises(IntentRefused) as refused:
+            payment_intents._supersede_gate(later)
+        self.assertEqual(refused.exception.code, 'in_progress')
+
+    def test_the_gate_refuses_a_send_whose_batch_exists(self):
+        from blockchain.models import SponsoredBatch
+        from send.kinds import BSC_SEND_KINDS
+        intent, send = self._submitted_with_send()
+        SponsoredBatch.objects.create(kind=sorted(BSC_SEND_KINDS)[0], source_id=send.pk, user=self.user,
+                                      user_bsc_address='0x' + '1' * 40, num_calls=1, calls_json='[]',
+                                      gas_limit=100000, max_fee_wei='1', status='sent')
+        intent.refresh_from_db()
+        with mock.patch.object(intent_rails, 'send_status', return_value=('expired', send)), \
+                self.assertRaises(IntentRefused) as refused:
+            payment_intents._supersede_gate(intent)
+        self.assertEqual(refused.exception.code, 'in_progress')
+        # And a card withdrawn in the chat is never re-quoted by the gate.
+        payment_intents.PaymentIntent.objects.filter(pk=intent.pk).update(state='cancelled',
+                                                                          state_reason='declined_in_chat')
+        with self.assertRaises(IntentRefused) as refused:
+            payment_intents._supersede_gate(intent)
+        self.assertEqual(refused.exception.code, 'not_open')
+
+    def test_the_locked_gate_sees_a_claim_and_an_owner_cancel(self):
+        intent = self.send()
+        payment_intents.PaymentIntent.objects.filter(pk=intent.pk).update(state='awaiting_signature')
+        with self.assertRaises(IntentRefused) as refused:
+            payment_intents._supersede_gate(intent)  # claimed after requote's unlocked read
+        self.assertEqual(refused.exception.code, 'in_progress')
+        payment_intents.PaymentIntent.objects.filter(pk=intent.pk).update(state='cancelled', state_reason='owner')
+        with self.assertRaises(IntentRefused) as refused:
+            payment_intents._supersede_gate(intent)
+        self.assertEqual(refused.exception.code, 'not_open')
+        payment_intents.PaymentIntent.objects.filter(pk=intent.pk).update(state='expired', state_reason='')
+        payment_intents._supersede_gate(intent)
+
+    def test_only_her_own_card_is_requoted(self):
+        from users.models import Account
+        intent = self.send()
+        payment_intents.PaymentIntent.objects.filter(pk=intent.pk).update(state='expired')
+        intent.refresh_from_db()
+        ana_account = Account.objects.get(user=self.ana)
+        with self.assertRaises(IntentRefused) as refused:
+            payment_intents.prepare(ana_account, self.ana, created_by='assistant', source='owner_words', request={
+                'method_id': 'confio_send', 'recipient': self.user.username, 'amount_usd': '15'}, supersedes=intent)
+        self.assertEqual(refused.exception.code, 'not_open')
+
+    def _submitted_with_send(self, **send_fields):
+        from send.models import SendTransaction
+        intent = self.send()
+        fields = dict(status='PENDING', transaction_hash=None)
+        fields.update(send_fields)
+        send = SendTransaction.objects.create(
+            sender_user=self.user, recipient_user=self.ana, amount=Decimal('15'), token_type='CUSD',
+            sender_address='0x' + '1' * 40, recipient_address='0x' + '2' * 40, **fields)
+        payment_intents.PaymentIntent.objects.filter(pk=intent.pk).update(state='submitted',
+                                                                          order_ref=str(send.internal_id))
+        return intent, send
+
+    def test_withdrawing_in_chat_stops_an_unsigned_send(self):
+        from assistant.sends import withdraw_cards
+        intent, send = self._submitted_with_send()
+        self.assertEqual(withdraw_cards(self.owner, [], [intent.internal_id]), 'withdrawn')
+        send.refresh_from_db()
+        intent.refresh_from_db()
+        self.assertEqual((send.status, send.error_message), ('FAILED', 'declined_in_chat'))
+        # No «Cotizar de nuevo» for a payment she withdrew.
+        self.assertEqual((intent.state, intent.state_reason), ('cancelled', 'declined_in_chat'))
+
+    def test_withdrawing_never_stops_a_send_that_left(self):
+        from assistant.sends import withdraw_cards
+        intent, send = self._submitted_with_send(status='SUBMITTED', transaction_hash='0x' + 'b' * 64)
+        self.assertEqual(withdraw_cards(self.owner, [], [intent.internal_id]), 'paid')
+        send.refresh_from_db()
+        self.assertEqual(send.status, 'SUBMITTED')
+        # Nor one whose batch exists (the receipt task owns it).
+        from blockchain.models import SponsoredBatch
+        from send.kinds import BSC_SEND_KINDS
+        intent, send = self._submitted_with_send()
+        SponsoredBatch.objects.create(kind=sorted(BSC_SEND_KINDS)[0], source_id=send.pk, user=self.user, user_bsc_address='0x' + '1' * 40,
+                                      num_calls=1, calls_json='[]', gas_limit=100000, max_fee_wei='1', status='sent')
+        withdraw_cards(self.owner, [], [intent.internal_id])
+        send.refresh_from_db()
+        self.assertEqual(send.status, 'PENDING')
+
+    def test_a_batch_of_another_kind_never_blocks_failing_a_send(self):
+        from blockchain.models import SponsoredBatch
+        from send.bsc_flow import fail_unbroadcast_send
+        _intent, send = self._submitted_with_send()
+        # source_id is shared across domain tables: a payroll batch with the same id is not this send's.
+        SponsoredBatch.objects.create(kind='payroll', source_id=send.pk, user=self.user, user_bsc_address='0x' + '1' * 40,
+                                      num_calls=1, calls_json='[]', gas_limit=100000, max_fee_wei='1', status='sent')
+        self.assertTrue(fail_unbroadcast_send(send, 'simulation_reverted'))
 
     def test_send_states_map_to_card_states(self):
         intent = SimpleNamespace(order_ref='x', user_id=self.user.pk)

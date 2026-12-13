@@ -168,7 +168,7 @@ def withdraw_cards(account, message_ids, intent_ids):
     with transaction.atomic():
         # The same row lock prepare takes before a card on this message: a re-quote either finished before this
         # (its row is cancelled below) or sees the mark and is refused.
-        for message in SupportMessage.objects.select_for_update().filter(pk__in=message_ids):
+        for message in SupportMessage.objects.select_for_update().filter(pk__in=message_ids).order_by('pk'):
             message.metadata = {**(message.metadata or {}), 'withdrawn': True}
             message.save(update_fields=['metadata'])
         # Locked, as a confirmation locks them (journey_guard): one that lands meanwhile is seen here, never
@@ -179,10 +179,17 @@ def withdraw_cards(account, message_ids, intent_ids):
         PaymentIntent.objects.filter(pk__in=[r.pk for r in rows if r.state in _CLOSABLE],
                                      state__in=_CLOSABLE).update(
             state='cancelled', state_reason='declined_in_chat', updated_at=timezone.now())
+    # A Confío send prepared and never signed is failed now, under the lock its broadcast takes (outside the block
+    # above, so the failure commits on its own), and its card is cancelled: the sheet she was told not to sign can no
+    # longer be signed, and the card offers no re-quote of a payment she withdrew.
+    stopped = _stop_unsigned_sends(rows)
+    for row in rows:
+        if row.pk in stopped:
+            row.state = 'cancelled'
     # Withdrawn now = a live card closed: open or awaiting its signature, or expired on a card that went no further
     # (an old quote beside a re-quote that was paid is not "that card").
     went_further = {r.message_id for r in rows if r.state == 'submitted'}
-    cancelled_now = any(r.state in ('quoted', 'awaiting_signature')
+    cancelled_now = bool(stopped) or any(r.state in ('quoted', 'awaiting_signature')
                         or (r.state == 'expired' and r.message_id not in went_further) for r in rows)
     if not rows:
         return Withdrawal('none')
@@ -202,6 +209,31 @@ def withdraw_cards(account, message_ids, intent_ids):
     # What was withdrawn now leads; what else was found among the same cards is said beside it.
     first = 'withdrawn' if cancelled_now or not (signing or paid) else 'signing' if signing else 'paid'
     return Withdrawal(first, signing=signing and first != 'signing', paid=paid and first != 'paid')
+
+
+def _stop_unsigned_sends(rows):
+    """Fail the unsigned send of each submitted Confío send card (no hash, no batch; fail_unbroadcast_send checks
+    both under the send row's lock) and cancel its card. The pks of the cards stopped."""
+    from django.utils import timezone
+
+    from payment_accounts import intent_rails
+    from payment_accounts.models import PaymentIntent
+    from send.bsc_flow import fail_unbroadcast_send
+    stopped = set()
+    for row in rows:
+        if row.family != 'confio_send' or row.state != 'submitted':
+            continue
+        try:
+            send = intent_rails._send_row(row)
+            if send is None or str(send.status) != 'PENDING' or not fail_unbroadcast_send(send, 'declined_in_chat'):
+                continue
+        except Exception:  # noqa: BLE001 - not stopped: its status decides what is said
+            logger.warning('Confio Assistant: could not stop a withdrawn card\'s unsigned send', exc_info=True)
+            continue
+        PaymentIntent.objects.filter(pk=row.pk, state='submitted').update(
+            state='cancelled', state_reason='declined_in_chat', updated_at=timezone.now())
+        stopped.add(row.pk)
+    return stopped
 
 
 class Withdrawal(str):
@@ -649,6 +681,9 @@ def confirmed(belt, data, lang):
                              ' Top up with the form below and ask me again.' if form else
                              ' Top up and ask me again.')}[lang]
                 return False, short, ({'actions': actions} if actions else {})
+        limit = _SEND_LIMITS.get(getattr(exc, 'code', None))
+        if limit is not None:
+            return False, limit[lang], {}
         return False, (str(exc) if lang == 'es' else {
             'pt': 'Não consegui preparar agora. Tente de novo ou use Pagar.',
             'en': "I couldn't prepare it right now. Try again or use Pagar."}[lang]), (
@@ -670,6 +705,16 @@ def confirmed(belt, data, lang):
         card['code'] = data['request']['code_tag']
     actions = [dict(PAYMENT_CHIP)]
     return True, reply + _short_note(belt, intent, lang, actions), {'actions': actions, 'payment_intent': card}
+
+
+# A send's minimum and maximum (intent_rails.read_confio_send), in their language.
+_SEND_LIMITS = {
+    'below_minimum': {'es': 'El mínimo para enviar es US$1.', 'pt': 'O mínimo para enviar é US$1.',
+                      'en': 'The minimum to send is US$1.'},
+    'above_maximum': {'es': 'El máximo para un envío es US$9,999,999.99.',
+                      'pt': 'O máximo para um envio é US$9,999,999.99.',
+                      'en': 'The most you can send at once is US$9,999,999.99.'},
+}
 
 
 def _topup_form(belt, actions):

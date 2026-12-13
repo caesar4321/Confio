@@ -1537,6 +1537,25 @@ class RoundFortyTwoTests(FlowBase):
             viewer = SimpleNamespace(user=self.user, account=self.account)
             self.assertIsNone(confirm.answer(SimpleNamespace(), viewer, 'no pagues este CODE 2024', pending, said))
 
+    def test_a_send_under_enviars_minimum_is_asked_again(self):
+        pending = {'kind': 'payment', 'step': 'amount', 'user_id': self.user.pk, 'account_id': self.account.id,
+                   'reply_id': 'Q', 'lang': 'pt', 'question': 'Quantos dólares?',
+                   'data': {'request': {'method_id': 'confio_send', 'recipient': 'ana'}}}
+        said = SimpleNamespace(metadata={}, body='0.50')
+        viewer = SimpleNamespace(user=self.user, account=self.account)
+        with mock.patch.object(confirm, 'previous_message', return_value='Q'), \
+                mock.patch('assistant.sends.confirmed') as confirmed:
+            out = confirm.answer(SimpleNamespace(), viewer, '0.50', pending, said)
+        confirmed.assert_not_called()
+        self.assertEqual(out, (False, 'O mínimo para enviar é US$1. Quantos dólares?', {'ask_again': True}))
+        # Another rail keeps its own minimum.
+        pending['data'] = {'request': {'method_id': 'br_pix'}}
+        with mock.patch.object(confirm, 'previous_message', return_value='Q'), \
+                mock.patch('assistant.engine.Toolbelt'), \
+                mock.patch('assistant.sends.confirmed', return_value=(True, 'ok', {})) as confirmed:
+            confirm.answer(SimpleNamespace(), viewer, '0.50', pending, said)
+        confirmed.assert_called_once()
+
     def test_codes_no_to_a_codes_question_records_the_code(self):
         pending = {'kind': 'payment', 'step': 'yes', 'user_id': self.user.pk, 'account_id': self.account.id,
                    'reply_id': 'Q', 'lang': 'es', 'data': {'request': {'code_tag': 'tag-x'}}}

@@ -112,7 +112,13 @@ class LoggingGraphQLView(GraphQLView):
                     # A store's sign-in and one-time code (agent_tasks): never in a log.
                     'signInAgentStore', 'giveAgentCode',
                     # The person's WhatsApp: phone, pairing code, chats, messages (whatsapp_link).
-                    'WhatsApp', 'whatsApp'))
+                    'WhatsApp', 'whatsApp',
+                    # A recipient's phone number, or the person's contact numbers.
+                    'resolveRecipientForPhone', 'prepareLinkInvite', 'saveRecipient', 'forgetRecipient',
+                    'prepareBscSend', 'prepareBscInvite', 'sendTransactionsWithFriend',
+                    'unifiedTransactionsWithFriend', 'checkUsersByPhones', 'inviteContactsToTeam',
+                    'preparePaymentIntent', 'createVePagomovilSend', 'createVePagomovilTopUp',
+                    'saveVePagomovilAgendaEntry', 'saveSmartAccountPagoMovilDestination'))
                 if _should_log_graphql_request_details():
                     logger.info("GraphQL Query: %s", '[redacted]' if sensitive else query)
                     logger.info("GraphQL Variables: %s", '[redacted]' if sensitive else body.get('variables', {}))

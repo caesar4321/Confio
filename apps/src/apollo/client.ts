@@ -247,6 +247,17 @@ const requestLifetimeLink = new ApolloLink((operation, forward) =>
 // and the error text are redacted.
 const VE_PAGOMOVIL_SENSITIVE_OPERATIONS = ['CreateVePagoMovilTopUp', 'ConfirmVePagoMovilTopUpKey', 'VerifyVePagoMovilTopUp', 'CreateVePagoMovilSend'];
 
+// Operations that carry a recipient's phone number, or the person's contact
+// numbers: never echoed into error logs.
+const RECIPIENT_PHONE_OPERATIONS = [
+  'ResolveRecipientForPhone', 'PrepareLinkInvite', 'SaveRecipient', 'ForgetRecipient',
+  'PrepareBscSend', 'PrepareBscInvite', 'GetSendTransactionsWithFriend',
+  'GetUnifiedTransactionsWithFriend', 'CheckUsersByPhones', 'InviteContactsToTeam',
+  // A card's request (a Pago Móvil phone), an exact Pago Móvil send, an Agenda entry, a Cuenta inteligente payee.
+  'PreparePaymentIntent', 'CreateVePagoMovilExactSend', 'SaveVePagomovilAgendaEntry',
+  'SaveSmartAccountPagoMovilDestination',
+];
+
 const errorLink = onError(({ graphQLErrors, networkError, operation, forward }: ErrorResponse): void | ApolloObservable<FetchResult> => {
   // Sensitive location evidence must never enter error/telemetry logs.
   const isMembershipClaim = ['ClaimInstitutionMembership', 'ApplyCobreBreb', 'BrebLocationChallenge', 'VerifyBrebLocation'].includes(operation.operationName);
@@ -271,6 +282,7 @@ const errorLink = onError(({ graphQLErrors, networkError, operation, forward }: 
     // grading call that carries the same session id (services/faceStepUp.ts).
     ...AGENT_API_KEY_OPERATIONS, ...FUTUROS_AGENT_OPERATIONS, 'CompleteFaceCheck',
     ...VE_PAGOMOVIL_SENSITIVE_OPERATIONS,
+    ...RECIPIENT_PHONE_OPERATIONS,
   ].includes(operation.operationName);
   // An error body can echo the request back: a proxy or gateway that quotes
   // the payload it rejected turns this log into a copy of what the line
@@ -281,7 +293,8 @@ const errorLink = onError(({ graphQLErrors, networkError, operation, forward }: 
     || ['SignInAgentStore', 'GiveAgentCode'].includes(operation.operationName)
     || AGENT_API_KEY_OPERATIONS.includes(operation.operationName) || FUTUROS_AGENT_OPERATIONS.includes(operation.operationName)
     || operation.operationName === 'CompleteFaceCheck'
-    || VE_PAGOMOVIL_SENSITIVE_OPERATIONS.includes(operation.operationName);
+    || VE_PAGOMOVIL_SENSITIVE_OPERATIONS.includes(operation.operationName)
+    || RECIPIENT_PHONE_OPERATIONS.includes(operation.operationName);
   if (graphQLErrors) {
     for (const err of graphQLErrors) {
       console.error('[GraphQL error]:', {

@@ -221,8 +221,12 @@ def confirm_bsc_send(self, send_id: int, batch_id: int):
     # writes the domain hash/status. Adopt only this isolated batch; a
     # conditional UPDATE prevents overwriting any concurrently advanced row.
     if s.status == 'PENDING' and not s.transaction_hash:
+        # No hash yet is '' on some rows and NULL on others (a fresh row is
+        # created without one): matching only '' left a send that settled on
+        # chain showing as pending forever.
+        from django.db.models import Q
         adopted = SendTransaction.objects.filter(
-            pk=s.pk, status='PENDING', transaction_hash='',
+            Q(transaction_hash='') | Q(transaction_hash__isnull=True), pk=s.pk, status='PENDING',
         ).update(
             transaction_hash=batch.tx_hash,
             status='SUBMITTED',

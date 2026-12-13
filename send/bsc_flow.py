@@ -1104,6 +1104,17 @@ def _claim_for_broadcast(send_tx) -> None:
         raise sponsor_7702.PolicyError('send_not_pending')
 
 
+def send_has_batch(send_tx) -> bool:
+    """Whether a sponsored batch of a send kind exists for this send, in any
+    status. `source_id` is shared across domain tables, so the kind is part
+    of the match (as the sponsor itself filters); a send with a batch is the
+    receipt task's to settle or fail."""
+    from blockchain.models import SponsoredBatch
+
+    from .kinds import BSC_SEND_KINDS
+    return SponsoredBatch.objects.filter(source_id=send_tx.id, kind__in=BSC_SEND_KINDS).exists()
+
+
 def fail_unbroadcast_send(send_tx, reason: str) -> bool:
     """Mark a send FAILED when nothing of it left (no hash, no batch), and
     fail the tip it carried. False when it advanced meanwhile or a batch
@@ -1111,13 +1122,11 @@ def fail_unbroadcast_send(send_tx, reason: str) -> bool:
     claim (_claim_for_broadcast) on the send row's lock."""
     from django.db.models import Q
 
-    from blockchain.models import SponsoredBatch
-
     from .models import SendTransaction
 
     with transaction.atomic():
         SendTransaction.objects.select_for_update().filter(pk=send_tx.pk).values_list('id', flat=True).first()
-        if SponsoredBatch.objects.filter(source_id=send_tx.id).exists():
+        if send_has_batch(send_tx):
             logger.error('[SEND][BSC] %s simulation reverted but a batch exists — '
                          'NOT failing the row; the receipt task owns it', send_tx.internal_id)
             return False

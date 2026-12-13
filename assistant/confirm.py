@@ -21,6 +21,7 @@ A sale of a whole position and a Pix code with its own amount keep the yes/no.
 import logging
 import re
 import unicodedata
+from decimal import Decimal
 from datetime import timedelta
 
 from django.core.cache import cache
@@ -552,6 +553,11 @@ def answer(conversation, viewer, text, pending, user_message, *, can_navigate=Tr
         return False, {'es': 'Listo, no preparé nada.', 'pt': 'Certo, não preparei nada.',
                        'en': 'OK, I prepared nothing.'}[lang], {'declined': True,
                                                                 **({'refused_code': tag} if tag else {})}
+    if (pending.get('kind') == 'payment' and pending.get('step') == 'amount' and amount is not None
+            and ((data or {}).get('request') or {}).get('method_id') == 'confio_send' and amount < Decimal('1')):
+        # Enviar's minimum, said before any card (other rails keep their own minimums).
+        from .sends import _SEND_LIMITS
+        return False, _SEND_LIMITS['below_minimum'][lang] + f" {pending.get('question', '')}", {'ask_again': True}
     from .engine import Toolbelt, TurnResult
     belt = Toolbelt(viewer, TurnResult(reply=''), analyses_left=0, can_navigate=can_navigate)
     kind = pending.get('kind')

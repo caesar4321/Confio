@@ -397,6 +397,49 @@ def _read_pix_charge(owner, value, *, client=None):
     return facts
 
 
+_REQUOTABLE_ENDS = ('expired', 'cancelled', 'failed', 'refunded')
+
+
+def _holds_card(intent):
+    if intent.family == 'confio_send':
+        return intent_rails.send_holds_card(intent)
+    return status(intent)[0] in ('paying', 'paid', 'under_review')
+
+
+def _supersede_gate(old):
+    """A re-quote of `old` only while `old` is still the payment: the latest
+    card for it, with nothing paid or in flight beside it. Locks `old` and
+    every card for the same payment (its message, or what supersedes it), so
+    a stale device re-quoting after the re-quote was signed, or a
+    confirmation that claimed `old` meanwhile, never leaves two payable
+    cards. Runs inside prepare's atomic block, for every family."""
+    from django.db.models import Q
+    # `old` alone first: the read of every card for this payment then runs as a new statement, after the lock is
+    # held (READ COMMITTED: a statement planned before a racing re-quote committed would never see its row).
+    PaymentIntent.objects.select_for_update().filter(pk=old.pk).values_list('pk', flat=True).first()
+    match = Q(pk=old.pk) | Q(supersedes_id=old.pk)
+    if old.message_id is not None:
+        match |= Q(message_id=old.message_id)
+    rows = list(PaymentIntent.objects.select_for_update().filter(match, confio_account_id=old.confio_account_id)
+                .order_by('pk'))
+    fresh = next((row for row in rows if row.pk == old.pk), None)
+    if fresh is None:
+        raise _refuse('not_open')
+    others = [row for row in rows if row.pk != old.pk]
+    if any(row.supersedes_id == old.pk or (old.message_id is not None and row.pk > old.pk) for row in others):
+        raise _refuse('not_open')  # not the latest card for this payment
+    if any(_holds_card(row) for row in others):
+        raise _refuse('in_progress')
+    if fresh.state == 'cancelled' and fresh.state_reason in ('owner', 'declined_in_chat'):
+        raise _refuse('not_open')  # her own cancel, or a card withdrawn in the chat, is final
+    if fresh.state in ('quoted', 'expired', 'cancelled'):
+        return
+    if fresh.state == 'submitted' and status(fresh)[0] in _REQUOTABLE_ENDS and not _holds_card(fresh):
+        return
+    # Claimed by a confirmation meanwhile: its order or send is the payment.
+    raise _refuse('in_progress')
+
+
 def prepare(owner, user, raw_code=None, *, created_by, source, request=None, message_id=None, supersedes=None,
             client=None, retire_earlier=True):
     """Read, check and price one payment; returns the PaymentIntent.
@@ -411,12 +454,23 @@ def prepare(owner, user, raw_code=None, *, created_by, source, request=None, mes
     request = dict(request or {})
     # Where the request came from is the caller's argument, never a request field.
     request['_source'] = source
+    # A payee named by user id is only ever the server's own: a re-quote of
+    # a card it already made. A client can never reach that branch.
+    if supersedes is not None and request.get('recipient_user_id') not in (None, ''):
+        request['_by_id'] = True
+    else:
+        request.pop('recipient_user_id', None)
+        request.pop('_by_id', None)
     if raw_code is not None:
         request['code'] = str(raw_code or '').strip()
     try:
         _require_owner(owner, user)
         _count_attempt(owner)
         family, method_id, provider = intent_rails.route(request)
+        if family == 'confio_send' and supersedes is None and source not in ('owner_words', 'contact_pick'):
+            # A send to another Confío account is prepared from the chat (her own words, or a contact she
+            # picked), never from a client's form: no client can claim either source.
+            raise _refuse('rail_not_allowed', 'Este envío se prepara desde el chat.')
         window = timezone.now() - timedelta(hours=1)
         limit = int(getattr(settings, 'PAYMENT_INTENTS_PER_HOUR', 12))
         # A card made in the chat and dropped before anyone saw it (assistant.service._retire_unshown) is no card.
@@ -487,6 +541,10 @@ def prepare(owner, user, raw_code=None, *, created_by, source, request=None, mes
         # (assistant.sends.withdraw_cards): a message withdrawn meanwhile gets no new card.
         if message_id is not None and _withdrawn_message(message_id, lock=True):
             raise _refuse('not_open')
+        if supersedes is not None:
+            if (supersedes.confio_account_id, supersedes.user_id) != (owner.pk, user.pk):
+                raise _refuse('not_open')  # only her own card is ever re-quoted
+            _supersede_gate(supersedes)
         intent = PaymentIntent(
             confio_account=owner, user=user, created_by=created_by, source=source, rail_method_id=method_id,
             expires_at=expires, message_id=message_id, supersedes=supersedes, **facts)
@@ -1043,8 +1101,9 @@ def _request_of(intent, meta=None):
                 'amount_usd': None if intent.family == 'local_charge' or exact else intent.total_usd,
                 'amount_local': exact, 'meta': meta}
     if intent.family == 'confio_send':
-        return {'method_id': intent_rails.CONFIO_SEND, 'recipient': (intent.params or {}).get('username'),
-                'amount_usd': intent.total_usd, 'meta': meta}
+        params = intent.params or {}
+        return {'method_id': intent_rails.CONFIO_SEND, 'recipient': params.get('username'),
+                'recipient_user_id': params.get('recipient_user_id'), 'amount_usd': intent.total_usd, 'meta': meta}
     return intent_rails.order_request(intent, meta)
 
 
