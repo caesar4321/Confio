@@ -188,6 +188,7 @@
 - Por ahora Confío no tiene tarjeta de débito.
 - No se puede recargar con tarjeta de débito ni de crédito, en ningún país: las recargas son con medios locales (transferencia, QR, Pix, Bre-B…) donde existen. Sin medio local, la alternativa es comprar USDT en un exchange y enviarlo a Confío por BNB Smart Chain (BEP20) desde Recibir → Avanzado.
 
+- Idioma de la app: las pantallas de Confío están solo en español, sin opción para cambiarlo, y cambiar el idioma del teléfono no las cambia. En este chat puedes escribir en tu idioma y te respondo en ese idioma.
 - La comunidad de Confío está en Telegram: t.me/confio4world. Allí no se atienden casos de cuentas; para eso, este chat.
 - Eliminar la cuenta: no se hace desde la app ni desde este chat. Se pide por correo a privacy@confio.lat, desde el correo con el que se registró y con el asunto "Solicitud de Eliminación de Datos"; Confío confirma que es su titular antes de hacerlo. Lo que la ley obliga a guardar se conserva (sus transacciones, su verificación de identidad y los registros contra el fraude); lo demás se elimina o se anonimiza, como dice "Eliminación de Datos" en la app. Si tiene saldo, que primero lo envíe o lo retire. No le pidas que lo confirme aquí ni digas que su pedido quedó registrado en este chat: un mensaje en el chat no elimina nada.
 

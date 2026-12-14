@@ -26,6 +26,7 @@ from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 import requests
 from django.conf import settings
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from users.models_cashflow import CATEGORY_CHOICES
 
@@ -660,6 +661,7 @@ def movements_data(viewer: Viewer, months_back=0, group='all', search='', limit=
                                if m.direction == 'sent' and m.row_id and m.kind in DELIVERED_KINDS])
     orders = _provider_order_states([m.row_id for m in shown if m.row_id])
     assets = _investment_assets([m for m in shown if getattr(m, 'batch_id', None)])
+    refunds = _refund_rows(viewer, [m.row_id for m in shown if m.direction == 'received' and m.row_id])
     return {
         'disponible': True,
         'mes': f'{MONTHS_ES[month - 1]} {year}',
@@ -669,12 +671,12 @@ def movements_data(viewer: Viewer, months_back=0, group='all', search='', limit=
             {
                 'id': m.row_id,
                 'fecha': m.when.astimezone(viewer.tz).strftime('%Y-%m-%d %H:%M') if m.when else '',
-                'tipo': INVESTMENT_LABELS.get((m.kind, getattr(m, 'product', None)))
-                or KIND_LABELS.get(m.kind, m.kind),
+                'tipo': REFUND_LABEL if m.row_id in refunds else (
+                    INVESTMENT_LABELS.get((m.kind, getattr(m, 'product', None))) or KIND_LABELS.get(m.kind, m.kind)),
                 **({'activo': assets[m.batch_id]} if getattr(m, 'batch_id', None) in assets else {}),
                 'sentido': {'received': 'entró', 'sent': 'salió'}.get(m.direction, m.direction),
                 'monto_usd': _usd(m.amount),
-                'contraparte': third_party_text(m.counterparty_name),
+                'contraparte': REFUND_COUNTERPARTY if m.row_id in refunds else third_party_text(m.counterparty_name),
                 'categoria': CATEGORY_LABELS.get(m.category) if m.category else (
                     'sin categoría' if m.kind in {'merchant', 'p2p_send', 'payroll_out', 'donation'} else None),
                 **delivery.get(m.row_id, {}),
@@ -683,6 +685,27 @@ def movements_data(viewer: Viewer, months_back=0, group='all', search='', limit=
             for m in shown
         ],
     }
+
+
+REFUND_LABEL = 'devolución de un retiro que falló'
+REFUND_COUNTERPARTY = 'el proveedor de retiros (devolución)'
+
+
+def _refund_rows(viewer, row_ids) -> set:
+    """Incoming rows that are a provider refunding the person's failed withdrawal. They arrived as "recibido de una
+    persona · Depósito externo": Guillermo's «Tu día» counted his two refunds as money from people, and he was told
+    a refund was his Pix from Brazil (2026-12-13)."""
+    if not row_ids:
+        return set()
+    try:
+        from users.models_unified import UnifiedTransactionTable
+        hashes = dict(UnifiedTransactionTable.objects.filter(pk__in=row_ids).exclude(transaction_hash='')
+                      .values_list('pk', 'transaction_hash'))
+        refunded = refunded_receipts(viewer, hashes.values())
+    except Exception:  # noqa: BLE001 - the movements stand without it
+        logger.warning('Confio Assistant: refund rows unavailable', exc_info=True)
+        return set()
+    return {pk for pk, tx in hashes.items() if str(tx).lower() in refunded}
 
 
 def _provider_order_states(row_ids) -> dict:
@@ -1145,6 +1168,7 @@ def topup_status_data(viewer: Viewer, days=30):
         }
         if _koywe_rejected(row):
             item['que_hacer'] = _rejected_order_step(row, viewer.user)
+        item.update(_withdraw_refund(row, viewer.tz))
         refused = _refused_send_step(row)
         if refused:
             item.update(refused)
@@ -1183,6 +1207,84 @@ def topup_status_data(viewer: Viewer, days=30):
                  'fallida, dilo y sigue «que_hacer» si viene. Si dice que pagó y no le llegó, que no pague de nuevo: '
                  'sigue la regla de dinero que falta.'),
     }
+
+
+REFUND_STATUSES = {'REFUND_STARTED': 'started', 'REFUND_IN_PROGRESS': 'in_progress', 'REFUND_DELIVERED': 'delivered'}
+
+
+def _refund_receipt(row):
+    """The provider's refund of a failed order: (state, receipt hash, delivered datetime) or None."""
+    meta = row.metadata or {}
+    state = REFUND_STATUSES.get(str(meta.get('koywe_status') or '').upper())
+    if row.provider != 'koywe' or row.status != 'FAILED' or state is None:
+        return None
+    details = meta.get('payment_details') or {}
+    refund = details.get('refund') or {}
+    delivered = None
+    if state == 'delivered':
+        try:
+            delivered = parse_datetime(str((refund.get('dates') or {}).get('deliveredDate') or ''))
+        except ValueError:
+            delivered = None
+        if delivered is not None and timezone.is_naive(delivered):
+            delivered = None  # a date without its zone is not said
+    return state, str(refund.get('transactionReceipt') or '').lower(), delivered
+
+
+def _refund_on_bsc(row) -> bool:
+    """A refund of an order paid from BSC lands straight in the balance; a Polygon order's refund lands on the
+    Polygon address and still has to come back (ramps/koywe_polygon.py), so "ya volvió" would be a guess."""
+    symbol = str(((row.metadata or {}).get('payment_details') or {}).get('symbolIn') or '')
+    return symbol.upper().endswith('BSC')
+
+
+def _withdraw_refund(row, tz) -> dict:
+    """A failed withdrawal the provider sent back. Ismael's two Bolivian withdrawals were refunded within 15 minutes;
+    asked twice, he only heard "fallido, no puedo ver el motivo", and «Tu día» told him it was still unclear what
+    happened to his money (2026-12-13)."""
+    if row.direction != 'off_ramp':
+        return {}
+    found = _refund_receipt(row)
+    if found is None:
+        return {}
+    state, _receipt, delivered = found
+    if state == 'delivered' and not _refund_on_bsc(row):
+        return {'devolucion': 'el proveedor devolvió el dinero; todavía tiene que volver a su saldo en Confío',
+                'que_hacer': ('El retiro no llegó a su banco y el proveedor devolvió el dinero, que todavía tiene '
+                              'que volver a su saldo en Confío: díselo así, sin plazo, y que no cree otro retiro por '
+                              'ese dinero hasta verlo en su saldo.')}
+    if state != 'delivered':
+        return {'devolucion': 'el proveedor está devolviendo el dinero a su saldo en Confío',
+                'que_hacer': ('El retiro no llegó a su banco y el proveedor ya está devolviendo el dinero a su saldo '
+                              'en Confío: díselo así, sin plazo, y que no cree otro retiro por ese dinero hasta que '
+                              'vuelva.')}
+    back = (f' el {timezone.localtime(delivered, tz):%Y-%m-%d %H:%M}' if delivered else '')
+    return {'devolucion': f'el dinero volvió a su saldo en Confío{back}',
+            'que_hacer': ('El retiro no llegó a su banco y el dinero ya volvió a su saldo en Confío (lo devolvió el '
+                          'proveedor; puede haber vuelto un poco menos de lo que salió). Díselo así: nunca digas que '
+                          'no sabes qué pasó con su dinero.')}
+
+
+def refunded_receipts(viewer, hashes) -> set:
+    """Which of these incoming transaction hashes are a provider refunding one of this account's own failed orders."""
+    wanted = {str(h).lower() for h in hashes if h}
+    if not wanted:
+        return set()
+    from ramps.models import RampTransaction
+    if viewer.account_type == 'business':
+        rows = RampTransaction.objects.filter(actor_business_id=viewer.business_id) if viewer.business_id else None
+    else:
+        rows = RampTransaction.objects.filter(actor_user=viewer.user, actor_business__isnull=True)
+    if rows is None:
+        return set()
+    found = set()
+    for row in rows.filter(provider='koywe', status='FAILED', status_detail__startswith='refund'):
+        refund = _refund_receipt(row)
+        if refund and refund[1] in wanted:
+            found.add(refund[1])
+    return found
+
+
 def _paid_twin(row, listed):
     """The completed top-up of the same amount and currency created up to 3 h before this failed one, or None."""
     if row.status != 'FAILED' or row.direction != 'on_ramp' or row.fiat_amount is None:
@@ -3370,6 +3472,24 @@ def _identity_status(viewer):
         return None
 
 
+def _identity_countries(viewer):
+    """(Spanish names of the countries of their verified documents, of their rail country), or None. "Verificada
+    con un documento de otro país" alone named no country: Guillermo, verified with his Bolivian ID and paying in
+    Brazil, was told three times he needed a Bolivian document to top up in bolivianos (2026-12-12)."""
+    try:
+        from ramps.rail_country import primary_rail_country
+        from security.identity_status import verified_document_countries
+        from users.country_names_es import COUNTRY_NAMES_ES as NAMES
+        documents = [NAMES.get(code, code) for code in verified_document_countries(viewer.user)]
+        rail = primary_rail_country(viewer.user)
+        if not documents or not rail:
+            return None
+        return documents, NAMES.get(rail, rail)
+    except Exception:  # noqa: BLE001 - unknown: the line without names
+        logger.warning('Confio Assistant: identity countries unavailable', exc_info=True)
+        return None
+
+
 _PROMISED_CHECK = re.compile(
     r'(\b(necesito|tengo que|voy a|debo|primero|d[eé]jame|antes)\s+(revisar|reviso|ver|consultar|mirar|revise)\b'
     r'|\b(revisar[eé]|consultar[eé]|mirar[eé]|ver[eé])\b)'
@@ -3560,6 +3680,12 @@ _SHARE_WORDS = (
 )
 
 
+# The selector button of customize_pet: a new name, character or color for the assistant itself.
+_PET_PROMISE = re.compile(r'(?i)\b(?:llamarme|que\s+me\s+llame|cambiarme\s+(?:el\s+)?nombre|'
+                          r'ponerme\s+(?:otro\s+|un\s+)?nombre|mi\s+nombre|mi\s+personaje|mi\s+mascota|'
+                          r'tu\s+mascota)\b')
+
+
 def _keep_button_promise(belt, result):
     """A reply that promises a share button the turn never made ("toca el botón
     de abajo para abrir WhatsApp", Pedro 2026-11-28): code makes the one button
@@ -3579,12 +3705,20 @@ def _keep_button_promise(belt, result):
     if any(_BUTTON_NOT_NOW.search(sentence) or _PROMISE_SCREEN.search(sentence)
            for sentence in promised):
         return
-    keys = [key for key, says in _SHARE_WORDS if says(' '.join(promised))]
-    if len(keys) != 1:
+    said = ' '.join(promised)
+    keys = [key for key, says in _SHARE_WORDS if says(said)]
+    pet = not keys and _PET_PROMISE.search(said) and not re.search(r'(?i)\busuario\b', said)
+    if len(keys) != 1 and not pet:
         return
     try:
         offered = {spec.get('name') for spec in here.specs(belt.viewer, belt)}
     except Exception:  # noqa: BLE001 - no button, never a failed turn
+        return
+    if pet:
+        # "Toca el botón de abajo para elegir cómo quieres llamarme" with no button (Guillermo, 2026-12-12).
+        if 'customize_pet' in offered:
+            result.actions.append({'type': 'do', 'target': 'customize_pet', 'label': here.PET_BUTTON_LABEL})
+            result.tools.append({'name': 'customize_pet:auto', 'ok': True, 'args': {'name': None}})
         return
     if 'act_here' not in offered:
         return
@@ -4195,6 +4329,7 @@ def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, 
     from users import paid_offers
 
     local_now = timezone.now().astimezone(viewer.tz)
+    identity = _identity_status(viewer)
     system = build_system_prompt(
         first_name=first_name,
         account_label=account_label,
@@ -4209,7 +4344,9 @@ def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, 
         smart_account_real=('cuenta_inteligente' in belt.destinations and smart_account_real_screen(viewer)),
         smart_account_needs_identity=('cuenta_inteligente' in belt.destinations
                                       and _smart_account_needs_identity(viewer)),
-        identity=_identity_status(viewer),
+        identity=identity,
+        identity_countries=(_identity_countries(viewer)
+                            if identity in ('other_country', 'other_country_in_review') else None),
         ve_topup=_ve_topup(viewer, country),
         ve_send=_ve_send(viewer, country),
         dex=dex_offered(viewer.request_meta),

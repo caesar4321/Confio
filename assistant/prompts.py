@@ -521,6 +521,23 @@ IDENTITY_NOTES = {
 }
 
 
+def identity_line(identity, countries=None, local_account=False) -> str:
+    """'Identidad: …' for the person, naming the countries when their document is not of their rail country."""
+    if not identity:
+        return ''
+    text = IDENTITY_ES.get(identity, 'desconocida')
+    if not countries or identity not in ('other_country', 'other_country_in_review'):
+        return f'Identidad: {text}.\n'
+    documents, rail = countries
+    held = documents[0] if len(documents) == 1 else ', '.join(documents[:-1]) + ' y ' + documents[-1]
+    which = 'un documento' if len(documents) == 1 else 'documentos'
+    text = text.replace('un documento de otro país', f'{which} de {held}, no de {rail}')
+    # A local account takes any verified document (_identity_note): no "needs one of {rail}" there.
+    need = '' if local_account else f'para hacerlo en {rail} con su banco necesita uno de {rail}. '
+    return (f'Identidad: {text}. Con ese documento ya puede recargar y retirar en {held} donde Confío lo ofrece; '
+            f'{need}Nunca le digas que le falta un documento de {held}.\n')
+
+
 def _identity_note(identity, country, ve_topup, local_account_topup):
     note = IDENTITY_NOTES.get(identity, '')
     if not note:
@@ -575,7 +592,7 @@ def build_system_prompt(*, first_name, account_label, country, screen, local_now
                         ia_plus_bundled=False, identity=None, ve_topup=None, ve_send=None, dex=True,
                         local_account_topup='', bo_withdraw=None, smart_account_open=False,
                         smart_account_real=False, smart_account_ops=False, conversation=False,
-                        smart_account_needs_identity=False, app_versions=None):
+                        smart_account_needs_identity=False, app_versions=None, identity_countries=None):
     described = {**DESTINATIONS, **CONVERSATION_DESTINATIONS} if conversation else DESTINATIONS
     lines = '\n'.join(f'- `{key}`: {described[key]}' for key in destinations)
     prompt = (SYSTEM_PROMPT.replace('{identity}', IDENTITY[bool(conversation)])
@@ -597,7 +614,8 @@ def build_system_prompt(*, first_name, account_label, country, screen, local_now
         local_now=local_now,
         app_line=app_version_line(app_versions),
         # No line for employees (None): the owner's identity is not theirs.
-        identity_line=f'Identidad: {IDENTITY_ES.get(identity, "desconocida")}.\n' if identity else '',
+        identity_line=identity_line(identity, identity_countries,
+                                    local_account=bool(local_account_topup)),
         identity_note=_identity_note(identity, country, ve_topup, local_account_topup),
         rails_note=(ve_rails_note(ve_topup, ve_send) if (country or '').upper() == 'VE'
                     else LOCAL_ACCOUNT_TOPUP_NOTE.format(entry=local_account_topup) if local_account_topup

@@ -279,14 +279,17 @@ def notification_settings(belt, setting=None, enabled=None):
     return {**out, 'ok': True, 'boton': label, 'nota': _NOT_YET}
 
 
+PET_BUTTON_LABEL = 'Elegir mi mascota'
+
+
 def customize_pet(belt, name=None):
     from . import service
 
     profile = service.profile_for(belt.viewer.user)
     current = profile.mascot_name or ''
     if name is None or not str(name).strip():
-        _add(belt, {'type': 'do', 'target': 'customize_pet', 'label': 'Elegir mi mascota'})
-        return {'ok': True, 'nombre_actual': current or None, 'boton': 'Elegir mi mascota',
+        _add(belt, {'type': 'do', 'target': 'customize_pet', 'label': PET_BUTTON_LABEL})
+        return {'ok': True, 'nombre_actual': current or None, 'boton': PET_BUTTON_LABEL,
                 'nota': 'Quedó un botón bajo tu respuesta que abre el selector aquí mismo. Dile que lo toque.'}
     # As the app's own mutation cleans it (assistant.schema.UpdateAssistantProfile).
     clean = ' '.join(str(name).split())

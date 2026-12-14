@@ -36,6 +36,7 @@ _URL = re.compile(r'(?<![\w+.-])[a-z][a-z0-9+.-]{0,15}://\S+|(?<!\w)www\.\S+', r
 # Searched inside one word at a time. The label after the dot is letters, so amounts and dates stay.
 _SITE = re.compile(r'[^\W_]\.(?:xn--|[^\W\d_]{2})', re.IGNORECASE)
 _NOT_SITES = {'ee.uu', 'ee.uu.', 'ee.uu,', '(ee.uu.)', '(ee.uu)'}
+_EDGE_PUNCTUATION = '()[]¿?¡!,;:."\'«»“”'
 _DOTS = str.maketrans({chr(0x3002): '.', chr(0x2024): '.', chr(0xFF0E): '.', chr(0xFF61): '.'})
 
 # Emoji joiner and presentation selector: kept, one at a time, so emoji and
@@ -76,7 +77,9 @@ def _folded(value) -> str:
 
 def _is_site(word) -> bool:
     plain = _folded(word)
-    return bool(_SITE.search(plain)) and plain.lower() not in _NOT_SITES
+    # "EE.UU.," and "(EE.UU.):" too: «Tu día» said "los ETF de [enlace] Bitcoin" (Alexander, 2026-12-13).
+    return (bool(_SITE.search(plain)) and plain.lower() not in _NOT_SITES
+            and plain.lower().strip(_EDGE_PUNCTUATION) not in _NOT_SITES)
 
 
 def redact_links(value) -> str:
