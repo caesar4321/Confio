@@ -597,6 +597,11 @@ def dispatch(ramp, claim: dict) -> Outcome:
     return Outcome('pending', operation_id=intent_id)
 
 
+# Failed intents that say Pago ASAP itself was down ("Service is temporarily
+# unavailable. Please try again later."): nothing paid, the money is back in
+# our balance, so the payout is tried again by itself (ve_send 'unavailable').
+UNAVAILABLE_REASONS = frozenset({'internal_server_error'})
+
 # Where GET /payments/pago-movil/{id} may name the bank a payout left from (seen from state 'reserved').
 # The field's name is not documented: only a 4-digit bank code under one of these is taken, else ''.
 ORIGIN_BANK_KEYS = ('originBankCode', 'originBank', 'originBankId', 'bankOrigin', 'sourceBankCode')
@@ -635,6 +640,8 @@ def poll(ramp) -> Outcome:
         if reason == 'not_enough_funds':
             # Our balance did not cover it: nothing paid, try again later.
             return Outcome('retry', reason=reason)
+        if reason in UNAVAILABLE_REASONS:
+            return Outcome('unavailable', reason=reason)
         return Outcome('failed', reason=reason)
     if state in ('pending', 'processing', 'reserved'):
         return Outcome('pending', operation_id=section['operation_id'], origin_bank=origin)

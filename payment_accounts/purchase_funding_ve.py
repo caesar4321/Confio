@@ -655,7 +655,7 @@ def _give_up_payout(ramp):
     since = ve_send._parse_time(seen)
     if since is None or since > timezone.now() - _payout_wait():
         return ramp
-    reason = ramp.status_detail if ramp.status_detail in ('waiting_balance', 'waiting_rate') else 'payout_wait'
+    reason = ramp.status_detail if ramp.status_detail in ('waiting_balance', 'waiting_rate', 'provider_unavailable') else 'payout_wait'
     updated = ve_send._update(
         ramp.pk, require=lambda c: c.status == 'PROCESSING' and _section(c).get('phase') == 'settled',
         phase='payout_failed', detail=f'needs_review:payout_failed:purchase_{reason}')

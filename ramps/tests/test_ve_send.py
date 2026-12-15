@@ -437,6 +437,39 @@ class SendCoreTests(TestCase):
         self.assertEqual(client.create_payout.call_args.kwargs['idempotency_key'],
                          idempotency_key(f'{ramp.external_id}:payout:1'))
 
+    def test_provider_down_retries_after_a_pause_then_goes_to_ops(self):
+        down = {'state': 'failed', 'reason': 'internal_server_error',
+                'description': 'Service is temporarily unavailable. Please try again later.'}
+        ramp = self._pay(self._funded(), pagoasap_client())
+        for attempt in range(len(ve_send.UNAVAILABLE_BACKOFF)):
+            ramp = self._pay(ramp, pagoasap_client(intent=down))
+            self.assertEqual((ve_send._phase(ramp), ramp.status_detail), ('settled', 'provider_unavailable'))
+            waiting = pagoasap_client()
+            ramp = self._pay(ramp, waiting)           # inside the pause: nothing leaves
+            waiting.create_payout.assert_not_called()
+            ve_send._update(ramp.pk, payout_retry_after=(timezone.now() - timedelta(seconds=1)).isoformat())
+            client = pagoasap_client()
+            ramp = self._pay(RampTransaction.objects.get(pk=ramp.pk), client)
+            self.assertEqual(client.create_payout.call_args.kwargs['idempotency_key'],
+                             idempotency_key(f'{ramp.external_id}:payout:{attempt + 1}'))
+        ramp = self._pay(ramp, pagoasap_client(intent=down))
+        self.assertEqual((ve_send._phase(ramp), ramp.status_detail),
+                         ('payout_failed', 'needs_review:payout_failed:internal_server_error'))
+        # Ops' retry starts a fresh run of automatic tries.
+        ramp = ve_send.retry_payout(ramp, operator='ops', reviewed_key=ve_send._section(ramp)['payout_key'],
+                                    reviewed_revision=0)
+        self.assertEqual((ve_send._section(ramp)['unavailable_retries'], ve_send._section(ramp)['payout_retry_after']),
+                         (0, None))
+        ramp = self._pay(ramp, pagoasap_client())
+        ramp = self._pay(ramp, pagoasap_client(intent=down))
+        self.assertEqual(ramp.status_detail, 'provider_unavailable')
+
+    def test_provider_down_after_a_timeout_is_not_proof_of_nonpayment(self):
+        ramp = self._pay(self._funded(), pagoasap_client(create=PagoAsapAmbiguousError('timeout')))
+        key = ve_send._section(ramp)['payout_key']
+        ramp = ve_send.apply_outcome(ramp, Outcome('unavailable', reason='internal_server_error'), key)
+        self.assertEqual(ve_send._phase(ramp), 'payout_review')
+
     def test_bank_failure_is_definite(self):
         ramp = self._pay(self._funded(), pagoasap_client())
         ramp = self._pay(ramp, pagoasap_client(intent={'state': 'failed', 'reason': 'invalid_account'}))

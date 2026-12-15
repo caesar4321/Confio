@@ -130,6 +130,10 @@ TERMS_CHANGED_DETAIL = f'needs_review:{TERMS_CHANGED}'
 NOT_PAYABLE = 'contract_funding_not_payable'
 RATE_OUTSIDE = 'fx_quote_outside_authorization'
 RATE_WAIT = timedelta(hours=1)
+# The provider was down and did not pay (Outcome 'unavailable'): the payout is
+# tried again by itself after each pause, then left to ops (payout_failed).
+UNAVAILABLE_BACKOFF = (timedelta(minutes=2), timedelta(minutes=5), timedelta(minutes=10),
+                       timedelta(minutes=15), timedelta(minutes=30), timedelta(minutes=60))
 # An Outcome reason: this request never left (no token).
 NOT_SENT = 'not_sent'
 # An ambiguous answer that took nothing: the provider refused the request for
@@ -167,6 +171,8 @@ class Outcome:
 
     kind: paid | pending | failed (definitely not paid) | retry (definitely
     not paid, try again later with a NEW key: e.g. balance not credited yet)
+    | unavailable (definitely not paid, the provider was down: a NEW key
+    after a pause, at most len(UNAVAILABLE_BACKOFF) times, then ops)
     | unknown (ops must check) | ambiguous (no answer: replay the same key).
     """
     kind: str
@@ -1082,7 +1088,8 @@ def retry_payout(ramp: RampTransaction, *, operator: str, reviewed_key: str, rev
         # Delivery never proven (e.g. reviewed during settlement): settle again
         # before any payout; otherwise pay from what was credited.
         resume = 'settled' if section.get('credited_usd') else 'funded'
-        section.update(phase=resume, retried_by=operator[:80], retried_at=_now_iso(), **_fresh_attempt(section))
+        section.update(phase=resume, retried_by=operator[:80], retried_at=_now_iso(), unavailable_retries=0,
+                       payout_retry_after=None, **_fresh_attempt(section))
         metadata[SECTION] = section
         current.metadata = metadata
         current.status_detail = resume
@@ -1163,6 +1170,9 @@ def _claim_payout(ramp: RampTransaction) -> dict | None:
         section = _section(current)
         if current.status != 'PROCESSING' or _phase(current) != 'settled':
             return None
+        retry_after = _parse_time(section.get('payout_retry_after'))
+        if retry_after is not None and retry_after > timezone.now():
+            return None     # the provider was down: its pause first
         problem = _terms_problem(current, section.get('funding_tx_hash'), section.get('funded_wei'))
         if problem == EVENT_NOT_SEEN:
             return None
@@ -1421,7 +1431,7 @@ def apply_outcome(ramp: RampTransaction, outcome: Outcome, key: str) -> RampTran
     if outcome.kind == 'retry' and outcome.reason == NOT_SENT and earlier_unknown:
         # Nothing new left and nothing was refused: replayed under its key.
         return current
-    if outcome.kind in ('failed', 'retry') and earlier_unknown:
+    if outcome.kind in ('failed', 'retry', 'unavailable') and earlier_unknown:
         # A refusal now only says THIS request was refused; an earlier
         # dispatch of the attempt may have paid.
         return _set_payout(ramp, key, 'payout_review',
@@ -1432,6 +1442,17 @@ def apply_outcome(ramp: RampTransaction, outcome: Outcome, key: str) -> RampTran
         updated = _update(ramp.pk, require=_same_attempt(key), phase='settled', detail='waiting_balance',
                           **_fresh_attempt(section))
         return updated or RampTransaction.objects.get(pk=ramp.pk)
+    if outcome.kind == 'unavailable':
+        # Definitely not paid, the provider was down: a NEW key after a pause,
+        # a bounded number of times; then ops, as a definite refusal.
+        tried = int(section.get('unavailable_retries') or 0)
+        if tried < len(UNAVAILABLE_BACKOFF):
+            updated = _update(ramp.pk, require=_same_attempt(key), phase='settled', detail='provider_unavailable',
+                              unavailable_retries=tried + 1,
+                              payout_retry_after=(timezone.now() + UNAVAILABLE_BACKOFF[tried]).isoformat(),
+                              **_fresh_attempt(section))
+            return updated or RampTransaction.objects.get(pk=ramp.pk)
+        return _set_payout(ramp, key, 'payout_failed', f'needs_review:payout_failed:{outcome.reason}')
     if outcome.kind == 'failed':
         return _set_payout(ramp, key, 'payout_failed', f'needs_review:payout_failed:{outcome.reason}')
     return _set_payout(ramp, key, 'payout_review', f'needs_review:payout_unknown:{outcome.reason or "no_reason"}')
