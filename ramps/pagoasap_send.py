@@ -600,7 +600,7 @@ def dispatch(ramp, claim: dict) -> Outcome:
 # Failed intents that say Pago ASAP itself was down ("Service is temporarily
 # unavailable. Please try again later."): nothing paid, the money is back in
 # our balance, so the payout is tried again by itself (ve_send 'unavailable').
-UNAVAILABLE_REASONS = frozenset({'internal_server_error'})
+UNAVAILABLE_REASONS = frozenset({'internal_server_error', 'destination_bank_unavailable'})
 
 # Where GET /payments/pago-movil/{id} may name the bank a payout left from (seen from state 'reserved').
 # The field's name is not documented: only a 4-digit bank code under one of these is taken, else ''.
@@ -619,6 +619,14 @@ def origin_bank_of(intent: dict) -> str:
         if len(text) == 4 and text.isdigit():
             return text
     return ''
+
+
+def payout_held(ramp) -> bool:
+    """Pago ASAP announced Pago Móvil, or the recipient's bank on it, down
+    (ramps.pagoasap_availability): the payout waits instead of failing."""
+    from ramps import pagoasap_availability
+    bank = str((ve_send._section(ramp).get('beneficiary') or {}).get('bank_code') or '')
+    return pagoasap_availability.down(bank) is not None
 
 
 def poll(ramp) -> Outcome:

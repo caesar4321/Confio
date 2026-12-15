@@ -1173,6 +1173,12 @@ def _claim_payout(ramp: RampTransaction) -> dict | None:
         retry_after = _parse_time(section.get('payout_retry_after'))
         if retry_after is not None and retry_after > timezone.now():
             return None     # the provider was down: its pause first
+        if _held_by_outage(current):
+            # The provider says this destination is down: wait, spending no retry.
+            if current.status_detail != 'provider_unavailable':
+                current.status_detail = 'provider_unavailable'
+                current.save(update_fields=['status_detail', 'updated_at'])
+            return None
         problem = _terms_problem(current, section.get('funding_tx_hash'), section.get('funded_wei'))
         if problem == EVENT_NOT_SEEN:
             return None
@@ -1228,6 +1234,20 @@ def _claim_payout(ramp: RampTransaction) -> dict | None:
         current.status_detail = 'paying'
         current.save(update_fields=['metadata', 'status_detail', 'updated_at'])
         return claim
+
+
+def _held_by_outage(ramp: RampTransaction) -> bool:
+    """The adapter's word that the provider announced this payout's
+    destination down (optional `payout_held(ramp) -> bool`). Unreadable =
+    not held: the payout goes out as before, and a refusal is retried."""
+    held = getattr(adapter(ramp), 'payout_held', None)
+    if held is None:
+        return False
+    try:
+        return bool(held(ramp))
+    except Exception:  # noqa: BLE001 - never a reason to hold money back
+        logger.warning('Payout hold check failed for %s', ramp.pk, exc_info=True)
+        return False
 
 
 def _same_attempt(key: str, phases=('paying', 'payout_pending')):

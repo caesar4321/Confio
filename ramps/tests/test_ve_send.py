@@ -644,10 +644,138 @@ class PagoAsapWebhookTests(TestCase):
                                'payload': {'state': 'credited', 'movement': {'counterpartyAddress': WALLET.upper()}}})
         delay.assert_called_once_with(self.ramp.pk)
 
+    def test_availability_event_is_stored_and_handled_after_the_answer(self):
+        from ramps.models import RampWebhookEvent
+        body = {'version': 1, 'event': 'payout_bank_unavailable',
+                'payload': {'id': 'av-1', 'paymentType': 'pago_movil', 'bank': {'code': '0102', 'name': 'BDV'},
+                            'unavailableSince': '2026-12-10T14:03:00.000Z'}}
+        with mock.patch('ramps.tasks.pagoasap_availability_event.delay') as handle:
+            response, delay = self._post(body)
+        self.assertEqual(response.status_code, 200)
+        event = RampWebhookEvent.objects.get(event_type='payout_bank_unavailable')
+        handle.assert_called_once_with(event.pk)
+        delay.assert_not_called()
+
+    def test_availability_event_is_handled_inline_or_left_for_the_retry(self):
+        from ramps.models import RampWebhookEvent
+        body = {'version': 1, 'event': 'payout_channel_unavailable',
+                'payload': {'id': 'av-2', 'paymentType': 'pago_movil', 'unavailableSince': '2026-12-10T14:03:00Z'}}
+        with mock.patch('ramps.tasks.pagoasap_availability_event.delay', side_effect=RuntimeError('broker')), \
+                mock.patch('ramps.pagoasap_availability.handle', side_effect=RuntimeError('db')):
+            response, _ = self._post(body)
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(RampWebhookEvent.objects.filter(event_type='payout_channel_unavailable').exists())
+        with mock.patch('ramps.tasks.pagoasap_availability_event.delay', side_effect=RuntimeError('broker')), \
+                mock.patch('ramps.pagoasap_availability.handle') as handle:
+            response, _ = self._post(body)
+        self.assertEqual(response.status_code, 200)
+        handle.assert_called_once()
+
     def test_unsigned_is_rejected(self):
         response, delay = self._post({'event': 'x'}, sign=False)
         self.assertEqual(response.status_code, 403)
         delay.assert_not_called()
+
+
+def availability(event, *, bank='0134', since=None, payment_type='pago_movil', test=False, event_id=None):
+    """A stored Pago ASAP availability event, as the webhook stores it."""
+    from ramps.models import RampWebhookEvent
+    since = since or timezone.now()
+    down = event.endswith('_unavailable')
+    payload = {'id': event_id or f'{event}-{bank}-{since.isoformat()}', 'paymentType': payment_type,
+               ('unavailableSince' if down else 'availableSince'): since.isoformat()}
+    if event.startswith('payout_bank_'):
+        payload['bank'] = {'code': bank, 'name': 'Banco X'}
+    body = {'version': 1, 'event': event, 'payload': payload}
+    if test:
+        body['test'] = True
+    from uuid import uuid4
+    return RampWebhookEvent.objects.create(provider='pagoasap', event_id=f'pagoasap:{uuid4().hex}',
+                                           event_type=event, payload=body)
+
+
+class PagoAsapAvailabilityTests(TestCase):
+    setUp = SendCoreTests.setUp
+    _ramp = SendCoreTests._ramp
+    _funded = SendCoreTests._funded
+    _pay = SendCoreTests._pay
+
+    def test_a_payout_to_a_bank_that_is_down_waits_without_spending_a_retry(self):
+        availability('payout_bank_unavailable', bank='0134')
+        client = pagoasap_client()
+        ramp = self._pay(self._funded(), client)
+        client.create_payout.assert_not_called()
+        self.assertEqual((ve_send._phase(ramp), ramp.status_detail), ('settled', 'provider_unavailable'))
+        self.assertFalse(ve_send._section(ramp).get('unavailable_retries'))
+
+    def test_other_banks_and_channels_are_not_held(self):
+        availability('payout_bank_unavailable', bank='0102')
+        availability('payout_channel_unavailable', payment_type='direct_transfer')
+        client = pagoasap_client()
+        self._pay(self._funded(), client)
+        client.create_payout.assert_called_once()
+
+    def test_a_pago_movil_channel_outage_holds_every_bank(self):
+        availability('payout_channel_unavailable')
+        client = pagoasap_client()
+        self._pay(self._funded(), client)
+        client.create_payout.assert_not_called()
+
+    def test_test_sends_stale_events_and_old_outages_never_hold(self):
+        from ramps import pagoasap_availability as pa
+        availability('payout_bank_unavailable', test=True)
+        self.assertIsNone(pa.down('0134'))
+        now = timezone.now()
+        availability('payout_bank_available', since=now - timedelta(minutes=5))
+        availability('payout_bank_unavailable', since=now - timedelta(minutes=10))   # older, arrives later
+        self.assertIsNone(pa.down('0134'))
+        availability('payout_bank_unavailable', bank='0105', since=now - pa.HOLD_MAX - timedelta(minutes=1))
+        self.assertIsNone(pa.down('0105'))
+
+    @mock.patch('ramps.tasks.sync_ve_pagomovil_order.delay')
+    def test_recovery_resumes_held_sends_at_once_and_alerts_once(self, delay):
+        from config import ops_alerts
+        from ramps import pagoasap_availability as pa
+        now = timezone.now()
+        down = availability('payout_bank_unavailable', since=now - timedelta(minutes=20))
+        self.assertEqual(pa.handle(down.pk), 'down')
+        held = self._pay(self._funded(), pagoasap_client())
+        ve_send._update(held.pk, payout_retry_after=(now + timedelta(minutes=30)).isoformat())
+        elsewhere = self._funded(beneficiary=dict(BENEFICIARY, bank_code='0102'))
+        up = availability('payout_bank_available', since=now - timedelta(minutes=1))
+        ops_alerts.send_ops_alert.reset_mock()
+        self.assertEqual(pa.handle(up.pk), 'up:1')
+        delay.assert_called_once_with(held.pk)
+        self.assertIsNone(ve_send._section(RampTransaction.objects.get(pk=held.pk))['payout_retry_after'])
+        self.assertIn('disponibles de nuevo', ops_alerts.send_ops_alert.call_args.args[0])
+        resend = availability('payout_bank_available', since=now - timedelta(minutes=1),
+                              event_id=up.payload['payload']['id'])
+        resend.payload = dict(resend.payload, retried=True)
+        resend.save()
+        self.assertEqual(pa.handle(resend.pk), 'duplicate')    # a resend keeps its id
+        self.assertEqual(pa.handle(down.pk), 'stale')          # an older event never undoes a newer one
+        client = pagoasap_client()
+        self._pay(RampTransaction.objects.get(pk=held.pk), client)
+        client.create_payout.assert_called_once()
+        self.assertEqual(elsewhere.status, 'PROCESSING')
+
+    def test_a_test_send_never_hides_a_real_recovery(self):
+        from ramps import pagoasap_availability as pa
+        now = timezone.now()
+        pa.handle(availability('payout_bank_unavailable', since=now - timedelta(minutes=9)).pk)
+        availability('payout_bank_available', since=now - timedelta(minutes=8), test=True)
+        self.assertEqual(pa.handle(availability('payout_bank_available', since=now).pk), 'up:0')
+
+    def test_destination_bank_unavailable_is_an_outage_not_a_refusal(self):
+        ramp = self._pay(self._funded(), pagoasap_client())
+        ramp = self._pay(ramp, pagoasap_client(intent={'state': 'failed', 'reason': 'destination_bank_unavailable'}))
+        self.assertEqual((ve_send._phase(ramp), ramp.status_detail), ('settled', 'provider_unavailable'))
+
+    def test_a_broken_hold_check_never_holds_money(self):
+        client = pagoasap_client()
+        with mock.patch('ramps.pagoasap_availability.down', side_effect=RuntimeError('db')):
+            self._pay(self._funded(), client)
+        client.create_payout.assert_called_once()
 
 
 class PagoAsapSignatureTests(TestCase):

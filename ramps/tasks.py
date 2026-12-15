@@ -273,6 +273,13 @@ def poll_bolivia_qr_receives():
     return f'Polled {checked} QR Bolivia receives, updated {changed}'
 
 
+@shared_task(name='ramps.tasks.pagoasap_availability_event')
+def pagoasap_availability_event(event_id: int):
+    """A stored Pago ASAP payout-availability webhook: alert and resume."""
+    from ramps import pagoasap_availability
+    return pagoasap_availability.handle(event_id)
+
+
 @shared_task(name='ramps.tasks.sync_ve_pagomovil_order')
 def sync_ve_pagomovil_order(ramp_id: int):
     """A provider webhook's hint: re-read one order now."""

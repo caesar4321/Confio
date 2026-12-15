@@ -225,7 +225,8 @@ def _enqueue_ve_sync(ramp_pk: int) -> None:
 @csrf_exempt
 @require_POST
 def pagoasap_webhook(request):
-    """Signed Pago ASAP event (payment intent or blockchain deposit) → re-check.
+    """Signed Pago ASAP event (payment intent, blockchain deposit, or payout
+    availability of a bank or channel) → re-check.
 
     `X-Webhook-Signature` is base64 Ed25519 over the exact raw body. The body
     is only a hint: payouts are re-read from the API and funding is proven on
@@ -257,12 +258,28 @@ def pagoasap_webhook(request):
     if not isinstance(payload, dict):
         return JsonResponse({'ok': False, 'error': 'Invalid JSON'}, status=400)
     event_type = str(payload.get('event') or '')[:120]
-    _, created = RampWebhookEvent.objects.get_or_create(
+    event, created = RampWebhookEvent.objects.get_or_create(
         event_id=f'pagoasap:{hashlib.sha256(raw).hexdigest()}'[:120],
         defaults={'provider': 'pagoasap', 'event_type': event_type, 'payload': payload},
     )
     if not created:
         return JsonResponse({'ok': True, 'duplicate': True})
+    from ramps import pagoasap_availability
+    if event_type in pagoasap_availability.EVENTS:
+        # A bank or channel down/up: stored above (the state is read from it);
+        # alert and resume after the 2xx.
+        try:
+            from ramps.tasks import pagoasap_availability_event
+            pagoasap_availability_event.delay(event.pk)
+        except Exception:  # noqa: BLE001 - handled here instead, or Pago ASAP retries it
+            logger.exception('Pago ASAP availability enqueue failed for event %s', event.pk)
+            try:
+                pagoasap_availability.handle(event.pk)
+            except Exception:  # noqa: BLE001
+                logger.exception('Pago ASAP availability handling failed for event %s', event.pk)
+                event.delete()      # not kept as handled: Pago ASAP's retry gets it again
+                return JsonResponse({'ok': False, 'error': 'Try again'}, status=503)
+        return JsonResponse({'ok': True})
     body = payload.get('payload') if isinstance(payload.get('payload'), dict) else {}
     targets = []
     intent = body.get('intent') if isinstance(body.get('intent'), dict) else {}
