@@ -278,7 +278,7 @@ def write(bundle, lang, local) -> str:
     """The message, cleaned; '' when the model gave nothing usable. Provider errors propagate."""
     from assistant import conf
     from assistant.engine import _openai_post, _output_text
-    payload = {'hoy': local.strftime('%A %Y-%m-%d'), 'idioma': 'português' if lang == 'pt' else 'español',
+    payload = {'hoy': local.strftime('%A %Y-%m-%d'), 'idioma': {'pt': 'português', 'en': 'English'}.get(lang, 'español'),
                'datos': bundle}
     data = _openai_post({
         'model': conf.get('GMAIL_PILOT_MODEL'),

@@ -44,6 +44,9 @@ OFFERS_SINCE = datetime(2026, 12, 11, 14, 0, tzinfo=dt_timezone.utc)
 TRIES = 3                     # failed writes in a morning before the Gmail counts take over again
 RUN_SECONDS = 25 * 60
 TITLE = 'Tu día · Confío IA'
+# The push says it in the language the message is written in.
+TITLES = {'en': 'Your day · Confío IA', 'pt': 'Seu dia · Confío IA'}
+LANGUAGE_NAMES = {'pt': 'português', 'en': 'English'}
 PUSH_TYPE = 'assistant_daily'
 
 INSTRUCTIONS = (
@@ -106,7 +109,9 @@ def _lang(user) -> str:
         # As suggestions.person_language: a tapped chip is not their words, and "oi", "pix" or a number say no
         # language, so then the country decides.
         if said and _language_of(said[:5]):
-            return 'pt' if language(said[:5]) == 'pt' else 'es'
+            # Joseph writes in English and got «Tu día» in Spanish (2026-12-14).
+            found = language(said[:5])
+            return found if found in ('pt', 'en') else 'es'
         from security.geo import country_of
         return 'pt' if (country_of(user) or '').upper() == 'BR' else 'es'
     except Exception:  # noqa: BLE001
@@ -527,7 +532,7 @@ def write(bundle, lang, local) -> dict:
     from . import conf
     from .engine import _openai_post, _output_text
     from .gmail import text
-    payload = {'hoy': local.strftime('%A %Y-%m-%d %H:%M'), 'idioma': 'português' if lang == 'pt' else 'español',
+    payload = {'hoy': local.strftime('%A %Y-%m-%d %H:%M'), 'idioma': LANGUAGE_NAMES.get(lang, 'español'),
                'datos': bundle}
     properties = {'contar': {'type': 'boolean'}, 'push': {'type': 'string'}, 'mensaje': {'type': 'string'}}
     data = _openai_post({
@@ -715,12 +720,12 @@ def send(user, now) -> str:
     return 'sent'
 
 
-def _push(user, words, marks=None):
+def _push(user, words, marks=None, lang=None):
     """Marked like the brief: a WhatsApp unlink or a Gmail disconnect erases it from the list too."""
     try:
         from notifications.models import NotificationType
         from notifications.utils import create_notification
-        create_notification(user=user, notification_type=NotificationType.SYSTEM, title=TITLE, message=words,
+        create_notification(user=user, notification_type=NotificationType.SYSTEM, title=TITLES.get(lang or _lang(user), TITLE), message=words,
                             data={'type': PUSH_TYPE, **(marks or {})})
     except SoftTimeLimitExceeded:
         raise

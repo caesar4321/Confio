@@ -885,6 +885,7 @@ def portfolio_data(viewer: Viewer):
     # Old cUSD lives on Algorand: told "tus saldos aparecen en US$0" while
     # Home showed US$18,53 of it (2026-11-04). Same cached read as Home.
     result.update(_legacy_cusd(viewer.account) or {})
+    result.update(_confio_holdings(viewer))
     # Only full months the account existed: a month before it opened is not
     # a month of $0 spending.
     opened = getattr(viewer.account, 'created_at', None)
@@ -920,6 +921,61 @@ def portfolio_data(viewer: Viewer):
         result['nota'] += (' Todavía no tiene un mes completo de gastos: no menciones sus gastos ni cuánto '
                            'dejar disponible; explica sus opciones.')
     return result
+
+
+def _confio_holdings(viewer):
+    """$CONFIO the way Home counts it (users/schema.resolve_my_confio_breakdown: free in the wallet, presale still
+    locked, bonuses earned) and its dollar value at the presale price, which Home adds to the total. Francisco asked
+    why his Bs 312,81 kept going down and was shown only his US$6,21 Cuenta inteligente: US$20 of it was locked
+    presale $CONFIO (2026-12-15). Unreadable is "desconocido", never a 0 that hides money."""
+    try:
+        from blockchain.bsc_balance_service import BscBalanceService, to_amount
+        from presale.price_utils import get_confio_current_price
+
+        address = getattr(viewer.account, 'bsc_address', '') or ''
+        available = Decimal(0)
+        if address:
+            raw = BscBalanceService.balances_raw(address)
+            if raw.get('CONFIO_BSC') is None:  # missing = unread (balances_raw), never a 0
+                raise LookupError('CONFIO_BSC unread')
+            available = to_amount(raw['CONFIO_BSC'])
+        locked = earned = Decimal(0)
+        if viewer.account_type != 'business':  # presale and bonuses are the person's, never a business's
+            from achievements.models import ConfioRewardBalance
+            from presale.schema import presale_onchain_info
+            from users.schema import _referral_reward_totals
+
+            onchain = presale_onchain_info(viewer.user)
+            if onchain:
+                locked = max(Decimal(str(onchain.purchased or 0)) - Decimal(str(onchain.claimed or 0)), Decimal(0))
+            earned = _referral_reward_totals(viewer.user)[1]
+            balance = ConfioRewardBalance.objects.filter(user=viewer.user).first()
+            if balance and balance.total_locked:
+                earned += Decimal(balance.total_locked)
+        total = available + locked + earned
+        if not total:
+            return {}
+        price = Decimal(get_confio_current_price())
+    except Exception:  # noqa: BLE001
+        logger.warning('[assistant] $CONFIO holdings unreadable for user %s', getattr(viewer.user, 'id', None),
+                       exc_info=True)
+        return {'confio_tokens': 'desconocido'}
+    tokens = lambda value: format(value.quantize(Decimal('0.01'), rounding=ROUND_DOWN), 'f')
+    out = {'confio_tokens_total': tokens(total), 'confio_precio_preventa_usd': str(price),
+           'confio_valor_usd': _usd((total * price).quantize(Decimal('0.01'), rounding=ROUND_DOWN))}
+    if available:
+        out['confio_tokens_disponibles'] = tokens(available)
+    if locked:
+        out['confio_tokens_preventa_bloqueados'] = tokens(locked)
+    if earned:
+        out['confio_tokens_bonos'] = tokens(earned)
+    out['confio_nota'] = (
+        'El total de Inicio suma todo lo suyo: saldo, inversiones, Cuenta inteligente y estos $CONFIO valorados al '
+        'precio de la preventa. Si lo ve en su moneda local, se convierte con un tipo de cambio de referencia que '
+        'cambia cada día, así que ese total sube o baja aunque sus dólares no cambien. Cuando pregunte por qué baja o '
+        'cuánto tiene en total, incluye sus $CONFIO con su valor en dólares; no los presentes como dinero que puede '
+        'gastar, y los de la preventa siguen bloqueados.')
+    return out
 
 
 def _stock_totals(rows, unpriced=0):
