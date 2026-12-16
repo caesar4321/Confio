@@ -2360,6 +2360,17 @@ class Toolbelt:
                      'nota': 'No se abrió nada: quedó una tarjeta bajo tu respuesta. Dile que la toque para abrirla.'}
         if destination in FALLBACKS:
             action['target'] = destination
+        if destination == 'comprar':
+            from .comprar import for_sale_count
+            count = for_sale_count(self.viewer.user) if self.viewer.user is not None else None
+            if count is not None:
+                reply['productos_a_la_venta_en_su_pais'] = count
+            if count == 0:
+                reply['nota_comprar'] = (
+                    'Todavía no hay productos a la venta en su país: no digas que hay vendedores o productos de su '
+                    'ciudad. Dile que Comprar recién empieza ahí'
+                    + (' y que, si quiere vender algo, puede abrir su propia tienda en Mi tienda.'
+                       if 'my_store' in self.destinations else '.'))
         if destination == 'pay_qr' and self._pay_rails_offered():
             from . import pay_rails
             note = pay_rails.scanner_note(self.viewer, self)

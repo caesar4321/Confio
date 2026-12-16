@@ -23,8 +23,9 @@ DESTINATIONS = {
     'presale': 'Preventa de $CONFIO.',
     'discover': 'Comunidad (dentro de Invertir): lo que comparten otros miembros sobre su dinero.',
     'community': 'Comunidad (dentro de Invertir): lo que comparten otros miembros sobre recargas, retiros e inversiones.',
-    'comprar': ('Comprar: el mercado de Confío, productos de vendedores verificados de tu ciudad, con pago protegido y '
-                'envío por Yango. No es para tiendas en línea (Amazon, Mercado Libre…).'),
+    'comprar': ('Comprar: el mercado de Confío, productos de vendedores verificados de su país, con pago protegido. '
+                'No es para tiendas en línea (Amazon, Mercado Libre…). Cuántos productos hay a la venta para la '
+                'persona lo dice la respuesta al abrirlo: no describas lo que hay sin ese dato.'),
     'my_store': 'Mi tienda: abrir tu tienda en Comprar y publicar productos (cuenta personal verificada).',
     'market_orders': 'Mis compras y ventas en Comprar.',
     'profile': 'Perfil y configuración.',

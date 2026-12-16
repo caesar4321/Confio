@@ -122,6 +122,25 @@ def find_products(user, asked):
     return list(query.order_by('-updated_at', 'pk')[:20])
 
 
+def for_sale_count(user):
+    """How many listings the person could buy in their country right now (as
+    find_products, any title), or None when it can't be read. Comprar sold one
+    product in all (2026-12-16) while the chat described local sellers in
+    Paraguay."""
+    from marketplace.models import Product
+    from security.geo import country_of
+    try:
+        country = (country_of(user) or '').strip().upper()
+        if not country:
+            return None
+        return Product.objects.filter(
+            status='active', deleted_at__isnull=True, stock__gt=0, store__status='active',
+            store__deleted_at__isnull=True, store__country_code=country).exclude(store__owner=user).count()
+    except Exception:  # noqa: BLE001 - unknown is said as unknown, never as empty
+        logger.warning('Confio Assistant: Comprar stock unavailable', exc_info=True)
+        return None
+
+
 def _named(texts, product):
     """The person typed a word of this product's title (the model never picks it)."""
     own = set(_words(product.title))

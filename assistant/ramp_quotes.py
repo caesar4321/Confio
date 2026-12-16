@@ -30,18 +30,20 @@ SPEC = {
         'moneda local), con el tipo de cambio, cada costo y cuánto llega, igual que la app antes de confirmar. '
         'Úsala cuando pregunte a cuánto le cambian, cuánto le cobran o cuánto le llega por recargar o retirar '
         'un monto; si no dijo el monto, pregúntalo antes de llamarla. direction: "recargar" o "retirar". amount: en una recarga, en su moneda local; en un retiro, '
-        'en dólares. currency: código ISO de la moneda local (BOB, BRL, COP…); null = la de su país. method: el '
+        'en dólares. llegar_usd: solo en una recarga en la que pide cuánto tiene que pagar para que le lleguen X '
+        'dólares ("¿cuántos pesos para tener 200 dólares?"): X, con amount null; si no, null. currency: código ISO de la moneda local (BOB, BRL, COP…); null = la de su país. method: el '
         'medio que nombró ("Pix", "PSE", "Nequi", "transferencia"…), o null.'
     ),
     'parameters': {
         'type': 'object',
         'properties': {
             'direction': {'type': 'string', 'enum': ['recargar', 'retirar']},
-            'amount': {'type': 'number'},
+            'amount': {'type': ['number', 'null']},
+            'llegar_usd': {'type': ['number', 'null']},
             'currency': {'type': ['string', 'null']},
             'method': {'type': ['string', 'null']},
         },
-        'required': ['direction', 'amount', 'currency', 'method'],
+        'required': ['direction', 'amount', 'llegar_usd', 'currency', 'method'],
         'additionalProperties': False,
     },
     'strict': True,
@@ -249,7 +251,7 @@ def _koywe(viewer, direction, amount, code, wanted):
         out['comision_de_confio'] = f'{_usd(quote.confio_fee_amount)} ({percent}%)'
     if top_up:
         out.update(medio=method.get('display_name') or method['code'], pagas=_local(paid, code),
-                   recibes_en_tu_saldo=_usd(received, down=True))
+                   recibes_en_tu_saldo=_usd(received, down=True), _recibe=received)
         if wanted and not named:
             out['medio_pedido'] = f'"{wanted}" no aparece entre los medios de esta vía: la cotización es con {out["medio"]}.'
         others = [m.get('display_name') or m['code'] for m in methods if m is not method]
@@ -357,6 +359,7 @@ def _local_account(viewer, amount, code):
         'depositas': _local(quote['source_amount'], code),
         'tipo_de_cambio_del_proveedor': _rate(quote['rate'], code),
         'recibes_en_tu_saldo_al_menos': _usd(arrives, down=True),
+        '_recibe': Decimal(str(arrives)),
         'nota_minimo': ('Es lo mínimo garantizado: suele llegar un poco más, porque el cambio y el puente entre '
                         'redes se cotizan con un margen de seguridad.'),
     }
@@ -420,10 +423,10 @@ def _wrong_unit(texts, direction, amount, code):
     return ''
 
 
-def data(viewer, direction, amount, currency=None, method=None, texts=None):
+def data(viewer, direction, amount=None, currency=None, method=None, texts=None, llegar_usd=None):
     """One answer per question per turn: each quote is several provider calls,
     and the model may ask again for the same figures."""
-    key = (direction, str(amount), (currency or '').upper(), (method or '').lower())
+    key = (direction, str(amount), str(llegar_usd), (currency or '').upper(), (method or '').lower())
     memo = getattr(viewer, '_ramp_quotes', None)
     if memo is None:
         memo = {}
@@ -432,15 +435,136 @@ def data(viewer, direction, amount, currency=None, method=None, texts=None):
         except Exception:  # noqa: BLE001 - a viewer that cannot hold it just asks again
             pass
     if key not in memo:
-        memo[key] = _data(viewer, direction, amount, currency, method, texts)
+        memo[key] = _public(_data(viewer, direction, amount, currency, method, texts, llegar_usd))
     return memo[key]
 
 
-def _data(viewer, direction, amount, currency=None, method=None, texts=None):
+def _public(result):
+    """The raw figures the solver reads never reach the model."""
+    for quote in result.get('cotizaciones') or ():
+        for name in [k for k in quote if k.startswith('_')]:
+            quote.pop(name)
+    return result
+
+
+# "¿Cuántos pesos para que me lleguen 200 dólares?" (Daniel, 2026-12-16: the chat
+# could only ask him for a peso amount). The local amount is solved from the
+# provider's own quotes, never from Home's reference rate: the rate only seeds
+# the first guess.
+MAX_SOLVE_QUOTES = 4
+TARGET_NOTE = ('Es lo que pagarías en tu moneda para que lleguen al menos {target} con la cotización de ahora, '
+               'redondeado hacia arriba: puede llegar un poco más. Cambia con el mercado; la app muestra el monto '
+               'exacto antes de confirmar. Da el monto a pagar y lo que llega tal como vienen.')
+
+
+def _round_up(value):
+    """Up to a readable figure: 1.394 → 1.400, 287.432 → 288.000. Never down,
+    so the dollars that arrive stay at or above the target."""
+    value = Decimal(value)
+    if value <= 0:
+        return Decimal(0)
+    digits = len(str(int(value)))
+    step = Decimal(10) ** max(0, digits - 3)
+    return (value / step).to_integral_value(rounding='ROUND_CEILING') * step
+
+
+def _seed_rate(code):
+    from exchange_rates.services import exchange_rate_service
+    for kind in ('parallel', 'average', 'official'):
+        row = exchange_rate_service.get_current_rate_row(code, 'USD', kind)
+        if row and row.rate and row.rate > 0:
+            return Decimal(str(row.rate))
+    return None
+
+
+def _solve(route, target, rate):
+    """The smallest quoted local amount whose dollars reach `target`, from at
+    most MAX_SOLVE_QUOTES quotes of one route (received ≈ a·paid − fixed fee:
+    a secant step lands on it). A refusal is returned as it came."""
+    seen = {}
+
+    def ask(paid):
+        paid = _round_up(paid)
+        if paid not in seen:
+            seen[paid] = route(paid)
+        return paid, seen[paid]
+
+    def refused(q):
+        return not q or not q.get('disponible') or not q.get('_recibe')
+
+    paid, quote = ask(target * rate * Decimal('1.03'))
+    if refused(quote) and str((quote or {}).get('motivo', '')).startswith('El monto supera el máximo'):
+        # A stale reference rate can overshoot the provider's maximum: one step down.
+        paid, quote = ask(paid * Decimal('0.75'))
+    previous = None
+    for _ in range(MAX_SOLVE_QUOTES):
+        if len(seen) >= MAX_SOLVE_QUOTES or refused(quote):
+            break
+        got = quote['_recibe']
+        if previous is not None and previous[1] != got:
+            slope = (got - previous[1]) / (paid - previous[0])
+        else:
+            slope = got / paid
+        if slope <= 0:
+            break
+        step = paid + (target - got) / slope
+        if got < target:
+            step = max(step, paid * Decimal('1.002'))  # always upward when short
+        new_paid, new_quote = ask(step)
+        if new_paid == paid:
+            break
+        previous = (paid, got)
+        paid, quote = new_paid, new_quote
+    # The cheapest quoted amount that reaches the target, even when a later step
+    # was refused (below the minimum, a provider hiccup).
+    usable = [(p, q) for p, q in seen.items() if not refused(q)]
+    reaching = [(p, q) for p, q in usable if q['_recibe'] >= target]
+    if reaching:
+        paid, quote = min(reaching, key=lambda item: item[0])
+        return dict(quote, para_que_lleguen=_usd(target), nota_objetivo=TARGET_NOTE.format(target=_usd(target)))
+    if not usable:
+        return quote
+    # Nothing reached it: the closest below, never labelled as reaching.
+    paid, quote = max(usable, key=lambda item: item[1]['_recibe'])
+    return dict(quote, nota_objetivo=(f'Con este monto no llegan {_usd(target)}: di lo que pagaría y lo que llega, '
+                                      'y que la app muestra el monto exacto antes de confirmar.'))
+
+
+def _target_data(viewer, target, code, method):
+    rate = _seed_rate(code)
+    if rate is None:
+        return {'disponible': False, 'motivo': 'Dime cuánto quieres pagar en tu moneda y te lo cotizo.'}
+    quotes = []
+    if _active_local(viewer, code) is not None:
+        own = _solve(lambda paid: _local_account(viewer, paid, code), target, rate)
+        if own:
+            quotes.append(own)
+    koywe = _solve(lambda paid: _koywe(viewer, 'recargar', paid, code, method), target, rate)
+    if koywe:
+        quotes.append(koywe)
+    if not quotes:
+        return {'disponible': False,
+                'motivo': 'No hay una vía con cotización para esa moneda aquí. Usa lo que dicen las respuestas aprobadas.'}
+    return {'disponible': any(q.get('disponible') for q in quotes), 'cotizaciones': quotes, 'nota': NOTE}
+
+
+def _data(viewer, direction, amount, currency=None, method=None, texts=None, llegar_usd=None):
     if viewer.is_employee:
         return {'disponible': False, 'motivo': 'Las recargas y los retiros los hace el dueño del negocio.'}
     if direction not in ('recargar', 'retirar'):
         return {'disponible': False, 'motivo': 'Dime si es una recarga o un retiro.'}
+    target = _amount(llegar_usd)
+    if target is not None and direction == 'recargar':
+        code = _currency(viewer, currency)
+        if not code:
+            return {'disponible': False, 'motivo': 'Dime en qué moneda local.'}
+        from .topup_limits import _written
+        if texts and _written(texts, target, code) == 'local':
+            from .engine import CURRENCY_NAMES_ES
+            return {'disponible': False,
+                    'motivo': (f'Ese número lo escribió en {CURRENCY_NAMES_ES.get(code, code)}, no en dólares: '
+                               'cotízalo con amount.')}
+        return _target_data(viewer, target, code, method)
     value = _amount(amount)
     if value is None:
         return {'disponible': False, 'motivo': 'Dime el monto.'}
