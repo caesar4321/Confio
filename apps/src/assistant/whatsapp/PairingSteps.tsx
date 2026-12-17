@@ -1,5 +1,5 @@
-// The way to WhatsApp's code screen. People opened WhatsApp and never found it (2026-12: 10 of 14 pairings ended
-// with no code typed), so the way WhatsApp itself recommends goes first: its own notice, then the menus.
+// The way to WhatsApp's code screen. People opened WhatsApp and never found it, so the way WhatsApp itself
+// recommends goes first: its own notice, then the menus.
 import React from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
