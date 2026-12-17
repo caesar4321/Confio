@@ -462,7 +462,7 @@ it('a CAPTCHA is passed by the person on the store\'s own page, and the assistan
   const tree = await mount();
   expect(mockMutate).not.toHaveBeenCalled();   // the browser is shown only when they ask for it
   mockMutate.mockResolvedValue({ data: { openAgentLiveView: LIVE } });
-  await act(async () => { labelled(tree, 'Abrir la tienda').props.onPress(); });
+  await act(async () => { labelled(tree, 'Abrir el sitio').props.onPress(); });
   expect(web(tree).props.source.uri).toBe(LIVE.url);
   expect(texts(tree)).toContain('www.amazon.com.mx');
   // Nothing but that screen loads in it.
@@ -481,7 +481,7 @@ it('the store screen that cannot open says so and can be asked for again; anothe
   mockTask = task(CAPTCHA);
   const tree = await mount();
   mockMutate.mockResolvedValue({ data: { openAgentLiveView: { success: false, errors: ['Esta compra ya no está esperando.'] } } });
-  await act(async () => { labelled(tree, 'Abrir la tienda').props.onPress(); });
+  await act(async () => { labelled(tree, 'Abrir el sitio').props.onPress(); });
   expect(texts(tree)).toContain('Esta compra ya no está esperando.');
   expect(labelled(tree, 'Ya está').props.disabled).toBe(true);
   mockMutate.mockResolvedValue({ data: { openAgentLiveView: { ...LIVE, host: 'other.example' } } });
@@ -491,6 +491,6 @@ it('the store screen that cannot open says so and can be asked for again; anothe
   await act(async () => { jest.advanceTimersByTime(2600); });
   mockTask = task(CAPTCHA);
   await act(async () => { jest.advanceTimersByTime(2600); });
-  expect(labelled(tree, 'Abrir la tienda')).toBeTruthy();
+  expect(labelled(tree, 'Abrir el sitio')).toBeTruthy();
   expect(labelled(tree, 'Cerrar')).toBeUndefined();
 });

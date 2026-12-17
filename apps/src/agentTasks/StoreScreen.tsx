@@ -15,7 +15,7 @@ import { allowedInLiveView, allowedSubframe } from './helpers';
 
 // Mutations have no timeout of their own.
 const OPEN_DEADLINE_MS = 25_000;
-const FAILED = 'No pude abrir la pantalla de la tienda. Inténtalo de nuevo.';
+const FAILED = 'No pude abrir la pantalla. Inténtalo de nuevo.';
 
 export function StoreScreen({ taskId, site, message, sending, error, onDone, onClose }: {
   taskId: string; site: string; message: string; sending: boolean; error?: string | null;
@@ -67,7 +67,7 @@ export function StoreScreen({ taskId, site, message, sending, error, onDone, onC
 
   const lost = () => {
     setView(null);
-    setFailed('La pantalla de la tienda se cerró.');
+    setFailed('La pantalla se cerró.');
   };
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>

@@ -231,7 +231,7 @@ export function PurchaseCard({ taskId, onStores, onOpen }: {
       {/* The store asks to prove a person is there: they do it on its own page, live, and the assistant goes on.
           Loaded only for this card (it needs the WebView). */}
       {captcha ? (
-        <Button title="Abrir la tienda" onPress={() => { setNote(null); setStoreOpen(true); }} />
+        <Button title="Abrir el sitio" onPress={() => { setNote(null); setStoreOpen(true); }} />
       ) : null}
       {captcha && storeOpen ? (() => {
         const { StoreScreen } = require('./StoreScreen');

@@ -470,10 +470,12 @@ class Step:
                 return self.stop('cannot_do')  # its home keeps sending us away
             browser.goto(f'https://{task.site}/')
             return self.remember('left the store', 'back to its home page')
-        if guard.blocked(seen):
-            return self.stop('blocked')
+        # Whatever the task (a purchase, an order, a booking, a document) and before any model reads the page. A site
+        # that says "access denied" and still shows a CAPTCHA asks for a person: it refuses only when it shows none.
         if needed == 'captcha':
             return self.await_captcha()
+        if guard.blocked(seen):
+            return self.stop('blocked')
         if needed == 'login':
             done = operate.sign_in(self, browser, reader, seen)
             if done is not operate.NOT_A_FORM:

@@ -453,6 +453,27 @@ class HandOverTests(StepBase):
         # They passed it: the agent goes on from that page.
         self.assertEqual(service.resume(self.account, self.user, task.internal_id).state, 'working')
 
+    def test_on_any_site_and_task_a_captcha_is_the_persons_before_any_model_reads_the_page(self):
+        readers = [self.patch(f'agent_tasks.agent.{name}') for name in ('operate', 'manage', 'reserve', 'report')]
+        for kind, phase in (('buy', ''), ('buy', 'ordering'), ('buy', 'ordered'), ('manage', ''), ('reserve', ''),
+                            ('reserve', 'ordered'), ('buy', 'report')):
+            # A page that also says it is denied still asks for a person while it shows the CAPTCHA.
+            for text in ('Comprueba que eres una persona', 'Access denied'):
+                with self.subTest(kind=kind, phase=phase, text=text):
+                    task = self.make_task(kind=kind, phase=phase, shows_screen=True, history=looked())
+                    task = self.step(task, snap(text, captcha=True))
+                    self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
+                    AgentTask.objects.filter(pk=task.pk).update(state='cancelled')
+        for reader in [self.decide, *readers]:
+            reader.assert_not_called()
+
+    def test_on_the_stores_payment_house_the_model_that_sees_the_page_names_the_captcha(self):
+        # A payment code may be beside its box: an order already placed is never held for one nobody needs.
+        self.patch('agent_tasks.agent.operate', return_value=('captcha', {}))
+        task = self.make_task(phase='ordering', shows_screen=True, history=looked())
+        task = self.step(task, snap(captcha=True, url='https://www.mercadopago.com.br/checkout/v1'))
+        self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
+
     def test_a_store_that_asks_again_and_again_is_told_as_it_is(self):
         task = self.step(self.make_task(shows_screen=True, history=looked(), counts={
             'asked_captcha': runner.MAX_CAPTCHA_ASKS}), snap(captcha=True))
