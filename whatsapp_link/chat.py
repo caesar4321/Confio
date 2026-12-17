@@ -32,8 +32,10 @@ KIND_WORDS = {
 }
 
 
-def _post(user, body, tag, actions=(), quotes=None, extra=None):
-    """A Confío IA message in the person's own thread (their personal account), once per tag."""
+def _post(user, body, tag, actions=(), quotes=None, extra=None, theirs=True):
+    """A Confío IA message in the person's own thread (their personal account), once per tag. `theirs`: it tells
+    something of their WhatsApp, so it goes when they unlink and the chat model never reads it
+    (assistant.service); False only for our own fixed words."""
     from assistant.service import lock_user
     from inbox.models import SupportMessage
     from inbox.schema import get_or_create_support_conversation
@@ -50,7 +52,7 @@ def _post(user, body, tag, actions=(), quotes=None, extra=None):
             return existing
         message = SupportMessage.objects.create(
             conversation=conversation, sender_type='AGENT', message_type='TEXT', body=body,
-            metadata={'ai': True, 'notice': tag, 'whatsapp': True, 'actions': list(actions),
+            metadata={'ai': True, 'notice': tag, **({'whatsapp': True} if theirs else {}), 'actions': list(actions),
                       **({'quotes': quotes} if quotes else {}), **(extra or {})})
         conversation.last_message_at = message.created_at
         conversation.save(update_fields=['last_message_at', 'updated_at'])
@@ -283,6 +285,30 @@ def erase(user):
                 body=READ_ERASED, metadata={'ai': True, 'actions': [], 'whatsapp_erased': True})
     except Exception as exc:  # noqa: BLE001 - retried by the next unlink path; logged by type only
         logger.error('WhatsApp chat posts not erased: %s', type(exc).__name__)
+
+
+PAIRING_ENDED = (
+    'El código de WhatsApp venció antes de que se vinculara. Pasa seguido: lo difícil es encontrar dónde escribirlo.\n\n'
+    'Cuando pidas otro código en Confío, WhatsApp te manda un aviso al teléfono: «Ingresa el código». Tócalo, '
+    'confirma el dispositivo (Confío aparece como «Chrome») y escribe ahí el código.\n\n'
+    'Si no te llega el aviso, en WhatsApp: en Android toca los tres puntos ⋮ de arriba, en iPhone entra en «Ajustes» o '
+    '«Configuración». Luego «Dispositivos vinculados» → «Vincular un dispositivo» → «Vincular con el número de '
+    'teléfono», que está debajo de la cámara.\n\n'
+    'Para intentarlo otra vez, toca «WhatsApp, correo y calendario» aquí en Confío IA. ¿Dónde te quedaste? Dime qué '
+    'ves y te ayudo.')
+PAIRING_ENDED_PUSH = 'Tu WhatsApp no llegó a vincularse. Te dejé cómo hacerlo en Confío IA.'
+
+
+def pairing_ended(link):
+    """The code lapsed with no link (2026-12: most people never found where to type it): the assistant says how,
+    once a day. Our own words only, so the assistant reads them back when she answers where she got stuck. True
+    when it was posted now."""
+    from inbox.models import SupportMessage
+    tag = f'whatsapp-pairing-ended:{link.user_id}:{timezone.localdate().isoformat()}'
+    if SupportMessage.objects.filter(conversation__user=link.user, metadata__notice=tag).exists():
+        return False
+    return _post(link.user, PAIRING_ENDED, tag, [{'type': 'whatsapp_link', 'target': 'retry',
+                                                  'label': 'Intentar otra vez'}], theirs=False) is not None
 
 
 READ_ERASED = 'Borré esta respuesta porque hablaba de tus mensajes de WhatsApp y lo desvinculaste.'

@@ -16,6 +16,8 @@ export type WhatsAppSession = {
   reads: number;
   /** Empty answers in a row while it is on its way: one server hiccup is not "no sé si salió". */
   missing: number;
+  /** The pairing code they copied: back from WhatsApp, a code that changed meanwhile is told. */
+  copiedCode: string | null;
 };
 
 export const SENT_GRACE_MS = 90_000;  // after the send request settled (or timed out, SEND_TIMEOUT_MS)
@@ -26,7 +28,7 @@ const sessions = new Map<string, WhatsAppSession>();
 export function whatsAppSession(userId: string): WhatsAppSession {
   let session = sessions.get(userId);
   if (!session) {
-    session = { open: false, replyingId: null, body: '', draft: null, tapped: null, missing: 0, reads: 0 };
+    session = { open: false, replyingId: null, body: '', draft: null, tapped: null, missing: 0, reads: 0, copiedCode: null };
     sessions.set(userId, session);
   }
   return session;

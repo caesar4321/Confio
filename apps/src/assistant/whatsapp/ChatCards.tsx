@@ -13,7 +13,9 @@ import {
   GET_WHATSAPP, GET_WHATSAPP_DRAFT, PREPARE_WHATSAPP_REPLY, SEND_WHATSAPP_DRAFT, type WhatsAppDraft, type WhatsAppNotice,
 } from './api';
 import { NOTICE_LABELS, draftView, mergeDraft } from './rules';
-import { openWhatsAppFromNotification } from '../connections/store';
+import { openConnections, openWhatsAppFromNotification, type Where } from '../connections/store';
+import { useViewer } from '../connections/useConnections';
+import { whatsAppSession } from './session';
 
 export type ChatAction = { type: string; target?: string | null; label?: string | null };
 
@@ -182,6 +184,33 @@ export function WhatsAppConsentChip({ actions }: { actions: ChatAction[] }) {
     >
       <Icon name="file-text" size={16} color={colors.white} />
       <Text style={styles.sendText}>Revisar</Text>
+    </Pressable>
+  );
+}
+
+/** The code ended with no link (whatsapp_link/chat.pairing_ended): opens the WhatsApp screen to try again. */
+export function WhatsAppLinkChip({ actions, where }: { actions: ChatAction[]; where: Where }) {
+  const action = actions.find((a) => a.type === 'whatsapp_link');
+  return action ? <LinkAgain label={action.label || 'Intentar otra vez'} where={where} /> : null;
+}
+
+function LinkAgain({ label, where }: { label: string; where: Where }) {
+  const userId = useViewer();
+  if (!userId) {
+    return null;
+  }
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.send, styles.consent, pressed && styles.pressed]}
+      onPress={() => {
+        // Over the place it was tapped from: Inicio's screen cannot open above the floating box.
+        whatsAppSession(userId).open = true;
+        openConnections(userId, where);
+      }}
+      accessibilityRole="button"
+    >
+      <Icon name="refresh-cw" size={16} color={colors.white} />
+      <Text style={styles.sendText}>{label}</Text>
     </Pressable>
   );
 }

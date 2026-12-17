@@ -87,17 +87,53 @@ it('pairing: the code, copied as WhatsApp takes it, and the steps', async () => 
   expect(words()).toContain('Código A B C D E F G H');  // one cell per character, read out one by one
   expect(words()).toContain('Vincular con el número de teléfono');
   mockFunnel.mockClear();
-  await press('Copiar código');
+  await press('Solo copiar');
   expect(mockSetString).toHaveBeenCalledWith('ABCDEFGH');
   const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
-  await press('Abrir WhatsApp');
+  mockSetString.mockClear();
+  await press('Copiar y abrir WhatsApp');
+  expect(mockSetString).toHaveBeenCalledWith('ABCDEFGH');
   expect(openURL).toHaveBeenCalledWith('whatsapp://');
   openURL.mockRestore();
   // Where people stop on the way to a link: only the step is sent, never the code.
   expect(mockFunnel.mock.calls).toEqual([
     ['whatsapp_link_funnel', { stage: 'code_copied' }],
+    ['whatsapp_link_funnel', { stage: 'code_copied' }],
     ['whatsapp_link_funnel', { stage: 'whatsapp_opened' }],
   ]);
+});
+
+it('pairing: WhatsApp\'s own notice first, then the menus of this phone', () => {
+  const { Platform } = require('react-native');
+  const os = Platform.OS;
+  mockLink = link({ state: 'pairing', code: 'ABCD-EFGH' });
+  try {
+    Platform.OS = 'android';
+    const android = open().words();
+    expect(android.indexOf('Toca el aviso de WhatsApp')).toBeGreaterThan(-1);
+    expect(android.indexOf('Toca el aviso de WhatsApp')).toBeLessThan(android.indexOf('¿No te llegó el aviso?'));
+    expect(android).toContain('tres puntos');
+    Platform.OS = 'ios';
+    expect(open().words()).toContain('Ajustes');
+  } finally {
+    Platform.OS = os;
+  }
+});
+
+it('pairing: a code that changed after it was copied says so, until the new one is copied', async () => {
+  mockLink = link({ state: 'pairing', code: 'ABCD-EFGH' });
+  const before = open();
+  expect(before.words()).not.toContain('El código cambió');
+  await before.press('Solo copiar');
+  // The app lock drops the sheet while they are in WhatsApp: it comes back as a new one.
+  act(() => before.tree.unmount());
+  mounted.splice(0);
+  mockLink = link({ state: 'pairing', code: 'WXYZ-1234' });
+  const { words, press } = open();
+  expect(words()).toContain('El código cambió');
+  await press('Solo copiar');
+  expect(mockSetString).toHaveBeenLastCalledWith('WXYZ1234');
+  expect(words()).not.toContain('El código cambió');
 });
 
 it('pairing: Android starts WhatsApp as its icon does, and says so when it could not be opened', async () => {
@@ -110,13 +146,13 @@ it('pairing: Android starts WhatsApp as its icon does, and says so when it could
   try {
     mockLink = link({ state: 'pairing', code: 'ABCD-EFGH' });
     const { words, press } = open();
-    await press('Abrir WhatsApp');
+    await press('Copiar y abrir WhatsApp');
     expect(launch).toHaveBeenCalledWith(['com.whatsapp', 'com.whatsapp.w4b']);
     expect(openURL).not.toHaveBeenCalled();
     expect(words()).not.toContain('No pude abrir WhatsApp');
     // No WhatsApp found and the link unanswered: the person is told, not left pressing.
     launch.mockResolvedValue(false);
-    await press('Abrir WhatsApp');
+    await press('Copiar y abrir WhatsApp');
     expect(openURL).toHaveBeenCalledWith('whatsapp://');
     expect(words()).toContain('No pude abrir WhatsApp desde aquí');
   } finally {

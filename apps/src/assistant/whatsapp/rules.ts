@@ -130,10 +130,18 @@ export const initialOf = (name: string) => (name.match(/[\p{L}\p{N}]/u)?.[0] ?? 
 /** The 8 characters as WhatsApp takes them: "ABCD-EFGH" is copied as "ABCDEFGH". */
 export const codeForCopy = (code: string) => code.replace(/[^A-Z0-9]/gi, '').toUpperCase();
 
-export const PAIRING_STEPS = [
-  'Abre WhatsApp → Dispositivos vinculados',
-  'Vincular un dispositivo → «Vincular con el número de teléfono»',
-  'Escribe el código',
+// The names are the ones WhatsApp writes (faq.whatsapp.com/1324084875126592). It shows the device as "Chrome"
+// (whatsapp_bridge/pair.go displayName).
+export const NOTICE_STEPS = [
+  'Toca «Ingresa el código» en tus notificaciones',
+  'Confirma el dispositivo: Confío aparece como «Chrome»',
+  'Escribe el código de aquí arriba',
+];
+
+export const menuSteps = (os: string) => [
+  os === 'ios' ? 'En WhatsApp, entra en «Ajustes» o «Configuración»' : 'En WhatsApp, toca los tres puntos ⋮ de arriba',
+  '«Dispositivos vinculados» → «Vincular un dispositivo»',
+  'Toca «Vincular con el número de teléfono» y escribe el código',
 ];
 
 /** What a draft card says about where it goes and how it went. */

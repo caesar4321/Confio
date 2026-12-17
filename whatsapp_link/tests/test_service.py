@@ -312,6 +312,51 @@ class MessageTests(LinkTestBase):
         self.tasks.sync.apply_async.assert_called_once_with((link.pk,), countdown=0)
 
 
+class LapsedCodeTests(LinkTestBase):
+    """Most codes lapse with nothing typed in WhatsApp: the assistant says where it goes, once a day."""
+
+    def posts(self):
+        from inbox.models import SupportMessage
+        return SupportMessage.objects.filter(conversation__user=self.user,
+                                             metadata__notice__startswith='whatsapp-pairing-ended:')
+
+    def lapse(self):
+        link = service.start_link(self.user, f'+{PHONE}', CONSENT)
+        self.event(link, 'pair_timeout')
+        return link
+
+    def test_the_assistant_says_how_once_a_day_with_one_push(self):
+        from users.models import Account
+        Account.objects.get_or_create(user=self.user, account_type='personal', account_index=0)
+        self.lapse()
+        post = self.posts().get()
+        self.assertIn('«Ingresa el código»', post.body)
+        self.assertEqual([a['type'] for a in post.metadata['actions']], ['whatsapp_link'])
+        self.assertNotIn('whatsapp', post.metadata)  # the chat model reads it: assistant.service leaves those out
+        self.pushes.assert_called_once()
+        self.assertEqual(self.pushes.call_args.args[2], {'kind': 'messages'})
+        cache.clear()
+        self.lapse()
+        self.assertEqual(self.posts().count(), 1)
+        self.pushes.assert_called_once()
+
+    def test_nothing_is_said_when_it_ended_another_way_or_could_not_be_posted(self):
+        from users.models import Account
+        Account.objects.get_or_create(user=self.user, account_type='personal', account_index=0)
+        link = service.start_link(self.user, f'+{PHONE}', CONSENT)
+        self.event(link, 'pair_error')
+        cache.clear()
+        service.start_link(self.user, f'+{PHONE}', CONSENT)
+        service.unlink(self.user)
+        self.assertFalse(self.posts().exists())
+        cache.clear()
+        WhatsAppLink.objects.all().delete()
+        with mock.patch('whatsapp_link.chat._post', side_effect=RuntimeError('down')):
+            link = self.lapse()
+        self.assertEqual((link.state, link.reason), (WhatsAppLink.State.FAILED, 'timeout'))
+        self.pushes.assert_not_called()
+
+
 class FunnelTests(LinkTestBase):
     """Each step of a link leaves one row, with the step and nothing of the person's WhatsApp."""
 

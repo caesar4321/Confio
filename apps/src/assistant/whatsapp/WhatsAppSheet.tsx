@@ -2,7 +2,7 @@
 // Every message leaves only from "Enviar" on a card that shows the exact text and where it goes.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Animated, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View,
+  ActivityIndicator, Alert, Animated, AppState, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View,
 } from 'react-native';
 import { useApolloClient, type DocumentNode } from '@apollo/client';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -16,11 +16,12 @@ import { Text, TextInput } from '../../components/common/AppText';
 import { colors } from '../../config/theme';
 import { AnalyticsService } from '../../services/analyticsService';
 import { openWhatsApp } from './openWhatsApp';
+import { PairingSteps } from './PairingSteps';
 import { ACCEPT_WHATSAPP_CONSENT, REFRESH_WHATSAPP, START_WHATSAPP_LINK, UNLINK_WHATSAPP, WHATSAPP_CONSENT_VERSION } from './api';
 import {
-  CONSENT_DATA, CONSENT_POINTS, PAIRING_STEPS, checkedAgo, codeForCopy, consentText, validPhone,
+  CONSENT_DATA, CONSENT_POINTS, checkedAgo, codeForCopy, consentText, validPhone,
 } from './rules';
-import { forgetWhatsAppSession } from './session';
+import { forgetWhatsAppSession, whatsAppSession } from './session';
 import { useWhatsApp } from './useWhatsApp';
 import { CountryFlag } from '../../components/CountryFlag';
 import { RampCountryPicker } from '../../components/ramps/RampCountryPicker';
@@ -38,7 +39,8 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
   const { link, refetch } = useWhatsApp(userId, 'network-only', true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
+  // Kept outside: the app lock remounts this while they look for WhatsApp's code screen.
+  const [copied, setCopied] = useState<string | null>(() => whatsAppSession(userId).copiedCode);
   const [details, setDetails] = useState(false);
   // Typed by the person (sign-up proves no phone): a country, then the number. The last linked number (or the
   // account's) only fills it in to start with.
@@ -111,6 +113,20 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
       refetch().catch(() => undefined);
     }
   }, [client, refetch]);
+
+  // Back from WhatsApp: the code may have changed meanwhile, and the poll slept with the app.
+  const pairing = link?.state === 'pairing';
+  useEffect(() => {
+    if (!pairing) {
+      return undefined;
+    }
+    const back = AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        refetch().catch(() => undefined);
+      }
+    });
+    return () => back.remove();
+  }, [pairing, refetch]);
 
   // Opening asks for a fresh read of the chat list (the server decides if it is due).
   const linked = link?.state === 'linked';
@@ -237,6 +253,14 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
   if (link) {
     if (link.state === 'pairing') {
       const code = link.code;
+      const copy = () => {
+        if (code) {
+          Clipboard.setString(codeForCopy(code));
+          whatsAppSession(userId).copiedCode = code;
+          setCopied(code);  // a new code shows "Copiar" again
+          track('code_copied');
+        }
+      };
       hero = { title: code ? 'Escribe el código en WhatsApp' : 'Pidiendo tu código', chip: 'Paso 2 de 2' };
       content = code ? (
         <>
@@ -254,21 +278,20 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
                 </React.Fragment>
               ))}
             </View>
+            {copied && copied !== code ? (
+              <View style={styles.changed} accessibilityLiveRegion="polite">
+                <Icon name="refresh-cw" size={16} color={colors.primaryDeep} />
+                <Text style={styles.changedText}>El código cambió. El que copiaste ya no sirve: usa este.</Text>
+              </View>
+            ) : <Text style={styles.codeNote}>Cambia cada dos o tres minutos. Usa siempre el que ves aquí.</Text>}
+            {/* One under the other: side by side the first label does not fit a small phone. */}
             <View style={styles.row}>
               <Pill
-                label={copied === code ? 'Copiado' : 'Copiar código'}
-                icon={copied === code ? 'check' : 'copy'}
+                label="Copiar y abrir WhatsApp"
+                icon="external-link"
                 filled
                 onPress={() => {
-                  Clipboard.setString(codeForCopy(code));
-                  setCopied(code);  // a new code shows "Copiar código" again
-                  track('code_copied');
-                }}
-              />
-              <Pill
-                label="Abrir WhatsApp"
-                logo
-                onPress={() => {
+                  copy();
                   track('whatsapp_opened');
                   // A button that does nothing gets pressed again and again: say so when it could not open.
                   void openWhatsApp().then(opened => {
@@ -279,21 +302,18 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
                 }}
               />
             </View>
+            <View style={styles.row}>
+              <Pill
+                label={copied === code ? 'Copiado' : 'Solo copiar'}
+                icon={copied === code ? 'check' : 'copy'}
+                onPress={copy}
+              />
+            </View>
           </View>
-          <View style={styles.timeline}>
-            {PAIRING_STEPS.map((step, index) => (
-              <View key={step} style={styles.timelineRow}>
-                <View style={styles.timelineRail}>
-                  <View style={styles.stepNumber}><Text style={styles.stepNumberText}>{index + 1}</Text></View>
-                  {index < PAIRING_STEPS.length - 1 ? <View style={styles.railLine} /> : null}
-                </View>
-                <Text style={styles.stepText}>{step}</Text>
-              </View>
-            ))}
-          </View>
+          <PairingSteps />
           <View style={styles.waiting}>
             <Pulse />
-            <Text style={styles.waitingText}>Esperando que lo escribas. El código se renueva solo.</Text>
+            <Text style={styles.waitingText}>Esperando que lo escribas en WhatsApp.</Text>
           </View>
         </>
       ) : (
@@ -620,13 +640,9 @@ const styles = StyleSheet.create({
   },
   cellText: { fontSize: 24, fontWeight: '800', color: colors.primaryDeep },
   dash: { fontSize: 22, fontWeight: '700', color: colors.textSecondary },
-  timeline: { paddingHorizontal: 4 },
-  timelineRow: { flexDirection: 'row', gap: 12 },
-  timelineRail: { alignItems: 'center', width: 26 },
-  railLine: { flex: 1, width: 2, minHeight: 14, backgroundColor: colors.primaryMuted, marginVertical: 2 },
-  stepNumber: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.successText, alignItems: 'center', justifyContent: 'center' },
-  stepNumberText: { color: colors.white, fontSize: 13, fontWeight: '800' },
-  stepText: { flex: 1, fontSize: 15, color: colors.textFlat, paddingTop: 3, paddingBottom: 14, lineHeight: 20 },
+  codeNote: { fontSize: 13, color: colors.textSecondary, textAlign: 'center' },
+  changed: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, backgroundColor: colors.mint, padding: 12 },
+  changedText: { flex: 1, fontSize: 14, fontWeight: '600', color: colors.primaryDeep, lineHeight: 19 },
   waiting: {
     flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 14, backgroundColor: colors.mint, padding: 14,
   },

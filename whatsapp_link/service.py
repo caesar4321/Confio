@@ -1087,6 +1087,24 @@ def _fail(link, reason, logout=True):
     _track(link.user_id, 'failed', link, reason=reason)
     if logout:
         _queue_logout(link.pk, link.grant)
+    if reason == 'timeout':
+        _help_again(link)
+
+
+def _help_again(link):
+    """The code lapsed: how to do it, in the conversation, with one push a day (she is likely still in WhatsApp,
+    looking for where the code goes). Never raises: the pairing is over either way."""
+    from . import chat
+    try:
+        with transaction.atomic():
+            posted = chat.pairing_ended(link)
+        if posted:
+            # kind "messages": the push opens the conversation, where the words are (apps route.ts).
+            _notify(link.user, chat.PAIRING_ENDED_PUSH, {'kind': 'messages'})
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning('WhatsApp link %s: help after a lapsed code not posted: %s', link.pk, type(exc).__name__)
 
 
 def _gone(link, reason='gone', ended_by=WhatsAppLinkRecord.EndedBy.PHONE):

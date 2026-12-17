@@ -1,7 +1,8 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 
-import { WhatsAppDraftCard, WhatsAppNoticeCard, WhatsAppReplyChips } from '../ChatCards';
+import { whatsAppSession } from '../session';
+import { WhatsAppDraftCard, WhatsAppLinkChip, WhatsAppNoticeCard, WhatsAppReplyChips } from '../ChatCards';
 
 const mockMutate = jest.fn();
 const mockQuery = jest.fn();
@@ -14,6 +15,11 @@ jest.mock('@apollo/client', () => ({ gql: () => ({}), useApolloClient: () => moc
 jest.mock('react-native-vector-icons/Feather', () => 'Icon');
 jest.mock('../../../components/common/AppText', () => ({ Text: require('react-native').Text, TextInput: require('react-native').TextInput }));
 
+const mockOpenConnections = jest.fn();
+jest.mock('../../connections/store', () => ({ openWhatsAppFromNotification: jest.fn(),
+  openConnections: (...a: unknown[]) => mockOpenConnections(...a) }));
+jest.mock('../../connections/useConnections', () => ({ useViewer: () => '1' }));
+
 const draft = { id: 'd1', chat: 'Farmacia Central', phone: null, body: 'Paso a las 5', status: 'draft', reason: null, displayHash: 'h1' };
 
 beforeEach(() => jest.clearAllMocks());
@@ -24,6 +30,19 @@ async function press(tree: any, label: string) {
     await target[target.length - 1].props.onPress();
   });
 }
+
+it('a code that lapsed: trying again opens the WhatsApp screen over the place it was tapped from', () => {
+  let tree: any;
+  act(() => {
+    tree = create(<WhatsAppLinkChip where="box" actions={[{ type: 'whatsapp_link', target: 'retry', label: 'Intentar otra vez' }]} />);
+  });
+  const chip = tree.root.findAll((n: any) => n.props.accessibilityRole === 'button' && typeof n.props.onPress === 'function')[0];
+  act(() => chip.props.onPress());
+  expect(mockOpenConnections).toHaveBeenCalledWith('1', 'box');
+  expect(whatsAppSession('1').open).toBe(true);
+  act(() => tree.update(<WhatsAppLinkChip where="box" actions={[{ type: 'navigate', target: 'home' }]} />));
+  expect(tree.toJSON()).toBeNull();
+});
 
 it('a reply chip prepares that reply for that message, and nothing is sent', async () => {
   mockMutate.mockResolvedValue({ data: { prepareWhatsAppReply: { success: true, draft } } });
