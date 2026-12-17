@@ -52,7 +52,10 @@ def _find_asset(market, query):
 
 # Brands people say instead of the listed company name (normalized keys).
 BRAND_TICKERS = {'google': 'GOOGL', 'alphabet': 'GOOGL', 'youtube': 'GOOGL', 'facebook': 'META',
-                 'instagram': 'META', 'whatsapp': 'META'}
+                 'instagram': 'META', 'whatsapp': 'META',
+                 # Listed as "Space Exploration Technologies": "SpaceX" matched nothing and the
+                 # assistant said it wasn't available (2026-12-16).
+                 'spacex': 'SPCX'}
 
 
 def listed_asset(query):

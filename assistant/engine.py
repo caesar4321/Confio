@@ -886,6 +886,7 @@ def portfolio_data(viewer: Viewer):
     # Home showed US$18,53 of it (2026-11-04). Same cached read as Home.
     result.update(_legacy_cusd(viewer.account) or {})
     result.update(_confio_holdings(viewer))
+    result.update(_smart_account_holdings(viewer))
     # Only full months the account existed: a month before it opened is not
     # a month of $0 spending.
     opened = getattr(viewer.account, 'created_at', None)
@@ -921,6 +922,59 @@ def portfolio_data(viewer: Viewer):
         result['nota'] += (' Todavía no tiene un mes completo de gastos: no menciones sus gastos ni cuánto '
                            'dejar disponible; explica sus opciones.')
     return result
+
+
+def _smart_account_holdings(viewer):
+    """The person's Cuenta inteligente (and any they inherited): separate addresses the wallet read above never
+    sees. Francisco asked "investiga mis datos" and was told US$0,00 and no stocks while his Dollar+, Bitcoin, gold
+    and American Airlines sat in his (2026-12-16). Only from the main personal wallet (seen from an account itself,
+    the read above already is it); unreadable is "desconocido", never an empty account."""
+    if (getattr(viewer, 'is_employee', False) or getattr(viewer, 'account_type', None) != 'personal'
+            or getattr(viewer, 'user', None) is None
+            or (getattr(getattr(viewer, 'account', None), 'account_index', 0) or 0) != 0):
+        return {}
+    unknown_note = ('Si tiene una Cuenta inteligente, su saldo no se pudo leer ahora: no digas que no tiene dinero, '
+                    'acciones ni inversiones; dile que lo vea en su Cuenta inteligente.')
+    try:
+        from smart_account.models import SmartAccount
+        accounts = [own for own in SmartAccount.objects.filter(owner_user=viewer.user).order_by('id')
+                    if own.contract_address]
+    except Exception:  # noqa: BLE001
+        logger.warning('[assistant] Cuenta inteligente lookup failed for user %s', getattr(viewer.user, 'id', None),
+                       exc_info=True)
+        return {'cuenta_inteligente': 'desconocido', 'nota_cuenta_inteligente': unknown_note}
+    if not accounts:
+        return {}
+    from smart_account import assets as assets_mod
+    blocks, unpriced = [], False
+    for own in accounts:
+        inherited = own.status == 'inherited'
+        try:
+            held = assets_mod.assets_of(own.contract_address)
+        except Exception:  # noqa: BLE001
+            logger.warning('[assistant] Cuenta inteligente balances unreadable for user %s', viewer.user.id,
+                           exc_info=True)
+            return {'cuenta_inteligente': 'desconocido', 'nota_cuenta_inteligente': unknown_note}
+        # Created and never subscribed: shown only when something landed in it, as the app shows it.
+        if own.status == 'none' and not held:
+            continue
+        unpriced = unpriced or any(a.value_usd is None for a in held)
+        block = {'saldos': [{'activo': a.name if a.kind == 'dollar' else a.symbol, 'tipo': a.kind,
+                             'valor_usd': _usd(a.value_usd) if a.value_usd is not None else 'sin precio'}
+                            for a in held],
+                 'total_usd': _usd(assets_mod.total_usd(held))}
+        if inherited:
+            block['heredada'] = 'Cuenta inteligente que heredó: solo puede retirar de ella.'
+        blocks.append(block)
+    if not blocks:
+        return {}
+    note = ('Es dinero de la persona en su Cuenta inteligente, aparte de la billetera personal de arriba. Cuando '
+            'hables de su saldo, acciones o inversiones, incluye esto y di que está en la Cuenta inteligente; nunca '
+            'digas que no tiene algo que aparece aquí. Si pregunta cuánto tiene en total, da cada total por separado '
+            '(billetera y Cuenta inteligente) tal cual vienen, sin sumarlos tú.')
+    if unpriced:
+        note += ' total_usd no incluye los activos sin precio: dilo si los mencionas.'
+    return {'cuenta_inteligente': blocks[0] if len(blocks) == 1 else blocks, 'nota_cuenta_inteligente': note}
 
 
 def _confio_holdings(viewer):
