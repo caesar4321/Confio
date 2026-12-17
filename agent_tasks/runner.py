@@ -565,9 +565,11 @@ class Step:
     def await_captcha(self, denied=False):
         """The store asks for proof that a person is there. Look again a few times; still there, the person gets
         the screen (service.live_view) and proves it themselves, and the agent goes on from that page. `denied`: the
-        page also says it refuses us, so its CAPTCHA may have nothing to solve: asked once, never again and again."""
+        page also says it refuses us, so its CAPTCHA may have nothing to solve: asked once, never again and again.
+        An order already placed or paid is not given up for it."""
         from . import operate
         task = self.task
+        denied = denied and not task.checkout_at and task.phase != 'report'
         if denied and not task.shows_screen:
             return self.stop('blocked')
         # The looks at this one: an earlier CAPTCHA that passed, or another session's, is not counted.
@@ -580,7 +582,7 @@ class Step:
         if looks < (CAPTCHA_LOOKS if task.shows_screen else CAPTCHA_LOOKS_NO_SCREEN):
             self.delay = CAPTCHA_WAIT_SECONDS
             return self.remember(CAPTCHA, 'look again in a moment')
-        if operate.count(task, 'asked_captcha') >= (1 if denied else MAX_CAPTCHA_ASKS):
+        if operate.count(task, 'asked_captcha') >= MAX_CAPTCHA_ASKS or (denied and operate.count(task, 'asked_denied')):
             return self.stop('blocked')   # the person proved it and the store asks again: it wants no agent
         if not task.shows_screen:
             return self.stop('captcha_app')   # a build with no store screen: said as it is, never a dead button
@@ -595,7 +597,10 @@ class Step:
         guest = (order.get('request_approved') or {}).get('kind') == 'guest'
         order.update({key: None for key in ('approved', 'allowed_step', 'request_approved', 'cap')
                       if order.get(key) and not (guest and key == 'request_approved')})
-        return self.hand_over('captcha', counts=operate.counted(task, 'asked_captcha'), order=order)
+        counts = operate.counted(task, 'asked_captcha')
+        if denied:
+            counts['asked_denied'] = 1
+        return self.hand_over('captcha', counts=counts, order=order)
 
     def hand_checkout(self, kind='checkout', body=None):
         from . import service

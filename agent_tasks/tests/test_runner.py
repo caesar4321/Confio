@@ -476,8 +476,23 @@ class HandOverTests(StepBase):
 
     def test_a_site_that_refuses_us_with_a_captcha_on_the_page_is_asked_about_once(self):
         denied = snap('Access denied', captcha=True)
+        # An ordinary CAPTCHA they passed before does not count for it.
         task = self.step(self.make_task(shows_screen=True, history=looked(), counts={'asked_captcha': 1}), denied)
+        self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
+        service.resume(self.account, self.user, task.internal_id)
+        task.refresh_from_db()
+        for _ in range(runner.CAPTCHA_LOOKS + 1):
+            if task.state == 'working':
+                task = self.step(task, denied)
         self.assertEqual((task.state, task.reason), ('stopped', 'blocked'))
+        # Placed or paid already: not given up for it.
+        for phase in ('ordered', 'report'):
+            with self.subTest(phase=phase):
+                task = self.make_task(phase=phase, shows_screen=True, checkout_at=timezone.now(), history=looked(),
+                                      counts={'asked_captcha': 1, 'asked_denied': 1})
+                task = self.step(task, denied)
+                self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
+                AgentTask.objects.filter(pk=task.pk).update(state='cancelled')
         # No screen to show: the refusal is said at once, never as something a newer build would pass.
         task = self.step(self.make_task(), denied)
         self.assertEqual((task.state, task.reason), ('stopped', 'blocked'))
