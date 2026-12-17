@@ -20,7 +20,7 @@ import { PurchaseJourney } from './PurchaseJourney';
 import { drawable, Photo, TaskCard } from './TaskCard';
 import {
   ACTIVE, ADD_AGENT_ADDRESS, AgentCard, AgentNewAddress, ANSWER_AGENT_CARD, ANSWER_AGENT_NOTIFY, ANSWER_AGENT_REQUEST, ANSWER_AGENT_STEP, APPROVE_AGENT_ORDER, AgentAnswer, AgentOption, AgentOrder, AgentTask,
-  CANCEL_AGENT_TASK, CHANGE_AGENT_ADDRESS, CHOOSE_AGENT_ADDRESS, CHOOSE_AGENT_OPTIONS, GET_AGENT_TASK, GET_AGENT_TASK_CARD, GIVE_AGENT_CODE, RESUME_AGENT_PAYMENT, SIGN_IN_AGENT_STORE,
+  CANCEL_AGENT_TASK, CHANGE_AGENT_ADDRESS, CHOOSE_AGENT_ADDRESS, CHOOSE_AGENT_OPTIONS, GET_AGENT_TASK, GET_AGENT_TASK_CARD, GIVE_AGENT_CODE, RESUME_AGENT_PAYMENT, RESUME_AGENT_TASK, SIGN_IN_AGENT_STORE,
 } from './api';
 import { CapRule, cartTop } from './helpers';
 
@@ -40,6 +40,14 @@ export function PurchaseCard({ taskId, onStores, onOpen }: {
   const [card, setCard] = useState<AgentCard | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [tapping, setTapping] = useState<string | null>(null);
+  // The store's screen, open on the person's turn at a CAPTCHA. Another turn opens it only with another tap.
+  const [storeOpen, setStoreOpen] = useState(false);
+  const captcha = task?.status === 'needs_person' && task.reason === 'captcha';
+  useEffect(() => {
+    if (!captcha) {
+      setStoreOpen(false);
+    }
+  }, [captcha]);
   // Each answered tap starts a new epoch: a refresh that left before it is dropped.
   const epoch = useRef(0);
   const busy = useRef(false);
@@ -220,6 +228,21 @@ export function PurchaseCard({ taskId, onStores, onOpen }: {
       {waiting && task.reason === 'otp' ? (
         <Code sending={tapping === 'code'} onSend={(code) => act('code', GIVE_AGENT_CODE, { code }, 'giveAgentCode')} />
       ) : null}
+      {/* The store asks to prove a person is there: they do it on its own page, live, and the assistant goes on.
+          Loaded only for this card (it needs the WebView). */}
+      {captcha ? (
+        <Button title="Abrir la tienda" onPress={() => { setNote(null); setStoreOpen(true); }} />
+      ) : null}
+      {captcha && storeOpen ? (() => {
+        const { StoreScreen } = require('./StoreScreen');
+        return <StoreScreen taskId={taskId} site={task.site} message={task.message} sending={tapping === 'captcha'}
+          error={note} onClose={() => setStoreOpen(false)}
+          onDone={async (view: string | null) => {
+            if (await act('captcha', RESUME_AGENT_TASK, { view }, 'resumeAgentTask') && alive.current) {
+              setStoreOpen(false);
+            }
+          }} />;
+      })() : null}
       {shownCard ? (
         <TaskCard card={shownCard} tapping={tapping} onOpen={onOpen}
           onAnswer={(one) => { act(`card:${one.id}`, ANSWER_AGENT_CARD, { action: one.id, binding: shownCard.binding },

@@ -26,6 +26,8 @@ const mockShare = jest.fn(async (_options: any) => ({}));
 jest.mock('react-native-share', () => ({ open: (o: any) => mockShare(o) }));
 const mockSave = jest.fn(async (_uri: string) => undefined);
 jest.mock('../../utils/saveImageToGallery', () => ({ saveImageToGallery: (uri: string) => mockSave(uri) }));
+jest.mock('react-native-webview', () => ({ __esModule: true, default: 'WebView' }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 10, bottom: 20, left: 0, right: 0 }) }));
 jest.mock('@apollo/client', () => ({
   gql: (s: TemplateStringsArray, ...v: unknown[]) => s.reduce((out, part, i) => out + part + (v[i] ?? ''), ''),
   useApolloClient: () => mockClient,
@@ -448,4 +450,47 @@ it('a purchase waiting for the Cuenta inteligente offers its one action and "Ya 
   expect(mockMutate.mock.calls[0][0].variables).toEqual({ id: ID });
   expect(String(mockMutate.mock.calls[0][0].mutation)).toContain('resumeAgentPayment');
   mockQuery.mockImplementation(async () => ({ data: { agentTask: mockTask && { ...mockTask } } }));
+});
+
+const CAPTCHA = { reason: 'captcha', options: [], message: 'amazon.com.mx pide comprobar que eres una persona. Eso lo haces tú.' };
+const LIVE = { success: true, errors: [], url: 'https://live.example/x?wss=1', host: 'live.example',
+  pageHost: 'www.amazon.com.mx', view: 'signed-tab' };
+const web = (tree: renderer.ReactTestRenderer) => tree.root.findAll((n) => (n.type as any) === 'WebView')[0];
+
+it('a CAPTCHA is passed by the person on the store\'s own page, and the assistant goes on from that tab', async () => {
+  mockTask = task(CAPTCHA);
+  const tree = await mount();
+  expect(mockMutate).not.toHaveBeenCalled();   // the browser is shown only when they ask for it
+  mockMutate.mockResolvedValue({ data: { openAgentLiveView: LIVE } });
+  await act(async () => { labelled(tree, 'Abrir la tienda').props.onPress(); });
+  expect(web(tree).props.source.uri).toBe(LIVE.url);
+  expect(texts(tree)).toContain('www.amazon.com.mx');
+  // Nothing but that screen loads in it.
+  const may = web(tree).props.onShouldStartLoadWithRequest;
+  expect(may({ url: 'https://live.example/other', isTopFrame: true })).toBe(true);
+  expect(may({ url: 'https://evil.example/', isTopFrame: true })).toBe(false);
+  expect(may({ url: 'intent://x', isTopFrame: false })).toBe(false);
+  mockTask = { ...mockTask, status: 'working', reason: '' };
+  mockMutate.mockResolvedValue(answered('resumeAgentTask', { task: mockTask }));
+  await act(async () => { labelled(tree, 'Ya está').props.onPress(); });
+  expect(mockMutate.mock.calls[1][0].variables).toEqual({ id: ID, view: 'signed-tab' });
+  expect(web(tree)).toBeUndefined();
+});
+
+it('the store screen that cannot open says so and can be asked for again; another turn never opens it by itself', async () => {
+  mockTask = task(CAPTCHA);
+  const tree = await mount();
+  mockMutate.mockResolvedValue({ data: { openAgentLiveView: { success: false, errors: ['Esta compra ya no está esperando.'] } } });
+  await act(async () => { labelled(tree, 'Abrir la tienda').props.onPress(); });
+  expect(texts(tree)).toContain('Esta compra ya no está esperando.');
+  expect(labelled(tree, 'Ya está').props.disabled).toBe(true);
+  mockMutate.mockResolvedValue({ data: { openAgentLiveView: { ...LIVE, host: 'other.example' } } });
+  await act(async () => { labelled(tree, 'Abrir de nuevo').props.onPress(); });
+  expect(web(tree)).toBeUndefined();
+  mockTask = task({ status: 'working', reason: '', options: [] });
+  await act(async () => { jest.advanceTimersByTime(2600); });
+  mockTask = task(CAPTCHA);
+  await act(async () => { jest.advanceTimersByTime(2600); });
+  expect(labelled(tree, 'Abrir la tienda')).toBeTruthy();
+  expect(labelled(tree, 'Cerrar')).toBeUndefined();
 });

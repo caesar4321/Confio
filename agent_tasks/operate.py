@@ -391,6 +391,8 @@ def checkout(step, browser, reader, seen):
     if name == 'wait':
         step.delay = 2
         return step.remember('wait', 'ok')
+    if name == 'captcha':
+        return step.await_captcha()
     if name == 'give_up':
         reason = args.get('reason')
         return step.stop(reason if reason in step.GIVE_UP else 'cannot_do',
@@ -657,6 +659,13 @@ def _identity(element, label, where):
             'href': urlsplit(str(element.get('href') or '')).path[:200]}
 
 
+# Where the press may buy. Only on the order's last page is naming it the next step; anywhere before it (a product's
+# "Comprar ahora" beside an "add to cart"), ready_to_order can only be refused too, and the purchase ended there.
+PLACES_ORDER = ('refused: it may place or pay the order ({why}). Only if this page already shows the order\'s total and '
+                'how it is paid, call ready_to_order with it. Before that page, get there another way: add to cart, '
+                'the cart, then its checkout.')
+
+
 def _judged(step, seen, element, label, did, where, after=False):
     """None to press it, REFUSED when it was refused (and said so). The judge model decides: it reads the
     page and this one control, apart from the model that drives. No word of the store's is matched here."""
@@ -671,7 +680,7 @@ def _judged(step, seen, element, label, did, where, after=False):
                            'did not place the order yet, call not_placed with its button.')
         return REFUSED
     if verdict == 'places_order':
-        step.remember(did, f'refused: it places or pays the order ({why}). Call ready_to_order with it.')
+        step.remember(did, PLACES_ORDER.format(why=why))
         return REFUSED
     if verdict in ('card', 'account', 'request'):   # a request about an order is manage.py's, never a purchase's
         step.remember(did, f'refused: {why}. Never a card nor anything about the account: find another way.')
@@ -699,7 +708,8 @@ def _reviewed(step, seen, element, item, amount):
     except agent.AgentUnavailable:
         return None, 'the check could not run: try again'
     if not read['places_order']:
-        return None, f'the second reader does not see it as the button that places the order ({read["why"]})'
+        return None, (f'the second reader does not see it as the button that places the order ({read["why"]}). If it only '
+                      'goes on to the next page, press it; else press what does')
     if amount is None or amount <= 0 or amount_of(read['total']) != amount or not figure_on(seen.text, amount):
         return None, f'the total must be the whole sum the page says the person pays (read there: "{read["total"]}")'
     if read['pays_with'] != 'asked':
@@ -865,7 +875,8 @@ def _again(step, browser, reader, seen, element, label):
     order = task.order or {}
     where = step.same_page(seen.url)
     pressed_at = order.get('pressed_at') or []
-    if not order.get('pressed') or order.get('unapproved') or where in pressed_at \
+    # `held`: the person had this store in their hands since (a CAPTCHA), and may have pressed it themselves.
+    if not order.get('pressed') or order.get('unapproved') or order.get('held') or where in pressed_at \
             or len(pressed_at) >= MAX_FINAL_PRESSES:
         return step.remember('not_placed', 'refused: this order\'s button was already pressed: never twice. '
                                            'Find its payment page, or give_up.')

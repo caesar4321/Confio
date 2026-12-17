@@ -19,6 +19,8 @@ DEFAULTS = {
     # Open to everyone whose build has those screens: it says so itself (the
     # X-Confio-Face-Capable pattern), because a version number alone cannot.
     'AGENT_TASKS_CAPABLE_HEADER': 'HTTP_X_CONFIO_BROWSER_TASKS',
+    # The build has the store's screen, where the person passes a CAPTCHA. Without it they are told, never asked.
+    'AGENT_TASKS_SCREEN_HEADER': 'HTTP_X_CONFIO_STORE_SCREEN',
     # Where a checkout may be paid today: the country's code rail.
     'AGENT_TASKS_COUNTRIES': ('BR', 'BO', 'MX', 'VE'),
     # Stores where Confío pays nothing yet: the agent buys and the person pays it from their bank.

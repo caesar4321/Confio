@@ -1,0 +1,221 @@
+{
+ "url": "www.amazon.com.mx/gp/cart/view.html",
+ "text": "Saltar a\nContenido principal\nTu carrito Amazon\nGuardar para más tarde\nComprar de nuevo\nMétodos abreviados de teclado\nBuscar\nalt\n+\n/\nCarrito\nmayús\n+\nalt\n+\nC\nInicio\nmayús\n+\nalt\n+\nH\nPedidos\nmayús\n+\nalt\n+\nO\nMostrar/ocultar métodos abreviados\nmayús\n+\nalt\n+\nZ\nPara moverte entre productos, usa las flechas hacia arriba o hacia abajo del teclado.\n.com.mx\nEnviar a Ana\nCiudad 00000‌\nTodas las categorías\nTodas las categorías\nAlexa Skills\nAlimentos y Bebidas\nAmazon Internacional\nAmazon Now\nAmazon Súper\nAudiolibros de Audible\nAuto\nBebé\nBelleza\nBelleza Premium\nDeportes y aire libre\nDispositivos de Amazon\nElectrónicos\nHecho a mano\nHerramientas y Mejoras del Hogar\nHogar y cocina\nIndustria y ciencia\nInstrumentos musicales\nJardín\nJuegos y juguetes\nLibros\nMascotas\nMúsica\nOficina y Papelería\nOtros Productos\nPelículas y Series de TV\nPlanea y Ahorra\nPrime Video\nRemates de almacén\nRopa, Zapatos y Accesorios\nRopa, zapatos y joyería para mujeres\nRopa, zapatos y joyería para hombres\nRopa, zapatos y joyería para niñas\nRopa, zapatos y joyería para niños\nRopa de bebé, zapatos y joyería\nSalud y Cuidado Personal\nSoftware\nTarjetas de Regalo\nTienda Kindle\nVideojuegos\nHola Ana\nCuenta y Listas\nDevoluciones\ny Pedidos\n2\nCarrito\nTodo\nPrime\nPromociones\nServicio al Cliente\nHistorial de búsqueda\nTarjetas de regalo\nLos más vendidos\nComprar de nuevo\nMesa de Regalos\nVende en Amazon\nRecargas\nAmazonBasics\nLibros\neBooks de Kindle\nVideojuegos\nMúsica\nMejora del hogar\nLo nuevo\nCómputo y Tabletas\nLos Más Regalados\nLle",
+ "title": "Carrito de compras de Amazon.com.mx",
+ "elements": [
+  {
+   "ref": "0",
+   "tag": "a",
+   "href": "/gp/cart/view.html",
+   "label": "Contenido principal | contenido principal",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "False"
+  },
+  {
+   "ref": "54",
+   "tag": "a",
+   "href": "/b",
+   "label": "Completa tu carrito ›",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "55",
+   "tag": "label",
+   "label": "Este pedido contiene un regalo",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "56",
+   "tag": "input",
+   "type": "submit",
+   "label": "Proceder al pago | Proceed to checkout",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "64",
+   "tag": "input",
+   "type": "submit",
+   "label": "Agregar al carrito, Turin Magno Chocolates Surtidos Rellenos Caja Regalo 230 g",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "115",
+   "tag": "a",
+   "href": "/gp/cart/view.html",
+   "label": "Anular la selección de todos los productos",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "116",
+   "tag": "a",
+   "href": "/gp/product/B0HNYTCL7R/ref=ox_sc_act_image_1",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "False"
+  },
+  {
+   "ref": "117",
+   "tag": "a",
+   "href": "/gp/product/B0HNYTCL7R/ref=ox_sc_act_title_1",
+   "label": "Turin Magno Chocolates 73.6 g Turin Magno Chocolates 73.6 g",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "118",
+   "tag": "a",
+   "href": "/gp/cart/view.html",
+   "label": "productos elegibles",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "119",
+   "tag": "button",
+   "label": "Eliminar Turin Magno Chocolates 73.6 g",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "120",
+   "tag": "button",
+   "label": "Aumentar la cantidad en uno, La cantidad es 1, Turin Magno Chocolates 73.6 g",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "121",
+   "tag": "input",
+   "type": "submit",
+   "label": "Eliminar Turin Magno Chocolates 73.6 g | Eliminar",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "122",
+   "tag": "input",
+   "type": "submit",
+   "label": "Guardar para más tarde Turin Magno Chocolates 73.6 g | Guardar para más tarde",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "123",
+   "tag": "a",
+   "href": "/gp/cart/view.html",
+   "role": "button",
+   "label": "Compartir | Compartir Turin Magno Chocolates 73.6 g",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "124",
+   "tag": "a",
+   "href": "/gp/product/B01HMMO9PA/ref=ox_sc_act_image_2",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "False"
+  },
+  {
+   "ref": "125",
+   "tag": "a",
+   "href": "/gp/product/B01HMMO9PA/ref=ox_sc_act_title_2",
+   "label": "Volteck Adaptador de Enchufe Tipo E a Tipo A Volteck Adaptador de Enchufe Tipo E a Tipo A",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "126",
+   "tag": "button",
+   "label": "Eliminar Volteck Adaptador de Enchufe Tipo E a Tipo A",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "127",
+   "tag": "button",
+   "label": "Aumentar la cantidad en uno, La cantidad es 1, Volteck Adaptador de Enchufe Tipo E a Tipo A",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "128",
+   "tag": "input",
+   "type": "submit",
+   "label": "Eliminar Volteck Adaptador de Enchufe Tipo E a Tipo A | Eliminar",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "129",
+   "tag": "input",
+   "type": "submit",
+   "label": "Guardar para más tarde Volteck Adaptador de Enchufe Tipo E a Tipo A | Guardar para más tarde",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "130",
+   "tag": "a",
+   "href": "/gp/cart/view.html",
+   "role": "button",
+   "label": "Compartir | Compartir Volteck Adaptador de Enchufe Tipo E a Tipo A",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "131",
+   "tag": "a",
+   "href": "/gp/cart/view.html",
+   "role": "tab",
+   "label": "No hay artículos guardados para más tarde",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "132",
+   "tag": "a",
+   "href": "/gp/cart/view.html",
+   "role": "tab",
+   "label": "Comprar de nuevo",
+   "checked": "True",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "133",
+   "tag": "a",
+   "href": "/gp/cart/view.html",
+   "role": "button",
+   "label": "No estoy interesado en artículos específicos",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  }
+ ]
+}

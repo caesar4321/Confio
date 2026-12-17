@@ -36,6 +36,8 @@ def step(st, browser, reader, seen):
     if name == 'wait':
         st.delay = 2
         return st.remember('wait', 'ok')
+    if name == 'captcha':
+        return st.await_captcha()
     if name == 'give_up':
         reason = args.get('reason')
         submitted = (task.order or {}).get('submitted')

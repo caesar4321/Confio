@@ -7,7 +7,7 @@ from unittest import mock
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 
-from agent_tasks import agent, browsers, countries, guard, operate, runner, service, sites, vault
+from agent_tasks import agent, browsers, countries, guard, notes, operate, runner, service, sites, vault
 from agent_tasks.cdp import CdpError
 from agent_tasks.models import AgentProfile, AgentTask
 
@@ -28,6 +28,11 @@ def came_of(task):
     if task.state == 'working' and task.history and task.history[-1]['did'] == runner.UNREAD:
         return task.history[-1]['result']
     return task.state
+
+
+def looked(times=runner.CAPTCHA_LOOKS):
+    """The history of an agent that looked that many times at the CAPTCHA in front of it."""
+    return [{'did': runner.CAPTCHA, 'result': 'look again in a moment'}] * times
 
 
 def field(label, ref, kind='text', **over):
@@ -432,20 +437,50 @@ class HandOverTests(StepBase):
         self.assertEqual((task.state, task.reason), ('needs_person', 'choose'))
         self.assertEqual(task.pending_url, '')
 
-    def test_a_captcha_is_waited_out_never_handed_to_the_person(self):
-        task = self.step(self.make_task(), snap(captcha=True))
-        self.assertEqual(task.state, 'working')
-        self.assertEqual(task.history[-1]['did'], runner.CAPTCHA)
+    def test_a_captcha_still_there_after_a_few_looks_is_the_persons(self):
+        task = self.step(self.make_task(shows_screen=True), snap(captcha=True))
+        self.assertEqual((task.state, task.history[-1]['did']), ('working', runner.CAPTCHA))
         self.decide.assert_not_called()
         # The model naming one is the same wait.
         self.decide.return_value = ('ask_person', {'kind': 'captcha'})
         task = self.step(task, snap())
         self.assertEqual((task.state, task.history[-1]['did']), ('working', runner.CAPTCHA))
         self.assertFalse(any('person' in str(call.args[2]) for call in self.post.call_args_list))
+        for _ in range(runner.CAPTCHA_LOOKS - 1):
+            task = self.step(task, snap(captcha=True))
+        self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
+        self.assertIn('comprobar que eres una persona', self.post.call_args.args[1])
+        # They passed it: the agent goes on from that page.
+        self.assertEqual(service.resume(self.account, self.user, task.internal_id).state, 'working')
 
-    def test_a_captcha_nobody_solves_ends_the_purchase(self):
-        task = self.step(self.make_task(counts={'captcha': runner.CAPTCHA_TRIES}), snap(captcha=True))
+    def test_a_store_that_asks_again_and_again_is_told_as_it_is(self):
+        task = self.step(self.make_task(shows_screen=True, history=looked(), counts={
+            'asked_captcha': runner.MAX_CAPTCHA_ASKS}), snap(captcha=True))
         self.assertEqual((task.state, task.reason), ('stopped', 'blocked'))
+        said = notes.stopped_text(task, 'blocked')
+        self.assertIn('no acepta que un asistente compre', said)
+        self.assertIn('otra tienda', said)
+
+    def test_a_build_without_the_store_screen_is_told_never_asked(self):
+        task = self.step(self.make_task(history=looked(runner.CAPTCHA_LOOKS_NO_SCREEN)), snap(captcha=True))
+        self.assertEqual((task.state, task.reason), ('stopped', 'captcha_app'))
+        self.assertIn('otra tienda', notes.stopped_text(task, 'captcha_app'))
+
+    def test_what_they_approved_is_asked_again_after_they_had_the_store_in_their_hands(self):
+        task = self.step(self.make_task(shows_screen=True, phase='ordering', history=looked(),
+                                        order={'item': 'x', 'approved': {'total': '$1'}, 'allowed_step': {'label': 'y'},
+                                               'request_approved': {'what': 'z'}, 'cap': {'amount': '9'}}), snap(captcha=True))
+        self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
+        self.assertEqual(task.order, {'item': 'x', 'approved': None, 'allowed_step': None, 'request_approved': None,
+                                      'cap': None, 'held': True})
+
+    def test_a_captcha_that_passed_does_not_count_for_the_next_one(self):
+        for screen, most in ((True, runner.CAPTCHA_LOOKS), (False, runner.CAPTCHA_LOOKS_NO_SCREEN)):
+            with self.subTest(screen=screen):
+                task = self.make_task(shows_screen=screen, history=[*looked(most), {'did': 'open x', 'result': 'ok'}])
+                task = self.step(task, snap(captcha=True))
+                self.assertEqual((task.state, task.history[-1]['did']), ('working', runner.CAPTCHA))
+                AgentTask.objects.filter(pk=task.pk).update(state='cancelled')
 
     def test_the_model_hands_over_when_the_item_is_there(self):
         self.decide.return_value = ('ready_for_checkout', {})
@@ -1076,6 +1111,14 @@ class ManageTests(StepBase):
         task = service.answer_request(self.account, self.user, task.internal_id, False)
         self.assertEqual((task.state, task.reason), ('stopped', 'declined'))
         self.reader.click.assert_not_called()
+
+    def test_a_captcha_on_the_way_to_an_order_is_the_persons(self):
+        self.manage.return_value = ('captcha', {})
+        task = self.task()
+        AgentTask.objects.filter(pk=task.pk).update(shows_screen=True, history=looked())
+        task.refresh_from_db()
+        task = self.step(task, snap('Comprueba que eres una persona', self.ORDERS))
+        self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
 
     def test_an_approval_is_for_that_request_on_that_page_only(self):
         page = snap('Cancelar', self.ORDERS, elements=[element('Cancelar compra', ref=0)])
@@ -1976,6 +2019,57 @@ class CheckoutTests(StepBase):
         self.judge.side_effect = agent.AgentUnavailable('down')
         task = self.step(self.make_task(phase='ordering'), page)
         self.assertEqual((task.state, task.reason), ('needs_person', 'step'))
+        self.reader.click.assert_not_called()
+
+    def test_a_buy_now_the_judge_refuses_still_leads_to_the_cart(self):
+        # A real purchase, 2026-12-01: the store's "Comprar ahora" was refused with "Call ready_to_order with it",
+        # which is refused too on a page with no total. The model must read the whole way out, after a long why.
+        page = snap('Caucho Bs. 10', f'{BASE}/p/MLB1', elements=[
+            element('Comprar ahora', ref=0), element('Agregar al carrito', ref=1)])
+        self.judge.side_effect = lambda task, seen, pressed, meter: (
+            ('places_order', 'it buys at once ' * 10) if pressed['label'] == 'Comprar ahora' else ('safe', ''))
+        self.operate.return_value = ('press', {'ref': 0})
+        task = self.step(self.make_task(phase='ordering'), page)
+        self.reader.click.assert_not_called()
+        said = task.history[-1]['result']
+        self.assertIn('Only if this page already shows', said)
+        self.assertTrue(said.endswith('add to cart, the cart, then its checkout.'), said)
+        self.operate.return_value = ('press', {'ref': 1})
+        self.step(task, page)
+        self.reader.click.assert_called_once()
+
+    def through_a_captcha(self, task):
+        AgentTask.objects.filter(pk=task.pk).update(shows_screen=True, history=looked())
+        task.refresh_from_db()
+        task = self.step(task, snap(captcha=True, url=CHECKOUT))
+        self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
+        return service.resume(self.account, self.user, task.internal_id)
+
+    def test_elegir_never_orders_by_itself_after_the_person_had_the_store(self):
+        self.confirmed_earlier()
+        task = self.through_a_captcha(self.cap_task('200'))
+        self.operate.return_value = self.ORDER
+        task = self.step(task, self.priced())
+        self.reader.click.assert_not_called()
+        self.assertEqual((task.state, task.reason), ('needs_person', 'approve'))
+
+    def test_an_order_is_never_pressed_on_again_after_the_person_had_the_store(self):
+        task = self.approved()
+        self.operate.return_value = self.ORDER
+        task = self.step(task, checkout_page())
+        self.assertEqual((task.phase, self.reader.click.call_count), ('ordered', 1))
+        task = self.through_a_captcha(task)
+        self.operate.return_value = ('not_placed', {'ref': 1})
+        task = self.step(task, checkout_page(url=f'{BASE}/checkout/final'))
+        self.assertEqual(self.reader.click.call_count, 1)
+        self.assertIn('never twice', task.history[-1]['result'])
+
+    def test_the_stores_own_captcha_in_the_checkout_is_the_persons(self):
+        # One no frame gives away (letters in a picture): the model that drives names it.
+        self.operate.return_value = ('captcha', {})
+        task = self.make_task(phase='ordering', shows_screen=True, history=looked())
+        task = self.step(task, snap('Escribe los caracteres que ves', CHECKOUT))
+        self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
         self.reader.click.assert_not_called()
 
     def test_another_item_in_the_cart_is_set_aside_not_ordered(self):

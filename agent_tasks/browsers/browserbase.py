@@ -1,8 +1,8 @@
 """Browserbase over its REST API (docs.browserbase.com, read 2026-11-22).
 
-The vendor solves CAPTCHAs for the agent (solveCaptchas, founder 2026-11-23:
-the person is never sent to a store to prove they are one). Two vendor
-defaults stay reversed:
+solveCaptchas is the vendor's own setting (founder, 2026-11-23). A CAPTCHA that
+is still there is the person's step, in the live view (runner.await_captcha,
+founder 2026-12-17). Two vendor defaults stay reversed:
   recordSession  off: store passwords are typed in this browser;
   logSession     off: the same, in network and console logs.
 """

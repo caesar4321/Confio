@@ -267,6 +267,25 @@ class PersonsTurnTests(ServiceBase):
         task = self.waiting(checkout_at=timezone.now())
         self.assertEqual(service.resume(self.account, self.user, task.internal_id).state, 'awaiting_code')
 
+    def test_a_captcha_passed_after_the_order_goes_back_to_the_agent(self):
+        # Its payment page is still to be found: never read as if this tab were it.
+        task = self.waiting(checkout_at=timezone.now(), phase='ordered', reason='captcha')
+        self.assertEqual(service.resume(self.account, self.user, task.internal_id).state, 'working')
+
+    def test_a_captcha_on_the_stores_payment_house_is_shown_before_the_order(self):
+        task = self.waiting(reason='captcha')
+        self.vendor.live_view.return_value = ('https://live.invalid/x', 'https://www.mercadopago.com.br/checkout/v1', 't')
+        self.assertTrue(service.live_view(self.account, self.user, task.internal_id))
+        self.vendor.live_view.return_value = ('https://live.invalid/x', 'https://evil.com/', 't')
+        for phase, checkout_at in (('ordering', None), ('ordered', timezone.now()), ('report', timezone.now())):
+            AgentTask.objects.filter(pk=task.pk).update(phase=phase, checkout_at=checkout_at)
+            self.refused('left_store', service.live_view, self.account, self.user, task.internal_id)
+
+    def test_the_build_says_whether_it_has_the_store_screen(self):
+        self.assertTrue(service.shows_screen({'HTTP_X_CONFIO_STORE_SCREEN': '1'}))
+        for meta in (None, {}, {'HTTP_X_CONFIO_STORE_SCREEN': '0'}, {'HTTP_X_CONFIO_VERSION': '9.0.0'}):
+            self.assertFalse(service.shows_screen(meta))
+
     def test_nobody_elses(self):
         task = self.waiting()
         user, account = self.person()

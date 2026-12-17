@@ -60,6 +60,11 @@ def build_supported(meta):
             and str((meta or {}).get(conf.get('AGENT_TASKS_CAPABLE_HEADER')) or '') == '1')
 
 
+def shows_screen(meta):
+    """This build can show the person the store's screen (apps/src/agentTasks/StoreScreen.tsx): it says so itself."""
+    return str((meta or {}).get(conf.get('AGENT_TASKS_SCREEN_HEADER')) or '') == '1'
+
+
 def subscribed(user):
     """Buying and paying for the person is Cuenta inteligente's (spec decision 37),
     never for an account opened without an invitation (decision 44)."""
@@ -239,7 +244,7 @@ def start(account, user, *, goal, site, meta=None, kind='buy', first_page='', ch
                            .values_list('pk', flat=True))
             task = AgentTask.objects.create(account=account, user=user, goal=goal, site=store, country=country,
                                             app_version=str((meta or {}).get('HTTP_X_CONFIO_VERSION') or '')[:20],
-                                            kind=kind, pending_url=first_page,
+                                            shows_screen=shows_screen(meta), kind=kind, pending_url=first_page,
                                             history=([{'did': runner.CHOSEN, 'result': str(chosen)[:120]}]
                                                      if first_page and chosen else []))
             runner.kick(task.pk)
@@ -295,7 +300,9 @@ def resume(account, user, task_id, view=None):
     with transaction.atomic():
         if not AgentTask.objects.filter(pk=task.pk, state='needs_person', steps=task.steps).update(
                 # Reporting a paid Venezuelan order goes on in the browser, never back to the payment.
-                state='awaiting_code' if task.checkout_at and task.phase != 'report' else 'working',
+                # A CAPTCHA they passed goes on where it was too: the order's payment page is still to be found.
+                state='awaiting_code' if task.checkout_at and task.phase != 'report' and task.reason != 'captcha'
+                else 'working',
                 reason='', wait_until=None,
                 history=history[-runner.HISTORY_KEPT:], updated_at=timezone.now(), **shown):
             raise TaskRefused('not_open')
@@ -428,6 +435,7 @@ def approve(account, user, task_id, total=None, address=None):
     # Bound to that item, that total, that button, on that page; used once (operate._order).
     order['approved'] = {key: order.get(key) for key in ('total', 'button', 'page', 'item', 'address')}
     order['approved']['manual'] = bool(order.get('manual'))   # who pays it, as their card said
+    order.pop('held', None)   # approved after a CAPTCHA they passed: this order is theirs again, from here on
     again = 'ready_to_pay' if getattr(task, 'kind', 'buy') == 'reserve' else 'ready_to_order'
     entry = {'did': 'the person approved the order', 'result': f'call {again} again: it is pressed for you'}
     return _answered(account, user, task_id, 'approve', order=order,
@@ -810,7 +818,9 @@ def live_view(account, user, task_id):
     # The agent's browser never shows a page outside the store to type a password
     # in. Once the checkout is the person's it may really be elsewhere (3DS, a
     # gateway): they are shown it, with its real host above it.
-    if task.checkout_at is None and not sites.within(showing, task.site):
+    # A CAPTCHA is the agent's own way, before the order and after it: the store or its payment house, never elsewhere.
+    captcha = task.reason == 'captcha'
+    if (captcha or task.checkout_at is None) and not sites.within(showing, task.site, house=captcha):
         raise TaskRefused('left_store')
     # What is read later is this tab and no other: the one they are looking at.
     AgentTask.objects.filter(pk=task.pk, state='needs_person').update(shown_target=target[:64])

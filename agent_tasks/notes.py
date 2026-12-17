@@ -90,6 +90,10 @@ RESERVE_STOPPED = {
     'options': ('Esto encontré en {site}: {{text}} Para reservar ahí hay que pagar de una forma que todavía no '
                 'puedo usar por ti (como una tarjeta), así que no reservé nada. Puedes reservarlo tú directamente en '
                 '{site} o, si quieres, le escribo al lugar por WhatsApp.'),
+    'blocked': ('{site} no acepta que un asistente reserve ahí, así que paré y no reservé nada. Si quieres, dime otro '
+                'sitio o le escribo al lugar por WhatsApp.'),
+    'captcha_app': ('{site} pide comprobar que eres una persona, y esta versión de Confío todavía no puede mostrarte '
+                    'esa pantalla. No reservé nada. Si quieres, dime otro sitio o le escribo al lugar por WhatsApp.'),
     'no_rail': ('Encontré disponibilidad en {site}, pero todavía no puedo pagar reservas de {{country}}, así que no '
                 'reservé nada. Puedes reservarlo tú directamente en {site}.'),
     'cannot_pay': 'Ahora no puedo pagar una reserva así desde tu cuenta, así que no reservé nada.',
@@ -109,13 +113,20 @@ RESERVE_STOPPED = {
 }
 # How a request ended when it did not end well: never purchase words ("compra tú"), never "nothing happened"
 # after it was sent.
+MANAGE_CAPTCHA = ('{site} pide comprobar que eres una persona y no pude pasar de ahí. No envié ninguna solicitud. Puedes '
+                  'revisarlo en tus pedidos de {site}.')
 MANAGE_ENDED = 'No pude terminarlo en {site} y no envié ninguna solicitud. Puedes revisarlo en tus pedidos de {site}.'
 STOPPED = {
     'answered': 'Esto muestra {site}: {{text}}',
     'request_unclear': ('Envié tu solicitud en {site}, pero no alcancé a ver su resultado. Revísala en tus pedidos de '
                         '{site}; no la envíes otra vez sin revisar.'),
     'declined': 'Listo, no envié nada a {site}.',
-    'blocked': '{site} no me dejó continuar. No insistí. Puedes comprar tú y, para pagarlo, {paste}.',
+    # The store refuses an automated browser, or keeps asking for proof of a person after they gave it.
+    'blocked': ('{site} no acepta que un asistente compre ahí, así que paré y no insistí. Si quieres, lo busco en otra '
+                'tienda: dime en cuál, o pídeme que lo busque en varias.'),
+    # It asks for proof of a person, and this build cannot show them the store's screen.
+    'captcha_app': ('{site} pide comprobar que eres una persona, y esta versión de Confío todavía no puede mostrarte '
+                    'esa pantalla. Si quieres, lo busco en otra tienda: dime en cuál, o pídeme que lo busque en varias.'),
     'not_found': 'No encontré lo que pediste en {site}.',
     'no_payment': '{site} no parece aceptar {pay}, así que no seguí.',
     'out_of_stock': 'Lo que pediste no está disponible en {site}.',
@@ -215,7 +226,8 @@ def stopped_text(task, reason):
         return say(text, task).replace('{text}', str((task.order or {}).get('answer') or '')).replace(
             '{country}', COUNTRY_NAMES.get(task.country or '', 'ese país'))
     if getattr(task, 'kind', 'buy') == 'manage':
-        text = STOPPED[reason] if reason in ('answered', 'declined', 'request_unclear') else MANAGE_ENDED
+        text = STOPPED[reason] if reason in ('answered', 'declined', 'request_unclear') else (
+            MANAGE_CAPTCHA if reason == 'captcha_app' else MANAGE_ENDED)
         if (task.order or {}).get('submitted') and reason not in ('answered', 'declined'):
             text = STOPPED['request_unclear']   # sent: never "nothing happened"
         return say(text, task).replace('{text}', str((task.order or {}).get('answer') or ''))

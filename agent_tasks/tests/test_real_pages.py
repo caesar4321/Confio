@@ -109,6 +109,19 @@ class BreakdownTests(SimpleTestCase):
         self.assertEqual([line['kind'] for line in lines], ['products', 'discount', 'shipping'])
 
 
+class AmazonMexicoCartTests(SimpleTestCase):
+    """The cart and the Prime offer whose controls stopped the runs of 2026-11-24. What each control does is read
+    by the live models in scripts/ops/eval_agent_readers.py; here, that they are on the recorded pages."""
+
+    def test_the_recorded_pages(self):
+        cart = [str(element.get('label') or '') for element in recorded('amazon_mx_cart').elements]
+        for start in ('Guardar para más tarde Volteck', 'Eliminar Volteck', 'Proceder al pago'):
+            self.assertTrue(any(label.startswith(start) for label in cart), start)
+        prime = [str(element.get('label') or '') for element in recorded('amazon_mx_prime').elements]
+        self.assertIn('No gracias', prime)
+        self.assertIn('Continúa con Amazon Prime', prime)
+
+
 class MercadoLibreVenezuelaProductTests(SimpleTestCase):
     """A listing whose only way to buy is "Comprar ahora" (2026-12-01): no add-to-cart. Its judge verdicts are
     checked with the live models in scripts/ops/eval_agent_readers.py."""

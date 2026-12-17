@@ -31,6 +31,24 @@ export function agentTaskNotificationRoute(raw: unknown): string | null {
   return taskIdOf(d.task_id ?? d.data_task_id ?? d.extra_task_id);
 }
 
+/** What a frame inside the store's live screen may load: https or a blank frame, never another app's scheme or
+ * plain http. */
+export function allowedSubframe(url: string): boolean {
+  return url === 'about:blank' || url.startsWith('about:srcdoc') || /^https:\/\/[^/?#]/i.test(url);
+}
+
+/** Only the live screen's own host (and blank frames) may load as its page. */
+export function allowedInLiveView(url: string, host: string | null | undefined): boolean {
+  if (!host) {
+    return false;
+  }
+  if (url === 'about:blank' || url.startsWith('about:srcdoc')) {
+    return true;
+  }
+  const match = /^https:\/\/([^/?#:@\\]+)(?::443)?(?:[/?#]|$)/i.exec(url);
+  return !!match && match[1].toLowerCase() === host.toLowerCase();
+}
+
 // How the server works out a top total (agent_tasks/operate.py cart_top), sent with the products to choose.
 export type CapRule = { margin: string; minExtra: string; commaDecimals: boolean; maxQuantity?: number | null };
 export type CartPick = { price: string; unit?: string | null; quantity: number };

@@ -3,9 +3,10 @@ for that site, the booking pressed once after the person approved exactly it."""
 from django.test import SimpleTestCase
 from django.utils import timezone
 
-from agent_tasks import notes, reserve, service, stores
+from agent_tasks import notes, reserve, runner, service, stores
+from agent_tasks.models import AgentTask
 from agent_tasks.tests.base import BASE, element, snap
-from agent_tasks.tests.test_runner import StepBase, field
+from agent_tasks.tests.test_runner import StepBase, field, looked
 
 GOAL = 'reserva una habitación privada en Tilcara del 3 al 6 de febrero para 2 personas'
 
@@ -357,3 +358,24 @@ class ReserveTests(StepBase):
         self.assertIn('no reservé nada', notes.stopped_text(task, 'too_long'))
         task.order = {'submitted': 1}
         self.assertIn('no alcancé a ver su confirmación', notes.stopped_text(task, 'too_long'))
+
+    def test_a_captcha_before_the_approval_never_strands_the_booking(self):
+        words = 'Resumo da reserva Hotel Copacabana 3 a 6 fev 2 adultos Pix Total R$ 600,00'
+        shown = [element('Pix', ref=0, role='radio', tag='div', checked=True), element('Confirmar e pagar', ref=1)]
+        task = self.task()
+        AgentTask.objects.filter(pk=task.pk).update(shows_screen=True, history=looked())
+        task.refresh_from_db()
+        task = self.step(task, snap(captcha=True, url=self.FORM))
+        self.assertEqual((task.state, task.reason), ('needs_person', runner.CAPTCHA))
+        task = service.resume(self.account, self.user, task.internal_id)
+        self.reserve.return_value = ('ready_to_pay', {'ref': 1, 'what': 'Hotel Copacabana, 3 a 6 fev, 2 adultos',
+                                                      'total': 'R$ 600,00'})
+        task = self.step(task, snap(words, self.FORM, elements=shown))
+        self.assertEqual(task.reason, 'approve')
+        task = self.step(service.approve(self.account, self.user, task.internal_id),
+                         snap(words, self.FORM, elements=shown))
+        self.assertEqual((task.phase, self.reader.click.call_count), ('ordered', 1))
+        # The approved button only led on: the site's own final button, under that same approval.
+        self.operate.return_value = ('not_placed', {'ref': 1})
+        self.step(task, snap(words, f'{BASE}/reserva/final', elements=shown))
+        self.assertEqual(self.reader.click.call_count, 2)

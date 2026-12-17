@@ -84,6 +84,8 @@ def step(st, browser, reader, seen):
     if name == 'wait':
         st.delay = 2
         return st.remember('wait', 'ok')
+    if name == 'captcha':
+        return st.await_captcha()
     if name == 'close_popup':
         if count(task, 'escapes') >= MAX_ESCAPES:
             return st.remember('close_popup', 'refused: it did not close it; press its own close button or give up')

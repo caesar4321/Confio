@@ -23,6 +23,8 @@ export const mobileClientHeaders = (): Record<string, string> => {
   // This build draws the assistant's purchases in the chat (agentTasks/PurchaseCard):
   // without it the assistant never starts a store purchase.
   headers['X-Confio-Browser-Tasks'] = '1';
+  // It also has the store's screen (agentTasks/StoreScreen), where the person passes a CAPTCHA.
+  headers['X-Confio-Store-Screen'] = '1';
   const keychainDiagnostic = getKeychainDiagnostic();
   if (keychainDiagnostic) headers['X-Confio-KC-Diag'] = keychainDiagnostic;
   return headers;

@@ -33,6 +33,7 @@ describe('Face release compatibility headers', () => {
       'X-Confio-Platform': 'android', 'X-Confio-Version': '5.1.5',
       'X-Confio-Build': '157', 'X-Confio-Face-Capable': '1', 'X-Confio-Memory': '1',
       'X-Confio-Browser-Tasks': '1',
+      'X-Confio-Store-Screen': '1',
     });
   });
 
@@ -57,6 +58,7 @@ describe('Face release compatibility headers', () => {
       'X-Confio-Platform': 'ios', 'X-Confio-Version': '5.1.5',
       'X-Confio-Build': '1', 'X-Confio-Face-Capable': '1', 'X-Confio-Memory': '1',
       'X-Confio-Browser-Tasks': '1',
+      'X-Confio-Store-Screen': '1',
     });
   });
 });

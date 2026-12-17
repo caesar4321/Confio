@@ -1,0 +1,124 @@
+{
+ "url": "www.amazon.com.mx/checkout/p/p-000-0000000-0000000/pip",
+ "text": ".com.mx\nFinalizar la compra de manera segura \nCarrito\nPrueba Amazon Prime GRATIS por 30 días\nAna, te regalamos una prueba gratis de 30 días de Amazon Prime. Recibe Envío GRATIS en este pedido. Después de tu prueba, Amazon Prime cuesta MXN $129 al mes y se renueva hasta que lo canceles.\nSin Prime\n\nDesde $79\n\nNo disponible\n\nNo disponible\n\nNo gracias\nCon Amazon Prime\n\nEnvíos GRATIS en 1 - 2 días\n\nPrime Video GRATIS con anuncios limitados\n\nEnvíos GRATIS en Rappi Restaurantes\n\nContinúa con Amazon Prime\nAl registrarte, confirmas que has leído y aceptas los Términos y condiciones de Amazon Prime y nos autorizas a cobrar $129 automáticamente al mes a tu método de pago registrado una vez que finalice tu periodo de prueba de 30 días. Tu membresía se renovará automáticamente al final del primer 1 mes por $129. Puedes visitar Administrar membresía Prime en Mi cuenta para cancelar en cualquier momento. También puedes visitar la página Tus Membresías y Suscripciones para revisar las membresías o suscripciones de Amazon que se renuevan automáticamente dentro de los próximos 30 días, consultar la frecuencia de renovación automática y los detalles y montos de facturación, actualizar tu método de pago o cancelar tu membresía o suscripción.\nInicio de página\nAyuda\nCondiciones de uso\nAviso de privacidad\n© 1996-2026, Amazon.com, Inc. o sus afiliados",
+ "title": "Haz tu pedido - Finaliza la compra con Amazon",
+ "elements": [
+  {
+   "ref": "0",
+   "tag": "a",
+   "href": "/ref=nav_logo",
+   "label": ".com.mx | Amazon.com.mx",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "1",
+   "tag": "a",
+   "href": "void(0)",
+   "role": "button",
+   "label": "Finalizar la compra de manera segura | Más información sobre finalizar la compra de manera segura",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "2",
+   "tag": "a",
+   "href": "/gp/cart/view.html",
+   "label": "Carrito | Volver al carrito",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "False"
+  },
+  {
+   "ref": "3",
+   "tag": "a",
+   "href": "/checkout/p/p-000-0000000-0000000/prime/handler",
+   "label": "No gracias",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "4",
+   "tag": "input",
+   "type": "submit",
+   "label": "Continúa con Amazon Prime",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "5",
+   "tag": "a",
+   "href": "/gp/help/customer/display.html",
+   "label": "Términos y condiciones de Amazon Prime",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "6",
+   "tag": "a",
+   "href": "/gp/help/customer/display.html",
+   "label": "cancelar",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "7",
+   "tag": "a",
+   "href": "/hz5/yourmembershipsandsubscriptions",
+   "label": "Tus Membresías y Suscripciones",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "8",
+   "tag": "button",
+   "label": "Inicio de página",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "9",
+   "tag": "a",
+   "href": "/ref=footer_logo",
+   "label": "Amazon Mexico Home",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "10",
+   "tag": "a",
+   "href": "/gp/help/customer/display.html",
+   "label": "Ayuda",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "False"
+  },
+  {
+   "ref": "11",
+   "tag": "a",
+   "href": "/gp/help/customer/display.html",
+   "label": "Condiciones de uso",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "True"
+  },
+  {
+   "ref": "12",
+   "tag": "a",
+   "href": "/gp/help/customer/display.html",
+   "label": "Aviso de privacidad",
+   "checked": "False",
+   "disabled": "False",
+   "on_screen": "False"
+  }
+ ]
+}

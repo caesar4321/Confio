@@ -66,6 +66,10 @@ class AgentTask(models.Model):
     country = models.CharField(max_length=2)  # where the store sells: its payment rail (countries.py)
     app_version = models.CharField(max_length=20, blank=True, default='')  # the build that started it
 
+    # That build can show the store's screen (service.shows_screen): a CAPTCHA is handed over only then.
+    # db_default so tasks written by pre-deploy code still save.
+    shows_screen = models.BooleanField(default=False, db_default=False)
+
     state = models.CharField(max_length=20, choices=STATES, default='queued', db_index=True)
     reason = models.CharField(max_length=32, blank=True, default='')
     wait_until = models.DateTimeField(null=True, blank=True)

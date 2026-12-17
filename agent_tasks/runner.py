@@ -48,12 +48,18 @@ AFTER_PRESS_SECONDS = 8
 SESSION_MARGIN = timedelta(seconds=30)
 PERSON_TURN_MIN = timedelta(seconds=90)
 HISTORY_KEPT = 30
+# A refusal says why (a model's words, up to 160) and then what to do instead: cut at 120, the model that drives
+# never read the second half and gave up.
+RESULT_KEPT = 400
 CHECKOUT_TURN_MIN = timedelta(minutes=5)
 ASKED = 'asked the person: '
 RESUMED = 'the person took the screen'
 BACK_TO_AGENT = frozenset({'login', 'captcha', 'step'})
-# A CAPTCHA is solved by the browser's vendor: the agent only waits for it.
-CAPTCHA, CAPTCHA_TRIES, CAPTCHA_WAIT_SECONDS = 'captcha', 8, 6
+# "Prove you are a person" is the person's step (founder, 2026-12-17). The agent looks again a few times, since
+# such a page often passes by itself, and then hands them the screen. Asked this many times, the store wants no
+# agent: it stops and says so. A build that cannot show the screen has only the looks: more of them.
+CAPTCHA, CAPTCHA_LOOKS, CAPTCHA_WAIT_SECONDS, MAX_CAPTCHA_ASKS = 'captcha', 3, 6, 3
+CAPTCHA_LOOKS_NO_SCREEN = 8
 # Products shown in the chat for the person to pick one.
 CHOSEN, MAX_OPTIONS = 'the person chose', 5
 UNREAD = 'the payment was not read'
@@ -255,7 +261,7 @@ class Step:
             setattr(self.task, key, value)
 
     def remember(self, did, result, **fields):
-        history = [*(self.task.history or []), {'did': did[:120], 'result': result[:120]}][-HISTORY_KEPT:]
+        history = [*(self.task.history or []), {'did': did[:120], 'result': result[:RESULT_KEPT]}][-HISTORY_KEPT:]
         self.save(history=history, steps=self.task.steps + 1, failures=0, **fields)
 
     def stop(self, reason, **fields):
@@ -530,14 +536,31 @@ class Step:
         return self.hand_over('choose', options=options)
 
     def await_captcha(self):
-        """The browser's vendor solves a CAPTCHA by itself: look again in a few
-        seconds. The person is never asked. One it cannot solve ends the purchase."""
+        """The store asks for proof that a person is there. Look again a few times; still there, the person gets
+        the screen (service.live_view) and proves it themselves, and the agent goes on from that page."""
         from . import operate
-        if operate.count(self.task, 'captcha') >= CAPTCHA_TRIES:
-            return self.stop('blocked')
-        self.delay = CAPTCHA_WAIT_SECONDS
-        return self.remember(CAPTCHA, 'the browser is solving it: look again',
-                             counts=operate.counted(self.task, 'captcha'))
+        task = self.task
+        # The looks at this one: an earlier CAPTCHA that passed, or another session's, is not counted.
+        looks = 0
+        for entry in reversed(task.history or []):
+            if entry.get('did') == CAPTCHA:
+                looks += 1
+            elif entry.get('did') != 'wait':
+                break
+        if looks < (CAPTCHA_LOOKS if task.shows_screen else CAPTCHA_LOOKS_NO_SCREEN):
+            self.delay = CAPTCHA_WAIT_SECONDS
+            return self.remember(CAPTCHA, 'look again in a moment')
+        if operate.count(task, 'asked_captcha') >= MAX_CAPTCHA_ASKS:
+            return self.stop('blocked')   # the person proved it and the store asks again: it wants no agent
+        if not task.shows_screen:
+            return self.stop('captcha_app')   # a build with no store screen: said as it is, never a dead button
+        # The person has the store in their hands, and may press anything there, its final button too. Whatever they
+        # approved before is asked again ("Elegir" up to its top total included), and an order already pressed is
+        # never pressed on again (operate._again). A paid order's report is the exception: its money is at the
+        # store, so it is still finished, and pagomovil._submit checks payee, amount, item and address again.
+        order = {**(task.order or {}), 'held': True}
+        order.update({key: None for key in ('approved', 'allowed_step', 'request_approved', 'cap') if order.get(key)})
+        return self.hand_over('captcha', counts=operate.counted(task, 'asked_captcha'), order=order)
 
     def hand_checkout(self, kind='checkout', body=None):
         from . import service

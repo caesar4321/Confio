@@ -110,6 +110,25 @@ export const GIVE_AGENT_CODE = gql`
   }
 `;
 
+// The store's live page, for a CAPTCHA (reason 'captcha'). A mutation on purpose: its address controls the browser
+// and is never cached. "Ya está" sends back `view`, the tab that was on screen.
+export const OPEN_AGENT_LIVE_VIEW = gql`
+  mutation OpenAgentLiveView($id: UUID!) {
+    openAgentLiveView(id: $id) { success errors errorCode url host pageHost view }
+  }
+`;
+
+export const RESUME_AGENT_TASK = gql`
+  mutation ResumeAgentTask($id: UUID!, $view: String) {
+    resumeAgentTask(id: $id, view: $view) { ${RESULT} }
+  }
+`;
+
+export type LiveView = {
+  success?: boolean; errors?: string[]; errorCode?: string | null; url?: string | null; host?: string | null;
+  pageHost?: string | null; view?: string | null;
+};
+
 export const APPROVE_AGENT_ORDER = gql`
   mutation ApproveAgentOrder($id: UUID!, $total: String, $address: String) {
     approveAgentOrder(id: $id, total: $total, address: $address) { ${RESULT} }

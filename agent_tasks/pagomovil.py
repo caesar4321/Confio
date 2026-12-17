@@ -219,6 +219,9 @@ def report_step(step, browser, reader, seen):
     if name == 'wait':
         step.delay = 2
         return step.remember('wait', 'ok', counts=counts)
+    if name == 'captcha':
+        step.save(counts=counts)
+        return step.await_captcha()
     if name == 'give_up':
         return retry(step, 'gave_up')
     if pressed and name == 'order_placed':

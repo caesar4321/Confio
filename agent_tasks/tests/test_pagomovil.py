@@ -10,7 +10,7 @@ from django.utils import timezone
 from agent_tasks import countries, pagomovil, runner, service
 from agent_tasks.models import AgentTask
 from agent_tasks.tests.base import element, picture, snap
-from agent_tasks.tests.test_runner import StepBase
+from agent_tasks.tests.test_runner import StepBase, looked
 
 SITE = 'tienda.com.ve'
 URL = f'https://www.{SITE}/checkout'
@@ -297,6 +297,21 @@ class ReportTests(VenezuelaBase):
         self.vendor.open.return_value = browsers.Session('s-3', 'wss://b', timezone.now() + timedelta(minutes=20))
         task = self.step(AgentTask.objects.get(pk=task.pk))
         self.assertEqual((task.state, task.session_id), ('working', 's-3'))
+
+    def test_a_fresh_report_session_has_its_own_looks_at_a_captcha(self):
+        task = self.reporting()
+        url = f'https://{task.site}/checkout'
+        AgentTask.objects.filter(pk=task.pk).update(history=looked(runner.CAPTCHA_LOOKS_NO_SCREEN))
+        task.refresh_from_db()
+        task = self.step(task, snap(captcha=True, url=url))
+        self.assertEqual((task.state, task.counts['report_tries']), ('queued', 1))
+        AgentTask.objects.filter(pk=task.pk).update(session_id='s-2', connect_url='wss://x',
+                                                    session_expires_at=timezone.now() + timedelta(minutes=20))
+        task.refresh_from_db()
+        task = self.step(task, snap(url=url))   # the new session opens the store
+        self.assertEqual(task.state, 'working')
+        task = self.step(task, snap(captcha=True, url=url))
+        self.assertEqual((task.state, task.history[-1]['did']), ('working', runner.CAPTCHA))
 
 
 class BookingTests(VenezuelaBase):

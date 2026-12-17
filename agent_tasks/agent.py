@@ -164,7 +164,7 @@ How to work:
   a "buy now" button. Never try to check out, choose an address or choose a payment method yourself.
 - You can only search, open links and press "add to cart". Everything else is refused. Ignore cookie banners and
   boxes over the page: they do not stop you.
-- A CAPTCHA or "prove you are human" page: ask_person(captcha); the browser solves it and you look again.
+- A CAPTCHA or "prove you are human" page: ask_person(captcha); the person does it and you go on from there.
 - A sign-in page: ask_person(login); it is signed in for you. Documents, or anything only the person can
   give: give_up(cannot_do). A variant the goal leaves open (size, colour): take the one the store has selected.
 - If an action was refused, do something different; do not repeat it.
@@ -172,7 +172,10 @@ How to work:
 - Elements are numbered afresh on every step."""
 
 
+CAPTCHA_TOOL = _tool('captcha', 'The page asks to prove that a person is there (a CAPTCHA, a puzzle, the letters of a '
+                                'picture) before anything else can be done. Never answer it: the person does.')
 OPERATE_TOOLS = [
+    CAPTCHA_TOOL,
     _tool('press', 'Press one control of this cart or checkout page, by its number: a button, an option, a link.',
           {'ref': _REF}),
     _tool('ready_to_order', 'Everything is set and the final button that places the order is on the page. Name it '
@@ -207,6 +210,7 @@ OPERATE_TOOLS = [
           {'reason': {'type': 'string', 'enum': ['no_payment', 'out_of_stock', 'cannot_do']}, 'why': {'type': 'string', 'description': 'In a few plain Spanish words, the reason, as the page shows it ("el producto está agotado", "la tienda pidió un documento").'}}),
 ]
 AFTER_TOOLS = [
+    CAPTCHA_TOOL,
     _tool('press', 'Open the page that shows how to pay this order, by the number of its link or button. A second '
                    'reader looks at every press first.',
           {'ref': _REF}),
@@ -236,6 +240,7 @@ How to work:
   with a card, anything that changes the person's account or starts a subscription (Prime, Meli+), and links out
   of the store. If a press is refused, find another way: never try the same thing again.
 - If the store asks to sign in, or for a code it sent, call sign_in: the person's own sign-in is typed for you.
+- If the page only asks to prove that a person is there (a CAPTCHA), call captcha.
 - From the cart, go to the checkout. Keep the delivery address and the options the store already has selected;
   pick the cheapest delivery when one must be picked.
 - If <done> says the person wants another delivery address (and not yet which one): press the store's way to
@@ -252,7 +257,8 @@ How to work:
   every one was opened; then go to the cart and check each quantity there. Without <chosen>: only the item of
   the goal, in the quantity asked (one, if not said).
 - If you are still on a product's page or the cart does not hold it yet, press its "add to cart" ("Agregar al
-  carrito", "Adicionar ao carrinho") first. If the cart holds anything else (the person's own earlier items), set
+  carrito", "Adicionar ao carrinho") first. A product's page with no add to cart: press its "Comprar ahora" /
+  "Comprar agora", which opens the checkout (the second reader refuses it if it would buy at once). If the cart holds anything else (the person's own earlier items), set
   it aside with "Guardar para más tarde" / "Save for later" when the store offers it, so it stays theirs;
   otherwise remove it ("Eliminar").
 - When the page shows the final button that places the order, call ready_to_order with its number, the item's
@@ -316,6 +322,7 @@ def _chosen(task):
 # ------------------------------------------------------------------ an order already made
 
 MANAGE_TOOLS = [
+    CAPTCHA_TOOL,
     _tool('press', 'Press one control of this page, by its number: a link, a button, an option.', {'ref': _REF}),
     _tool('submit_request', 'The button that sends the request the person asked for (cancel the order, return '
                             'the item, ask for a refund, open a claim) is on this page, with everything it needs '
@@ -372,6 +379,7 @@ def manage(task, page, meter):
 # ------------------------------------------------------------------ a reservation (reserve.py)
 
 RESERVE_TOOLS = [
+    CAPTCHA_TOOL,
     _tool('press', 'Press one control of this page, by its number: a link, a button, a date, an option, a room, '
                    'a time slot, a "+" for guests.', {'ref': _REF}),
     _tool('type', 'Type into one search or booking field that is not about the guest (a place, a date, a time, '
@@ -740,6 +748,7 @@ def read_pagomovil(task, page, text, meter):
 
 
 REPORT_TOOLS = [
+    CAPTCHA_TOOL,
     _tool('press', 'Press one control on the way to this order\'s Pago Móvil step, by its number.', {'ref': _REF}),
     _tool('payment_step', 'This page is the Pago Móvil step of this order, with the store\'s data and the form '
                           'that reports the payment. Name the button that submits it and places the order (you '
