@@ -34,6 +34,11 @@ class ServiceBase(RowsBase):
 
 
 class StartTests(ServiceBase):
+    def test_a_start_keeps_whether_its_build_shows_the_store_screen(self):
+        for said in ('1', '0'):   # a later request sets the earlier one aside
+            task = self.start(meta={**BUILD, 'HTTP_X_CONFIO_STORE_SCREEN': said})
+            self.assertEqual(AgentTask.objects.get(pk=task.pk).shows_screen, said == '1')
+
     def test_anyone_with_the_build_may_start(self):
         task = self.start()
         self.assertEqual((task.state, task.site, task.goal), ('queued', SITE, 'compra um cabo usb c'))

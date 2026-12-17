@@ -325,6 +325,17 @@ class ReserveTests(StepBase):
         self.assertFalse(reserve.card_on_page(snap('Reserva sin tarjeta de crédito para garantizar. Precio final 1250 BOB',
                                                    self.FORM), self.reader))
 
+    def test_a_captcha_the_model_names_is_looked_at_then_the_persons(self):
+        self.reserve.return_value = ('captcha', {})
+        task = self.task()
+        AgentTask.objects.filter(pk=task.pk).update(shows_screen=True)
+        task.refresh_from_db()
+        for _ in range(runner.CAPTCHA_LOOKS):
+            task = self.step(task, self.guest_form())
+            self.assertEqual((task.state, task.history[-1]['did']), ('working', runner.CAPTCHA))
+        task = self.step(task, self.guest_form())
+        self.assertEqual((task.state, task.reason), ('needs_person', runner.CAPTCHA))
+
     def test_sign_in_is_never_a_guest_form(self):
         self.reserve.return_value = ('sign_in', {})
         task = self.step(self.task(), self.guest_form())

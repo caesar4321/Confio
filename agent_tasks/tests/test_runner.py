@@ -471,6 +471,7 @@ class HandOverTests(StepBase):
                                         order={'item': 'x', 'approved': {'total': '$1'}, 'allowed_step': {'label': 'y'},
                                                'request_approved': {'what': 'z'}, 'cap': {'amount': '9'}}), snap(captcha=True))
         self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
+        self.assertEqual(task.counts['asked_captcha'], 1)
         self.assertEqual(task.order, {'item': 'x', 'approved': None, 'allowed_step': None, 'request_approved': None,
                                       'cap': None, 'held': True})
 

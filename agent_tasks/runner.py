@@ -556,8 +556,9 @@ class Step:
             return self.stop('captcha_app')   # a build with no store screen: said as it is, never a dead button
         # The person has the store in their hands, and may press anything there, its final button too. Whatever they
         # approved before is asked again ("Elegir" up to its top total included), and an order already pressed is
-        # never pressed on again (operate._again). A paid order's report is the exception: its money is at the
-        # store, so it is still finished, and pagomovil._submit checks payee, amount, item and address again.
+        # never pressed on again (operate._again). Two things go on with what they approved: the payment of an order
+        # already pressed (pay_read: only its exact amount, on a page a second reader takes for that order's), and a
+        # paid order's report, whose money is at the store (pagomovil._submit checks payee, amount, item and address).
         order = {**(task.order or {}), 'held': True}
         order.update({key: None for key in ('approved', 'allowed_step', 'request_approved', 'cap') if order.get(key)})
         return self.hand_over('captcha', counts=operate.counted(task, 'asked_captcha'), order=order)

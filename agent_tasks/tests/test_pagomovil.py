@@ -7,7 +7,7 @@ from unittest import mock
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 
-from agent_tasks import countries, pagomovil, runner, service
+from agent_tasks import agent, countries, pagomovil, runner, service
 from agent_tasks.models import AgentTask
 from agent_tasks.tests.base import element, picture, snap
 from agent_tasks.tests.test_runner import StepBase, looked
@@ -297,6 +297,20 @@ class ReportTests(VenezuelaBase):
         self.vendor.open.return_value = browsers.Session('s-3', 'wss://b', timezone.now() + timedelta(minutes=20))
         task = self.step(AgentTask.objects.get(pk=task.pk))
         self.assertEqual((task.state, task.session_id), ('working', 's-3'))
+
+    def test_a_captcha_the_model_names_in_the_report_is_the_persons_before_and_after_the_reference(self):
+        for report in ({}, {'pressed': True}):
+            with self.subTest(report=report):
+                task = self.reporting()
+                AgentTask.objects.filter(pk=task.pk).update(shows_screen=True, history=looked(),
+                                                            order={**task.order, 'report': report})
+                self.report.return_value = ('captcha', {})
+                task = self.step(AgentTask.objects.get(pk=task.pk), page())
+                self.assertEqual((task.state, task.reason), ('needs_person', runner.CAPTCHA))
+                self.assertEqual((task.order['paid']['reference'], task.order['report']), (REFERENCE, report))
+                self.assertIn('captcha', [tool['name'] for tool in (agent.REPORT_AFTER_TOOLS if report
+                                                                    else agent.REPORT_TOOLS)])
+                AgentTask.objects.filter(pk=task.pk).update(state='cancelled')
 
     def test_a_fresh_report_session_has_its_own_looks_at_a_captcha(self):
         task = self.reporting()
