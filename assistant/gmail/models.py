@@ -114,3 +114,28 @@ class MailDraft(models.Model):
 
     class Meta:
         app_label = 'assistant'
+
+
+class MailCase(models.Model):
+    """A customer-service case by email (gmail/cases.py): followed in its thread until the company gives a result.
+    Each mail of it leaves only from a card she taps. Hard-deleted with the connection, like everything here."""
+
+    class Status(models.TextChoices):
+        PENDING = 'pending', 'Primer correo sin enviar'
+        RUNNING = 'running', 'En curso'
+        DONE = 'done', 'Terminado'
+
+    connection = models.ForeignKey(GmailConnection, on_delete=models.CASCADE, related_name='cases')
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True)
+    reason = models.CharField(max_length=16, blank=True, default='')
+    # {goal, share, to, name, lang, thread_id, seen: [ids], summary, state, nudges}
+    sealed = models.TextField()
+    next_check_at = models.DateTimeField(db_index=True)
+    last_activity_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        app_label = 'assistant'

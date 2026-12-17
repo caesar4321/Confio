@@ -72,7 +72,7 @@ def call(viewer, about=None, to=None, instructions=None, own_words=()):
     said = ' '.join(own_words or [])
     # Each address in her words, whole: ana@empresa.com is not in «ana@empresa.com.ve».
     hers = {found.lower().rstrip('.') for found in re.findall(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+', said)}
-    need_id = None
+    need_id = case = None
     if to:
         found = text.addresses(to)
         # An address counts only if she wrote it (or the card being changed goes there): a mail in the
@@ -80,15 +80,20 @@ def call(viewer, about=None, to=None, instructions=None, own_words=()):
         if len(found) != 1 or found[0].lower() not in hers | {chat.last_recipient(viewer.user).lower()} - {''}:
             return {'ok': False, '_denied': True, 'motivo': 'Escríbeme tú la dirección de correo.'}
         to = found[0]
+        if to.lower() == chat.last_recipient(viewer.user).lower():
+            case = chat.last_case(viewer.user)  # a new version of a case's first mail stays the case's
     elif not about:
         need_id = chat.last_need(viewer.user)  # "hazlo más corto": the reply being changed
         if need_id is None:
+            case = chat.last_case(viewer.user)  # or a case's card
+        if need_id is None and case is None:
             return {'ok': False, '_denied': True, 'motivo': '¿A quién le escribo? Dame su dirección de correo.'}
     asked = own_only(re.sub(r'\s+', ' ', str(instructions or '')).strip(), own_words)
     if not asked:
         return {'ok': False, '_denied': True, 'motivo': 'Dime qué quieres decir.'}
     try:
-        draft = chat.prepare(viewer.user, asked[:1500], need_id=need_id, about=None if need_id else about, to=to)
+        draft = chat.prepare(viewer.user, asked[:1500], need_id=need_id, about=None if need_id else about, to=to,
+                             case=case)
     except MailRefused as exc:
         return {'ok': False, '_denied': True, 'motivo': exc.message}  # no card
     except Exception as exc:  # noqa: BLE001 - by type: a message can quote mail

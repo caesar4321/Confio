@@ -363,5 +363,5 @@ class PhoneCalendarUse(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
-from .gmail.models import GmailConnection, GmailOAuthState, MailDraft, MailNeed  # noqa: E402,F401
+from .gmail.models import GmailConnection, GmailOAuthState, MailCase, MailDraft, MailNeed  # noqa: E402,F401
 from .connections_models import AssistantConnectionRequest  # noqa: E402,F401

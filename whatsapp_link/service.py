@@ -991,10 +991,12 @@ def history(link, *, chat=None, words=None, days=None) -> tuple:
 CONTEXT_LINES = 15
 
 
-def conversation(link, chat_id, *, new_ids=()):
-    """The chat's last hours as the model reads them, oldest first: [{de, texto, nuevo}] ("ella" is the person)."""
+def conversation(link, chat_id, *, new_ids=(), since=None):
+    """The chat's last hours as the model reads them, oldest first: [{de, texto, nuevo}] ("ella" is the person).
+    `since` reads further back (a case's chat since it began, days ago), never past what is kept."""
+    start = max(since, _history_since()) if since is not None else _context_since()
     rows = list(WhatsAppInbox.objects.filter(link=link, chat_key=_chat_key(link, chat_id),
-                                             created_at__gte=_context_since()).order_by('pk'))
+                                             created_at__gte=start).order_by('pk'))
     lines = []
     for row in rows:
         data = _unseal(row.sealed, {})

@@ -131,6 +131,11 @@ class WhatsAppErrand(models.Model):
     link = models.ForeignKey(WhatsAppLink, on_delete=models.CASCADE, related_name='errands')
     grant = models.UUIDField()  # the pairing it was approved on: a later one never continues it
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.RUNNING, db_index=True)
+    class Kind(models.TextChoices):
+        QUOTE = 'quote', 'Cotizar'          # a few businesses, their prices
+        CASE = 'case', 'Atención al cliente'  # one company's customer service, until it gives a result
+
+    kind = models.CharField(max_length=8, choices=Kind.choices, default=Kind.QUOTE)
     reason = models.CharField(max_length=16, blank=True, default='')  # why it ended
     sealed = models.TextField()  # {goal, share, said, lang, targets: [{name, phone, jid, state, summary}]}
     allowance = models.PositiveSmallIntegerField(default=10)

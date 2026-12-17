@@ -16,9 +16,9 @@ def send(draft_id, tries=0):
 
 
 @shared_task(name='whatsapp_link.errand_step', ignore_result=True, soft_time_limit=90, time_limit=120)
-def errand_step(errand_id, phone):
+def errand_step(errand_id, phone, nudge=False):
     from . import errands
-    errands.step(errand_id, phone)
+    errands.step(errand_id, phone, nudge=nudge)
 
 
 @shared_task(name='whatsapp_link.forget', ignore_result=True, soft_time_limit=60, time_limit=80)

@@ -78,6 +78,9 @@ INSTRUCTIONS = (
     'sobre esa orden; nunca digas que falta reenviarla ni que alguien le avisará. '
     'Nunca digas que el equipo de Confío hará algo o le escribirá. '
     'Nunca repitas lo que ya dijo "ultimo_resumen" si no hay nada nuevo. '
+    '"casos_abiertos" son los reclamos que Confío IA sigue por ella con la atención al cliente de una empresa: si '
+    'viene, menciónalos en una frase corta al final (con qué empresa y en qué está, según "estado"); nunca digas '
+    'que respondieron o resolvieron algo que "estado" no dice, ni le pidas hacer nada por ellos. '
     '"oferta_sin_respuesta" es lo último que Confío IA le ofreció o le preguntó, y ella no contestó. Si es algo '
     'concreto que puedes hacer por ella (avisarle o recordarle algo, responderle a alguien, buscarle algo) y sigue '
     'teniendo sentido hoy (no lo hizo ya según "lo_que_hizo", no pasó su fecha), termina con una sola frase corta '
@@ -477,6 +480,31 @@ def _offer_key(message_id) -> str:
     return f'daily-brief-offer:{message_id}'
 
 
+def _open_cases(link, connection):
+    """Her open customer-service cases (whatsapp_link errands of kind case, gmail cases): the company's name and
+    where it stands, as the case turn summed it up. Never raises."""
+    out = []
+    try:
+        if link is not None:
+            from whatsapp_link import errands
+            from whatsapp_link.models import WhatsAppErrand
+            for errand in WhatsAppErrand.objects.filter(link=link, grant=link.grant, kind=errands.CASE,
+                                                        status=WhatsAppErrand.Status.RUNNING).order_by('pk')[:3]:
+                target = (errands._fields(errand).get('targets') or [{}])[0]
+                out.append({'empresa': errands._named(target.get('name')) or 'una empresa', 'por': 'WhatsApp',
+                            'estado': ' '.join(str(target.get('summary') or 'esperando su respuesta').split())[:200]})
+        if connection is not None:
+            from .gmail import cases
+            from .gmail.models import MailCase
+            for case in connection.cases.filter(status=MailCase.Status.RUNNING).order_by('pk')[:3]:
+                fields = cases._fields(case)
+                out.append({'empresa': cases._plain(fields.get('name'), 60) or 'una empresa', 'por': 'correo',
+                            'estado': cases._plain(fields.get('summary') or 'esperando su respuesta', 200)})
+    except Exception as exc:  # noqa: BLE001 - the day without its cases, by type only
+        logger.warning('Daily brief cases failed: %s', type(exc).__name__)
+    return out
+
+
 def gather(user, now, local):
     """(bundle, marks, mail_need_ids, connection, link, calendar_read, offer_id): marks say which sources it drew on.
     Empty bundle: nothing to tell."""
@@ -518,6 +546,12 @@ def gather(user, now, local):
         bundle['oferta_sin_respuesta'] = offer
     if not bundle:
         return {}, {}, [], connection, link, False, None
+    cases = _open_cases(link, connection)
+    if cases:
+        bundle['casos_abiertos'] = cases   # beside something else only: an open case alone is no news every morning
+        # Their words came from her WhatsApp or Gmail: the brief goes with that source (unlink, disconnect).
+        for case in cases:
+            marks['whatsapp' if case['por'] == 'WhatsApp' else 'gmail'] = True
     last, last_marks = _last_brief(user, tag_for(local.date()))
     if last:
         bundle['ultimo_resumen'] = last[:1200]

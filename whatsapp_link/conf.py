@@ -33,6 +33,14 @@ DEFAULTS = {
     # may go on before it tells her what it got (founder 2026-12-10: "10 WhatsApp messages at maximum").
     'WHATSAPP_LINK_ERRAND_MESSAGES': 10,
     'WHATSAPP_LINK_ERRAND_HOURS': 12,
+    # A customer-service case (errands.py, kind case, founder 2026-12-17): one company, followed until it gives a
+    # result. Support answers in days, not hours: it may go on this long, write again after this many quiet hours,
+    # and does so at most this many times before it tells her nobody answered.
+    'WHATSAPP_LINK_CASE_MESSAGES': 15,
+    'WHATSAPP_LINK_CASE_DAYS': 14,
+    'WHATSAPP_LINK_CASE_NUDGE_HOURS': 48,
+    'WHATSAPP_LINK_CASE_NUDGES': 2,
+    'WHATSAPP_LINK_OPEN_CASES': 3,
 }
 
 

@@ -279,6 +279,26 @@ def push_follow_up(connection, count, first=None):
         return False
 
 
+def _notify_case(user, words):
+    """A case's push (gmail/cases.py): what happened, never who or what was said, in her daytime and within the one
+    Gmail push an hour, as every Gmail push."""
+    from django.core.cache import cache
+    from .oauth import NOTICE_TYPE
+    try:
+        from .followups import zone_of
+        local = timezone.now().astimezone(zone_of(user))
+        if local.hour not in DAYTIME or not cache.add(f'gmail-push:{user.pk}', 1, int(PUSH_GAP.total_seconds())):
+            return False
+        from notifications.models import NotificationType
+        from notifications.utils import create_notification
+        create_notification(user=user, notification_type=NotificationType.SYSTEM, title='Confío IA',
+                            message=f'{words} Te lo cuento en Confío IA.', data={'type': NOTICE_TYPE})
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning('Gmail case push failed: %s', type(exc).__name__)
+        return False
+
+
 CATCH_UP = 3
 
 
@@ -332,7 +352,7 @@ def _handle(connection, need) -> str:
     return signing.dumps({'g': str(connection.grant), 'm': crypto.unseal(need.sealed)['id']}, salt=compose._HANDLE_SALT)
 
 
-def prepare(user, instructions, *, need_id=None, about=None, to=None):
+def prepare(user, instructions, *, need_id=None, about=None, to=None, source=None, intro=None, case=None):
     """A mail on a card in the conversation: a reply to a need (from its chip, or the sender the assistant named),
     or a new mail to an address the person wrote. Returns the draft as compose.present."""
     from . import service
@@ -344,14 +364,28 @@ def prepare(user, instructions, *, need_id=None, about=None, to=None):
     if not connection.can_send:
         raise MailRefused('no_send', 'No diste permiso para enviar correos. Reconecta Gmail y márcalo.')
     need = None
-    if need_id is not None:
+    if source is not None:
+        pass
+    elif case is not None and need_id is None and not about:
+        # Another version of a case's card ("más corto"): its thread, or the first mail's address.
+        from . import cases
+        source, case_to = cases.source_of(connection, case)
+        if source is None and case_to is None:
+            raise MailRefused('not_found', 'Ese caso ya terminó.')
+        to = to or case_to
+    elif need_id is not None:
         need = connection.needs.filter(pk=need_id).first() if str(need_id).isdigit() else None
         if need is None:
             raise MailRefused('not_found', 'Ese aviso ya no existe.')
-    source = None
-    if need_id is None and about and not to:
+    elif about and not to:
         need = _need_by_sender(connection, about)
+        named_case = None
         if need is None:
+            from . import cases
+            named_case = cases.source_named(connection, about)   # the company of an open case, as she was told it
+        if named_case is not None:
+            source, case = named_case
+        elif need is None:
             # Named by the first look (her own sent mail, or one in her inbox): answered in its thread.
             from .first_look import named
             message_id = named(connection, about)
@@ -360,14 +394,22 @@ def prepare(user, instructions, *, need_id=None, about=None, to=None):
             source = signing.dumps({'g': str(connection.grant), 'm': message_id}, salt=compose._HANDLE_SALT)
     if need is not None:
         source = _handle(connection, need)
-    draft = compose.create(connection, instructions, to=None if source else to, source=source)
+    if case is not None:
+        from . import cases
+        cases.guard(connection, case, instructions)
+    draft = compose.create(connection, instructions, to=None if source else to, source=source,
+                           **({'case': case} if case is not None else {}))
     if not draft.get('id'):
         raise MailRefused('reconnect', 'Conecta tu Gmail para preparar el correo.')
+    if case is not None:
+        from . import cases
+        cases.drafted(connection, case)
     asked = _unquoted(text.one_line(instructions, 200))
-    intro = (f'Esta es tu respuesta para {draft["to"]} (me pediste: «{asked}»). Revísala y toca Enviar:'
+    intro = intro or (f'Esta es tu respuesta para {draft["to"]} (me pediste: «{asked}»). Revísala y toca Enviar:'
              if draft['is_reply']
              else f'Este es el correo para {draft["to"]} (me pediste: «{asked}»). Revísalo y toca Enviar:')
-    target = {'mail_to': draft['to'], 'need': str(need.pk) if need else '', 'reply': bool(draft['is_reply'])}
+    target = {'mail_to': draft['to'], 'need': str(need.pk) if need else '', 'reply': bool(draft['is_reply']),
+              'case': str(case) if case is not None else ''}
     try:
         card = _post(user, intro, f'gmail-draft:{draft["id"]}',
                      [{'type': 'mail_draft', 'target': draft['id'], 'label': 'Enviar por Gmail'}],
@@ -401,6 +443,12 @@ def last_recipient(user) -> str:
     return (card.metadata.get('mail_to') or '') if card and not card.metadata.get('reply') else ''
 
 
+def last_case(user):
+    """The case of the newest card, so a change to it ("más corto") stays part of the case."""
+    card = _last_card(user)
+    return (card.metadata.get('case') or None) if card else None
+
+
 def last_need(user):
     """The mail the newest reply card answers, so a change may keep answering it."""
     card = _last_card(user)
@@ -411,8 +459,12 @@ def _replace_earlier(user, connection, draft_id, target):
     """A new version of the same mail (same mail answered, or same address) deletes the earlier drafts, so only
     the newest card can be sent. Other mails' cards stay."""
     from inbox.models import SupportMessage
-    same = {'metadata__need': target['need']} if target['need'] else {'metadata__mail_to': target['mail_to'],
-                                                                      'metadata__reply': False}
+    if target.get('case'):
+        same = {'metadata__case': target['case']}      # one card at a time per case
+    elif target['need']:
+        same = {'metadata__need': target['need']}
+    else:
+        same = {'metadata__mail_to': target['mail_to'], 'metadata__reply': False}
     earlier = [action.get('target') for card in SupportMessage.objects.filter(
         conversation__user=user, metadata__gmail=True, metadata__notice__startswith='gmail-draft:', **same)
         for action in card.metadata.get('actions') or [] if action.get('type') == 'mail_draft']

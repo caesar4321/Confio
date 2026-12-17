@@ -88,6 +88,8 @@ def sync(connection_id):
         return
     if config.chat_consented(connection):
         chat.catch_up(connection)  # found before the conversation was agreed to: told now, once
+        from . import cases
+        cases.check(connection, now)  # the open customer-service cases' threads (never raises)
     if finished:
         mine.update(last_sync_at=now, failures=0, next_sync_at=now + INTERVAL)
     else:
@@ -183,6 +185,9 @@ def _one(connection, box, message_id, key, offset):
         return SKIPPED
     if not _still_mine(connection):
         return STOP
+    from . import cases
+    if mail.thread_id and mail.thread_id in cases.threads(connection):
+        return SKIPPED   # a reply in an open case's thread: the case tells it (cases.check), never a notice too
     thread = None
     if config.thread_consented(connection) and mail.thread_id:
         try:
@@ -439,6 +444,8 @@ def cleanup(now=None):
     MailNeed.objects.filter(
         Q(due_date__lt=cutoff.date()) | Q(due_date__isnull=True, created_at__lt=cutoff)).delete()
     MailDraft.objects.filter(expires_at__lte=now).delete()
+    from . import cases
+    cases.sweep(now)
     # Kept a while after expiring: someone who comes back from Google late is still counted (oauth.complete).
     GmailOAuthState.objects.filter(expires_at__lte=now - timedelta(hours=oauth.LATE_HOURS)).delete()
     from assistant import connections

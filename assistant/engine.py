@@ -191,7 +191,8 @@ _NOTHING_AFTER_A_NO = frozenset({'prepare_payment', 'propose_stock_trade', 'prop
                                  'start_store_task', 'propose_smart_account_rule', 'propose_target_allocation',
                                  'smart_account_alerts', 'categorize_transactions', 'act_here',
                                  'prepare_whatsapp_reply', 'start_whatsapp_errand', 'answer_whatsapp_errand',
-                                 'prepare_mail', 'propose_comprar_purchase'})
+                                 'start_whatsapp_case', 'prepare_mail', 'start_mail_case',
+                                 'propose_comprar_purchase'})
 PAYMENT_CODE_WINDOW = timedelta(minutes=15)
 # Replies code writes when the model left none.
 DONE_REPLY = 'Listo.'
@@ -2028,10 +2029,13 @@ class Toolbelt:
             specs.append(whatsapp_tool.history_spec())
             from whatsapp_link import errands as whatsapp_errands
             specs.append(whatsapp_errands.spec())
+            specs.append(whatsapp_errands.case_spec())
             specs.append(whatsapp_errands.answer_spec())
         if self.mail_ready():
             from assistant.gmail import assistant_tool as mail_tool
             specs.append(mail_tool.spec())
+            from assistant.gmail import cases as mail_cases
+            specs.append(mail_cases.spec())
         if self.mail_read_ready():
             from assistant.gmail import read_tool
             specs.append(read_tool.mail_spec())
@@ -2308,18 +2312,20 @@ class Toolbelt:
             'start_store_task': self.start_store_task,
             'prepare_whatsapp_reply': self.prepare_whatsapp_reply,
             'start_whatsapp_errand': self.start_whatsapp_errand,
+            'start_whatsapp_case': self.start_whatsapp_case,
             'answer_whatsapp_errand': self.answer_whatsapp_errand,
             'search_whatsapp_messages': self.search_whatsapp_messages,
             'prepare_mail': self.prepare_mail,
+            'start_mail_case': self.start_mail_case,
             'ask_my_mail': self.ask_my_mail,
             'get_my_calendar': self.get_my_calendar,
         }.get(name)
-        if name in ('prepare_whatsapp_reply', 'start_whatsapp_errand', 'answer_whatsapp_errand') \
+        if name in ('prepare_whatsapp_reply', 'start_whatsapp_errand', 'start_whatsapp_case', 'answer_whatsapp_errand') \
                 and not self.whatsapp_ready():
             handler = None
         if name == 'search_whatsapp_messages' and not self.whatsapp_ready():
             handler = None
-        if name == 'prepare_mail' and not self.mail_ready():
+        if name in ('prepare_mail', 'start_mail_case') and not self.mail_ready():
             handler = None
         if name == 'ask_my_mail' and not self.mail_read_ready():
             handler = None
@@ -2665,7 +2671,7 @@ class Toolbelt:
         'get_topup_status', 'categorize_transactions', 'smart_account_rules', 'smart_account_review', 'propose_smart_account_rule',
         'propose_target_allocation', 'smart_account_alerts', 'prepare_payment',
         'start_store_task', 'withdraw_payment_card', 'prepare_whatsapp_reply', 'start_whatsapp_errand',
-        'answer_whatsapp_errand', 'prepare_mail',
+        'start_whatsapp_case', 'answer_whatsapp_errand', 'prepare_mail', 'start_mail_case',
         # Her chats are hers and third parties': after reading them, no free-text web query leaves either.
         'search_whatsapp_messages',
         # Her mail and calendar, the same: hers and third parties'.
@@ -2880,7 +2886,8 @@ class Toolbelt:
             return {'ok': False, '_denied': True,
                     'motivo': 'Muéstrale los números y pregúntale si les escribes; lo encargas cuando ella acepte.'}
         from . import confirm
-        if confirm.busy(self.result) or 'start_whatsapp_errand' in self.paid_used:
+        if confirm.busy(self.result) or 'start_whatsapp_errand' in self.paid_used \
+                or 'start_whatsapp_case' in self.paid_used:
             return {'ok': False, '_denied': True, 'motivo': 'Ya hay una propuesta en esta respuesta.'}
         own = getattr(self, 'store_texts', None) or self.payment_texts
         if not own:
@@ -2893,6 +2900,28 @@ class Toolbelt:
                                             shown_numbers=shown_numbers(getattr(self, 'turn_history', None) or []))
         except Exception as exc:  # noqa: BLE001 - by type: nothing was asked or sent
             logger.warning('Confio Assistant: WhatsApp errand not proposed: %s', type(exc).__name__)
+            return {'ok': False, '_denied': True, 'motivo': 'No pude prepararlo ahora.'}
+
+    def start_whatsapp_case(self, company=None, problem=None, details=None, text=None):
+        # A customer-service case (whatsapp_link/errands.py, kind case): the errand's guards, one company.
+        if self.saw_web:
+            return {'ok': False, '_denied': True,
+                    'motivo': 'Muéstrale el número y pregúntale si abres el caso; lo abres cuando ella acepte.'}
+        from . import confirm
+        if confirm.busy(self.result) or 'start_whatsapp_case' in self.paid_used \
+                or 'start_whatsapp_errand' in self.paid_used:
+            return {'ok': False, '_denied': True, 'motivo': 'Ya hay una propuesta en esta respuesta.'}
+        own = getattr(self, 'store_texts', None) or self.payment_texts
+        if not own:
+            return {'ok': False, '_denied': True, 'motivo': 'Pídemelo con tus palabras.'}
+        self.paid_used.add('start_whatsapp_case')
+        from whatsapp_link import errands as whatsapp_errands
+        try:
+            return whatsapp_errands.propose_case(
+                self, company=company, problem=problem, details=details, text=text, own_words=own,
+                shown_numbers=shown_numbers(getattr(self, 'turn_history', None) or []))
+        except Exception as exc:  # noqa: BLE001 - by type: nothing was asked or sent
+            logger.warning('Confio Assistant: WhatsApp case not proposed: %s', type(exc).__name__)
             return {'ok': False, '_denied': True, 'motivo': 'No pude prepararlo ahora.'}
 
     # ── Mail: a card the owner sends with a tap, see assistant/gmail/chat.py ──
@@ -2969,7 +2998,7 @@ class Toolbelt:
         from . import confirm
         if confirm.busy(self.result):
             return {'ok': False, '_denied': True, 'motivo': 'Ya hay una propuesta en esta respuesta.'}
-        if 'prepare_mail' in self.paid_used:
+        if {'prepare_mail', 'start_mail_case'} & set(self.paid_used):
             return {'ok': False, '_denied': True, 'motivo': 'Un correo por mensaje.'}
         own = getattr(self, 'store_texts', None) or self.payment_texts
         if not own:
@@ -2979,6 +3008,29 @@ class Toolbelt:
         answer = mail_tool.call(self.viewer, about=about, to=to, instructions=instructions, own_words=own)
         if answer.get('ok'):
             # A card in the conversation, like a WhatsApp reply's: the same one-card flag (confirm.busy).
+            self.result.whatsapp_card = True
+        return answer
+
+    def start_mail_case(self, company=None, to=None, problem=None, details=None, instructions=None):
+        # A customer-service case by mail (gmail/cases.py): the first mail on a card, as prepare_mail; once it left,
+        # the case follows its thread and prepares each reply on another card.
+        if self.saw_web:
+            return {'ok': False, '_denied': True, 'motivo': 'No preparo correos por lo que leí en internet.'}
+        from . import confirm
+        if confirm.busy(self.result) or {'prepare_mail', 'start_mail_case'} & self.paid_used:
+            return {'ok': False, '_denied': True, 'motivo': 'Un correo por mensaje.'}
+        own = getattr(self, 'store_texts', None) or self.payment_texts
+        if not own:
+            return {'ok': False, '_denied': True, 'motivo': 'Pídeme el correo con tus palabras.'}
+        self.paid_used.add('start_mail_case')
+        from assistant.gmail import cases as mail_cases
+        try:
+            answer = mail_cases.start(self.viewer, company=company, to=to, problem=problem, details=details,
+                                      instructions=instructions, own_words=own)
+        except Exception as exc:  # noqa: BLE001 - by type: nothing was sent
+            logger.warning('Confio Assistant: mail case not opened: %s', type(exc).__name__)
+            return {'ok': False, '_denied': True, 'motivo': 'No pude preparar el correo ahora.'}
+        if answer.get('ok'):
             self.result.whatsapp_card = True
         return answer
 

@@ -87,10 +87,12 @@ def present(fields, draft=None, can_send=False) -> dict:
     }
 
 
-def create(connection, instructions, to=None, source=None) -> dict:
+def create(connection, instructions, to=None, source=None, case=None) -> dict:
     active = connection is not None and connection.status == GmailConnection.Status.ACTIVE
     own = crypto.unseal(connection.sealed_email) if active else ''
     fields = {'sender': own, 'thread_id': '', 'reply_to_differs': False, 'in_reply_to': '', 'references': ''}
+    if case is not None:
+        fields['case'] = int(case)   # a mail of a case (gmail/cases.py): once sent, the case follows its thread
     original = None
     if source:
         if not active:
@@ -231,7 +233,7 @@ def send(connection, draft_id, shown_hash):
         row.update(status=MailDraft.Status.DRAFT)  # nothing left the server
         raise
     try:
-        box.send(raw, fields.get('thread_id'))
+        response = box.send(raw, fields.get('thread_id'))
     except GmailError as exc:
         logger.warning('Gmail send failed: status %s', exc.status)
         if exc.definitive:
@@ -240,3 +242,9 @@ def send(connection, draft_id, shown_hash):
         row.update(status=MailDraft.Status.UNKNOWN)
         raise MailRefused('sent_unknown', 'No sé si el correo salió. Revisa tu carpeta Enviados antes de repetirlo.') from None
     row.delete()
+    if fields.get('case'):
+        from . import cases
+        try:
+            cases.sent(connection, fields['case'], response if isinstance(response, dict) else {})
+        except Exception as exc:  # noqa: BLE001 - the mail left; the case only learns of it later
+            logger.warning('Gmail case %s did not take a sent mail: %s', fields['case'], type(exc).__name__)
