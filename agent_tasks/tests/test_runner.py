@@ -454,9 +454,9 @@ class HandOverTests(StepBase):
         self.assertEqual(service.resume(self.account, self.user, task.internal_id).state, 'working')
 
     def test_on_any_site_and_task_a_captcha_is_the_persons_before_any_model_reads_the_page(self):
-        readers = [self.patch(f'agent_tasks.agent.{name}') for name in ('operate', 'manage', 'reserve', 'report')]
+        readers = [self.patch(f'agent_tasks.agent.{name}') for name in ('operate', 'manage', 'reserve', 'report', 'document')]
         for kind, phase in (('buy', ''), ('buy', 'ordering'), ('buy', 'ordered'), ('manage', ''), ('reserve', ''),
-                            ('reserve', 'ordered'), ('buy', 'report')):
+                            ('reserve', 'ordered'), ('buy', 'report'), ('document', '')):
             # A page that also says it is denied still asks for a person while it shows the CAPTCHA.
             for text in ('Comprueba que eres una persona', 'Access denied'):
                 with self.subTest(kind=kind, phase=phase, text=text):
@@ -473,6 +473,14 @@ class HandOverTests(StepBase):
         task = self.make_task(phase='ordering', shows_screen=True, history=looked())
         task = self.step(task, snap(captcha=True, url='https://www.mercadopago.com.br/checkout/v1'))
         self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
+
+    def test_a_site_that_refuses_us_with_a_captcha_on_the_page_is_asked_about_once(self):
+        denied = snap('Access denied', captcha=True)
+        task = self.step(self.make_task(shows_screen=True, history=looked(), counts={'asked_captcha': 1}), denied)
+        self.assertEqual((task.state, task.reason), ('stopped', 'blocked'))
+        # No screen to show: the refusal is said at once, never as something a newer build would pass.
+        task = self.step(self.make_task(), denied)
+        self.assertEqual((task.state, task.reason), ('stopped', 'blocked'))
 
     def test_a_store_that_asks_again_and_again_is_told_as_it_is(self):
         task = self.step(self.make_task(shows_screen=True, history=looked(), counts={

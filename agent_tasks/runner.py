@@ -493,7 +493,7 @@ class Step:
         # Whatever the task (a purchase, an order, a booking, a document) and before any model reads the page. A site
         # that says "access denied" and still shows a CAPTCHA asks for a person: it refuses only when it shows none.
         if needed == 'captcha':
-            return self.await_captcha()
+            return self.await_captcha(denied=guard.blocked(seen))
         if guard.blocked(seen):
             return self.stop('blocked')
         from . import documents
@@ -562,11 +562,14 @@ class Step:
         # Even one: "Elegir" is the person's approval of the purchase up to its top total (spec decision 42).
         return self.hand_over('choose', options=options)
 
-    def await_captcha(self):
+    def await_captcha(self, denied=False):
         """The store asks for proof that a person is there. Look again a few times; still there, the person gets
-        the screen (service.live_view) and proves it themselves, and the agent goes on from that page."""
+        the screen (service.live_view) and proves it themselves, and the agent goes on from that page. `denied`: the
+        page also says it refuses us, so its CAPTCHA may have nothing to solve: asked once, never again and again."""
         from . import operate
         task = self.task
+        if denied and not task.shows_screen:
+            return self.stop('blocked')
         # The looks at this one: an earlier CAPTCHA that passed, or another session's, is not counted.
         looks = 0
         for entry in reversed(task.history or []):
@@ -577,7 +580,7 @@ class Step:
         if looks < (CAPTCHA_LOOKS if task.shows_screen else CAPTCHA_LOOKS_NO_SCREEN):
             self.delay = CAPTCHA_WAIT_SECONDS
             return self.remember(CAPTCHA, 'look again in a moment')
-        if operate.count(task, 'asked_captcha') >= MAX_CAPTCHA_ASKS:
+        if operate.count(task, 'asked_captcha') >= (1 if denied else MAX_CAPTCHA_ASKS):
             return self.stop('blocked')   # the person proved it and the store asks again: it wants no agent
         if not task.shows_screen:
             return self.stop('captcha_app')   # a build with no store screen: said as it is, never a dead button
@@ -586,8 +589,12 @@ class Step:
         # never pressed on again (operate._again). Two things go on with what they approved: the payment of an order
         # already pressed (pay_read: only its exact amount, on a page a second reader takes for that order's), and a
         # paid order's report, whose money is at the store (pagomovil._submit checks payee, amount, item and address).
+        # Their yes to type their own details on this site (reserve.fill_guest) stays too: it presses nothing, and a
+        # form with its CAPTCHA on it would ask for one and the other in turns.
         order = {**(task.order or {}), 'held': True}
-        order.update({key: None for key in ('approved', 'allowed_step', 'request_approved', 'cap') if order.get(key)})
+        guest = (order.get('request_approved') or {}).get('kind') == 'guest'
+        order.update({key: None for key in ('approved', 'allowed_step', 'request_approved', 'cap')
+                      if order.get(key) and not (guest and key == 'request_approved')})
         return self.hand_over('captcha', counts=operate.counted(task, 'asked_captcha'), order=order)
 
     def hand_checkout(self, kind='checkout', body=None):

@@ -8,7 +8,7 @@ from unittest import mock
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 
-from agent_tasks import browsers, document_tool, documents, notes, service, sites
+from agent_tasks import browsers, document_tool, documents, notes, runner, service, sites
 from agent_tasks.models import AgentTask
 from agent_tasks.tests.base import element, snap
 from agent_tasks.tests.test_runner import StepBase, field
@@ -117,6 +117,14 @@ class DocumentStepTests(StepBase):
 
     def page(self, text='Consulta de antecedentes', elements=(), **over):
         return snap(text, HOME, elements=list(elements), **over)
+
+    def test_a_captcha_the_model_names_is_hers_on_the_screen(self):
+        # Letters in a picture: only the model that sees the page can tell.
+        self.document.return_value = ('captcha', {})
+        task = self.task()
+        for _ in range(runner.CAPTCHA_LOOKS + 1):
+            task = self.step(task, self.page())
+        self.assertEqual((task.state, task.reason), ('needs_person', runner.CAPTCHA))
 
     def test_the_result_page_is_kept_as_an_encrypted_pdf(self):
         self.browser.call.return_value = {'data': base64.b64encode(PDF).decode()}

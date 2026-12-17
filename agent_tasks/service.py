@@ -35,10 +35,10 @@ MESSAGES = {
     'daily_limit': ('Llegaste al máximo de {limit} compras en 24 horas. En unas horas puedes pedirme otra.'),
     'busy': 'Ahora hay muchas compras en curso. Inténtalo en unos minutos.',
     'subscribe': 'Para que lo compre y lo pague yo, abre tu Cuenta inteligente. Después sigue aquí.',
-    'not_found': 'No encontré esa compra.',
+    'not_found': 'No encontré eso.',
     'not_open': 'Esto ya no está esperando tu respuesta.',
     'view': 'No reconozco esa pantalla. Ábrela de nuevo.',
-    'left_store': 'El navegador salió de la tienda. Por seguridad no te muestro esa página.',
+    'left_store': 'El navegador salió del sitio. Por seguridad no te muestro esa página.',
 }
 
 

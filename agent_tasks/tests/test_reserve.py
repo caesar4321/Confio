@@ -325,6 +325,22 @@ class ReserveTests(StepBase):
         self.assertFalse(reserve.card_on_page(snap('Reserva sin tarjeta de crédito para garantizar. Precio final 1250 BOB',
                                                    self.FORM), self.reader))
 
+    def test_a_form_with_its_captcha_on_it_never_asks_for_her_details_twice(self):
+        # Her yes came after the box she had passed ran out: the box is hers again, her yes stays.
+        self.reserve.return_value = ('fill_guest', {'fields': [{'ref': 1, 'key': 'email'}]})
+        task = self.task()
+        AgentTask.objects.filter(pk=task.pk).update(shows_screen=True)
+        task.refresh_from_db()
+        task = self.step(task, self.guest_form())
+        task = service.answer_request(self.account, self.user, task.internal_id, True)
+        for _ in range(runner.CAPTCHA_LOOKS + 1):
+            task = self.step(task, snap('Tus datos', self.FORM, captcha=True))
+        self.assertEqual((task.state, task.reason), ('needs_person', runner.CAPTCHA))
+        self.reader.type.assert_not_called()
+        task = service.resume(self.account, self.user, task.internal_id)
+        task = self.step(task, self.guest_form())
+        self.assertEqual([call.args[1] for call in self.reader.type.call_args_list], ['ana@example.com'])
+
     def test_a_captcha_the_model_names_is_looked_at_then_the_persons(self):
         self.reserve.return_value = ('captcha', {})
         task = self.task()
