@@ -188,7 +188,8 @@ SERVED_CARD_TYPES = frozenset(('trade', 'relay_trade', 'trade_cap', 'trade_move'
 PAYMENT_CHIP = {'type': 'navigate', 'destination': 'pay_qr', 'target': 'payment_intent', 'label': 'Revisar y pagar'}
 # After a "no" to a payment in the same reply (engine.withdraw_payment_card, a refused code), none of these run.
 _NOTHING_AFTER_A_NO = frozenset({'prepare_payment', 'propose_stock_trade', 'propose_topup', 'ask_details',
-                                 'start_store_task', 'propose_smart_account_rule', 'propose_target_allocation',
+                                 'start_store_task', 'get_government_document', 'propose_smart_account_rule',
+                                 'propose_target_allocation',
                                  'smart_account_alerts', 'categorize_transactions', 'act_here',
                                  'prepare_whatsapp_reply', 'start_whatsapp_errand', 'answer_whatsapp_errand',
                                  'start_whatsapp_case', 'prepare_mail', 'start_mail_case',
@@ -2020,6 +2021,9 @@ class Toolbelt:
         if self.store_tasks_ready():
             from agent_tasks import assistant_tool
             specs.append(assistant_tool.spec())
+        if self.documents_ready():
+            from agent_tasks import document_tool
+            specs.append(document_tool.spec())
         if self._pay_rails_offered():
             from . import pay_rails
             specs.append(pay_rails.notify_spec())
@@ -2310,6 +2314,7 @@ class Toolbelt:
             'prepare_payment': self.prepare_payment,
             'withdraw_payment_card': self.withdraw_payment_card,
             'start_store_task': self.start_store_task,
+            'get_government_document': self.get_government_document,
             'prepare_whatsapp_reply': self.prepare_whatsapp_reply,
             'start_whatsapp_errand': self.start_whatsapp_errand,
             'start_whatsapp_case': self.start_whatsapp_case,
@@ -2334,6 +2339,8 @@ class Toolbelt:
         if name in ('prepare_payment', 'withdraw_payment_card') and not self.payments_ready():
             handler = None
         if name == 'start_store_task' and not self.store_tasks_ready():
+            handler = None
+        if name == 'get_government_document' and not self.documents_ready():
             handler = None
         if name in SMART_OPS_TOOLS and not self.smart_ops():
             handler = None
@@ -2671,7 +2678,7 @@ class Toolbelt:
         'get_topup_status', 'categorize_transactions', 'smart_account_rules', 'smart_account_review', 'propose_smart_account_rule',
         'propose_target_allocation', 'smart_account_alerts', 'prepare_payment',
         'start_store_task', 'withdraw_payment_card', 'prepare_whatsapp_reply', 'start_whatsapp_errand',
-        'start_whatsapp_case', 'answer_whatsapp_errand', 'prepare_mail', 'start_mail_case',
+        'get_government_document', 'start_whatsapp_case', 'answer_whatsapp_errand', 'prepare_mail', 'start_mail_case',
         # Her chats are hers and third parties': after reading them, no free-text web query leaves either.
         'search_whatsapp_messages',
         # Her mail and calendar, the same: hers and third parties'.
@@ -2770,6 +2777,36 @@ class Toolbelt:
             self.result.store_task_started = True
         elif self._verification_card_for_refusal():
             # Refused because nobody verified this person yet: the next step is right here (2026-11-25).
+            answer = {**answer, 'tarjeta': 'Quedó la tarjeta de Verificación bajo tu respuesta: dile que la toque.'}
+        return answer
+
+    def documents_ready(self) -> bool:
+        """A government document (agent_tasks/documents.py): nothing is paid, so no rail or payment check."""
+        if not hasattr(self, '_documents_ready'):
+            self._documents_ready = False
+            if self.can_navigate:
+                try:
+                    from agent_tasks import document_tool
+                    self._documents_ready = document_tool.ready(self.viewer)
+                except Exception:  # noqa: BLE001 — no tool is always safe
+                    logger.warning('Confio Assistant: document task check failed', exc_info=True)
+        return self._documents_ready
+
+    def get_government_document(self, what=None, site=None):
+        from . import confirm
+        if confirm.busy(self.result):
+            return {'ok': False, '_denied': True, 'motivo': 'Ya hay una propuesta en esta respuesta.'}
+        if 'start_store_task' in self.paid_used:
+            return {'ok': False, '_denied': True, 'motivo': 'Un encargo por mensaje.'}
+        self.paid_used.add('start_store_task')
+        from agent_tasks import document_tool
+        recent = store_task_words(getattr(self, 'turn_history', None) or [])
+        answer, _ = document_tool.call(self.viewer, getattr(self, 'store_texts', None) or self.payment_texts,
+                                       saw_web=self.saw_web, site=site, recent=recent)
+        if not (isinstance(answer, dict) and answer.get('ok') is False):
+            self.result.store_task_started = True
+            self.result.store_task_document = True
+        elif self._verification_card_for_refusal():
             answer = {**answer, 'tarjeta': 'Quedó la tarjeta de Verificación bajo tu respuesta: dile que la toque.'}
         return answer
 
@@ -3064,6 +3101,12 @@ class Toolbelt:
                          'ahí.',
                    'pt': ' A compra na loja que comecei nesta mensagem continua em andamento: confira ou cancele lá.',
                    'en': ' The store purchase I started in this message is still going: check or cancel it there.'}
+        if getattr(self.result, 'store_task_document', False):
+            started = {'es': ' El documento que empecé a buscar en este mensaje sigue en curso: revísalo o cancélalo ahí.',
+                       'pt': ' O documento que comecei a buscar nesta mensagem continua em andamento: confira ou '
+                             'cancele lá.',
+                       'en': ' The document I started fetching in this message is still going: check or cancel it '
+                             'there.'}
         self.result.payment_refusal = done[1] + (started.get(self._lang(), started['es'])
                                                  if getattr(self.result, 'store_task_started', False) else '')
         self.result.store_task_said = bool(getattr(self.result, 'store_task_started', False))

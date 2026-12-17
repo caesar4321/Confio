@@ -186,15 +186,15 @@ def _app_kind(task):
     """A reservation is drawn as an order being managed (no purchase journey, the same approval card): the
     app knows 'buy' and 'manage'."""
     kind = getattr(task, 'kind', 'buy') or 'buy'
-    return 'manage' if kind == 'reserve' else kind
+    return 'manage' if kind in ('reserve', 'document') else kind
 
 
 def stage_of(task):
     """Where the purchase is, for the card's journey: search, cart, checkout, pay, done. Where it
     stopped stays where it was."""
     from . import guard
-    if getattr(task, 'kind', 'buy') in ('manage', 'reserve'):
-        return 'manage'   # an order already placed, or a reservation: no purchase journey
+    if getattr(task, 'kind', 'buy') in ('manage', 'reserve', 'document'):
+        return 'manage'   # an order already placed, a reservation, a document: no purchase journey
     if task.state == 'payment_ready':
         return 'done'
     if task.phase == 'ordered' or task.state == 'awaiting_code' or task.checkout_at is not None:
@@ -231,7 +231,7 @@ def task_type(task):
         if getattr(task, 'kind', 'buy') == 'reserve' and reason in ('approve', 'approve_manual', 'subscribe'):
             reason = {'approve': 'approve_booking', 'approve_manual': 'approve_booking_manual',
                       'subscribe': 'subscribe_booking'}[reason]   # a booking is said as one
-        if getattr(task, 'kind', 'buy') == 'reserve' and reason == 'act' \
+        if getattr(task, 'kind', 'buy') in ('reserve', 'document') and reason == 'act' \
                 and ((task.order or {}).get('request') or {}).get('kind') in ('book', 'guest'):
             reason = 'guest' if task.order['request']['kind'] == 'guest' else (
                 'book_again' if (task.order or {}).get('submitted') else 'book')
@@ -777,6 +777,30 @@ class OpenAgentLiveView(graphene.Mutation):
             return _failure(cls, exc)
 
 
+class AgentDocumentLink(graphene.Mutation):
+    """Her government document's PDF (documents.py): a link that opens it for a few minutes. A mutation on purpose:
+    the link must not be cached."""
+    class Arguments:
+        id = graphene.UUID(required=True)
+
+    success = graphene.Boolean(required=True)
+    errors = graphene.List(graphene.String, required=True)
+    error_code = graphene.String()
+    url = graphene.String()
+    expires_in = graphene.Int()
+    file_name = graphene.String()
+
+    @classmethod
+    def mutate(cls, root, info, id):
+        try:
+            owner = _owner(info)
+            path, seconds, name = service.document_link(*owner, id)
+            return cls(success=True, errors=[], url=info.context.build_absolute_uri(path), expires_in=seconds,
+                       file_name=name)
+        except Exception as exc:  # noqa: BLE001
+            return _failure(cls, exc)
+
+
 class ForgetAgentStore(graphene.Mutation):
     class Arguments:
         site = graphene.String(required=True)
@@ -814,4 +838,5 @@ class Mutation(graphene.ObjectType):
     answer_agent_notify = AnswerAgentNotify.Field()
     answer_agent_card = AnswerAgentCard.Field()
     open_agent_live_view = OpenAgentLiveView.Field()
+    agent_document_link = AgentDocumentLink.Field()
     forget_agent_store = ForgetAgentStore.Field()

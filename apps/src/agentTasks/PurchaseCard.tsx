@@ -3,7 +3,7 @@
 // the store sent, and the order to approve. The person never goes to the
 // store: everything they are asked is asked here.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Linking, Pressable, StyleSheet, View } from 'react-native';
 import { useApolloClient } from '@apollo/client';
 import Icon from 'react-native-vector-icons/Feather';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -19,7 +19,7 @@ import { PurchaseDone } from './PurchaseDone';
 import { PurchaseJourney } from './PurchaseJourney';
 import { drawable, Photo, TaskCard } from './TaskCard';
 import {
-  ACTIVE, ADD_AGENT_ADDRESS, AgentCard, AgentNewAddress, ANSWER_AGENT_CARD, ANSWER_AGENT_NOTIFY, ANSWER_AGENT_REQUEST, ANSWER_AGENT_STEP, APPROVE_AGENT_ORDER, AgentAnswer, AgentOption, AgentOrder, AgentTask,
+  ACTIVE, ADD_AGENT_ADDRESS, AGENT_DOCUMENT_LINK, AgentCard, AgentNewAddress, ANSWER_AGENT_CARD, ANSWER_AGENT_NOTIFY, ANSWER_AGENT_REQUEST, ANSWER_AGENT_STEP, APPROVE_AGENT_ORDER, AgentAnswer, AgentOption, AgentOrder, AgentTask,
   CANCEL_AGENT_TASK, CHANGE_AGENT_ADDRESS, CHOOSE_AGENT_ADDRESS, CHOOSE_AGENT_OPTIONS, GET_AGENT_TASK, GET_AGENT_TASK_CARD, GIVE_AGENT_CODE, RESUME_AGENT_PAYMENT, RESUME_AGENT_TASK, SIGN_IN_AGENT_STORE,
 } from './api';
 import { CapRule, cartTop } from './helpers';
@@ -42,7 +42,8 @@ export function PurchaseCard({ taskId, onStores, onOpen }: {
   const [tapping, setTapping] = useState<string | null>(null);
   // The store's screen, open on the person's turn at a CAPTCHA. Another turn opens it only with another tap.
   const [storeOpen, setStoreOpen] = useState(false);
-  const captcha = task?.status === 'needs_person' && task.reason === 'captcha';
+  // A government site's sign-in (reason 'gov_login') is hers on the same screen: never typed for her.
+  const captcha = task?.status === 'needs_person' && (task.reason === 'captcha' || task.reason === 'gov_login');
   useEffect(() => {
     if (!captcha) {
       setStoreOpen(false);
@@ -115,6 +116,35 @@ export function PurchaseCard({ taskId, onStores, onOpen }: {
     }, POLL_MS);
     return () => clearInterval(timer);
   }, [polling, load]);
+
+  // Her government document: a fresh link each tap (it works for minutes), opened where she can read or share it.
+  const openDocument = async () => {
+    if (busy.current) {
+      return;
+    }
+    busy.current = true;
+    setTapping('document');
+    setNote(null);
+    try {
+      const result = await client.mutate({ mutation: AGENT_DOCUMENT_LINK, variables: { id: taskId },
+        fetchPolicy: 'no-cache' });
+      const answer = result.data?.agentDocumentLink;
+      if (answer?.success && answer.url) {
+        await Linking.openURL(answer.url);
+      } else if (alive.current) {
+        setNote(answer?.errors?.[0] || 'No pude abrir el documento. Inténtalo de nuevo.');
+      }
+    } catch {
+      if (alive.current) {
+        setNote('No pude abrir el documento. Inténtalo de nuevo.');
+      }
+    } finally {
+      busy.current = false;
+      if (alive.current) {
+        setTapping(null);
+      }
+    }
+  };
 
   const act = async (which: string, mutation: any, variables: Record<string, unknown>, field: string) => {
     if (busy.current) {
@@ -231,7 +261,8 @@ export function PurchaseCard({ taskId, onStores, onOpen }: {
       {/* The store asks to prove a person is there: they do it on its own page, live, and the assistant goes on.
           Loaded only for this card (it needs the WebView). */}
       {captcha ? (
-        <Button title="Abrir el sitio" onPress={() => { setNote(null); setStoreOpen(true); }} />
+        <Button title="Abrir el sitio"
+          onPress={() => { setNote(null); setStoreOpen(true); }} />
       ) : null}
       {captcha && storeOpen ? (() => {
         const { StoreScreen } = require('./StoreScreen');
@@ -243,6 +274,9 @@ export function PurchaseCard({ taskId, onStores, onOpen }: {
             }
           }} />;
       })() : null}
+      {task.status === 'stopped' && task.reason === 'document' ? (
+        <Button title="Ver documento" loading={tapping === 'document'} onPress={openDocument} />
+      ) : null}
       {shownCard ? (
         <TaskCard card={shownCard} tapping={tapping} onOpen={onOpen}
           onAnswer={(one) => { act(`card:${one.id}`, ANSWER_AGENT_CARD, { action: one.id, binding: shownCard.binding },

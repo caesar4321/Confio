@@ -54,7 +54,7 @@ RESULT_KEPT = 400
 CHECKOUT_TURN_MIN = timedelta(minutes=5)
 ASKED = 'asked the person: '
 RESUMED = 'the person took the screen'
-BACK_TO_AGENT = frozenset({'login', 'captcha', 'step'})
+BACK_TO_AGENT = frozenset({'login', 'captcha', 'step', 'gov_login'})
 # "Prove you are a person" is the person's step (founder, 2026-12-17). The agent looks again a few times, since
 # such a page often passes by itself, and then hands them the screen. Asked this many times, the store wants no
 # agent: it stops and says so. A build that cannot show the screen has only the looks: more of them.
@@ -114,8 +114,9 @@ def end(task, state, reason, *, lease=None, body=None, only=None, **fields):
         return False
     task.refresh_from_db()
     close_session(task)
+    ready = getattr(task, 'kind', 'buy') == 'document' and reason == 'document'
     notes.post(task, body or notes.stopped_text(task, reason), 'end',
-               push='check' if task.checkout_at and state == 'stopped' else None)
+               push='check' if (task.checkout_at or ready) and state == 'stopped' else None)
     if task.phase == 'report':
         # Paid at a Venezuelan store and not reported (pagomovil.py): whatever ended it, ops are told.
         from . import pagomovil
@@ -134,7 +135,7 @@ def _whole(page_text, figure):
 
 def max_steps(task):
     """The step budget: more for a cart of several products (each is opened, added and set to its quantity)."""
-    if getattr(task, 'kind', 'buy') == 'reserve':
+    if getattr(task, 'kind', 'buy') in ('reserve', 'document'):
         return conf.get('AGENT_TASKS_RESERVE_MAX_STEPS')   # a calendar, counters and a guest form
     cart = (task.order or {}).get('cart')
     extra = max(len(cart) - 1, 0) if isinstance(cart, list) else 0
@@ -142,7 +143,8 @@ def max_steps(task):
 
 
 def max_cost(task):
-    return Decimal(str(conf.get('AGENT_TASKS_RESERVE_MAX_COST_USD' if getattr(task, 'kind', 'buy') == 'reserve'
+    return Decimal(str(conf.get('AGENT_TASKS_RESERVE_MAX_COST_USD'
+                                if getattr(task, 'kind', 'buy') in ('reserve', 'document')
                                 else 'AGENT_TASKS_MAX_COST_USD')))
 
 
@@ -225,6 +227,9 @@ def _proxy_country(task):
     """The country for the browser's geo proxy: the store's own country, else the person's (so a .com
     store still sees their region and currency, without binding task.country to a payment rail)."""
     code = str(task.country or '').strip().upper()
+    if getattr(task, 'kind', 'buy') == 'document':
+        from . import sites
+        code = sites.state_country(task.site).upper()   # a state's site from its own country (many refuse others)
     if re.fullmatch(r'[A-Z]{2}', code) and code not in ('XX', 'T1'):
         return code
     try:
@@ -343,12 +348,19 @@ class Step:
                 profile = AgentProfile.objects.get(user=task.user, site=task.site, provider=vendor.name)
         profile.save(update_fields=['last_used_at'])
         # A booking may be paid by Pago Móvil on its own tab (pagomovil.keeps_session): a longer session.
+        document = getattr(task, 'kind', 'buy') == 'document'
         seconds = conf.get('AGENT_TASKS_RESERVE_SESSION_SECONDS' if getattr(task, 'kind', 'buy') == 'reserve'
                            else 'AGENT_TASKS_SESSION_SECONDS')
-        session = vendor.open(profile_id=profile.external_id, country=_proxy_country(task), seconds=seconds)
+        # On a state's site a CAPTCHA is the person's own, in the live view: never solved for her; and her sign-in
+        # there lives only as long as this session, never kept in the profile (documents.py).
+        session = vendor.open(profile_id=profile.external_id, country=_proxy_country(task), seconds=seconds,
+                              solve_captchas=not document, persist=not document)
         try:
+            # A document's session is remembered for its downloads' purge (documents.purge), however it ends.
+            purge = ({'order': {**(task.order or {}), 'vendor_sessions': [
+                *((task.order or {}).get('vendor_sessions') or []), session.id][-5:]}} if document else {})
             self.save(provider=vendor.name, session_id=session.id, connect_url=session.connect_url,
-                      session_expires_at=session.expires_at)
+                      session_expires_at=session.expires_at, **purge)
         except Exception:
             vendor.close(session.id)
             raise
@@ -381,6 +393,13 @@ class Step:
         browser.guard_documents(lambda url, method: (
             (sites.within(url, task.site, house=True) and not guard.account_address(url)) if self.operating
             else guard.hop_allowed(url, method, task.site, only_get=self.only_get)))
+        if getattr(task, 'kind', 'buy') == 'document':
+            try:
+                # A certificate the site serves lands in the vendor's downloads (documents._downloaded).
+                browser._browser_call('Browser.setDownloadBehavior',
+                                      {'behavior': 'allow', 'downloadPath': 'downloads', 'eventsEnabled': True})
+            except CdpError as exc:
+                logger.warning('agent task %s: downloads not enabled: %s', task.internal_id, exc)
         until = time.monotonic() + conf.get('AGENT_TASKS_HOLD_SECONDS')
         while True:
             from . import operate
@@ -388,7 +407,7 @@ class Step:
             # An order already placed is worked with real clicks, under the same lines (manage.py).
             self.only_get, self.delay = False, 0
             self.operating = (operate.ordering(task) or task.phase == 'report'
-                              or getattr(task, 'kind', 'buy') in ('manage', 'reserve'))
+                              or getattr(task, 'kind', 'buy') in ('manage', 'reserve', 'document'))
             browser.refused_document = browser.refused_send = False
             self.before_checkout(browser)
             if task.state != 'working' or time.monotonic() >= until:
@@ -411,7 +430,8 @@ class Step:
             return self.remember('back on the paid booking', 'ok', state='working',
                                  order={**(task.order or {}), 'kept_tab': False})
         if task.state == 'queued':
-            browser.goto(f'https://{task.site}/')
+            from . import documents
+            browser.goto(documents.start_url(task) if documents.fetching(task) else f'https://{task.site}/')
             if browser.refused_document is True:
                 return self.stop('cannot_do')
             return self.remember(f'open {task.site}', 'ok', state='working')
@@ -446,7 +466,7 @@ class Step:
                                  f'{"next_product" if left else "go to the cart"}')
         reader = pages.Reader(browser)
         from . import reserve as reserving
-        seen = reader.read(frames=reserving.reserving(task))
+        seen = reader.read(frames=reserving.reserving(task) or getattr(task, 'kind', 'buy') == 'document')
         self.seen_url = seen.url
         from . import operate
         inside = sites.within(seen.url, task.site)
@@ -476,6 +496,11 @@ class Step:
             return self.await_captcha()
         if guard.blocked(seen):
             return self.stop('blocked')
+        from . import documents
+        if documents.fetching(task):
+            # A password box on a portal is no reason to stop: the model asks for her sign-in (sign_in) only when the
+            # document needs it, and nothing is ever typed into it for her (fill_guest refuses secret fields).
+            return documents.step(self, browser, reader, seen)
         if needed == 'login':
             done = operate.sign_in(self, browser, reader, seen)
             if done is not operate.NOT_A_FORM:

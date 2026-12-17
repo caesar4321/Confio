@@ -7,6 +7,7 @@ founder 2026-12-17). Two vendor defaults stay reversed:
   logSession     off: the same, in network and console logs.
 """
 import logging
+from urllib.parse import urljoin
 
 import requests
 from django.utils.dateparse import parse_datetime
@@ -55,7 +56,7 @@ class Browserbase(BrowserProvider):
     def delete_profile(self, profile_id):
         self._call('DELETE', f'/contexts/{profile_id}', ok=(200, 204, 404))
 
-    def open(self, *, profile_id, country, seconds, viewport=None, region=None, solve_captchas=True):
+    def open(self, *, profile_id, country, seconds, viewport=None, region=None, solve_captchas=True, persist=True):
         geo = str(country or '').strip().upper()
         geo = geo if len(geo) == 2 and geo.isascii() and geo.isalpha() and geo not in ('XX', 'T1') else ''
         body = {
@@ -67,7 +68,7 @@ class Browserbase(BrowserProvider):
                 'recordSession': False,
                 'logSession': False,
                 'viewport': viewport or VIEWPORT,
-                'context': {'id': profile_id, 'persist': True},
+                'context': {'id': profile_id, 'persist': bool(persist)},
             },
         }
         if conf.get('AGENT_TASKS_GEO_PROXY'):
@@ -109,6 +110,60 @@ class Browserbase(BrowserProvider):
 
     def close(self, session_id):
         self._call('POST', f'/sessions/{session_id}', body={'status': 'REQUEST_RELEASE'}, ok=(200, 404, 409))
+
+    def downloads(self, session_id):
+        # Files sync as they land; a large one may take a few seconds to be listed (documents.py looks again).
+        items = []
+        for page in range(10):   # every page: a file left off the first one would never be purged
+            data = self._call('GET', '/downloads', params={'sessionId': session_id, 'limit': 100, 'offset': page * 100})
+            batch = (data.get('downloads') or []) if isinstance(data, dict) else []
+            items.extend(batch)
+            if len(batch) < 100:
+                break
+        else:
+            raise BrowserUnavailable('Browserbase downloads listing is too long')
+        found = []
+        for item in items:
+            # Only this session's own files: the key reads the whole project's. A listing that does not say whose
+            # a file is fails, never a quiet empty list (documents.purge would then delete nothing).
+            if not isinstance(item, dict) or not item.get('id') or 'sessionId' not in item:
+                raise BrowserUnavailable('Browserbase downloads listing has no session id')
+            if str(item.get('sessionId')) != str(session_id):
+                continue
+            found.append({'id': str(item['id']), 'name': str(item.get('filename') or item.get('name') or '')[:200],
+                          'size': int(item.get('size') or item.get('sizeBytes') or 0),
+                          'mime': str(item.get('mimeType') or ''), 'at': str(item.get('createdAt') or '')})
+        return sorted(found, key=lambda one: one['at'], reverse=True)
+
+    def download(self, download_id, *, max_bytes):
+        key = conf.browserbase_api_key()
+        if not key:
+            raise BrowserUnavailable('Browserbase key is not configured')
+        try:
+            url = f"{conf.get('BROWSERBASE_API_URL')}/downloads/{download_id}"
+            headers = {'X-BB-API-Key': key, 'Accept': 'application/octet-stream'}
+            with requests.get(url, stream=True, headers=headers, timeout=TIMEOUT, allow_redirects=False) as first:
+                # A file served from storage elsewhere is fetched there without the key (it never leaves the API).
+                moved = first.headers.get('Location') if first.status_code in (301, 302, 303, 307, 308) else None
+            moved = urljoin(url, moved) if moved else None
+            if moved and not moved.startswith('https://'):
+                raise BrowserUnavailable('Browserbase download moved off https')
+            with (requests.get(moved, stream=True, timeout=TIMEOUT, allow_redirects=False) if moved else
+                  requests.get(url, stream=True, headers=headers, timeout=TIMEOUT, allow_redirects=False)) as response:
+                if response.status_code != 200:
+                    raise BrowserUnavailable(f'Browserbase download answered {response.status_code}',
+                                             status=response.status_code)
+                body = bytearray()
+                for chunk in response.iter_content(65536):
+                    body.extend(chunk)
+                    if len(body) > max_bytes:
+                        raise BrowserUnavailable('the downloaded file is too large', 'too_large')
+                return bytes(body)
+        except requests.RequestException as exc:
+            raise BrowserUnavailable(f'Browserbase download failed: {type(exc).__name__}') from exc
+
+    def delete_download(self, download_id):
+        self._call('DELETE', f'/downloads/{download_id}', ok=(200, 204, 404))
 
     def live_view(self, session_id, *, seconds):
         data = self._call('GET', f'/sessions/{session_id}/debug',

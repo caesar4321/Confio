@@ -36,7 +36,7 @@ class BrowserProvider:
         raise NotImplementedError
 
     def open(self, *, profile_id: str, country: str, seconds: int, viewport: dict | None = None,
-             region: str | None = None, solve_captchas: bool = True) -> Session:
+             region: str | None = None, solve_captchas: bool = True, persist: bool = True) -> Session:
         """`viewport` and `region` default to the shopping agent's (a phone screen, the vendor's region)."""
         raise NotImplementedError
 
@@ -45,6 +45,18 @@ class BrowserProvider:
 
     def live_view(self, session_id: str, *, seconds: int) -> tuple[str, str, str]:
         """(screen URL, the address that screen is showing, the CDP target id of that tab)."""
+        raise NotImplementedError
+
+    def downloads(self, session_id: str) -> list[dict]:
+        """The files this session downloaded, newest first: [{id, name, size, mime}] (documents.py)."""
+        raise NotImplementedError
+
+    def download(self, download_id: str, *, max_bytes: int) -> bytes:
+        """One downloaded file's bytes, refused past `max_bytes`."""
+        raise NotImplementedError
+
+    def delete_download(self, download_id: str) -> None:
+        """The vendor's stored copy of one downloaded file, deleted."""
         raise NotImplementedError
 
 

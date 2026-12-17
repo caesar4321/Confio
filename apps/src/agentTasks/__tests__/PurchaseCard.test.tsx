@@ -494,3 +494,31 @@ it('the store screen that cannot open says so and can be asked for again; anothe
   expect(labelled(tree, 'Abrir el sitio')).toBeTruthy();
   expect(labelled(tree, 'Cerrar')).toBeUndefined();
 });
+
+it('a government sign-in opens the same screen, and a fetched document opens from a fresh link', async () => {
+  mockTask = task({ site: 'policia.gov.co', reason: 'gov_login', options: [],
+    message: 'policia.gov.co pide que inicies sesión. Hazlo tú en la pantalla.' });
+  const tree = await mount();
+  mockMutate.mockResolvedValue({ data: { openAgentLiveView: { ...LIVE, pageHost: 'antecedentes.policia.gov.co' } } });
+  await act(async () => { labelled(tree, 'Abrir el sitio').props.onPress(); });
+  expect(web(tree).props.source.uri).toBe(LIVE.url);
+  trees.forEach((t) => act(() => t.unmount()));
+  trees = [];
+  forgetCards();
+  mockMutate.mockReset();
+  const { Linking } = require('react-native');
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+  mockTask = task({ site: 'policia.gov.co', status: 'stopped', reason: 'document', options: [],
+    message: 'Listo: aquí está tu Certificado de antecedentes de policia.gov.co.' });
+  const done = await mount();
+  mockMutate.mockResolvedValue({ data: { agentDocumentLink: { success: true, errors: [],
+    url: 'https://confio.lat/graphql/agent-document/t/', fileName: 'Certificado.pdf' } } });
+  await act(async () => { labelled(done, 'Ver documento').props.onPress(); });
+  expect(String(mockMutate.mock.calls[0][0].mutation)).toContain('agentDocumentLink');
+  expect(open).toHaveBeenCalledWith('https://confio.lat/graphql/agent-document/t/');
+  mockMutate.mockResolvedValue({ data: { agentDocumentLink: { success: false,
+    errors: ['Ese documento ya no está guardado. Pídemelo otra vez.'] } } });
+  await act(async () => { labelled(done, 'Ver documento').props.onPress(); });
+  expect(texts(done)).toContain('Ese documento ya no está guardado. Pídemelo otra vez.');
+  open.mockRestore();
+});

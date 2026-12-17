@@ -65,6 +65,9 @@ NEEDS_PERSON = {
     'offsite': ('Esa pantalla no es de {site} (una página de pago la puede crear cualquiera), así que no leo su QR. '
                 'Vuelve al pedido en la tienda y toca "Ya terminé", o {paste}.'),
     'retry': 'No pude preparar el pago ahora. Deja el QR en pantalla y toca "Ya terminé" en un momento.',
+    # A government site's sign-in (documents.py): hers, on the screen; nothing is typed for her nor kept.
+    'gov_login': ('{site} pide que inicies sesión. Hazlo tú en la pantalla (tu contraseña no la veo ni la guardo) y '
+                  'toca "Ya está"; yo sigo desde ahí.'),
     'code_refused': ('No pude prepararte el pago con el código de {site}. Puedes intentarlo otra vez con "Ya terminé" '
                      'o {paste}.'),
 }
@@ -157,6 +160,42 @@ STOPPED = {
     'pay_unread': ('No pude leer con seguridad los datos de Pago Móvil de {site} para tu pedido, así que no pagué '
                    'nada ni hice el pedido.'),
 }
+# A government document (documents.py): the same moments in its own words. Never "compra", never "pagar".
+DOCUMENT_READY = 'Listo: aquí está tu {{name}} de {site}. Tócalo para abrirlo o compartirlo.'
+DOCUMENT_WORDS = {
+    STARTED: 'Voy a buscar tu documento en {site}.',
+    NEEDS_PERSON['guest']: ('Para sacar tu documento en {site} necesito escribir tus datos en su formulario (los ves '
+                            'en la tarjeta). ¿Los escribo?'),
+    NEEDS_PERSON['captcha']: '{site} pide comprobar que eres una persona. Eso lo haces tú en la pantalla.',
+}
+DOCUMENT_STOPPED = {
+    'document': DOCUMENT_READY,
+    'answered': 'Esto muestra {site}: {{text}}',
+    'declined': 'Listo, no escribí tus datos en {site} ni seguí con el documento.',
+    'sign_in': ('{site} siguió pidiendo que inicies sesión, así que paré. Si quieres, inicia sesión tú en {site} y '
+                'pídemelo otra vez.'),
+    'not_found': 'No encontré ese documento en {site}.',
+    'needs_payment': ('{site} cobra una tasa por ese documento, y eso no lo pago yo: lo puedes sacar tú en {site}.'),
+    'needs_filing': ('Para ese documento {site} pide hacer un trámite o enviar una solicitud, y eso lo haces tú. No '
+                     'envié nada.'),
+    'site_down': '{site} no está funcionando ahora. Pídemelo otra vez más tarde.',
+    'cannot_do': 'No pude sacar ese documento en {site}. No envié ni pagué nada.',
+    'blocked': '{site} no acepta que un asistente entre por ti, así que paré y no insistí.',
+    'captcha_app': ('{site} pide comprobar que eres una persona, y esta versión de Confío todavía no puede mostrarte '
+                    'esa pantalla. Actualiza la app y pídemelo otra vez.'),
+    'too_long': 'Me estaba tomando demasiado en {site} y lo detuve. No envié ni pagué nada.',
+    'person_timeout': 'Se acabó el tiempo para seguir en {site}. Pídemelo otra vez cuando quieras.',
+    'session_expired': 'Se cerró el navegador antes de terminar. Pídemelo otra vez cuando quieras.',
+    'busy': 'Ahora no puedo abrir el navegador. Inténtalo más tarde.',
+    'unavailable': 'Ahora no puedo abrir el navegador para buscar documentos. Pídemelo más tarde.',
+    'error': 'Algo falló y lo detuve. Puedes pedírmelo otra vez.',
+    'cancelled': 'Listo, lo cancelé.',
+    'replaced': 'Dejé lo de {site} para empezar lo nuevo.',
+}
+# The same card as any task (the app draws a 'task' chip as PurchaseCard, which shows «Ver documento»).
+DOCUMENT_ACTION = {'type': 'task', 'label': 'Ver documento'}
+PUSH_DOCUMENT = {'person': 'Tu documento te espera', 'payment': 'Tu documento', 'check': 'Tu documento'}
+
 COUNTRY_NAMES = {'AR': 'Argentina', 'BO': 'Bolivia', 'BR': 'Brasil', 'CL': 'Chile', 'CO': 'Colombia', 'CR': 'Costa Rica',
                  'EC': 'Ecuador', 'ES': 'España', 'GT': 'Guatemala', 'MX': 'México', 'PA': 'Panamá', 'PE': 'Perú',
                  'PY': 'Paraguay', 'DO': 'República Dominicana', 'SV': 'El Salvador', 'US': 'Estados Unidos',
@@ -202,6 +241,11 @@ def shortfall_line(task, intent):
 
 
 def stopped_text(task, reason):
+    if getattr(task, 'kind', 'buy') == 'document':
+        text = DOCUMENT_STOPPED.get(reason, DOCUMENT_STOPPED['cannot_do'])
+        order = task.order or {}
+        name = (order.get('document') or {}).get('name') or 'documento'
+        return say(text, task).replace('{name}', name).replace('{text}', str(order.get('answer') or '')[:600])
     if getattr(task, 'kind', 'buy') == 'reserve':
         submitted = (task.order or {}).get('submitted')
         order = task.order or {}
@@ -432,6 +476,8 @@ def paywall_line(task):
 def say(text, task):
     """A note's words for this task's store and its country's rail. A booking's Pago Móvil notes say a booking."""
     from . import countries
+    if getattr(task, 'kind', 'buy') == 'document':
+        text = DOCUMENT_WORDS.get(text, text)
     if getattr(task, 'kind', 'buy') == 'reserve':
         first = (getattr(task, 'order', None) or {}).get('pay_first')
         text = (PAY_FIRST_BOOKING.get(text) if first else None) or BOOKING_WORDS.get(text, text)
@@ -453,9 +499,16 @@ def post(task, body, tag, *, intent=None, push=None, push_body=None):
             actions = [dict(PAYMENT_CHIP)]
         else:
             actions = [{**TASK_ACTION, 'target': str(task.internal_id)}]
+        extra = None
+        kept = (getattr(task, 'order', None) or {}).get('document') or {}
+        if intent is None and getattr(task, 'kind', 'buy') == 'document' and kept.get('key') \
+                and not kept.get('deleted'):
+            actions = [{**DOCUMENT_ACTION, 'target': str(task.internal_id)}]
+            # Which document the note carries: its name only, never its key (opened through agentDocumentLink).
+            extra = {'agent_document': {'task': str(task.internal_id), 'name': str(kept.get('name') or '')[:80]}}
         message, created = post_system_note(
             task.user, body, f'agent_task:{task.internal_id}:{tag}'[:120], actions=actions,
-            payment_intent={'id': str(intent.internal_id)} if intent is not None else None)
+            payment_intent={'id': str(intent.internal_id)} if intent is not None else None, extra=extra)
         if created and push:
             _push(task, push_body if push_body is not None else body, push)
         return message.pk if message is not None else None
@@ -471,7 +524,7 @@ def _push(task, body, kind):
         from notifications.utils import create_notification
         create_notification(
             user=task.user, account=task.account, notification_type=NotificationType.SYSTEM,
-            title=(PUSH_BOOKING if getattr(task, 'kind', 'buy') == 'reserve' else PUSH)[kind],
+            title={'reserve': PUSH_BOOKING, 'document': PUSH_DOCUMENT}.get(getattr(task, 'kind', 'buy'), PUSH)[kind],
             message=body, data={'type': 'agent_task', 'task_id': str(task.internal_id), 'screen': 'AssistantThread'})
     except Exception as exc:  # noqa: BLE001
         logger.warning('agent task push was not sent: %s', type(exc).__name__)

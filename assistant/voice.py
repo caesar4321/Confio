@@ -82,7 +82,7 @@ TEXT_ONLY_TOOLS = {'read_public_document', 'categorize_transactions', 'prepare_p
                    'withdraw_payment_card'}
 
 # A store task starts from typed words and continues on cards.
-TEXT_ONLY_TOOLS |= {'start_store_task'}
+TEXT_ONLY_TOOLS |= {'start_store_task', 'get_government_document'}
 # Futuros reads the venue live; a call has its own tool list (SERVER_TOOLS).
 TEXT_ONLY_TOOLS |= {'get_futures'}
 # Her Gmail and calendar are read in the chat, where the answer is tagged to go with the connection.

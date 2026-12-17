@@ -25,6 +25,8 @@ export const mobileClientHeaders = (): Record<string, string> => {
   headers['X-Confio-Browser-Tasks'] = '1';
   // It also has the store's screen (agentTasks/StoreScreen), where the person passes a CAPTCHA.
   headers['X-Confio-Store-Screen'] = '1';
+  // And a government document's card (agentTasks/PurchaseCard: "Ver documento"), and the sign-in on that screen.
+  headers['X-Confio-Documents'] = '1';
   const keychainDiagnostic = getKeychainDiagnostic();
   if (keychainDiagnostic) headers['X-Confio-KC-Diag'] = keychainDiagnostic;
   return headers;

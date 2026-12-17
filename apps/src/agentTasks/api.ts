@@ -118,6 +118,13 @@ export const OPEN_AGENT_LIVE_VIEW = gql`
   }
 `;
 
+// A government document the assistant fetched (reason 'document'): a link to its PDF that works for a few minutes.
+export const AGENT_DOCUMENT_LINK = gql`
+  mutation AgentDocumentLink($id: UUID!) {
+    agentDocumentLink(id: $id) { success errors errorCode url fileName }
+  }
+`;
+
 export const RESUME_AGENT_TASK = gql`
   mutation ResumeAgentTask($id: UUID!, $view: String) {
     resumeAgentTask(id: $id, view: $view) { ${RESULT} }

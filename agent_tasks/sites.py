@@ -105,12 +105,14 @@ _WALLET_PATH = re.compile(
     r'|banking)(/|$|\?)', re.I)
 
 
-def host_of(url):
-    """The host of an https URL on the default port, or ''."""
+def host_of(url, any_port=False):
+    """The host of an https URL on the default port, or ''. `any_port`: a government site's own port too (Colombia's
+    police certificate answers on 7005)."""
     try:
         text = str(url or '').strip()
         parts = urlsplit(text)
-        if parts.scheme.lower() != 'https' or parts.username or parts.password or parts.port not in (None, 443):
+        if parts.scheme.lower() != 'https' or parts.username or parts.password \
+                or (parts.port not in (None, 443) and not any_port):
             return ''
         if not parts.netloc.isascii() or '\\' in parts.netloc:
             return ''
@@ -141,8 +143,8 @@ def store(value):
         return None
     except ValueError:
         pass
-    if _NEVER.search(host) or re.match(r'(mail|webmail|accounts)\.', host):
-        return None
+    if _NEVER.search(host) or re.match(r'(mail|webmail|accounts)\.', host) or _state_country(host):
+        return None    # the state's own sites are documents' (government), never a store
     host = host.removeprefix('www.')
     labels = host.split('.')
     if host in _SHARED or len(labels) < 2:
@@ -152,10 +154,62 @@ def store(value):
     return host
 
 
+# ------------------------------------------------------------------ the state's own sites (documents.py)
+
+# Latin America's official suffixes: gob.mx, gov.co, gov.br, gob.ve, gob.bo, gob.pe, gob.ar, gob.cl, gob.ec,
+# gov.py, gub.uy, gob.gt, gob.hn, gob.sv, gob.pa, gob.do, go.cr, gob.ni, gob.cu, gov.ar (some provinces).
+# Exactly each country's own suffix: another combination ("gob.co", "gov.mx") is an ordinary name anyone may hold.
+_STATE_SUFFIX = re.compile(r'\.(gob\.(mx|ve|bo|pe|ar|cl|ec|gt|hn|sv|pa|do|ni|cu)|gov\.(co|br|py|ar)|gub\.(uy)|go\.(cr))$')
+# The state's own sites under an ordinary name (Chile's civil registry and tax office): exactly these.
+_STATE_ALSO = {'registrocivil.cl': 'cl', 'sii.cl': 'cl', 'srcei.cl': 'cl', 'arca.gob.ar': 'ar'}
+
+
+def _state_country(host):
+    """The country of an official government host ('co' for antecedentes.policia.gov.co), or ''."""
+    for name, country in _STATE_ALSO.items():
+        if _under(host, name):
+            return country
+    found = _STATE_SUFFIX.search(f'.{host}')
+    return found.group(0).rsplit('.', 1)[-1] if found else ''
+
+
+def government(value):
+    """The state body named by a domain or URL ('policia.gov.co', 'detran.sp.gov.br', 'registrocivil.cl'), or None:
+    only an official Latin American government site. A task there fetches a document (documents.py)."""
+    value = str(value or '').strip().lower()
+    if not value or not value.isascii() or any(ch.isspace() for ch in value):
+        return None
+    host = host_of(value if '://' in value else f'https://{value}', any_port=True)
+    if not host or not _state_country(host):
+        return None
+    for name in _STATE_ALSO:
+        if _under(host, name):
+            return name
+    found = _STATE_SUFFIX.search(f'.{host}')
+    labels = f'.{host}'[:found.start()].lstrip('.').split('.')
+    if labels in ([''], ['www']):
+        return found.group(0).lstrip('.')    # the national portal itself: gob.mx, gov.br
+    # A Brazilian state's own branch ("detran.sp.gov.br"): the body is the label before the state's code.
+    if found.group(0).endswith('.gov.br') and len(labels[-1]) == 2 and len(labels) >= 2:
+        return f'{labels[-2]}.{labels[-1]}{found.group(0)}'
+    return f'{labels[-1]}{found.group(0)}'
+
+
+def state_country(site):
+    """The country of an official government site ('co'), or ''."""
+    return _state_country(host_of(f'https://{site}', any_port=True)) if site else ''
+
+
+def is_government(site):
+    return bool(site) and government(site) == site
+
+
 def within(url, site, house=False):
     """`url` is inside the task's store. `house`: also the checkout pages of
-    its payment house, which only the person goes to: the agent never does."""
-    host = host_of(url)
+    its payment house, which only the person goes to: the agent never does.
+    A government site's task (documents.py) may go anywhere official of the same country: its sign-in is often
+    another body's (gov.br's acesso, Chile's ClaveÚnica)."""
+    host = host_of(url, any_port=is_government(site))
     if not host:
         return False
     path = urlsplit(str(url).strip()).path
@@ -166,6 +220,8 @@ def within(url, site, house=False):
         return False  # a browser reads "..\\home" as "../home"
     if '/../' in f'{path}/' or _WALLET_PATH.search(path):
         return False
+    if is_government(site):
+        return _state_country(host_of(url, any_port=True)) == _state_country(site)
     if site in KNOWN:
         if any(_under(host, name) for name in (site, *ALSO.get(site, ()))):
             return True

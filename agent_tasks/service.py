@@ -25,6 +25,8 @@ MESSAGES = {
     'country': ('Por ahora compro en tiendas de Brasil (.br), México (.mx), Bolivia (.bo) y Venezuela (.ve). '
                 'Escríbeme la dirección de la tienda.'),
     'store': 'No puedo trabajar en ese sitio.',
+    'not_government': 'Solo busco documentos en sitios oficiales del gobierno (.gob, .gov). ¿Cuál es el sitio?',
+    'update_app_documents': 'Actualiza la app para que pueda buscar documentos por ti.',
     'goal': 'Dime en una frase qué quieres comprar.',
     'active_task': 'Acabo de empezar esa compra hace un momento.',
     'store_busy': 'Estoy usando esa tienda para una compra tuya. Cuando termine puedes cerrar la sesión.',
@@ -63,6 +65,12 @@ def build_supported(meta):
 def shows_screen(meta):
     """This build can show the person the store's screen (apps/src/agentTasks/StoreScreen.tsx): it says so itself."""
     return str((meta or {}).get(conf.get('AGENT_TASKS_SCREEN_HEADER')) or '') == '1'
+
+
+def documents_supported(meta):
+    """This build shows the screen (her CAPTCHA and sign-in) and opens a document's card."""
+    return (build_supported(meta) and shows_screen(meta)
+            and str((meta or {}).get(conf.get('AGENT_TASKS_DOCUMENT_HEADER')) or '') == '1')
 
 
 def subscribed(user):
@@ -187,6 +195,8 @@ def start(account, user, *, goal, site, meta=None, kind='buy', first_page='', ch
     this store, opened right after its home (an offer picked across stores, offers.py), and `chosen`
     the product's name as that offer wrote it; a page outside the store or one that acts is dropped.
     `country`: only for a store whose address does not say it (offers.country_of), never over its own."""
+    if kind == 'document':
+        return start_document(account, user, goal=goal, site=site, meta=meta)
     kind = kind if kind in ('manage', 'reserve') else 'buy'
     if (not conf.get('AGENT_TASKS_ENABLED') or not qr.available() or not conf.browserbase_api_key()
             or not worker_alive()):
@@ -259,6 +269,87 @@ def start(account, user, *, goal, site, meta=None, kind='buy', first_page='', ch
         notes.post(gone, notes.stopped_text(gone, 'replaced'), 'end')
     notes.post(task, notes.say(notes.STARTED, task), 'start')
     return task
+
+
+def start_document(account, user, *, goal, site, meta=None):
+    """A government document of hers (documents.py): `site` is the official site or the page of its service, as
+    the person named it or the assistant found it. Nothing is bought or paid: no store, rail or payment checks."""
+    if (not conf.get('AGENT_TASKS_ENABLED') or not conf.get('AGENT_TASKS_DOCUMENTS_ENABLED')
+            or not conf.browserbase_api_key() or not worker_alive()):
+        raise TaskRefused('unavailable')
+    if not documents_supported(meta):
+        raise TaskRefused('update_app_documents', MESSAGES['update_app_documents'])
+    require_owner(account, user)
+    from payment_accounts import payment_intents
+    from security.minors import minor_refusal
+    if not user.is_active or not payment_intents.allowed(user):
+        raise TaskRefused('unavailable')   # her verified details are typed for her: a held account is not served
+    minor = minor_refusal(user)
+    if minor:
+        raise TaskRefused('unavailable', minor)
+    goal = str(goal or '').strip()
+    if not 3 <= len(goal) <= MAX_GOAL_CHARS:
+        raise TaskRefused('goal', 'Dime en una frase qué documento necesitas.')
+    body = sites.government(site)
+    if body is None:
+        raise TaskRefused('not_government', MESSAGES['not_government'])
+    first = str(site or '').strip()
+    first = first if '://' in first else f'https://{first}'
+    start_page = first if sites.within(first, body) else ''
+    mine = AgentTask.objects.filter(user=user)
+    open_order = mine.filter(state__in=AgentTask.ACTIVE, checkout_at__isnull=False).first()
+    # A Venezuelan store being paid before its order (pagomovil.py): its reference still goes to the store.
+    open_order = open_order or mine.filter(state='payment_ready', phase='paying',
+                                           updated_at__gte=timezone.now() - timedelta(hours=6)).first()
+    if open_order is not None:
+        raise TaskRefused('checkout_open', MESSAGES['checkout_open'].format(site=open_order.site))
+    free = Q(provider='') & ~Q(state__in=AgentTask.ACTIVE)
+    per_day = conf.get('AGENT_TASKS_PER_DAY_PLUS' if _plus(user) else 'AGENT_TASKS_PER_DAY')
+    if mine.filter(created_at__gte=timezone.now() - timedelta(days=1)).exclude(free).count() >= per_day:
+        raise TaskRefused('daily_limit', MESSAGES['daily_limit'].format(limit=per_day))
+    now = timezone.now()
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT pg_advisory_xact_lock(%s)', [STARTS_LOCK])
+            everyone = AgentTask.objects.all()
+            if (everyone.filter(state__in=AgentTask.ACTIVE).exclude(user=user).count()
+                    >= conf.get('AGENT_TASKS_MAX_CONCURRENT')
+                    or everyone.filter(created_at__gte=now - timedelta(days=1)).exclude(free).count()
+                    >= conf.get('AGENT_TASKS_ALL_PER_DAY')):
+                raise TaskRefused('busy')
+            earlier = list(mine.filter(state__in=AgentTask.ACTIVE, checkout_at__isnull=True)
+                           .values_list('pk', flat=True))
+            mine.filter(pk__in=earlier, state__in=AgentTask.ACTIVE, checkout_at__isnull=True).update(
+                state='cancelled', reason='replaced', wait_until=None, lease=None, lease_until=None, updated_at=now)
+            earlier = list(mine.filter(pk__in=earlier, state='cancelled', reason='replaced', updated_at=now)
+                           .values_list('pk', flat=True))
+            task = AgentTask.objects.create(account=account, user=user, goal=goal, site=body, country='',
+                                            app_version=str((meta or {}).get('HTTP_X_CONFIO_VERSION') or '')[:20],
+                                            shows_screen=True, kind='document',
+                                            order={'start': start_page} if start_page else {})
+            runner.kick(task.pk)
+    except IntegrityError as exc:
+        raise TaskRefused('active_task') from exc
+    for gone in AgentTask.objects.filter(pk__in=earlier):
+        runner.close_session(gone)
+        notes.post(gone, notes.stopped_text(gone, 'replaced'), 'end')
+    notes.post(task, notes.say(notes.STARTED, task), 'start')
+    return task
+
+
+def document_link(account, user, task_id):
+    """(path, seconds, name): a short link to her document on Confío's own server, while it is kept."""
+    from django.urls import reverse
+
+    from . import documents
+    task = get(account, user, task_id)
+    kept = (task.order or {}).get('document') or {}
+    if task.kind != 'document' or not kept.get('key') or kept.get('deleted'):
+        raise TaskRefused('not_found', 'Ese documento ya no está guardado. Pídemelo otra vez.')
+    # A path: the resolver makes it whole on the host the app called (agentDocumentLink).
+    return (reverse('agent-document', args=[documents.link_token(task)]), documents.LINK_SECONDS,
+            documents.file_name(kept.get('name')))
 
 
 def _uuid(value):
@@ -824,14 +915,16 @@ def live_view(account, user, task_id):
         raise TaskRefused('left_store')
     # What is read later is this tab and no other: the one they are looking at.
     AgentTask.objects.filter(pk=task.pk, state='needs_person').update(shown_target=target[:64])
-    return url, seconds, sites.host_of(showing), view_token(task, target)
+    return url, seconds, sites.host_of(showing, any_port=sites.is_government(task.site)), view_token(task, target)
 
 
 def stores(account, user):
     require_owner(account, user)
     from .models import AgentCredential
-    return sorted(set(AgentProfile.objects.filter(user=user).values_list('site', flat=True))
-                  | set(AgentCredential.objects.filter(user=user).values_list('site', flat=True)))
+    # A government site keeps no sign-in (documents.py) and is no store of hers to list.
+    return sorted(site for site in (set(AgentProfile.objects.filter(user=user).values_list('site', flat=True))
+                                    | set(AgentCredential.objects.filter(user=user).values_list('site', flat=True)))
+                  if not sites.is_government(site))
 
 
 def forget_store(account, user, site):
@@ -966,9 +1059,29 @@ def _sweep():
           .order_by('?'),
           lambda task: runner.post_payment(task, task.payment_intent), 'payment cards')
 
+    from . import documents
+
+    # A government document is deleted from the bucket after its days, or with the person (documents.py).
+    kept_until = now - timedelta(days=documents.KEEP_DAYS)
+    _each(AgentTask.objects.filter(kind=documents.KIND, order__document__has_key='key')
+          .filter(Q(updated_at__lt=kept_until) | Q(user__is_active=False)).order_by('?'), documents.forget,
+          'documents')
+    # What a document's browser downloaded is deleted at the vendor, however the task ended (documents.purge).
+    _each(AgentTask.objects.filter(kind=documents.KIND, order__vendor_sessions__0__isnull=False)
+          .exclude(state__in=AgentTask.ACTIVE).order_by('?'), documents.purge, 'document downloads')
+    # An upload whose task ended before it recorded the document (cancelled, replaced, a lost lease): deleted.
+    _each(AgentTask.objects.filter(kind=documents.KIND, order__document_pending__has_key='key')
+          .exclude(state__in=AgentTask.ACTIVE).filter(updated_at__lt=now - timedelta(minutes=10)).order_by('?'),
+          documents.forget, 'document uploads')
+
     def scrub(task):
+        kept = {}
+        if task.kind == documents.KIND:
+            documents.forget(task)   # first: the row forgets the key (a failure leaves both for the next sweep)
+            sessions = (task.order or {}).get('vendor_sessions')
+            kept = {'vendor_sessions': sessions} if sessions else {}   # the vendor's copies are still to be purged
         AgentTask.objects.filter(pk=task.pk).update(goal='', history=[], shown_target='', visited_pages=[],
-                                                    options=[], order={}, pending_url='', secret_once='', trace=[])
+                                                    options=[], order=kept, pending_url='', secret_once='', trace=[])
 
     old = Q(created_at__lt=now - timedelta(days=conf.get('AGENT_TASKS_KEEP_DAYS')))
     _each(AgentTask.objects.exclude(state__in=AgentTask.ACTIVE).exclude(goal='')

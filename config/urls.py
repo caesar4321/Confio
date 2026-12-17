@@ -9,6 +9,7 @@ from django.urls import path, include, re_path
 from django.views.decorators.csrf import csrf_exempt
 from django.contrib.admin.views.decorators import staff_member_required
 from graphene_django.views import GraphQLView
+from agent_tasks.views import document as agent_document_view
 from .views import (
     terms_view,
     privacy_view,
@@ -194,6 +195,8 @@ urlpatterns = [
     path('llms.txt', llms_txt, name='llms_txt'),
     path('sitemap.xml', public_sitemap, {'sitemaps': sitemaps}, name='django.contrib.sitemaps.views.sitemap'),
     path(f'{settings.ADMIN_PATH}/', confio_admin_site.urls),
+    # Her government document's PDF (agent_tasks/views.py): under /graphql/, the one path the app's host proxies.
+    path('graphql/agent-document/<str:token>/', agent_document_view, name='agent-document'),
     path('graphql/', csrf_exempt(LoggingGraphQLView.as_view(graphiql=True))),
     path('v1/', include('billing.api.urls')),
     path('portal/login/', portal_login_redirect, name='portal_login'),

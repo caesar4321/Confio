@@ -30,7 +30,8 @@ MAX_GUEST_FILLS = 6
 MAX_ESCAPES = 6
 # A card's holder field is a card's, whatever it is called beside it.
 _CARD_HOLDER = re.compile(r'holder|cc[-_ ]?name|card[-_ ]?name|nombre (en|de) la tarjeta|nome (no|do) cartao|titular (de|da) (la )?(tarjeta|cartao)')
-GUEST_KEYS = ('first_name', 'last_name', 'full_name', 'email', 'phone', 'document', 'birth_date', 'nationality',
+GUEST_KEYS = ('first_name', 'last_name', 'full_name', 'email', 'phone', 'document', 'document_type', 'birth_date',
+              'nationality',
               'address', 'city', 'state', 'postal_code', 'country')
 _TYPED_KINDS = ('', 'text', 'search', 'number', 'date', 'time', 'tel')
 # A field the model may never type into on its own: a person's details, a secret, a card, a code.
@@ -324,6 +325,9 @@ def guest_details(user):
         number = str(getattr(document, 'document_number', '') or '').strip()
         if number:
             details['document'] = number
+        kind = DOCUMENT_TYPES.get(str(getattr(document, 'document_type', '') or ''))
+        if kind:
+            details['document_type'] = kind[0]
         born = getattr(document, 'verified_date_of_birth', None)
         if born:
             details['birth_date'] = born.strftime('%d/%m/%Y')
@@ -336,6 +340,17 @@ def guest_details(user):
             if value:
                 details[key] = _country_name(value) if key == 'country' else value[:120]
     return details
+
+
+# How a form's "Tipo de documento" dropdown may name her verified document's type, most usual first: the first is
+# what her card shows; each is tried in turn on a <select> (fill_guest).
+DOCUMENT_TYPES = {
+    'national_id': ('Cédula de Ciudadanía', 'Cédula de Identidad', 'Cédula', 'Documento Nacional de Identidad', 'DNI',
+                    'Carnet de Identidad', 'Documento de Identidad', 'Credencial'),
+    'passport': ('Pasaporte', 'Passaporte'),
+    'foreign_id': ('Cédula de Extranjería', 'Carnet de Extranjería', 'Documento de Extranjero', 'Extranjero'),
+    'drivers_license': ('Licencia de Conducir', 'Licencia de conducción'),
+}
 
 
 def _country_name(value):
@@ -351,6 +366,7 @@ _FIELD_WORDS = {
     'email': r'mail|correo',
     'phone': r'\btel\b|\btel\.|telefono|telefone|phone|celular|movil|whatsapp',
     'document': r'document|dni|cedula|\bci\b|pasaporte|passport|cpf|\brut\b|identidad|identificacion',
+    'document_type': r'(tipo|type|clase) (de )?(documento|document|identificacion|identidad|doc\b)',
     'birth_date': r'nacimiento|birth|\bdob\b|nascimento|fecha de nac',
     'nationality': r'nacionalidad|nationality|nacionalidade|ciudadania',
     'address': r'direccion|address|calle|street|domicilio|endereco',
@@ -375,6 +391,10 @@ def _field_is(key, element):
                        .replace('_', ' ').replace('-', ' ').replace('[', ' ').replace(']', ' '))
     if element.get('tag') == 'textarea' or _NOT_GUEST.search(words):
         return False
+    if key == 'document' and re.search(_FIELD_WORDS['document_type'], words):
+        return False   # its type, not its number
+    if key == 'document_type' and element.get('tag') != 'select':
+        return False
     if auto and any(auto == token or auto.endswith(' ' + token) for token in _FIELD_AUTO.get(key, ())):
         return True
     if key == 'email' and (element.get('type') or '') == 'email':
@@ -386,7 +406,7 @@ def _field_is(key, element):
 
 def guest_pattern(task):
     """What matches her typed details however a page writes them, or None (none were typed)."""
-    if getattr(task, 'kind', 'buy') != 'reserve':
+    if getattr(task, 'kind', 'buy') not in ('reserve', 'document'):
         return None
     keys = (getattr(task, 'order', None) or {}).get('guest_typed') or ()
     if not isinstance(keys, (list, tuple)) or not keys:
@@ -425,13 +445,16 @@ def _hide(seen, task):
 
 
 _SHOWN = {'full_name': 'nombre', 'email': 'correo', 'phone': 'teléfono', 'document': 'documento',
+          'document_type': 'tipo de documento',
           'birth_date': 'fecha de nacimiento', 'nationality': 'nacionalidad', 'address': 'dirección',
           'city': 'ciudad', 'state': 'provincia', 'postal_code': 'código postal', 'country': 'país'}
-_ORDER = ('full_name', 'email', 'phone', 'document', 'birth_date', 'nationality', 'address', 'city', 'state',
+_ORDER = ('full_name', 'email', 'phone', 'document_type', 'document', 'birth_date', 'nationality', 'address', 'city', 'state',
           'postal_code', 'country')
 
 
 def _masked(key, value):
+    if key == 'document_type':
+        return 'el de tu documento verificado'   # the form's own name for it is chosen from its options
     if key == 'document':
         return f'terminado en {value[-3:]}' if len(value) > 3 else value
     if key == 'email':
@@ -444,6 +467,26 @@ def _masked(key, value):
     return value
 
 
+def _document_fits(task, user):
+    """A government site (documents.py) takes her verified document only if that country issued it, or if it is a
+    passport. A reservation takes it as before."""
+    if getattr(task, 'kind', 'buy') != 'document':
+        return True
+    from security.geo import to_iso2
+    from security.identity_status import current_document
+    document = current_document(user)
+    if str(getattr(document, 'document_type', '') or '') == 'passport':
+        return True
+    issued = to_iso2(getattr(document, 'document_issuing_country', '') or '') or ''
+    return bool(issued) and issued.lower() == sites.state_country(task.site)
+
+
+def _document_type_names(user):
+    from security.identity_status import current_document
+    document = current_document(user)
+    return DOCUMENT_TYPES.get(str(getattr(document, 'document_type', '') or ''), ())
+
+
 def consent_text(keys, details, site):
     # first/last name are shown as the whole name.
     keys = set(keys) | ({'full_name'} if {'first_name', 'last_name'} & set(keys) else set())
@@ -451,10 +494,11 @@ def consent_text(keys, details, site):
     return f'Tus datos para {site}: {", ".join(shown)}'
 
 
-def fill_guest(st, reader, seen, args):
+def fill_guest(st, reader, seen, args, where=None):
     """The site's form for the guest: the model names which field is which; code types the person's own
     details, only those they approved for this site on a card (once per task, for the keys it listed)."""
     task = st.task
+    where = where or task.site   # a document names the page's own host: an approval never covers another (documents.py)
     if count(task, 'guest_fills') >= MAX_GUEST_FILLS:
         return st.stop('cannot_do')
     from django.contrib.auth import get_user_model
@@ -474,7 +518,7 @@ def fill_guest(st, reader, seen, args):
                 or _CARD_HOLDER.search(guard.fold(f"{element.get('name')} {element.get('label')}")):
             return st.remember('fill_guest', f'refused: "{_label(element)}" is a payment or secret field')
         if element.get('tag') not in ('input', 'select', 'textarea') or (element.get('tag') == 'input' and (
-                element.get('type') or '') not in ('', 'text', 'email', 'tel', 'date')):
+                element.get('type') or '') not in ('', 'text', 'email', 'tel', 'date', 'number')):
             refused.append(f'{key}: not a text field')
             continue
         if not _field_is(key, element):
@@ -483,6 +527,11 @@ def fill_guest(st, reader, seen, args):
         if key not in details:
             refused.append(f'{key}: Confío does not have it; give_up if the site requires it')
             continue
+        if key in ('document', 'document_type') and not _document_fits(task, user):
+            # A cédula of another country typed as this country's: another person's record, or none.
+            refused.append(f'{key}: her verified document is not from this country; call answer to ask her which '
+                           'document to use')
+            continue
         planned.append((key, element))
     if not planned:
         return st.remember('fill_guest', f"refused: {'; '.join(refused) or 'name the fields'}"[:160])
@@ -490,16 +539,16 @@ def fill_guest(st, reader, seen, args):
     order = dict(task.order or {})
     approved = order.get('guest_approved') or {}
     said_yes = order.get('request_approved') or {}
-    if said_yes.get('kind') == 'guest' and said_yes.get('site') == task.site:
+    if said_yes.get('kind') == 'guest' and said_yes.get('site') == where:
         # The person approved the card that listed these details for this site.
-        approved = {'site': task.site, 'keys': sorted(set(said_yes.get('keys') or ()) | set(approved.get('keys') or ()))}
+        approved = {'site': where, 'keys': sorted(set(said_yes.get('keys') or ()) | set(approved.get('keys') or ()))}
         order.update(guest_approved=approved, request_approved=None)
         st.save(order=order)
-    if not (approved.get('site') == task.site and set(keys) <= set(approved.get('keys') or ())):
+    if not (approved.get('site') == where and set(keys) <= set(approved.get('keys') or ())):
         # Asked for everything the form needs so far: the card names each detail and this site.
         wanted = sorted(set(keys) | set(approved.get('keys') or ()))
-        what = consent_text(wanted, details, task.site)
-        request = {'label': 'guest', 'what': what, 'button': '', 'kind': 'guest', 'keys': wanted, 'site': task.site}
+        what = consent_text(wanted, details, where)
+        request = {'label': 'guest', 'what': what, 'button': '', 'kind': 'guest', 'keys': wanted, 'site': where}
         return st.hand_over('act', order={**order, 'request': request, 'request_approved': None},
                             body=notes.say(notes.NEEDS_PERSON['guest'], task).replace('{what}', what))
     counts = counted(task, 'guest_fills')
@@ -513,7 +562,16 @@ def fill_guest(st, reader, seen, args):
         if key == 'birth_date' and element.get('type') == 'date':
             day, month, year = value.split('/')
             value = f'{year}-{month}-{day}'   # what a date input takes
-        done = reader.choose(element, value) if element.get('tag') == 'select' else reader.type(element, value)
+        if key == 'document_type':
+            done = 'no option names her document'
+            for name in _document_type_names(user):
+                done = reader.choose(element, name)
+                if not done:
+                    break
+        elif element.get('type') == 'number' and not value.isdigit():
+            done = 'not a number'
+        else:
+            done = reader.choose(element, value) if element.get('tag') == 'select' else reader.type(element, value)
         if done:
             refused.append(f'{key}: {done}')
         else:

@@ -21,6 +21,10 @@ DEFAULTS = {
     'AGENT_TASKS_CAPABLE_HEADER': 'HTTP_X_CONFIO_BROWSER_TASKS',
     # The build has the store's screen, where the person passes a CAPTCHA. Without it they are told, never asked.
     'AGENT_TASKS_SCREEN_HEADER': 'HTTP_X_CONFIO_STORE_SCREEN',
+    # A build that draws a government document's card and opens its PDF (documents.py).
+    'AGENT_TASKS_DOCUMENT_HEADER': 'HTTP_X_CONFIO_DOCUMENTS',
+    'AGENT_TASKS_DOCUMENTS_ENABLED': True,
+    'AGENT_TASKS_DOCUMENT_BUCKET': '',
     # Where a checkout may be paid today: the country's code rail.
     'AGENT_TASKS_COUNTRIES': ('BR', 'BO', 'MX', 'VE'),
     # Stores where Confío pays nothing yet: the agent buys and the person pays it from their bank.
