@@ -814,6 +814,10 @@ def walk_trail(viewer, key, request_meta):
     if key == 'send':
         return STEPS['send'].chips[0].trail
     if key == 'withdraw':
+        if (country or '').upper() == 'BO':
+            from .engine import _bo_withdraw
+            if _bo_withdraw(viewer, 'BO') == 'down':  # failing right now: never walk them into it
+                return None
         return _walk(*_WITHDRAW) if _can_withdraw(country, request_meta) else None
     if key == 'pay_qr':
         return _walk(*_PAY_QR)

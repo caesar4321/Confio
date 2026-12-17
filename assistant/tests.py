@@ -1183,7 +1183,8 @@ class BoliviaWithdrawPromptTests(TestCase):
 
     def test_state_per_viewer(self):
         from security.models import AppVersionPolicy
-        from .engine import _bo_withdraw
+        # The per-build state; the withdrawals-down switch on top is test_review46.
+        from .engine import _bo_withdraw_state as _bo_withdraw
         def viewer(version, account_type='personal', is_employee=False):
             return SimpleNamespace(account_type=account_type, is_employee=is_employee,
                                    request_meta={'HTTP_X_CONFIO_VERSION': version, 'HTTP_X_CONFIO_PLATFORM': 'android'})

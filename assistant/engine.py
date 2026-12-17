@@ -3511,7 +3511,34 @@ def _ve_rail(viewer, country, direction):
         return None
 
 
+def bo_bank_withdraw_down() -> bool:
+    """Bolivian bank withdrawals (Koywe WIREBO) are failing: all five since 2026-12-10 came back FAILED and Koywe
+    has not answered. While on, the assistant says so and offers Efectivo con un agente or USDT instead of a bank
+    withdrawal; the app's screen is unchanged. Lift with ASSISTANT_BO_BANK_WITHDRAW_DOWN=False in the env file and a
+    restart (it is loaded at process start); a Django setting of the same name wins (tests)."""
+    from django.conf import settings
+    value = getattr(settings, 'ASSISTANT_BO_BANK_WITHDRAW_DOWN', None)
+    if value is None:
+        from decouple import config
+        value = config('ASSISTANT_BO_BANK_WITHDRAW_DOWN', default=True, cast=bool)
+    return bool(value)
+
+
 def _bo_withdraw(viewer, country):
+    state = _bo_withdraw_state(viewer, country)
+    # 'down' wherever someone would be pointed at the bank withdrawal: a business owner is told to use their
+    # personal account, which is the failing rail too.
+    if state in ('live', 'update', 'unknown', 'business'):
+        try:
+            if bo_bank_withdraw_down():
+                return 'down'
+        except Exception:  # noqa: BLE001 - unreadable switch: say it is down, never send money into a failing rail
+            logger.warning('Confio Assistant: Bolivia withdrawal switch unreadable', exc_info=True)
+            return 'down'
+    return state
+
+
+def _bo_withdraw_state(viewer, country):
     """'live' (Bolivian bank withdrawal on this build), 'update' (on, but
     this build predates it), 'business' (on, but Koywe serves personal
     accounts only: ramps/schema.py CreateRampOrder), 'unknown' (on, but this

@@ -408,6 +408,14 @@ BO_WITHDRAW_NOTES = {
                  'retiro no existe ni que llegará pronto. Pagar un QR: lo dice la '
                  'sección «Pagar en moneda local». Esto prevalece sobre lo que diga el FAQ de '
                  'Bolivia.\n'),
+    'down': ('En Bolivia el retiro a una cuenta bancaria en bolivianos no está funcionando ahora mismo: los últimos '
+             'retiros no llegaron y el equipo lo está viendo con el socio en Bolivia. Si habla de retirar a su banco, '
+             'díselo en una frase, sin fecha y sin decir que se arregla pronto, y no le prepares ni le lleves a un '
+             'retiro a banco. Ofrécele lo que sí funciona: cambiar sus dólares por efectivo con «Efectivo con un '
+             'agente» (en Enviar), o enviar USDT a Binance por BNB Smart Chain (BEP20) y venderlos ahí por P2P. Si '
+             'un retiro suyo falló, búscalo en su historial: el proveedor devuelve el dinero a su saldo en Confío. '
+             'Pagar un QR: lo dice la sección «Pagar en moneda local». Esto prevalece sobre lo que diga el FAQ de '
+             'Bolivia.\n'),
     None: BO_RAILS_NOTE,
 }
 # Venezuela's Pago Móvil, per direction: 'live' (on, this build shows it),

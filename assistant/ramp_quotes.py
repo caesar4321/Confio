@@ -208,6 +208,10 @@ def _koywe(viewer, direction, amount, code, wanted):
             # Every non-personal account (prompts.BO_WITHDRAW_NOTES['business']).
             return {'via': name, 'disponible': False,
                     'motivo': 'El retiro a banco en Bolivia se hace solo desde una cuenta personal.'}
+        if state == 'down':
+            return {'via': name, 'disponible': False,
+                    'motivo': ('El retiro a banco en Bolivia no está funcionando ahora mismo; lo que sí funciona es '
+                               'Efectivo con un agente o enviar USDT por BNB Smart Chain.')}
         if state == 'update':
             return {'via': name, 'disponible': False,
                     'motivo': 'Su versión de la app todavía no muestra el retiro a banco: actualizando Confío lo verá.'}
