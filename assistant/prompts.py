@@ -452,8 +452,6 @@ INTERNATIONAL_SOON_NOTE = ('La recarga internacional todavía no está disponibl
                            'así si pregunta cómo recargar. No des un plazo ni prometas que será este año, aunque un '
                            'mensaje anterior lo haya dicho. Mientras tanto puede recibir USDT desde Binance u otra '
                            'billetera. Esto prevalece sobre lo que diga el FAQ de su país.\n')
-GUIDE_OPENING_NOTE = ('\n\nEscribe un solo mensaje corto para abrir la conversación, de máximo dos frases y 200 '
-                      'caracteres, sin cifras, sin listas y sin negritas. Solo di lo que se te pide.')
 GUIDE_STEERING_NOTE = ('\n\nLa persona sigue su guía de primeros pasos. Responde primero lo que pregunta, en dos frases '
                        'como máximo, y termina invitándola a seguir con este paso: {step} Si lo que pide es una tarea '
                        'general (traducir, redactar, explicar un tema), respóndela bien, como en un chat, y no la conectes con el paso.\n')

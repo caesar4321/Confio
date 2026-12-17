@@ -22,7 +22,7 @@ class GuidePortugueseTests(SimpleTestCase):
             texts.add(step.text)
             texts |= {c.label for c in step.chips}
         texts |= {c.label for c in guide.INVEST_OPTIONS.values()}
-        texts |= set(guide.CHAT_ASKS.values())
+        texts |= set(guide.CHAT_ASKS.values()) | set(guide.CHAT_TEXTS.values())
         texts |= {label for _key, label in suggestions.GUIDE_ANSWERS}
         texts |= set(suggestions.GUIDE_ANSWERS_SHORT.values()) | {guide.LATER}
         from . import rails
@@ -37,7 +37,7 @@ class GuidePortugueseTests(SimpleTestCase):
     def test_a_step_in_portuguese_keeps_kinds_answers_and_walks(self):
         step = guide.STEPS['opening_words']
         out = guide._in_portuguese(step)
-        self.assertEqual(out.text, 'Me conta com suas palavras: para que você gostaria de usar o Confío?')
+        self.assertEqual(out.text, 'Para que você gostaria de usar o Confío? Me conta com suas palavras.')
         self.assertEqual([c.label for c in out.chips][:2], ['O que é o Confío?', 'O que posso fazer aqui?'])
         self.assertEqual([(c.kind, c.answer) for c in out.chips], [(c.kind, c.answer) for c in step.chips])
         walk = guide.STEPS['send']
@@ -50,12 +50,6 @@ class GuidePortugueseTests(SimpleTestCase):
         with patch('assistant.suggestions._own_messages', return_value=[suggestions._norm('¿Qué es Confío?')]):
             self.assertEqual(suggestions.person_language(viewer(), 'BR'), 'pt')  # only a tap: where they live
             self.assertEqual(suggestions.person_language(viewer(), 'AR'), 'es')
-
-    def test_portuguese_promises_never_pass_as_the_guides_line(self):
-        for said in ('Comece com dez reais e ganhe rendimento.', 'É grátis e sem taxa.', 'Lucro garantido.'):
-            self.assertIsNone(guide._usable_text(said, 'Você já pode recarregar.'), said)
-        self.assertEqual(guide._usable_text('Você já pode recarregar aqui.', 'Você já pode recarregar.'),
-                         'Você já pode recarregar aqui.')
 
 
 class TappedPortugueseTests(SimpleTestCase):

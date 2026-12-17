@@ -3532,12 +3532,13 @@ class GuideStepTests(TestCase):
             state = SimpleNamespace(personal=True, employee=False, funded=False, country='CO',
                                     ondo_eligible=False, topup_in_progress=False)
             with patch.object(guide, '_state', return_value=state), \
-                    patch.object(guide, '_generate', side_effect=RuntimeError('no model in tests')), \
                     patch('assistant.engine._identity_status', return_value='verified'), \
                     patch('assistant.engine._ve_topup', return_value=None):
                 trail = guide.walk_trail(self._viewer(), 'top_up', {})
                 shown = guide.current(self._viewer(), {}, country='CO', first_name='Ana')
             self.assertEqual(shown.key, 'top_up')
+            self.assertEqual(shown.text, '¡Hola, Ana! Ya puedes recargar con Llave Bre-B. Te muestro el camino paso a paso. '
+                                         '¿Empezamos?')
             receive = [stop for stop in trail if stop.route == 'Receive']
             self.assertEqual([(stop.pointer, stop.text) for stop in receive],
                              [('co_breb_receive', 'Toca aquí para recargar con tu llave Bre-B.')])
@@ -3744,7 +3745,6 @@ class GuideStepTests(TestCase):
                                 topup_in_progress=False)
         with patch.object(guide, '_state', return_value=state), \
                 patch.object(guide, 'current_key', return_value='opening'), \
-                patch.object(guide, '_text', return_value='x'), \
                 patch.object(guide, '_invest_options', return_value=['crypto']), \
                 patch('marketplace.checkout.country_is_closed', return_value=True):
             found = guide.current(self._viewer(), {})
@@ -3756,9 +3756,35 @@ class GuideStepTests(TestCase):
         self.assertEqual(later.presentation, 'bubble')
         self.assertEqual(later.chips[0].label, 'Ahorrar')
 
-    def test_invest_never_goes_through_the_model(self):
+    def test_the_guides_line_never_calls_a_model(self):
         from . import guide
-        self.assertEqual(guide.STEPS['invest'].brief, '')
+        from .models import AssistantTurn
+        viewer = self._viewer()
+        shown = {}
+        with patch('assistant.engine._openai_post', side_effect=AssertionError('a model was called')), \
+                patch.object(guide, '_state', return_value=SimpleNamespace(ondo_eligible=False)), \
+                patch.object(guide, '_ladder_usable', return_value=True), \
+                patch.object(guide, '_invest_options', return_value=['crypto']), \
+                patch('ramps.bolivia_qr.koywe_replaced', return_value={'top_up': False}):
+            for key in guide.STEPS:
+                for meta in ({}, {'HTTP_X_CONFIO_VERSION': '99.0.0'}):
+                    with patch.object(guide, 'current_key', return_value=key):
+                        shown[key] = guide.current(viewer, meta, country='BO', first_name='Ana').text
+                    self.assertNotIn('{', shown[key], key)
+        self.assertEqual(shown['verify'],
+                         '¡Hola, Ana! Para recargar, primero necesitas verificar tu identidad. ¿Empezamos ahora?')
+        self.assertEqual(shown['invest'], guide.STEPS['invest'].text)
+        self.assertFalse(AssistantTurn.objects.filter(user=self.user).exists())
+
+    def test_the_greeting_takes_any_name_and_never_reads_it_as_a_template(self):
+        from . import guide
+        self.assertEqual(guide._greeting('  Ana   María ', 'es'), '¡Hola, Ana María! ')
+        self.assertEqual(guide._greeting('Lorena', 'pt'), 'Oi, Lorena! ')
+        for name in ('', None, '   ', 'x' * 41):
+            self.assertEqual(guide._greeting(name, 'es'), '¡Hola! ')
+        with patch.object(guide, 'current_key', return_value='verify'):
+            text = guide.current(self._viewer(), {}, country='BO', first_name='{entry}').text
+        self.assertTrue(text.startswith('¡Hola, {entry}! '), text)
 
     def _options(self, *, ondo=True, crypto=True, perps=True, blocked=False, stocks_on=True):
         from . import guide
@@ -3809,20 +3835,11 @@ class GuideStepTests(TestCase):
             self.assertEqual(chip.trail[0].route, 'Home')
             self.assertEqual({t.route for t in chip.trail if t.route.startswith('*')}, {'*tab', '*back'})
 
-    def test_model_text_with_a_new_number_falls_back(self):
+    def test_no_guide_line_carries_an_amount(self):
         from . import guide
-        self.assertIsNone(guide._usable_text('Recarga desde US$1 hoy.', 'Ya puedes recargar.'))
-        self.assertIsNone(guide._usable_text('Recarga desde un dólar.', 'Ya puedes recargar.'))
-        self.assertIsNone(guide._usable_text('Es gratis.', 'Ya puedes recargar.'))
-        self.assertIsNone(guide._usable_text('Recarga desde cuatro dólares.', 'Ya puedes recargar.'))
-        self.assertEqual(guide._usable_text(' Hola,  ya puedes. ', 'Ya puedes recargar.'), 'Hola, ya puedes.')
-
-    def test_a_slow_model_never_blocks_the_card(self):
-        from . import guide
-        cache.clear()
-        with patch.object(guide, '_generate', side_effect=TimeoutError):
-            text = guide._text(self._viewer(), 'top_up', guide.STEPS['verify'])
-        self.assertEqual(text, guide.STEPS['verify'].text)
+        lines = [s.text for s in guide.STEPS.values()] + list(guide.CHAT_TEXTS.values())
+        for line in lines + [guide.PORTUGUESE[line] for line in lines]:
+            self.assertNotRegex(line, r'\d|gratis|grátis')
 
     def test_the_prompt_says_two_weeks_only_where_guardarian_serves(self):
         common = dict(first_name='A', account_label='p', screen='', local_now='n', destinations=[])

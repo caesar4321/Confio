@@ -2,16 +2,14 @@
 to the first top-up, then to a first real use of the money.
 
 The app renders one generic contract (text, chips, pointer), so a new
-situation needs a server change, not a build. The server picks the step and
-its actions; the model only words the sentence, and a fixed line stands in
-when it is slow, wrong or down. The assistant never moves a screen by itself:
-every move is a chip the person taps.
+situation needs a server change, not a build. The server picks the step, its
+sentence and its actions; no model is called (a model wording the sentence
+only ever changed the name and the language, 2026-12-17). The assistant never
+moves a screen by itself: every move is a chip the person taps.
 """
 from __future__ import annotations
 
-import hashlib
 import logging
-import re
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from datetime import timedelta
@@ -44,9 +42,7 @@ PREVIEW_UNFUNDED = 'as_if_unfunded'
 WALK_PREFIX = 'walk:'
 OPEN_ORDER_DAYS = 3
 REJECTED_REST = timedelta(days=1)
-TEXT_CACHE_SECONDS = 24 * 3600
-FALLBACK_CACHE_SECONDS = 300
-MAX_TEXT_CHARS = 240
+MAX_NAME_CHARS = 40
 EVENTS = {'shown', 'accepted', 'dismissed', 'replied', 'opened', 'pointer_shown', 'pointer_missing',
           'pointer_tapped', 'pointer_closed', 'reason'}
 # One tap after closing "Ya puedes recargar": why a verified person isn't topping
@@ -61,35 +57,39 @@ LATER = 'Ahora no'
 # (Brazil, 2026-11-28). Keyed by the Spanish text; a text not here stays Spanish.
 # The walks' screen sentences stay Spanish: they name the app's own (Spanish) buttons.
 PORTUGUESE = {
-    'Soy tu asistente en Confío. Puedes ponerme un nombre y elegir cómo me veo.':
-        'Sou seu assistente no Confío. Você pode me dar um nome e escolher como eu apareço.',
+    'Soy tu asistente en Confío. Si quieres, puedes ponerme un nombre y elegir cómo me veo.':
+        'Sou seu assistente no Confío. Se quiser, você pode me dar um nome e escolher como eu apareço.',
     'Elegir cómo te ves': 'Escolher sua aparência',
     'Seguir así': 'Continuar assim',
-    'Cuéntame con tus palabras: ¿para qué te gustaría usar Confío?':
-        'Me conta com suas palavras: para que você gostaria de usar o Confío?',
+    '¿Para qué te gustaría usar Confío? Cuéntamelo con tus palabras.':
+        'Para que você gostaria de usar o Confío? Me conta com suas palavras.',
     '¿Qué es Confío?': 'O que é o Confío?',
     '¿Qué puedo hacer aquí?': 'O que posso fazer aqui?',
     '¿Mi dinero está seguro?': 'Meu dinheiro está seguro?',
     'No sé todavía': 'Ainda não sei',
-    '¿Para qué te gustaría usar Confío?': 'Para que você gostaria de usar o Confío?',
+    'Soy tu asistente. ¿Para qué te gustaría usar Confío?': 'Sou seu assistente. Para que você gostaria de usar o Confío?',
     'Ahorrar en dólares': 'Poupar em dólares',
     'Enviar o recibir dinero de mi familia': 'Enviar ou receber dinheiro da minha família',
     'Invertir': 'Investir',
     'Comprar': 'Comprar',
     'Ya tengo dólares (Binance u otra)': 'Já tenho dólares (Binance ou outra)',
     'Ahora no': 'Agora não',
-    'Para recargar, primero necesitas verificar tu identidad.':
-        'Para recarregar, primeiro você precisa verificar sua identidade.',
+    'Para recargar, primero necesitas verificar tu identidad. ¿Empezamos ahora?':
+        'Para recarregar, primeiro você precisa verificar sua identidade. Vamos começar agora?',
     'Sí, empezar': 'Sim, começar',
     'Tu verificación sigue en revisión.': 'Sua verificação continua em análise.',
-    'Ya puedes recargar.': 'Você já pode recarregar.',
+    'Ya puedes recargar con {entry}. Te muestro el camino paso a paso. ¿Empezamos?':
+        'Você já pode recarregar com {entry}. Eu mostro o caminho passo a passo. Vamos começar?',
+    'Ya puedes recargar con {entry} aquí mismo, en esta conversación. ¿Empezamos?':
+        'Você já pode recarregar com {entry} aqui mesmo, nesta conversa. Vamos começar?',
     'Sí, ir a Recargar': 'Sim, ir para Recargar',
     # The country entries' chips (assistant/rails.py TopupEntry.chip).
     'Sí, ir a Pago Móvil': 'Sim, ir para Pago Móvil',
     'Sí, ir a QR Bolivia': 'Sim, ir para QR Bolivia',
     'Sí, ir a Bre-B': 'Sim, ir para Bre-B',
     'Actualiza Confío para poder recargar con Pago Móvil.': 'Atualize o Confío para poder recarregar com Pago Móvil.',
-    'Tu orden de recarga sigue esperando el pago.': 'Sua ordem de recarga continua esperando o pagamento.',
+    'Tu orden de recarga sigue esperando el pago. ¿Te muestro dónde verla?':
+        'Sua ordem de recarga continua esperando o pagamento. Quer que eu mostre onde ver?',
     'Sí, muéstrame': 'Sim, me mostra',
     ('La recarga internacional todavía no está disponible en tu país y no tenemos fecha. Mientras tanto, puedes '
      'recibir USDT desde Binance u otra billetera.'):
@@ -97,12 +97,15 @@ PORTUGUESE = {
          'receber USDT da Binance ou de outra carteira.'),
     'Ver cómo recibir USDT': 'Ver como receber USDT',
     'Ya puedes recargar desde tu país.': 'Você já pode recarregar do seu país.',
-    'Puedes recibir USDT desde Binance u otra billetera.': 'Você pode receber USDT da Binance ou de outra carteira.',
-    '¿Te muestro cómo enviarle a alguien?': 'Quer que eu mostre como enviar para alguém?',
+    'Puedes poner dólares recibiendo USDT desde Binance u otra billetera. ¿Te muestro cómo?':
+        'Você pode colocar dólares recebendo USDT da Binance ou de outra carteira. Quer que eu mostre como?',
+    'Ya tienes dólares en Confío. ¿Te muestro cómo enviarle a alguien?':
+        'Você já tem dólares no Confío. Quer que eu mostre como enviar para alguém?',
     'Sí, enviar': 'Sim, enviar',
     '¿Qué te gustaría comprar? Tú eliges, y el precio puede subir o bajar.':
         'O que você gostaria de comprar? Você escolhe, e o preço pode subir ou cair.',
-    '¿Quieres conocer Comprar?': 'Quer conhecer o Comprar?',
+    '¿Quieres conocer Comprar? Allí vendedores verificados ofrecen sus productos.':
+        'Quer conhecer o Comprar? Lá, vendedores verificados oferecem seus produtos.',
     'Sí, ver Comprar': 'Sim, ver Comprar',
     'Acciones': 'Ações',
     'Oro y Bitcoin': 'Ouro e Bitcoin',
@@ -175,8 +178,8 @@ _TO_TOP_UP = (_TO_RECEIVE, TrailStop('Receive', 'Toca aquí para crear tu recarg
 @dataclass(frozen=True)
 class Step:
     stage: str
-    text: str  # also the fallback when the model doesn't answer
-    brief: str = ''  # what the model should say; empty keeps the fixed text
+    text: str  # {entry} is the country's top-up entry (TopupEntry.name)
+    brief: str = ''  # the step told to the chat model (steering_note); such a step also greets by name
     chips: tuple = ()
 
 
@@ -190,21 +193,21 @@ MEET_MAX_SHOWS = 3
 
 STEPS = {
     'meet': Step(
-        'meet', 'Soy tu asistente en Confío. Puedes ponerme un nombre y elegir cómo me veo.',
+        'meet', 'Soy tu asistente en Confío. Si quieres, puedes ponerme un nombre y elegir cómo me veo.',
         brief='Salúdala por su nombre, di que eres su asistente en Confío y que puede ponerte un nombre y elegir '
               'cómo te ves.',
         chips=(Chip('Elegir cómo te ves', 'pet'), Chip('Seguir así', 'skip'))),
     'opening_words': Step(
-        'opening', 'Cuéntame con tus palabras: ¿para qué te gustaría usar Confío?',
+        'opening', '¿Para qué te gustaría usar Confío? Cuéntamelo con tus palabras.',
         brief='Pregúntale para qué le gustaría usar Confío y pídele que te lo cuente con sus palabras.',
         chips=(Chip('¿Qué es Confío?', 'ask'), Chip('¿Qué puedo hacer aquí?', 'ask'),
                Chip('¿Mi dinero está seguro?', 'ask'), Chip('No sé todavía', 'probe', answer='other'))),
     'opening': Step(
-        'opening', '¿Para qué te gustaría usar Confío?',
+        'opening', 'Soy tu asistente. ¿Para qué te gustaría usar Confío?',
         brief='Salúdala por su nombre, di que eres su asistente y pregúntale para qué le gustaría usar Confío.',
         chips=(*(Chip(label, 'probe', answer=key) for key, label in GUIDE_ANSWERS), Chip(LATER, 'dismiss'))),
     'verify': Step(
-        'verify', 'Para recargar, primero necesitas verificar tu identidad.',
+        'verify', 'Para recargar, primero necesitas verificar tu identidad. ¿Empezamos ahora?',
         brief='Dile que para recargar primero debe verificar su identidad y pregúntale si empiezan ahora.',
         chips=_go('Sí, empezar',
                   TrailStop('Home', 'Toca Perfil.', 'tab_profile'),
@@ -212,13 +215,13 @@ STEPS = {
                   TrailStop('Verification', VERIFY_START_TEXT, 'verify_start'))),
     'verifying': Step('verifying', 'Tu verificación sigue en revisión.'),
     'top_up': Step(
-        'top_up', 'Ya puedes recargar.',
+        'top_up', 'Ya puedes recargar con {entry}. Te muestro el camino paso a paso. ¿Empezamos?',
         brief='Dile que ya puede recargar (en la app se llama {entry}) y que le muestras el camino paso a paso. '
               'Pregúntale si empiezan.',
         chips=_go('Sí, ir a Recargar', *_TO_TOP_UP)),
     'top_up_update': Step('top_up_update', 'Actualiza Confío para poder recargar con Pago Móvil.'),
     'awaiting_payment': Step(
-        'awaiting_payment', 'Tu orden de recarga sigue esperando el pago.',
+        'awaiting_payment', 'Tu orden de recarga sigue esperando el pago. ¿Te muestro dónde verla?',
         brief='Dile que su orden de recarga sigue esperando el pago y pregúntale si le muestras dónde verla.',
         chips=_go('Sí, muéstrame', _TO_RECEIVE, TrailStop('Receive', 'Toca aquí para ver tu recarga.', 'recharge_now'))),
     'international_soon': Step(
@@ -229,19 +232,19 @@ STEPS = {
         'international_top_up', 'Ya puedes recargar desde tu país.',
         chips=_go('Sí, ir a Recargar', *_TO_TOP_UP)),
     'usdt': Step(
-        'usdt_only', 'Puedes recibir USDT desde Binance u otra billetera.',
+        'usdt_only', 'Puedes poner dólares recibiendo USDT desde Binance u otra billetera. ¿Te muestro cómo?',
         brief='Dile que puede poner dólares recibiendo USDT desde Binance u otra billetera y pregúntale si le muestras cómo.',
         chips=_go('Ver cómo recibir USDT', *_TO_USDT)),
     'send': Step(
-        'first_action', '¿Te muestro cómo enviarle a alguien?',
+        'first_action', 'Ya tienes dólares en Confío. ¿Te muestro cómo enviarle a alguien?',
         brief='Dile que ya tiene dólares en Confío y pregúntale si le muestras cómo enviarle a alguien.',
         chips=_go('Sí, enviar', TrailStop('Home', 'Toca Enviar.', 'home_send'),
                   TrailStop('Send', 'Elige a quién quieres enviarle.'))),
-    # Fixed on purpose: no generated sentence may lean towards an investment.
+    # Neutral on purpose: the sentence never leans towards an investment.
     # The options come from _invest_options, each with its walk to the purchase.
     'invest': Step('first_action', '¿Qué te gustaría comprar? Tú eliges, y el precio puede subir o bajar.'),
     'comprar': Step(
-        'first_action', '¿Quieres conocer Comprar?',
+        'first_action', '¿Quieres conocer Comprar? Allí vendedores verificados ofrecen sus productos.',
         brief='Pregúntale si quiere conocer Comprar, donde vendedores verificados venden productos.',
         chips=_go('Sí, ver Comprar', TrailStop('Home', 'Toca Comprar.', 'tab_comprar'),
                   TrailStop('Comprar', 'Mira lo que venden y elige lo que quieras.'))),
@@ -283,9 +286,8 @@ CHAT_ASKS = {
     'send': 'Quiero enviarle dinero a alguien', 'comprar': '¿Qué hay en Comprar?',
     'stocks': 'Quiero comprar acciones', 'crypto': 'Quiero comprar oro o Bitcoin', 'perps': 'Quiero ver los futuros',
 }
-CHAT_BRIEFS = {
-    'top_up': ('Dile que ya puede recargar (en la app se llama {entry}) y que lo hacen aquí mismo, en esta '
-               'conversación. Pregúntale si empiezan.'),
+CHAT_TEXTS = {
+    'top_up': 'Ya puedes recargar con {entry} aquí mismo, en esta conversación. ¿Empezamos?',
 }
 
 
@@ -309,16 +311,6 @@ LADDERS = {
 # No answer → invest first: funders who stay are the ones who invest, and a send
 # step after a first deposit went untouched (Nov 2026: 5 of 7 did nothing).
 DEFAULT_LADDER = ('invest', 'send', 'comprar')
-
-
-# Amounts and promises in words: the digit check can't see these.
-_PROMISE = re.compile(r'\b(un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|veinte|treinta|cincuenta|cien|'
-                      r'quinientos|mil|mill[oó]n)\s+(d[oó]lar|boliviano|peso|sol\b|soles|real|reales|bol[ií]var)'
-                      r'|\bgratis\b|\bsin (costo|comisi[oó]n)|\bgarantiz|\bm[ií]nimo\b|\bdesde\s+(un|una|solo)\b'
-                      r'|\bganar\b|\bganancia|\brendimiento'
-                      # The same in Portuguese, for a line written in it.
-                      r'|\b(um|uma|dois|duas|tr[eê]s|dez|vinte|cem|mil)\s+(d[oó]lar|reais|real\b)'
-                      r'|\bganh|\bgr[aá]tis\b|\bgratuit|\bsem (custo|taxa)|\bgarant|\blucr|\brende\b|\brendiment', re.I)
 
 
 @dataclass(frozen=True)
@@ -571,64 +563,13 @@ def _meet_due(viewer, row, now):
     return profile is None or (not profile.mascot_name and profile.mascot == Mascot.CONFI)
 
 
-def _usable_text(text, fallback):
-    text = ' '.join((text or '').split())
-    if not text or len(text) > MAX_TEXT_CHARS or '*' in text:
-        return None
-    # Numbers come from code, and a model's "US$1" here would be a promise.
-    allowed = set(re.findall(r'\d+', fallback))
-    if set(re.findall(r'\d+', text)) > allowed or _PROMISE.search(text):
-        return None
-    return text
-
-
-def _generate(viewer, step, *, conversation, first_name, account_label, country):
-    from .engine import (_bo_withdraw, _identity_status, _local_account_topup, _openai_post, _output_text, TurnResult, _ve_send, _ve_topup,
-                         allowed_destinations)
-    from .models import AssistantTurn
-    from .prompts import GUIDE_OPENING_NOTE, build_system_prompt, conversation_home, dex_offered
-
-    local_now = timezone.now().astimezone(viewer.tz)
-    system = build_system_prompt(
-        first_name=first_name, account_label=account_label, country=country, screen=viewer.screen,
-        local_now=f'{local_now:%Y-%m-%d %H:%M} ({viewer.tz})', destinations=allowed_destinations(viewer),
-        identity=_identity_status(viewer), ve_topup=_ve_topup(viewer, country),
-        ve_send=_ve_send(viewer, country),
-        dex=dex_offered(viewer.request_meta),
-        conversation=conversation_home(viewer.request_meta),
-        local_account_topup=_local_account_topup(viewer, country),
-        bo_withdraw=_bo_withdraw(viewer, country),
-    ) + GUIDE_OPENING_NOTE
-    model = conf.get('CONFIO_ASSISTANT_MODEL')
-    data = _openai_post({
-        'model': model, 'instructions': system, 'input': step.brief, 'max_output_tokens': 600,
-        'reasoning': {'effort': conf.get('CONFIO_ASSISTANT_REASONING_EFFORT')}, 'store': False,
-    }, timeout=conf.get('ASSISTANT_GUIDE_MODEL_TIMEOUT_SECONDS'))
-    usage = TurnResult(reply='')
-    usage.add_usage(data.get('_provider_model') or model, data.get('usage'))
-    AssistantTurn.objects.create(
-        user=viewer.user, conversation=conversation, screen='guide', models_used=usage.models_used,
-        input_tokens=usage.input_tokens, cached_input_tokens=usage.cached_input_tokens,
-        output_tokens=usage.output_tokens, cost_usd=usage.cost_usd, google_cost_usd=usage.google_cost_usd)
-    return _output_text(data)
-
-
-def _text(viewer, key, step, **context):
-    if not step.brief:
-        return step.text
-    wording = hashlib.sha256(step.brief.encode()).hexdigest()[:16]
-    cache_key = f'assistant:guide:{viewer.user.pk}:{key}:{wording}'
-    cached = cache.get(cache_key)
-    if cached:
-        return cached
-    try:
-        text = _usable_text(_generate(viewer, step, **context), step.text)
-    except Exception:  # noqa: BLE001 - the card never waits on the model
-        logger.warning('assistant guide: wording unavailable for %s', key, exc_info=True)
-        text = None
-    # A miss is only remembered briefly: the next app start can get the real one.
-    cache.set(cache_key, text or step.text, TEXT_CACHE_SECONDS if text else FALLBACK_CACHE_SECONDS)
-    return text or step.text
+def _greeting(first_name, language):
+    """«¡Hola, Ana! », in the person's language. A name too long to greet with is left out."""
+    name = ' '.join((first_name or '').split())
+    if len(name) > MAX_NAME_CHARS:
+        name = ''
+    hello = 'Oi' if language == 'pt' else '¡Hola'
+    return f'{hello}, {name}! ' if name else f'{hello}! '
 
 
 def _first_meeting(viewer):
@@ -646,11 +587,10 @@ def _for_country(step, entry):
     top_up = chip.label == 'Sí, ir a Recargar'
     trail = tuple(replace(stop, pointer=entry.pointer, text=entry.pointer_text if top_up else stop.text)
                   if stop.route == 'Receive' else stop for stop in chip.trail)
-    return replace(step, brief=step.brief.format(entry=entry.name),
-                   chips=(replace(chip, label=entry.chip if top_up else chip.label, trail=trail), *step.chips[1:]))
+    return replace(step, chips=(replace(chip, label=entry.chip if top_up else chip.label, trail=trail), *step.chips[1:]))
 
 
-def current(viewer, request_meta, **context):
+def current(viewer, request_meta, *, country=None, first_name=''):
     """The step to show now, or None. Any doubt means no guide."""
     key = current_key(viewer, request_meta)
     if key is None:
@@ -659,13 +599,14 @@ def current(viewer, request_meta, **context):
     presentation = 'bubble'
     from .prompts import conversation_home
     conversation = conversation_home(request_meta)
-    if conversation and key in CHAT_BRIEFS:
-        step = replace(step, brief=CHAT_BRIEFS[key])
+    if conversation and key in CHAT_TEXTS:
+        step = replace(step, text=CHAT_TEXTS[key])
+    entry_name = ''
     if key in COUNTRY_ENTRY_STEPS:
         # Only the top-up itself moves to the local account; an order still
         # waiting for payment is a Koywe order and stays where it was made.
-        step = _for_country(step, topup_entry(context.get('country'), viewer.user, request_meta,
-                                              viewer=viewer if key == 'top_up' else None))
+        entry = topup_entry(country, viewer.user, request_meta, viewer=viewer if key == 'top_up' else None)
+        step, entry_name = _for_country(step, entry), entry.name
     if key == 'opening':
         state = _state(viewer, request_meta)
         hidden = {job for job in ('invest', 'comprar') if not _ladder_usable(viewer, state, job)}
@@ -680,12 +621,12 @@ def current(viewer, request_meta, **context):
         step = replace(step, chips=(*(INVEST_OPTIONS[o] for o in options), Chip(LATER, 'dismiss')))
     if conversation:
         step = replace(step, chips=in_chat_chips(key, step.chips))
-    if _language(viewer, context.get('country')) == 'pt':
+    language = _language(viewer, country)
+    if language == 'pt':
         step = _in_portuguese(step)
-        if step.brief:  # the model writes the line; told the language, it has its own cache key
-            step = replace(step, brief=step.brief + ' Escríbelo en portugués de Brasil.')
-    return Guide(key=key, stage=step.stage, text=_text(viewer, key, step, **context), chips=step.chips,
-                 presentation=presentation)
+    # The name goes in last: whatever a person called themselves is never read as a template.
+    text = (_greeting(first_name, language) if step.brief else '') + step.text.replace('{entry}', entry_name)
+    return Guide(key=key, stage=step.stage, text=text, chips=step.chips, presentation=presentation)
 
 
 def _language(viewer, country):

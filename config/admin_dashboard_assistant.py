@@ -82,7 +82,7 @@ PAID_KINDS = (
     ('handsoff_purchase', 'Hands-off Comprar purchase'),
 )
 TASK_STOPS_PAID = 'paid'
-GUIDE_SCREEN = 'guide'  # assistant.guide._generate: the model wording a guide line, nobody wrote
+GUIDE_SCREEN = 'guide'  # a model wording a guide line, nobody wrote (until 2026-12-17: the lines are fixed now)
 
 
 def tool_name(entry):

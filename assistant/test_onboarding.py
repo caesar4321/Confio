@@ -146,16 +146,15 @@ class GuideChipsInTheChatTests(TestCase):
         from . import guide
         user = User.objects.create_user(username='guide-chat', email='g@example.com', password='x',
                                         firebase_uid='fb-guide-chat')
-        with patch('assistant.guide.current_key', return_value='send'), \
-                patch('assistant.guide._text', return_value='¿Te muestro cómo enviarle a alguien?'):
+        with patch('assistant.guide.current_key', return_value='send'):
             chat = guide.current(_viewer(user), CONVERSATION)
             tabs = guide.current(_viewer(user, {}), {})
         self.assertEqual(chat.chips[0].kind, 'ask')
         self.assertEqual(tabs.chips[0].kind, 'navigate')
 
-    def test_top_up_brief_in_the_chat_does_not_promise_a_walk(self):
-        from .guide import CHAT_BRIEFS
-        self.assertNotIn('paso a paso', CHAT_BRIEFS['top_up'])
+    def test_top_up_line_in_the_chat_does_not_promise_a_walk(self):
+        from .guide import CHAT_TEXTS
+        self.assertNotIn('paso a paso', CHAT_TEXTS['top_up'])
 
 
 class FirstTradeWithoutDollarsTests(TestCase):

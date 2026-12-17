@@ -564,8 +564,7 @@ class Query(graphene.ObjectType):
             if service.is_human_mode(conversation):
                 return None
             found = guide.current(
-                viewer, getattr(info.context, 'META', {}), conversation=conversation, first_name=user.first_name,
-                account_label=service._account_label(viewer, business), country=country_of(user))
+                viewer, getattr(info.context, 'META', {}), first_name=user.first_name, country=country_of(user))
         except Exception:  # noqa: BLE001 - no card is always safe
             logger.exception('assistant guide failed')
             return None
