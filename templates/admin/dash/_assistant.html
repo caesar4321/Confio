@@ -40,14 +40,14 @@
             <div class="kpi-sub">{{ ia.north.repeated|intcomma }} of {{ ia.north.mature|intcomma }} first-time payers whose {{ ia.repeat_days }} days are up · {{ ia.north.young_repeated|intcomma }} of {{ ia.north.young|intcomma }} newer already did</div>
         </div>
         <div class="kpi">
-            <div class="kpi-label">Talked to Confío IA</div>
-            <div class="kpi-value">{{ ia.talked_30|intcomma }}</div>
-            <div class="kpi-sub">people, {{ ia.window_days }} days · {{ ia.talked_7|intcomma }} in 7</div>
+            <div class="kpi-label">Used Confío IA</div>
+            <div class="kpi-value">{{ ia.used_30|intcomma }}</div>
+            <div class="kpi-sub">people, {{ ia.window_days }} days · {{ ia.talked_30|intcomma }} wrote · {{ ia.tapped_30|intcomma }} tapped a guide chip · {{ ia.used_7|intcomma }} in 7 days</div>
         </div>
         <div class="kpi">
             <div class="kpi-label">Asked for a money job</div>
             <div class="kpi-value">{{ ia.money_30|intcomma }}</div>
-            <div class="kpi-sub">{% if ia.money_pct is not None %}{{ ia.money_pct|floatformat:1 }}% of those who talked{% else %}—{% endif %}</div>
+            <div class="kpi-sub">{% if ia.money_pct is not None %}{{ ia.money_pct|floatformat:1 }}% of those who wrote{% else %}—{% endif %}</div>
         </div>
         <div class="kpi">
             <div class="kpi-label">Confío IA paid for them</div>
@@ -62,12 +62,12 @@
         <div class="kpi">
             <div class="kpi-label">Model cost per person</div>
             <div class="kpi-value">{% if ia.quality.cost_per_person is not None %}US${{ ia.quality.cost_per_person|floatformat:3 }}{% else %}<span class="unknown">—</span>{% endif %}</div>
-            <div class="kpi-sub">US${{ ia.quality.cost|floatformat:2|intcomma }} in {{ ia.window_days }} days · OpenAI US${{ ia.quality.cost_openai|floatformat:2|intcomma }} · Google US${{ ia.quality.cost_google|floatformat:2|intcomma }}</div>
+            <div class="kpi-sub">US${{ ia.quality.cost|floatformat:2|intcomma }} in {{ ia.window_days }} days · OpenAI US${{ ia.quality.cost_openai|floatformat:2|intcomma }} · Google US${{ ia.quality.cost_google|floatformat:2|intcomma }} · wording the guide's line US${{ ia.quality.cost_guide|floatformat:2|intcomma }}</div>
         </div>
     </div>
 
     <section class="ia-section">
-        <div class="ia-head"><h2>Funnel, last {{ ia.window_days }} days</h2><p>People who talked to Confío IA, and how far each got. Each step is a subset of the one above. A QR scanned or a code pasted in the chat counts as asking.</p></div>
+        <div class="ia-head"><h2>Funnel, last {{ ia.window_days }} days</h2><p>People who used Confío IA, and how far each got. Each step is a subset of the one above. A QR scanned or a code pasted in the chat counts as asking.</p></div>
         <div class="panel">
             <div class="ia-funnel">
                 {% for step in ia.funnel %}
@@ -83,17 +83,29 @@
     </section>
 
     <section class="ia-section">
-        <div class="ia-head"><h2>Every day</h2><p>People who talked to Confío IA each Argentina day; darker bars are days it paid for someone.</p></div>
+        <div class="ia-head"><h2>How people use it</h2><p>Each person is in one line only; the bold line adds the three above it. A chip that asks a question counts as writing; seeing the line the app shows on opening does not count as use.</p></div>
+        <div class="panel">
+            <table class="mini-table">
+                <thead><tr><th>People</th><th class="num">{{ ia.window_days }} days</th><th class="num">7 days</th></tr></thead>
+                <tbody>
+                    {% for row in ia.usage %}<tr{% if row.total %} class="total"{% endif %}><td>{{ row.label }}</td><td class="num{% if not row.n30 %} is-zero{% endif %}">{{ row.n30|intcomma }}</td><td class="num{% if not row.n7 %} is-zero{% endif %}">{{ row.n7|intcomma }}</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="ia-section">
+        <div class="ia-head"><h2>Every day</h2><p>People who used Confío IA each Argentina day; darker bars are days it paid for someone.</p></div>
         <div class="panel">
             <div class="ia-days">
-                {% for d in ia.days %}<div class="ia-day{% if d.paid %} paid{% endif %}" style="height: {{ d.bar }}%" title="{{ d.day|date:'M j' }}: {{ d.people }} people, {{ d.turns }} messages, {{ d.voice }} voice notes, {{ d.money }} asked for a money job, {{ d.paid }} paid"></div>{% endfor %}
+                {% for d in ia.days %}<div class="ia-day{% if d.paid %} paid{% endif %}" style="height: {{ d.bar }}%" title="{{ d.day|date:'M j' }}: {{ d.used }} used it, {{ d.people }} wrote, {{ d.tapped }} tapped a guide chip, {{ d.turns }} messages, {{ d.voice }} voice notes, {{ d.money }} asked for a money job, {{ d.paid }} paid"></div>{% endfor %}
             </div>
             <div class="ia-days-axis"><span>{{ ia.days.0.day|date:"M j" }}</span><span>today</span></div>
             <table class="mini-table" style="margin-top:12px;">
-                <thead><tr><th>Day</th><th class="num">People</th><th class="num">Messages</th><th class="num">Voice notes</th><th class="num">Money job</th><th class="num">Paid</th></tr></thead>
+                <thead><tr><th>Day</th><th class="num">Used it</th><th class="num">Wrote</th><th class="num">Tapped a chip</th><th class="num">Messages</th><th class="num">Voice notes</th><th class="num">Money job</th><th class="num">Paid</th></tr></thead>
                 <tbody>
                     {% for d in ia.days reversed %}{% if forloop.counter <= 7 %}
-                    <tr><td>{{ d.day|date:"D M j" }}</td><td class="num">{{ d.people|intcomma }}</td><td class="num">{{ d.turns|intcomma }}</td><td class="num">{{ d.voice|intcomma }}</td><td class="num">{{ d.money|intcomma }}</td><td class="num{% if not d.paid %} is-zero{% endif %}">{{ d.paid|intcomma }}</td></tr>
+                    <tr><td>{{ d.day|date:"D M j" }}</td><td class="num">{{ d.used|intcomma }}</td><td class="num">{{ d.people|intcomma }}</td><td class="num">{{ d.tapped|intcomma }}</td><td class="num">{{ d.turns|intcomma }}</td><td class="num">{{ d.voice|intcomma }}</td><td class="num">{{ d.money|intcomma }}</td><td class="num{% if not d.paid %} is-zero{% endif %}">{{ d.paid|intcomma }}</td></tr>
                     {% endif %}{% endfor %}
                 </tbody>
             </table>
@@ -120,8 +132,10 @@
                 <table class="mini-table">
                     <tbody>
                         <tr><td>Finished signup</td><td class="num">{{ ia.cohort.signups|intcomma }}</td><td class="num"></td></tr>
-                        <tr><td>Talked to Confío IA</td><td class="num">{{ ia.cohort.talked|intcomma }}</td><td class="num">{% if ia.cohort.talked_pct is not None %}{{ ia.cohort.talked_pct|floatformat:1 }}%{% endif %}</td></tr>
-                        <tr><td>…within their first day</td><td class="num">{{ ia.cohort.talked_first_day|intcomma }}</td><td class="num">{% if ia.cohort.talked_first_day_pct is not None %}{{ ia.cohort.talked_first_day_pct|floatformat:1 }}%{% endif %}</td></tr>
+                        <tr><td>Used Confío IA</td><td class="num">{{ ia.cohort.used|intcomma }}</td><td class="num">{% if ia.cohort.used_pct is not None %}{{ ia.cohort.used_pct|floatformat:1 }}%{% endif %}</td></tr>
+                        <tr><td>…tapped a guide chip</td><td class="num">{{ ia.cohort.tapped|intcomma }}</td><td class="num">{% if ia.cohort.tapped_pct is not None %}{{ ia.cohort.tapped_pct|floatformat:1 }}%{% endif %}</td></tr>
+                        <tr><td>…wrote to it</td><td class="num">{{ ia.cohort.talked|intcomma }}</td><td class="num">{% if ia.cohort.talked_pct is not None %}{{ ia.cohort.talked_pct|floatformat:1 }}%{% endif %}</td></tr>
+                        <tr><td>…wrote within their first day</td><td class="num">{{ ia.cohort.talked_first_day|intcomma }}</td><td class="num">{% if ia.cohort.talked_first_day_pct is not None %}{{ ia.cohort.talked_first_day_pct|floatformat:1 }}%{% endif %}</td></tr>
                         <tr><td>Asked for a money job</td><td class="num">{{ ia.cohort.money|intcomma }}</td><td class="num">{% if ia.cohort.money_pct is not None %}{{ ia.cohort.money_pct|floatformat:1 }}%{% endif %}</td></tr>
                         <tr><td>Confío IA paid for them</td><td class="num">{{ ia.cohort.paid|intcomma }}</td><td class="num">{% if ia.cohort.paid_pct is not None %}{{ ia.cohort.paid_pct|floatformat:1 }}%{% endif %}</td></tr>
                     </tbody>
@@ -268,7 +282,7 @@
             <div class="panel">
                 <h3>By country, {{ ia.window_days }} days</h3>
                 <table class="mini-table">
-                    <thead><tr><th>Country</th><th class="num">Talked</th><th class="num">Money job</th><th class="num">Paid</th><th class="num">Paid %</th></tr></thead>
+                    <thead><tr><th>Country</th><th class="num">Wrote</th><th class="num">Money job</th><th class="num">Paid</th><th class="num">Paid %</th></tr></thead>
                     <tbody>
                         {% for c in ia.countries %}<tr><td>{{ c.country }}</td><td class="num">{{ c.talked|intcomma }}</td><td class="num">{{ c.money|intcomma }}</td><td class="num{% if not c.paid %} is-zero{% endif %}">{{ c.paid|intcomma }}</td><td class="num">{% if c.paid_pct is not None %}{{ c.paid_pct|floatformat:1 }}%{% endif %}</td></tr>{% endfor %}
                     </tbody>

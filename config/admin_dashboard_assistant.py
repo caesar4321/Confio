@@ -13,7 +13,12 @@ as traction.
 
 Sources, all already written by the product (nothing new is tracked):
 - AssistantTurn: one per answered message, with its modality and the tools
-  it called ("name" or "name:denied"). Its tools say what was asked.
+  it called ("name" or "name:denied"). Its tools say what was asked. Rows
+  with screen GUIDE_SCREEN are not messages: the app opened and the model
+  worded the guide's line. They are a cost, never a person using it.
+- AssistantGuideEvent: the guide's line shown, and the chips tapped on it.
+  A chip that asks a question is sent as the person's own message, so it is
+  an AssistantTurn; one that opens a screen or picks an option is only here.
 - PaymentIntent: the payment cards in the chat (any rail), with outcome.
 - SponsoredBatch with a chat-trade-… request id: stock trades signed on a
   chat card (assistant/trades.py).
@@ -27,7 +32,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
-from django.db.models import Min, Q, Sum
+from django.db.models import Min, Q
 
 from config.admin_dashboard_sections import ARG_TZ
 
@@ -58,6 +63,14 @@ _PAYMENT_TOOLS = {'prepare_payment', 'withdraw_payment_card', 'notify_rail'}
 _TRADE_TOOLS = {'propose_stock_trade', 'trade'}
 _CUENTA_TOOLS = {'propose_smart_account_rule', 'propose_target_allocation'}
 _GUIDE_TOOLS = {'navigate', 'show_steps', 'act_here'}
+USAGE_ROWS = (
+    ('only_wrote', 'Only wrote (typed, voice, or a question chip)'),
+    ('both', 'Wrote and tapped a guide chip'),
+    ('only_tapped', 'Only tapped a guide chip (opened a screen, chose an option)'),
+    ('used', 'Used Confío IA (the three above)'),
+    ('only_refused', 'Only tapped "Ahora no"'),
+    ('only_saw', 'Only saw its line when the app opened'),
+)
 # Cards a reply can carry that ask the person to approve something.
 APPROVAL_ACTIONS = {'trade', 'relay_trade', 'trade_cap', 'trade_move', 'relay_purchase', 'purchase_cap',
                     'purchase_move', 'purchase_offer', 'comprar_purchase'}
@@ -69,6 +82,7 @@ PAID_KINDS = (
     ('handsoff_purchase', 'Hands-off Comprar purchase'),
 )
 TASK_STOPS_PAID = 'paid'
+GUIDE_SCREEN = 'guide'  # assistant.guide._generate: the model wording a guide line, nobody wrote
 
 
 def tool_name(entry):
@@ -171,10 +185,26 @@ def repeat_payers(actions, now):
 
 
 def _turns(since, counted):
+    """(answered messages, guide lines worded by the model), real people only."""
     from assistant.models import AssistantTurn
-    rows = AssistantTurn.objects.filter(created_at__gte=since).order_by().values_list(
-        'user_id', 'created_at', 'modality', 'tools', 'actions', 'error', 'latency_ms', 'cost_usd')
-    return [row for row in rows if row[0] in counted]
+    rows = [row for row in AssistantTurn.objects.filter(created_at__gte=since).order_by().values_list(
+        'user_id', 'created_at', 'modality', 'tools', 'actions', 'error', 'latency_ms', 'cost_usd',
+        'google_cost_usd', 'screen') if row[0] in counted]
+    return [r for r in rows if r[9] != GUIDE_SCREEN], [r for r in rows if r[9] == GUIDE_SCREEN]
+
+
+def usage(talked, guide_rows, guide_turns, since):
+    """People by how they used Confío IA since `since`: wrote to it, tapped a guide chip, or only saw its line.
+    guide_rows: [(user, at, event)]. "Ahora no" is an answer but not a use, so it has its own line."""
+    by_event = defaultdict(set)
+    for user, at, event in guide_rows:
+        if at >= since:
+            by_event[event].add(user)
+    tapped, refused = by_event['accepted'], by_event['dismissed']
+    used = talked | tapped
+    saw = by_event['shown'] | {r[0] for r in guide_turns if r[1] >= since}
+    return {'used': used, 'talked': talked, 'tapped': tapped, 'both': talked & tapped, 'only_wrote': talked - tapped,
+            'only_tapped': tapped - talked, 'only_refused': refused - used, 'only_saw': saw - used - refused}
 
 
 def assistant_pivot(w):
@@ -188,6 +218,7 @@ def assistant_pivot(w):
 
 def _build(w):
     from agent_tasks.models import AgentTask
+    from assistant.models import AssistantGuideEvent
     from django.contrib.auth import get_user_model
     from payment_accounts.models import PaymentIntent
     from smart_account.models import SmartAccount, SmartRelayPurchase, SmartRelayTrade
@@ -197,16 +228,19 @@ def _build(w):
     excluded = excluded_user_ids()
     counted = _real_ids() - excluded
 
-    turns = _turns(since, counted)
+    turns, guide_turns = _turns(since, counted)
+    guide_rows = [r for r in AssistantGuideEvent.objects.filter(
+        created_at__gte=since, event__in=('shown', 'accepted', 'dismissed')).order_by().values_list(
+        'user_id', 'created_at', 'event') if r[0] in counted]
     talked, talked_7 = set(), set()
     asked = defaultdict(set)              # category -> people
     denied = Counter()                    # tool -> refusals
     calls = Counter()                     # category -> calls
     prepared = set()                      # people shown something to approve
     voice = errors = 0
-    latencies, cost = [], Decimal(0)
-    daily = defaultdict(lambda: {'people': set(), 'turns': 0, 'voice': 0, 'money': set()})
-    for user, at, modality, tools, actions, error, latency, turn_cost in turns:
+    latencies, cost, google_cost = [], Decimal(0), Decimal(0)
+    daily = defaultdict(lambda: {'people': set(), 'tapped': set(), 'turns': 0, 'voice': 0, 'money': set()})
+    for user, at, modality, tools, actions, error, latency, turn_cost, turn_google, _screen in turns:
         talked.add(user)
         if at >= since_7:
             talked_7.add(user)
@@ -221,6 +255,7 @@ def _build(w):
         if latency:
             latencies.append(latency)
         cost += Decimal(turn_cost or 0)
+        google_cost += Decimal(turn_google or 0)
         for entry in tools or []:
             name = tool_name(entry)
             if not name:
@@ -235,6 +270,14 @@ def _build(w):
         if any(isinstance(a, dict) and a.get('type') in APPROVAL_ACTIONS for a in actions or []):
             prepared.add(user)
     money = set().union(*(asked[c] for c in MONEY_CATEGORIES)) if asked else set()
+    for user, at, event in guide_rows:
+        if event == 'accepted':
+            daily[at.astimezone(ARG_TZ).date()]['tapped'].add(user)
+    used_30, used_7 = usage(talked, guide_rows, guide_turns, since), usage(talked_7, guide_rows, guide_turns, since_7)
+    used = used_30['used']
+    guide_cost = sum((Decimal(r[7] or 0) for r in guide_turns), Decimal(0))
+    cost += guide_cost
+    google_cost += sum((Decimal(r[8] or 0) for r in guide_turns), Decimal(0))
 
     intents = PaymentIntent.objects.filter(created_at__gte=since).order_by()
     card_rows = [r for r in intents.values_list('user_id', 'created_by', 'source', 'state', 'outcome', 'total_usd')
@@ -250,7 +293,7 @@ def _build(w):
         'user_id', 'status', 'amount_usd') if r[0] in counted]
     prepared |= {r[0] for r in relay_trades} | {r[0] for r in relay_purchases}
     # A QR scanned or a code pasted in the chat is a money job asked without a tool call.
-    money = (money | prepared) & talked if talked else money | prepared
+    money = (money | prepared) & talked
 
     actions_all = paid_actions(counted)
     actions_30 = [a for a in actions_all if a[1] >= since]
@@ -262,22 +305,23 @@ def _build(w):
     paid_usd_30 = sum((Decimal(a[3]) for a in actions_30 if a[3] is not None), Decimal(0))
     north = repeat_payers(actions_all, w.now)
 
-    # Each step is a subset of the one before: people who talked to Confío IA in the window.
+    # Each step is a subset of the one before: people who used Confío IA in the window.
     funnel_steps = [
-        ('Talked to Confío IA', talked),
+        ('Used Confío IA (wrote or tapped a chip)', used),
+        ('Wrote to it', talked),
         ('Asked it for a money job', money),
         ('Got something to approve', prepared & money),
         ('Confío IA paid for them', paid_30 & money),
         ('Paid 2+ times', {u for u, n in per_user_30.items() if n >= 2} & money),
     ]
-    top = len(talked) or 1
+    top = len(used) or 1
     funnel = []
     previous = None
     for label, people in funnel_steps:
         count = len(people)
-        funnel.append({'label': label, 'count': count, 'of_top': _pct(count, top) if talked else None,
+        funnel.append({'label': label, 'count': count, 'of_top': _pct(count, top) if used else None,
                        'of_previous': _pct(count, previous) if previous else None,
-                       'bar': min(100, round(count / top * 100)) if talked else 0})
+                       'bar': min(100, round(count / top * 100)) if used else 0})
         previous = count
 
     # New signups: does Confío IA reach them, and does it do a money job for them?
@@ -285,29 +329,33 @@ def _build(w):
     signups = [(pk, at) for pk, at in user_model.objects.filter(onboarded_at__gte=since).order_by().values_list(
         'id', 'onboarded_at') if pk in counted]
     from assistant.models import AssistantTurn
-    first_turn = dict(AssistantTurn.objects.filter(user_id__in=[pk for pk, _ in signups]).order_by().values(
+    first_turn = dict(AssistantTurn.objects.filter(user_id__in=[pk for pk, _ in signups]).exclude(
+        screen=GUIDE_SCREEN).order_by().values(
         'user_id').annotate(first=Min('created_at')).values_list('user_id', 'first'))
     signup_ids = {pk for pk, _ in signups}
     talked_first_day = {pk for pk, at in signups if pk in first_turn and first_turn[pk] - at <= timedelta(days=1)}
     cohort = {
         'signups': len(signups),
+        'used': len(signup_ids & (set(first_turn) | used)),
+        'tapped': len(signup_ids & used_30['tapped']),
         'talked': len(signup_ids & set(first_turn)),
         'talked_first_day': len(talked_first_day),
         'money': len(signup_ids & money),
         'paid': len(signup_ids & {a[0] for a in actions_all}),
     }
-    for key in ('talked', 'talked_first_day', 'money', 'paid'):
+    for key in ('used', 'tapped', 'talked', 'talked_first_day', 'money', 'paid'):
         cohort[f'{key}_pct'] = _pct(cohort[key], cohort['signups'])
 
     days = []
     for offset in range(DAILY_DAYS - 1, -1, -1):
         day = (w.now - timedelta(days=offset)).astimezone(ARG_TZ).date()
-        row = daily.get(day) or {'people': set(), 'turns': 0, 'voice': 0, 'money': set()}
-        days.append({'day': day, 'people': len(row['people']), 'turns': row['turns'], 'voice': row['voice'],
+        row = daily.get(day) or {'people': set(), 'tapped': set(), 'turns': 0, 'voice': 0, 'money': set()}
+        days.append({'day': day, 'used': len(row['people'] | row['tapped']), 'people': len(row['people']),
+                     'tapped': len(row['tapped']), 'turns': row['turns'], 'voice': row['voice'],
                      'money': len(row['money']), 'paid': row.get('paid', 0)})
-    peak = max((d['people'] for d in days), default=0) or 1
+    peak = max((d['used'] for d in days), default=0) or 1
     for d in days:
-        d['bar'] = round(d['people'] / peak * 100)
+        d['bar'] = round(d['used'] / peak * 100)
 
     intents_mix = [{'key': key, 'label': label, 'people': len(asked.get(key, ())), 'calls': calls.get(key, 0),
                     'money': key in MONEY_CATEGORIES} for key, label in CATEGORIES]
@@ -368,8 +416,6 @@ def _build(w):
     }
 
     latencies.sort()
-    google_cost = (AssistantTurn.objects.filter(created_at__gte=since, user_id__in=list(talked)).order_by()
-                   .aggregate(total=Sum('google_cost_usd'))['total'] or Decimal(0)) if talked else Decimal(0)
 
     def percentile(p):
         return latencies[min(len(latencies) - 1, int(len(latencies) * p))] if latencies else None
@@ -386,7 +432,9 @@ def _build(w):
         # Who bills it: Google (Gemini, on the Cloud credit) and OpenAI (everything else: models, voice, searches).
         'cost_google': google_cost,
         'cost_openai': cost - google_cost,
-        'cost_per_person': (cost / len(talked)) if talked else None,
+        # Wording the guide's line when the app opens, inside `cost`.
+        'cost_guide': guide_cost,
+        'cost_per_person': (cost / len(used)) if used else None,
         'denied': denied.most_common(TOP_REASONS),
     }
 
@@ -407,6 +455,11 @@ def _build(w):
     return {
         'window_days': WINDOW_DAYS,
         'repeat_days': REPEAT_DAYS,
+        'used_30': len(used),
+        'used_7': len(used_7['used']),
+        'usage': [{'label': label, 'n30': len(used_30[key]), 'n7': len(used_7[key]), 'total': key == 'used'}
+                  for key, label in USAGE_ROWS],
+        'tapped_30': len(used_30['tapped']),
         'talked_30': len(talked),
         'talked_7': len(talked_7),
         'money_30': len(money),
@@ -446,11 +499,11 @@ def chat_retention(w, counted):
     from assistant.models import AssistantTurn
 
     start = w.now - timedelta(days=7 * (COHORT_WEEKS + 1))
-    first = {u: at for u, at in AssistantTurn.objects.order_by().values('user_id').annotate(
+    messages = AssistantTurn.objects.exclude(screen=GUIDE_SCREEN)
+    first = {u: at for u, at in messages.order_by().values('user_id').annotate(
         first=Min('created_at')).values_list('user_id', 'first') if u in counted}
     active = defaultdict(set)                        # week index (0 = this week) -> people
-    for user, at in AssistantTurn.objects.filter(created_at__gte=start).order_by().values_list('user_id',
-                                                                                               'created_at'):
+    for user, at in messages.filter(created_at__gte=start).order_by().values_list('user_id', 'created_at'):
         if user in counted:
             active[int((w.now - at).days // 7)].add(user)
     cohorts = []

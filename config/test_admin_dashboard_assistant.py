@@ -78,7 +78,7 @@ class AssistantPivotTests(TestCase):
         self.turn(d, ['start_store_task:denied'])
         self.turn(self.staff, ['prepare_payment'])              # staff: never counted
         out = self.build(paid=[(c.pk, self.now - timedelta(hours=1), 'handsoff_trade', Decimal('1.02'))])
-        self.assertEqual([s['count'] for s in out['funnel']], [4, 2, 1, 1, 0])
+        self.assertEqual([s['count'] for s in out['funnel']], [4, 4, 2, 1, 1, 0])
         self.assertEqual(out['paid_people_30'], 1)
         self.assertEqual(out['paid_usd_30'], Decimal('1.02'))
         self.assertEqual(out['quality']['voice'], 1)
@@ -98,6 +98,43 @@ class AssistantPivotTests(TestCase):
         self.assertEqual(quality['cost'], Decimal('0.004'))
         self.assertEqual(quality['cost_google'], Decimal('0.0015'))
         self.assertEqual(quality['cost_openai'], Decimal('0.0025'))
+
+    def test_writing_tapping_and_only_seeing_are_counted_apart(self):
+        # Founder, 2026-12-17: a chip tap is use; the line the app shows by itself is not.
+        from assistant.models import AssistantGuideEvent, AssistantTurn
+        a, b, c, d = self.people
+        self.turn(a, ['get_portfolio'])
+        for user, event in ((a, 'accepted'), (b, 'shown'), (b, 'accepted'), (c, 'shown'), (c, 'dismissed'),
+                            (self.staff, 'accepted')):
+            AssistantGuideEvent.objects.create(user=user, step='verify', stage='verify', event=event)
+        line = self.turn(d, google=Decimal('0.001'))              # the app opened: the model worded the guide
+        AssistantTurn.objects.filter(pk=line.pk).update(screen=ia.GUIDE_SCREEN, cost_usd=Decimal('0.001'))
+        out = self.build()
+        self.assertEqual((out['used_30'], out['talked_30'], out['tapped_30']), (2, 1, 2))
+        self.assertEqual([r['n30'] for r in out['usage']], [0, 1, 1, 2, 1, 1])
+        self.assertEqual([r['n7'] for r in out['usage']], [0, 1, 1, 2, 1, 1])
+        self.assertEqual([s['count'] for s in out['funnel']][:2], [2, 1])
+        self.assertEqual((out['days'][-1]['used'], out['days'][-1]['people'], out['days'][-1]['tapped']), (2, 1, 2))
+        self.assertEqual((out['cohort']['used'], out['cohort']['talked'], out['cohort']['tapped']), (2, 1, 2))
+        self.assertEqual((out['quality']['turns'], out['quality']['cost_guide'], out['quality']['cost']),
+                         (1, Decimal('0.001'), Decimal('0.003')))
+        self.assertEqual(out['retention']['cohorts'][-1]['people'], 1)   # the guide's line is no first message
+        from django.template.loader import render_to_string
+        html = render_to_string('admin/dash/_assistant.html', {'ia': out})
+        self.assertIn('1 wrote · 2 tapped a guide chip', html)
+
+    def test_a_job_for_someone_who_never_wrote_is_no_ask(self):
+        # A hands-off job runs by itself; with nobody writing, it must not read as an ask.
+        from agent_tasks.models import AgentTask
+        person = self.people[0]
+        line = self.turn(person)
+        type(line).objects.filter(pk=line.pk).update(screen=ia.GUIDE_SCREEN)
+        row = (person.pk, 'VE', 'stopped', '', None, None, None, 0, 0)
+        with mock.patch.object(AgentTask.objects, 'filter') as tasks:
+            tasks.return_value.order_by.return_value.values_list.return_value = [row]
+            out = self.build()
+        self.assertEqual(out['shopping']['started'], 1)
+        self.assertEqual([s['count'] for s in out['funnel']], [0, 0, 0, 0, 0, 0])
 
     def test_banned_people_are_left_out(self):
         from security.models import UserBan
