@@ -465,6 +465,8 @@ it('a CAPTCHA is passed by the person on the store\'s own page, and the assistan
   await act(async () => { labelled(tree, 'Abrir el sitio').props.onPress(); });
   expect(web(tree).props.source.uri).toBe(LIVE.url);
   expect(texts(tree)).toContain('www.amazon.com.mx');
+  // A finger can drag there (a puzzle), not only tap.
+  expect(web(tree).props.injectedJavaScript).toContain('touchmove');
   // Nothing but that screen loads in it.
   const may = web(tree).props.onShouldStartLoadWithRequest;
   expect(may({ url: 'https://live.example/other', isTopFrame: true })).toBe(true);

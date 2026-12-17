@@ -115,6 +115,13 @@ class Page:
     def _attach(self, target):
         self._session = self.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
 
+    def prefer_language(self, tag):
+        """Ask stores for the person's own language: they read what is on this screen too (a CAPTCHA's
+        instructions, a sign-in). Lasts as long as this connection."""
+        self.call('Network.enable')
+        self.call('Network.setExtraHTTPHeaders', {'headers': {
+            'Accept-Language': ','.join(dict.fromkeys((tag, f"{tag.split('-')[0]};q=0.9")))}})
+
     def guard_documents(self, allowed):
         """`allowed(url, method)` decides each document the tab asks for,
         redirects included, until this connection closes."""

@@ -1,5 +1,8 @@
 """The vendor, the model's view, the injected scripts and the GraphQL surface."""
 import json
+import shutil
+import subprocess
+import unittest
 from types import SimpleNamespace
 from unittest import mock
 
@@ -131,6 +134,28 @@ class ScriptTests(SimpleTestCase):
         for script in (pages._script(pages._READ), pages._script(pages._PRESS, REF=1, URL='u', WAS={}),
                        pages._script(pages._SEARCH, REF=1, URL='u', WAS={}, TEXT='a')):
             self.assertNotRegex(script, r'__[A-Z]+(_[A-Z]+)*__')
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_a_nameless_search_box_in_a_form_is_searched_by_its_script(self):
+        # Temu's box has no name, so its form would send nothing: Enter runs the page's own search.
+        script = pages._script(pages._SEARCH, REF=0, URL='u', WAS={'scripted': False}, TEXT='cabo')
+        page = '''class HTMLInputElement { get value() { return this.v; } set value(v) { this.v = v; } }
+            class Event { constructor(type) { this.type = type; } }
+            class KeyboardEvent extends Event {}
+            globalThis.location = {href: 'u'}; globalThis.seen = () => true;
+            globalThis.describe = (el) => ({scripted: el.scripted, action: 'https://x.mx/s'});
+            const ran = (over) => {
+              const keys = [], el = Object.assign(new HTMLInputElement(), {isConnected: true, form: {}, name: '',
+                scripted: false, dispatchEvent: (e) => { if (e.type === 'keydown') keys.push(el.value);
+                                                         if (e.type === 'input' && over.named) el.name = 'q'; }}, over);
+              globalThis.picked = [el];
+              const out = SCRIPT;
+              return [out.open || out, keys];
+            };
+            console.log(JSON.stringify([ran({}), ran({form: null}), ran({name: 'q'}), ran({named: true})]));'''
+        out = subprocess.run(['node', '-e', page.replace('SCRIPT', script)], capture_output=True, text=True, timeout=20)
+        self.assertEqual(json.loads(out.stdout or 'null'), [
+            ['', ['cabo']], ['', ['cabo']], ['https://x.mx/s?q=cabo', []], ['changed', []]], out.stderr)
 
     def test_a_changed_control_or_page_is_not_touched(self):
         page = mock.Mock()

@@ -359,11 +359,11 @@ _SEARCH = '(() => {' + _SAME + r'''
   // Handlers of those events ran: look again before anything is sent.
   const then = globalThis.describe(el);
   if (Object.keys(was).some(key => then[key] !== was[key])) return 'changed';
-  if (el.form) return 'changed';  // a box its form would not send
-  else {
-    for (const type of ['keydown', 'keyup'])
-      el.dispatchEvent(new KeyboardEvent(type, {key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true}));
-  }
+  // A nameless box its form would not send: only a script searches with it (Temu), as with no form at all. What
+  // that script sends is checked. Not one that says what to run, nor one its handlers have just named.
+  if (el.form && (el.name || then.scripted)) return 'changed';
+  for (const type of ['keydown', 'keyup'])
+    el.dispatchEvent(new KeyboardEvent(type, {key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true}));
   return '';
 })()'''
 
@@ -556,6 +556,15 @@ class Reader:
             return 'not_focused'
         self.page.insert(text)
         return ''
+
+    def moved(self) -> bool:
+        """The tab is at another address than the one read: a script's search did open its results."""
+        try:
+            self._world()
+            now = self._run('location.href')
+        except CdpError:
+            return False
+        return isinstance(now, str) and now.split('#')[0] != self._url.split('#')[0]
 
     def landed_on_a_page(self) -> bool:
         """After a press: an HTML page, not a cart's JSON or an error."""

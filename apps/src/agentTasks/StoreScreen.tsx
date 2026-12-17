@@ -12,6 +12,7 @@ import { Button } from '../components/common/Button';
 import { colors } from '../config/theme';
 import { LiveView, OPEN_AGENT_LIVE_VIEW } from './api';
 import { allowedInLiveView, allowedSubframe } from './helpers';
+import { FINGER_AS_MOUSE } from './liveTouch';
 
 // Mutations have no timeout of their own.
 const OPEN_DEADLINE_MS = 25_000;
@@ -89,6 +90,8 @@ export function StoreScreen({ taskId, site, message, sending, error, onDone, onC
               originWhitelist={['*']}
               onShouldStartLoadWithRequest={(request) => (request.isTopFrame === false
                 ? allowedSubframe(request.url) : allowedInLiveView(request.url, view.host))}
+              injectedJavaScript={FINGER_AS_MOUSE}
+              scrollEnabled={false}
               setSupportMultipleWindows={false}
               javaScriptCanOpenWindowsAutomatically={false}
               cacheEnabled={false}

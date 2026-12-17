@@ -240,6 +240,13 @@ def _proxy_country(task):
         return ''
 
 
+def _language(task):
+    """The language a store is asked for: Spanish, the app's own, as it is written in their country. A
+    Brazilian store speaks Portuguese."""
+    country = _proxy_country(task)
+    return 'pt-BR' if country == 'BR' else f'es-{country}' if country else 'es'
+
+
 class Step:
     ASKED, GIVE_UP, HISTORY_KEPT = ASKED, GIVE_UP, HISTORY_KEPT
     fingerprint = staticmethod(fingerprint)
@@ -388,6 +395,7 @@ class Step:
         """As many steps as fit in one guarded connection: between two
         connections nobody checks what a page goes on to load."""
         task = self.task
+        browser.prefer_language(_language(task))
         # While shopping, only reading the store. In its sign-in and checkout, the store's own
         # pages and its payment house, whatever they send.
         browser.guard_documents(lambda url, method: (
@@ -653,7 +661,8 @@ class Step:
                     refused = guard.address_refusal(reader.address, task.site)
                     if not refused:
                         browser.goto(reader.address)
-                elif not refused and browser.refused_send is True:
+                elif not refused and browser.refused_send is True and reader.moved() is not True:
+                    # Its results did not open. (Where they did, what was stopped was the page's own noise.)
                     refused = 'the store searches in a way I may not use: ask_person(choice) if there are no results'
         elif element.get('tag') == 'a':
             refused = guard.link_refusal(element, task.site, seen)

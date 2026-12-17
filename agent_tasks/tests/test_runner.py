@@ -799,6 +799,14 @@ class RoundThreeStepTests(StepBase):
                 self.assertEqual(task.state, 'working')
                 self.assertIn('offer_products', task.history[-1]['result'])
 
+    def test_a_store_is_asked_for_the_persons_language(self):
+        self.decide.return_value = ('wait', {})
+        task = self.make_task()
+        for country, tag in (('BR', 'pt-BR'), ('MX', 'es-MX'), ('', 'es')):
+            with self.subTest(country=country), mock.patch('agent_tasks.runner._proxy_country', return_value=country):
+                task = self.step(task, snap())
+                self.browser.prefer_language.assert_called_with(tag)
+
     def test_documents_are_checked_while_the_agent_works(self):
         self.decide.return_value = ('wait', {})
         self.step(self.make_task(), snap())
@@ -885,6 +893,16 @@ class RoundSevenStepTests(StepBase):
                 self.assertEqual(self.browser.goto.called, opened)
                 task.state = 'cancelled'
                 task.save()
+
+    def test_a_scripts_search_is_done_only_when_its_results_opened(self):
+        self.decide.return_value = ('search', {'ref': 0, 'text': 'garrafa'})
+        self.reader.search.side_effect = lambda *a: setattr(self.browser, 'refused_send', True) or ''
+        task = self.make_task()
+        for moved in (True, False):
+            with self.subTest(moved=moved):
+                self.reader.moved.return_value = moved
+                task = self.step(task, snap(elements=[search_box()]))
+                self.assertEqual(task.history[-1]['result'] == 'ok', moved)
 
     def test_an_add_that_was_stopped_is_never_called_done(self):
         self.decide.return_value = ('click', {'ref': 0})
