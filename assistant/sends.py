@@ -580,7 +580,21 @@ def propose(belt, rail, recipient):
         served = confirm.served_codes(belt)
         texts = [text for at, text in enumerate(confirm.recent_texts(belt, until_card='untagged'))
                  if at == 0 or not any(code_tag(found) in served for found in intents.find_pix_codes(text))]
-        code = intents.code_in_words(*texts)
+        try:
+            code = intents.code_in_words(*texts)
+        except intents.IntentRefused as exc:
+            # "Págalo", once the steps that stood in the way ended: the code they pasted then (pay_later.py). Only
+            # when no code at all was read in these messages (never in place of one that is cut, or beside a "no").
+            # It is asked with a yes or no below, and its card is signed on the phone like any other.
+            from .pay_later import code_message, kept_language
+            kept = None
+            if exc.code == 'no_code' and not confirm.is_no(latest) and not any(
+                    _said_not_to_pay(text) for text in texts):
+                kept = code_message(belt.viewer)
+            if kept is None:
+                raise
+            texts, lang = [kept.body], kept_language(belt.viewer) or lang
+            code = intents.code_in_words(*texts)
         # Said not to pay it, in the message with it, after it, or just before it (however said, these last
         # few minutes since the last card or "no"): refused, and that ends what is read.
         if any(_said_not_to_pay(text, code) for text in _around(belt, code)):

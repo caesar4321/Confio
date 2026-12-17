@@ -1489,6 +1489,10 @@ def _notify_verification_status_change(
     if account_type == 'business' and business_id:
         business = Business.objects.filter(id=business_id).first()
 
+    if new_status == 'verified' and account_type != 'business':
+        # A payment they asked for in the chat and could not make yet goes on from here.
+        from assistant.pay_later import step_done
+        step_done(verification.user_id, 'verified')
     if new_status == 'verified':
         create_notification(
             user=verification.user,
@@ -2210,6 +2214,10 @@ def _sync_didit_session(*, session_id: str, expected_user=None, expected_account
             previous_status=previous_status,
             new_status=status,
         )
+    elif status == 'verified' and previous_status != 'verified' and account_type != 'business':
+        # A payment they asked for in the chat that needed this document goes on from here.
+        from assistant.pay_later import step_done
+        step_done(verification.user_id, 'verified')
     elif (status == 'rejected' and previous_status != 'rejected'
           and verification.rejected_reason == BRAZILIAN_CPF_MISSING_MESSAGE):
         # Didit approved, so the person thinks it worked; only we know the CPF

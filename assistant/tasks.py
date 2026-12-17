@@ -20,6 +20,40 @@ def summarize_context(conversation_id):
     return summarize(conversation_id)
 
 
+# A payment asked for before it could be made: the next step, once one ended (assistant/pay_later.py).
+@shared_task(name='assistant.resume_payment', bind=True, max_retries=6, soft_time_limit=60, time_limit=90,
+             ignore_result=True)
+def resume_payment(self, user_id, step):
+    from .pay_later import BALANCE_RETRY_SECONDS, BALANCE_RETRIES, resume
+    done = resume(user_id, step)
+    if done == 'later':
+        if self.request.retries < BALANCE_RETRIES:
+            raise self.retry(countdown=BALANCE_RETRY_SECONDS)
+        # Still short after the top-up landed: it was less than the step needs, and that is said.
+        done = resume(user_id, 'short')
+    return done
+
+
+# Whether an answer that left a step's card was about a payment they asked for (assistant/pay_later.py).
+@shared_task(name='assistant.read_payment_request', soft_time_limit=60, time_limit=90, ignore_result=True)
+def read_payment_request(reply_id, meta):
+    from .pay_later import read_request
+    try:
+        read_request(reply_id, meta)
+    except Exception as exc:  # noqa: BLE001 - the answer stands; nothing is kept
+        logger.warning('payment request not read: %s', type(exc).__name__)
+
+
+# What the least top-up leaves in dollars, for "con eso te quedarían unos US$23" (assistant/pay_rails.py).
+@shared_task(name='assistant.least_topup', soft_time_limit=60, time_limit=90, ignore_result=True)
+def least_topup(fiat, minimum):
+    from .pay_rails import quote_least_topup
+    try:
+        quote_least_topup(fiat, minimum)
+    except Exception as exc:  # noqa: BLE001 - the least amount is said alone until a later try
+        logger.warning('least top-up quote for %s failed: %s', fiat, type(exc).__name__)
+
+
 @shared_task(name='assistant.tag_needs')
 def tag_needs():
     """Nightly: tag what people asked for (product evidence), and empty the

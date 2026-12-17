@@ -88,7 +88,7 @@ TEXT_ONLY_TOOLS |= {'get_futures'}
 # Her Gmail and calendar are read in the chat, where the answer is tagged to go with the connection.
 TEXT_ONLY_TOOLS |= {'ask_my_mail', 'get_my_calendar', 'prepare_mail'}
 # A rail's waitlist is joined from the chat, where its state section is (assistant/pay_rails.py).
-TEXT_ONLY_TOOLS |= {'notify_rail'}
+TEXT_ONLY_TOOLS |= {'notify_rail', 'remember_payment'}
 # WhatsApp: a reply waits on a card, and what her chats say is read in the conversation, where the answer that
 # quotes them is kept apart to go with the link.
 TEXT_ONLY_TOOLS |= {'prepare_whatsapp_reply', 'search_whatsapp_messages'}

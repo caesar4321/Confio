@@ -846,6 +846,8 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         metadata['gmail_follow'] = True
     if result.rule_proposal:
         metadata['rule_proposal'] = result.rule_proposal
+    if result.pay_later:
+        metadata['pay_later'] = result.pay_later     # the way back to it (assistant/pay_later.py)
     if result.pending_action:
         # The server asked her a question a payment or a card waits on: «Tu día» never brings it up again.
         metadata['asked'] = True
@@ -991,6 +993,9 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
     turn.save()
     if remembering and not waiting:
         memory.schedule_summary(conversation)
+    if not waiting and conversation.business_id is None and getattr(account, 'account_type', '') == 'personal':
+        from . import pay_later
+        pay_later.read_after(reply, result, request_meta)
 
     return AskOutcome(user_message=user_message, reply_message=reply, actions=result.actions,
                       lead_parts=lead_parts, mode='HUMAN' if waiting else 'AI',

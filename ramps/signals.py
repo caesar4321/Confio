@@ -866,6 +866,12 @@ def handle_ramp_transaction_save(sender, instance, created, **kwargs):
             getattr(instance, 'pk', '?'),
         )
 
+    if (instance.actor_user_id and not instance.actor_business_id and instance.direction == 'on_ramp'
+            and instance.status == 'COMPLETED' and previous_status != 'COMPLETED'):
+        # A payment they asked for in the chat and could not make yet goes on from here.
+        from assistant.pay_later import step_done
+        step_done(instance.actor_user_id, 'topup')
+
     # Emit the first successful on-ramp completion for this user.
     # This captures the `claim -> first_deposit` funnel milestone without
     # coupling to a specific provider implementation path.

@@ -210,7 +210,7 @@ def _definitively_failed(payment):
     ).exclude(status__in=['reverted', 'noop_failed']).exists()
 
 
-def _retire_unsigned(payment):
+def _retire_unsigned(payment, reason='activation_repriced'):
     """Fail a prepared payment nothing of which has left: no hash and no send
     batch of its own. Serialized with the broadcast claim on the send row's
     lock, which this transaction then holds until it commits, so the old and
@@ -226,7 +226,7 @@ def _retire_unsigned(payment):
     if not SponsoredBatch.objects.filter(source_id=payment.pk, kind__in=BSC_SEND_KINDS).exists():
         retired = bool(SendTransaction.all_objects.filter(
             Q(transaction_hash='') | Q(transaction_hash__isnull=True), pk=payment.pk, status='PENDING',
-        ).update(status='FAILED', error_message='activation_repriced', updated_at=timezone.now()))
+        ).update(status='FAILED', error_message=reason, updated_at=timezone.now()))
     # Always re-read: it may have been signed and submitted meanwhile.
     payment.refresh_from_db()
     if retired:
@@ -354,6 +354,7 @@ def _payment(owner, activation_id, jwt_ctx):
             raise PaymentAccountError('La cuenta todavía no está lista. Intenta de nuevo más tarde.')
         row.status = 'active'
         row.save(update_fields=['status', 'attempt', 'updated_at'])
+        _step_done(row)
         return row, None
     if not getattr(settings, 'CUSD_PLUS_7702_ENABLED', False):
         raise PaymentAccountError('El pago de apertura no está disponible todavía.')
@@ -362,6 +363,18 @@ def _payment(owner, activation_id, jwt_ctx):
     row.status = 'payment_pending'
     row.save(update_fields=['payment', 'attempt', 'status', 'updated_at'])
     return row, _send_result(row.payment)
+
+
+def _step_done(row):
+    """The payment they asked for in the chat before having this account goes on (assistant/pay_later.py)."""
+    from assistant.pay_later import step_done
+    step_done(row.confio_account.user_id, 'account' if row.status in ('active', 'failed') else 'account_ready')
+
+
+def _fail(row):
+    row.status = 'failed'
+    row.save(update_fields=['status', 'updated_at'])
+    _step_done(row)
 
 
 def _ready_status(row):
@@ -381,6 +394,7 @@ def reconcile(activation_id):
         row.status = 'active'
         _clear_opening_error(row)
         row.save(update_fields=['status', 'updated_at', *OPENING_ERROR_FIELDS])
+        _step_done(row)
         return row
     if row.status not in OPEN_STATES:
         return row
@@ -393,14 +407,20 @@ def reconcile(activation_id):
     local, crypto = local_money.accounts_for(row.confio_account, row.country, row.asset)
     if (ProviderProfile.objects.filter(confio_account=row.confio_account, provider='infinia', status__in=terminal).exists()
             or any(account and account.status in terminal for account in (local, crypto))):
+        if payment_can_execute:
+            # Prepared and never signed: there is no account left to pay for, so nobody may sign it any more. Left
+            # as it was, the app and the chat asked for "Completar apertura" for ever. One that was signed
+            # meanwhile is not retired and settles as it is.
+            _retire_unsigned(row.payment, 'activation_account_refused')
+            payment_can_execute = not _definitively_failed(row.payment)
         if not payment_can_execute:
-            row.status = 'failed'
-            row.save(update_fields=['status', 'updated_at'])
+            _fail(row)
         return row
     if opening_ready(row):
         # A webhook may have finished provisioning during the retry delay.
         if row.status == 'provisioning':
             row.status = _ready_status(row)
+            _step_done(row)
         _clear_opening_error(row)
         row.save(update_fields=['status', 'updated_at', *OPENING_ERROR_FIELDS])
         return row
@@ -449,8 +469,10 @@ def reconcile(activation_id):
     _clear_opening_error(row)
     if status == 'active' and opening_ready(row):
         row.status = _ready_status(row)
+        _step_done(row)
     elif status in terminal and not payment_can_execute:
         row.status = 'failed'
+        _step_done(row)
     row.save(update_fields=['status', 'updated_at', *OPENING_ERROR_FIELDS])
     return row
 

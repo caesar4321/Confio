@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,8 @@ HOW = {
 }
 WHAT = {'pix_key': 'la chave Pix', 'spei': 'la CLABE', 'breb_key': 'la llave Bre-B', 'ar_cvu': 'el CVU o CBU'}
 STATES = {
-    'verify': 'necesita verificar su identidad primero: deja la tarjeta de Verificación con `navigate`',
+    'verify': ('necesita verificar su identidad primero: deja la tarjeta de Verificación con `navigate` y, si pidió '
+               'hacer un pago, guárdalo con `remember_payment`'),
     'document': 'necesita otro documento de identidad para este medio (Verificación)',
     'update': 'está disponible, pero su versión de la app no lo tiene: que actualice Confío desde la tienda',
     'screen': 'está disponible en la app, pero no desde este chat: deja la tarjeta de Enviar con `navigate`',
@@ -86,6 +88,7 @@ STATES = {
 }
 # The person's own local account is not ready: what is missing before this rail pays.
 ACCOUNT_STEPS = frozenset({'open', 'finish_open', 'opening', 'account_off'})
+TERMINAL = ('rejected', 'closed', 'failed')     # local_money.pair_status; as activation.reconcile
 # The app's words (LocalReceiveScreen): the opening is asked for with «Solicitar…»; one asked for and not finished
 # shows «Completar apertura».
 OPEN_PATH = 'en Recibir, en la cuenta local de ese país, toca «Solicitar…» y sigue hasta abrirla'
@@ -148,6 +151,8 @@ def _account_step(account, method):
         return '' if pair == 'active' else 'opening' if pair in ('none', 'provisioning') else 'account_off'
     if row.status == 'failed':
         return 'account_off'
+    if local_money.pair_status(*local_money.accounts_for(account, method.country, method.asset)) in TERMINAL:
+        return 'account_off'    # refused before it was paid: there is no opening left to finish
     if row.status == 'provisioning':
         # An opening waits, silently, while its price does not fit in the balance (activation.prepare).
         due = activation._due(row)
@@ -193,15 +198,151 @@ def _account_line(rails, current, viewer, belt):
     in order. One account serves every rail of its country, so they are said once."""
     names = ' / '.join(rail.name for rail in rails)
     return (f'- {names} ({rails[0].country}): todavía no puede pagar con este medio: '
-            f'{_missing(rails[0], current, viewer, belt, all(_in_chat(rail, belt) for rail in rails))}')
+            f'{_missing(rails[0], current, viewer, belt, rails)}')
 
 
-def _missing(rail, current, viewer, belt, in_chat=None):
+def _then(rails, belt):
+    """Where the payment is made once the account is active: some rails of one account here, others on the screen."""
+    here = [rail.name for rail in rails if _in_chat(rail, belt)]
+    there = [rail.name for rail in rails if not _in_chat(rail, belt)]
+    if here and there:
+        return (f'Con la cuenta activa, {" / ".join(here)} se paga en este chat y {" / ".join(there)}, desde Enviar en '
+                'la app: dile solo lo del medio que pidió.')
+    return 'Con la cuenta activa, el pago se hace ' + ('en este chat' if here else 'desde Enviar en la app') + '.'
+
+
+QUOTE_SECONDS = 1800           # older is refreshed, and still said meanwhile
+QUOTE_KEPT_SECONDS = 86400
+
+
+def quote_least_topup(fiat, minimum):
+    """What the least top-up leaves in dollars, kept for the prompt. Several provider calls, so never inside a chat
+    turn (assistant.tasks.least_topup), and nobody's in particular: no person goes with the quote."""
+    import time
+
+    from django.core.cache import cache
+    from ramps.schema import koywe_ramp_quote
+
+    from .ramp_quotes import _koywe_country
+    country, config = _koywe_country(fiat)
+    method = next((m for m in (config or {}).get('methods') or [] if m.get('supports_on_ramp')), None)
+    if method is None:
+        return None
+    quote = koywe_ramp_quote(None, 'ON_RAMP', str(minimum), country, fiat, method['code'], 'cusd_plus', record=False)
+    received = Decimal(str(quote.amount_out or 0))
+    if received <= 0:
+        return None
+    cache.set(_quote_key(fiat, minimum), (received, time.time()), QUOTE_KEPT_SECONDS)
+    return received
+
+
+def _quote_key(fiat, minimum):
+    return f'assistant:least_topup:{fiat}:{minimum}'
+
+
+def _least_received(fiat, minimum):
+    """The kept figure, or None; asks for a fresh one in the background when it is missing or old."""
+    import time
+
+    from django.core.cache import cache
+    received, at = cache.get(_quote_key(fiat, minimum)) or (None, 0)
+    if time.time() - at > QUOTE_SECONDS and cache.add(f'{_quote_key(fiat, minimum)}:asked', 1, 300):
+        try:
+            from .tasks import least_topup
+            least_topup.apply_async(args=[fiat, str(minimum)], queue='analytics', retry=False, expires=300)
+        except Exception:  # noqa: BLE001 - the least amount is said alone
+            logger.warning('Confio Assistant: least top-up not asked', exc_info=True)
+    return received
+
+
+def _least_topup(viewer, belt):
+    """(currency, least amount of one top-up, dollars it leaves or None) where this person's top-up goes through
+    Koywe; None elsewhere or when it can't be read. "Le faltan US$1" sent people to a form whose least is US$25 to
+    US$43 (2026-12-17)."""
+    try:
+        from . import topup_limits
+        if belt is None or not topup_limits.offered(belt):
+            return None
+        why, fiat, minimum, _maximum, _live, _country = topup_limits._limits(viewer)
+        if why:
+            return None
+        return fiat, minimum, _least_received(fiat, minimum)
+    except Exception:  # noqa: BLE001 - the step is said without its figures
+        logger.warning('Confio Assistant: least top-up unavailable', exc_info=True)
+        return None
+
+
+def _whole(dollars):
+    return f'US${int(dollars):,}'       # "unos US$24": never more than it is
+
+
+def topup_figures(viewer, belt, fee, lang='es'):
+    """' El mínimo por recarga es …' for the person, with what is left to pay with after the opening; '' unknown."""
+    least = _least_topup(viewer, belt)
+    if least is None:
+        return ''
+    from payment_accounts.shortfall import dollars_held
+
+    from .engine import CURRENCY_NAMES_ES
+    from .topup_limits import _amount
+    fiat, minimum, received = least
+    shown = f'{minimum:,.0f}' if lang == 'en' else _amount(minimum)
+    amount = f'{shown} {CURRENCY_NAMES_ES.get(fiat, fiat) if lang == "es" else fiat}'
+    text = {'es': f' El mínimo por recarga es {amount}', 'pt': f' O mínimo por recarga é {amount}',
+            'en': f' The least you can top up is {amount}'}[lang]
+    if received is None:
+        return text + '.'
+    about = {'es': 'unos', 'pt': 'cerca de', 'en': 'about'}[lang]
+    text += f' ({about} {_whole(received)}).'
+    left = received + (dollars_held(viewer.account) or 0) - (fee or 0)
+    if fee and left > 0:
+        text += {'es': f' Con eso, después de abrir tu cuenta local te quedarían unos {_whole(left)} para el pago: si '
+                       'cuesta más, recarga más.',
+                 'pt': f' Com isso, depois de abrir sua conta local sobrariam cerca de {_whole(left)} para o pagamento: '
+                       'se custar mais, recarregue mais.',
+                 'en': f' With that, about {_whole(left)} would be left for the payment after opening your local '
+                       'account: if it costs more, top up more.'}[lang]
+    return text
+
+
+def _left_after(viewer, fee):
+    """What stays to pay with once the opening is paid, for the model; '' when the balance is not known."""
+    from payment_accounts.shortfall import dollars_held, usd
+    held = dollars_held(viewer.account)
+    if held is None or fee is None or held < fee:
+        return ''
+    if held - fee < 1:
+        return (' Después de la apertura no le quedan dólares para el pago: dile que, además, tendrá que recargar '
+                'antes de pagar.')
+    if not fee:
+        return ''
+    return (f' Después de la apertura le quedan {usd(held - fee, down=True)} para el pago: si sabes que el pago cuesta '
+            'más, dile que además tendrá que recargar antes de pagar; si no sabes cuánto cuesta en dólares, no lo '
+            'calcules.')
+
+
+def any_on_screen(viewer, belt):
+    """Whether some rail is this person's to use now from Enviar only (never prepared in the chat)."""
+    return any(state(rail, viewer, belt) == 'screen' for rail in RAILS if rail.way == 'words')
+
+
+def line_of_word_rail(word_rail, viewer, belt):
+    """The rail's line when a typed key or account cannot be paid from Enviar either; '' when it can."""
+    rail = next((rail for rail in RAILS if rail.word_rail == word_rail), None)
+    current = state(rail, viewer, belt) if rail is not None else ''
+    return '' if current in ('', 'on', 'screen') else _line(rail, current, viewer, belt)
+
+
+REMEMBER = (' Si pidió hacer un pago, llama también a `remember_payment` (`{rail}`) en esta misma respuesta: así el '
+            'servidor le escribe aquí cuando termine cada paso.')
+
+
+def _missing(rail, current, viewer, belt, rails=None):
     from payment_accounts.shortfall import usd
     never = ' No le pidas el código, la clave ni la cuenta de quien recibe todavía, ni digas que ya está disponible.'
     if current == 'opening':
         return ('su cuenta local está en apertura y todavía no está activa; no le falta hacer nada. Dilo así; no le '
-                f'digas que lo intente de nuevo ni des un plazo.{never}')
+                f'digas que lo intente de nuevo ni des un plazo.{REMEMBER.format(rail=rail.key)}{never}')
     if current == 'account_off':
         return ('su cuenta local de este medio no está activa (no fue aprobada o fue cerrada). Dilo así, sin '
                 'dar motivos que no tienes; no le digas que lo intente de nuevo. Si el equipo de Confío ya le '
@@ -218,15 +359,14 @@ def _missing(rail, current, viewer, belt, in_chat=None):
         cost = f'cuesta {usd(fee)} una sola vez, que salen de su saldo en dólares'
     else:
         cost = 'no le cuesta nada'
-    if in_chat is None:
-        in_chat = _in_chat(rail, belt)
-    then = 'Con la cuenta activa, el pago se hace ' + ('en este chat' if in_chat else 'desde Enviar en la app') + '.'
+    then = _then(rails or [rail], belt)
     path = FINISH_PATH if done else OPEN_PATH
     opening = (('ya pidió su cuenta local y le falta completar la apertura' if done
                 else 'primero tiene que abrir su cuenta local de este medio')
                + f' ({cost}): deja la tarjeta de Recibir con `navigate` (`receive`); {path}')
     if missing is None:
-        return f'{opening}. {then} Dile ese paso en una frase, con su costo tal cual.{never}'
+        return (f'{opening}. {then}{_left_after(viewer, fee)} Dile ese paso en una frase, con su costo tal cual.'
+                f'{REMEMBER.format(rail=rail.key)}{never}')
     form = False
     try:
         from . import here
@@ -235,11 +375,14 @@ def _missing(rail, current, viewer, belt, in_chat=None):
         logger.warning('Confio Assistant: top-up form state unavailable', exc_info=True)
     topup = ('deja el formulario de recarga con `ask_details` (`topup`)' if form
              else 'deja la tarjeta de Recargar con `navigate` (`top_up`)')
+    least = topup_figures(viewer, belt, fee)
+    if least:
+        least = f' Díselo también, con estas cifras: «{least.strip()}»'
     second = ('completar la apertura de la cuenta local que ya pidió' if done else 'abrir su cuenta local de este medio')
     return ('le faltan dos pasos, en este orden. 1) Recargar: su saldo no alcanza para la apertura, le '
-            f'faltan {usd(missing)} (según el saldo que se ve ahora); {topup}. 2) Después, {second} ({cost}): '
+            f'faltan {usd(missing)} (según el saldo que se ve ahora); {topup}.{least} 2) Después, {second} ({cost}): '
             f'{path}. {then} Di los dos pasos en ese orden, una frase cada uno, con esas cifras tal cual; en esta '
-            f'respuesta deja solo lo del paso 1.{never}')
+            f'respuesta deja solo lo del paso 1.{REMEMBER.format(rail=rail.key)}{never}')
 
 
 def _pagomovil_state(viewer, belt):
@@ -331,7 +474,8 @@ def section(viewer, belt=None):
     text = ('\n# Pagar en moneda local: el estado de hoy de cada medio (lo dice el sistema, manda sobre las respuestas '
             'aprobadas)\nSi pregunta cómo pagar o enviar con uno de estos medios, o pega un código o quiere pagar un '
             'QR, sigue su línea. Lo que está disponible se hace en este chat: no abras ni dejes la pantalla de Enviar '
-            'o Pagar para eso. Lo que no, dilo en una frase, con lo que sí puede hacer. Si quiere pagar un QR y el '
+            'o Pagar para eso, salvo en los medios cuya línea dice que es desde Enviar. Lo que no, dilo en una frase, '
+            'con lo que sí puede hacer. Si quiere pagar un QR y el '
             'QR de su país no está disponible, díselo antes de nada (y que los QR de cobro de Confío sí se pagan con el '
             'botón de QR); no abras el escáner como si su QR se pudiera pagar. Si a un medio le falta un paso de la '
             'persona (recargar, abrir su cuenta local), dile qué le falta y en qué orden antes de cualquier otra cosa '
@@ -373,7 +517,12 @@ def notify(belt, rail):
     viewer = belt.viewer
     if found is None or not found.probe or viewer.user is None or getattr(viewer, 'is_employee', False):
         return {'ok': False, 'error': 'Ese medio no tiene lista de aviso.'}
-    if state(found, viewer, belt) not in ('off', 'paused'):
+    current = state(found, viewer, belt)
+    if current in ACCOUNT_STEPS - {'account_off'} or current == 'verify':
+        return {'ok': False, 'motivo': ('Ese medio ya está disponible y le falta un paso de la persona. Si pidió hacer '
+                                        'un pago, usa `remember_payment`: el servidor le escribe aquí cuando termine '
+                                        'cada paso.')}
+    if current not in ('off', 'paused'):
         return {'ok': False, 'motivo': 'Ese medio ya está disponible o depende de otro paso: dile cómo usarlo.'}
     from users.models_rail_waitlist import LocalRailWaitlistEntry
     if LocalRailWaitlistEntry.objects.filter(user=viewer.user, rail_id=found.probe).exists():

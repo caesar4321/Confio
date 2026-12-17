@@ -1079,7 +1079,7 @@ class OwnerWordsTests(PaymentIntentBase):
             with self.assertRaises(IntentRefused) as refused:
                 self.ask('envía 20 dólares a la llave ana@example.com', rail='br_pix', recipient='ana@example.com',
                          amount_usd=20)
-            self.assertEqual(refused.exception.code, 'no_code')
+            self.assertEqual(refused.exception.code, 'on_screen')
             # The strict ones stay: an exact @usuario.
             self.assertEqual(self.ask('mándale 15 dólares a @ana.silva', rail='confio_send', recipient='ana.silva',
                                       amount_usd=15).rail_method_id, 'confio_send')
@@ -1210,7 +1210,7 @@ class OwnerWordsTests(PaymentIntentBase):
         self.assertEqual(refused.exception.code, 'no_amount')
         with self.assertRaises(IntentRefused) as refused:
             self.ask('paga 10 dólares con qr bolivia', rail='bo_qr', recipient='x', amount_usd=10)
-        self.assertEqual(refused.exception.code, 'no_code')
+        self.assertEqual(refused.exception.code, 'on_screen')
 
     def test_an_open_code_takes_the_amount_code_was_given(self):
         intent = self.ask(f'paga este pix {OPEN_PIX}', amount_usd=20)

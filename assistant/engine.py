@@ -98,6 +98,8 @@ class TurnResult:
     # Why a payment could not be prepared this turn (the tool's own Spanish
     # reason): the reply may not speak of a card or a payment then.
     payment_refusal: str = ''
+    # A payment asked for before it can be made, kept on the reply (pay_later.py).
+    pay_later: dict | None = None
     # The person said not to pay it: the reply says so in code's words and ends what is read (confirm.py).
     declined: bool = False
 
@@ -2027,6 +2029,8 @@ class Toolbelt:
         if self._pay_rails_offered():
             from . import pay_rails
             specs.append(pay_rails.notify_spec())
+            from . import pay_later
+            specs.append(pay_later.spec())
         if self.whatsapp_ready():
             from whatsapp_link import assistant_tool as whatsapp_tool
             specs.append(whatsapp_tool.spec())
@@ -2285,6 +2289,11 @@ class Toolbelt:
             if self.waiting_for_team or not self._pay_rails_offered():
                 return {'error': f'herramienta desconocida: {name}'}
             return pay_rails.notify(self, **args)
+        if name == 'remember_payment':
+            from . import pay_later
+            if self.waiting_for_team or not self._pay_rails_offered():
+                return {'error': f'herramienta desconocida: {name}'}
+            return pay_later.remember(self, **args)
         if name == 'note_first_use':
             from . import first_use
             if self.waiting_for_team:
@@ -2405,7 +2414,10 @@ class Toolbelt:
         # prepare_payment has no rail to an outside wallet: a USDT send is done on Enviar → Avanzado, so its card
         # stays (Leonardo, 2026-12-01: "cambiar confío por usdt" got the way and no card to it).
         outside = destination == 'send' and bool(_OUTSIDE_WALLET.search(getattr(self, 'last_user_message', '') or ''))
-        if as_card and destination in PREPARED_HERE and self.payments_ready() and not outside:
+        # Nor for a rail that is paid on that screen and not here (a CLABE, a Pix key): refusing its card left
+        # "toca la tarjeta de Enviar" with nothing under it (2026-12-17).
+        on_screen = destination == 'send' and self._pays_on_screen()
+        if as_card and destination in PREPARED_HERE and self.payments_ready() and not outside and not on_screen:
             # A payment or a send is prepared in this chat: a card to the screen is a way out of it.
             return {'ok': False, 'error': ('No dejes esa tarjeta: aquí mismo lo preparas con `prepare_payment` (que '
                                            'pegue el código o escriba a quién). Solo si pide abrir esa pantalla, '
@@ -2810,6 +2822,13 @@ class Toolbelt:
             answer = {**answer, 'tarjeta': 'Quedó la tarjeta de Verificación bajo tu respuesta: dile que la toque.'}
         return answer
 
+    def _pays_on_screen(self):
+        """This person has a rail that is ready and paid from Enviar, not from the chat."""
+        if not self._pay_rails_offered():
+            return False
+        from . import pay_rails
+        return pay_rails.any_on_screen(self.viewer, self)
+
     def _pay_rails_offered(self):
         """The rails' states and their waitlists: the person's own personal account."""
         viewer = self.viewer
@@ -3158,10 +3177,18 @@ class Toolbelt:
             # A refusal for too few dollars arrives re-raised as this (prepare wraps every rail refusal).
             self.result.payment_refusal = str(exc)
             self.result.declined = exc.code == 'declined'
+            if exc.code == 'on_screen':
+                from . import pay_rails
+                line = pay_rails.line_of_word_rail(rail, self.viewer, self)
+                if line:            # paused, or something of the person's is missing: that is the answer, not a screen
+                    self.result.payment_refusal = ''
+                    return {'ok': False, '_denied': True, 'motivo': line}
+                if conversation_home(self.viewer.request_meta):
+                    self.navigate('send', open_now=False)      # its card, under the reason
             return self._short_refusal(exc, {
                 'ok': False, 'motivo': str(exc),
                 '_denied': exc.code in ('no_code', 'several_codes', 'not_asked', 'cut_off', 'not_said',
-                                        'no_amount', 'no_saved_payee', 'declined')})
+                                        'no_amount', 'no_saved_payee', 'declined', 'on_screen')})
         except PaymentAccountError as exc:
             self.result.payment_refusal = str(exc)
             return self._short_refusal(exc, {'ok': False, 'motivo': str(exc)})
@@ -4396,6 +4423,8 @@ def run_turn(viewer: Viewer, history, *, first_name, account_label, country, ana
         _keep_card_count(belt, done)
         _keep_loose_promise(belt, done)
         _keep_show_me_promise(done)
+        from . import pay_later
+        pay_later.keep_pasted_code(belt, done)
         return done
     except AssistantUnavailable as exc:
         # Usage already spent (a search, an analysis) is still billed: the
@@ -4607,6 +4636,9 @@ def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, 
     if belt._pay_rails_offered() and not belt.waiting_for_team:
         from . import pay_rails
         system += pay_rails.section(viewer, belt)
+    if not belt.waiting_for_team:
+        from . import smart_account_note
+        system += smart_account_note.note(viewer, identity)
     if belt.waiting_for_team:
         system += WAITING_FOR_TEAM_NOTE
     system += getattr(belt, 'guide_note', '')

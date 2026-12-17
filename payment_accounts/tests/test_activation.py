@@ -597,13 +597,25 @@ class ActivationTests(TestCase):
         row.payment = self.fake_payment(self.owner, self.ctx, row)
         row.save(update_fields=['payment'])
         ProviderProfile.objects.update(status='closed')
-        for status in ['PENDING', 'SUBMITTED']:
-            row.payment.status = status
-            row.payment.save(update_fields=['status'])
-            self.assertEqual(activation.reconcile(row.pk).status, 'payment_pending')
+        row.payment.status = 'SUBMITTED'
+        row.payment.save(update_fields=['status'])
+        self.assertEqual(activation.reconcile(row.pk).status, 'payment_pending')
         row.payment.status = 'FAILED'
         row.payment.save(update_fields=['status'])
         self.assertEqual(activation.reconcile(row.pk).status, 'failed')
+
+    def test_a_refused_account_retires_its_unsigned_payment(self):
+        # Prepared, never signed, then refused: "Completar apertura" was shown for ever (2026-12-17).
+        self.open_accounts()
+        row = self.row('payment_pending')
+        row.payment = self.fake_payment(self.owner, self.ctx, row)
+        row.save(update_fields=['payment'])
+        FinancialAccount.objects.filter(country='COL').update(status='rejected')
+        with mock.patch('assistant.pay_later.step_done') as followed:
+            self.assertEqual(activation.reconcile(row.pk).status, 'failed')
+        followed.assert_called_once_with(self.owner.user_id, 'account')
+        row.payment.refresh_from_db()
+        self.assertEqual((row.payment.status, row.payment.error_message), ('FAILED', 'activation_account_refused'))
 
     def test_unready_unpaid_account_resyncs_without_new_activation_or_payment(self):
         self.open_accounts()

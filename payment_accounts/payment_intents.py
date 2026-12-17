@@ -983,7 +983,7 @@ def request_from_words(owner, user, texts, *, rail=None, recipient=None, amount_
             request = {'code': code, 'amount_usd': amount, 'meta': meta}
             source = 'pasted_code'
         elif rail not in word_rails():
-            raise _refuse('no_code', 'Ese medio de pago no se puede preparar desde el chat. Ábrelo en Pagar.')
+            raise _refuse('on_screen', 'Ese pago se hace desde Enviar, no desde este chat.')
         elif rail == intent_rails.VE_PAGOMOVIL:
             request = {'method_id': rail, 'amount_usd': amount, 'meta': meta,
                        **_saved_pagomovil_by_name(owner, messages, recipient)}

@@ -266,7 +266,7 @@ class PayRailStateTests(TestCase):
     def test_a_rail_waiting_for_the_account_has_no_waitlist(self):
         with self._live('open'):
             self.assertEqual(pay_rails.join(self._belt().viewer, 'pix_code'), 'other')
-            self.assertIn('depende de otro paso', pay_rails.notify(self._belt(), 'pix_code')['motivo'])
+            self.assertIn('le falta un paso de la persona', pay_rails.notify(self._belt(), 'pix_code')['motivo'])
         self.assertFalse(LocalRailWaitlistEntry.objects.exists())
 
     def test_the_scanner_names_the_missing_step(self):
