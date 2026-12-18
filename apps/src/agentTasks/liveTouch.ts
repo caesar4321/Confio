@@ -28,6 +28,12 @@ export const FINGER_AS_MOUSE = `(function () {
     // The store's screen is the canvas; the bar above it is ordinary buttons.
     if (!target || target.tagName !== 'CANVAS') { return; }
     event.preventDefault();   // or the same tap would arrive twice
+    // A finger whose lifting never arrived (the screen was redrawn under it) holds nothing any more.
+    if (held && event.touches) {
+      var still = false;
+      for (var i = 0; i < event.touches.length; i++) { still = still || event.touches[i].identifier === held.id; }
+      if (!still) { held = null; }
+    }
     if (held) { return; }
     var touch = event.changedTouches[0];
     held = { id: touch.identifier, target: target };

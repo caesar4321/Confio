@@ -68,12 +68,10 @@ def shows_screen(meta):
 
 
 def asked_from(meta):
-    """The country the request came from (its IP, as the edge says it), or '': where the person is now."""
-    try:
-        from security.geo import country_for_request
-        return str(country_for_request(meta) or '')[:2].upper()
-    except Exception:  # noqa: BLE001 - no hint is only no hint
-        return ''
+    """The country the request came from, as the edge says it, or '': where the person is now. Only what the
+    request carries: never a lookup, a start holds a lock everyone's starts wait on."""
+    from security.geo import normalize_country
+    return normalize_country((meta or {}).get('HTTP_CF_IPCOUNTRY')) or ''
 
 
 def documents_supported(meta):

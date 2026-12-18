@@ -42,6 +42,19 @@ it('a second finger neither moves nor drops what the first one holds', () => {
   expect(sent[2]).toBe('mouseup 12,22 0');
 });
 
+it('a finger whose lifting never arrived does not hold the screen for good', () => {
+  const { sent, on } = page();
+  const canvas = { tagName: 'CANVAS', dispatchEvent: (e: any) => sent.push(e.type) };
+  const start = (id: number, touches: number[]) => on.touchstart({ composedPath: () => [canvas], preventDefault: jest.fn(),
+    touches: touches.map((identifier) => ({ identifier })),
+    changedTouches: [{ identifier: id, clientX: 1, clientY: 1, screenX: 1, screenY: 1 }] });
+  start(1, [1]);
+  start(2, [1, 2]);   // the first is still down: the second is not the mouse
+  expect(sent).toEqual(['mousemove', 'mousedown']);
+  start(3, [3]);      // the first is gone without a touchend
+  expect(sent).toEqual(['mousemove', 'mousedown', 'mousemove', 'mousedown']);
+});
+
 it('the bar above the screen keeps its own taps, and the script is installed once', () => {
   const { sent, touch, run, on } = page();
   expect(touch('touchstart', 1, 5, 5, { tagName: 'BUTTON' })).not.toHaveBeenCalled();

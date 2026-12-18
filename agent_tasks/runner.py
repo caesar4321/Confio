@@ -397,7 +397,10 @@ class Step:
         """As many steps as fit in one guarded connection: between two
         connections nobody checks what a page goes on to load."""
         task = self.task
-        browser.prefer_language(_language(task))
+        try:
+            browser.prefer_language(_language(task))
+        except CdpError:
+            pass   # a store in its own language is still a store; a dead connection fails on what comes next
         # While shopping, only reading the store. In its sign-in and checkout, the store's own
         # pages and its payment house, whatever they send.
         browser.guard_documents(lambda url, method: (

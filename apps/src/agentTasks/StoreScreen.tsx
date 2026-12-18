@@ -91,6 +91,8 @@ export function StoreScreen({ taskId, site, message, sending, error, onDone, onC
               onShouldStartLoadWithRequest={(request) => (request.isTopFrame === false
                 ? allowedSubframe(request.url) : allowedInLiveView(request.url, view.host))}
               injectedJavaScript={FINGER_AS_MOUSE}
+              // iOS installs that script only in a page that may post messages; none is read.
+              onMessage={() => undefined}
               scrollEnabled={false}
               setSupportMultipleWindows={false}
               javaScriptCanOpenWindowsAutomatically={false}

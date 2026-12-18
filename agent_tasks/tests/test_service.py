@@ -40,9 +40,14 @@ class StartTests(ServiceBase):
             self.assertEqual(AgentTask.objects.get(pk=task.pk).shows_screen, said == '1')
 
     def test_a_start_keeps_the_country_it_was_asked_from(self):
-        for meta, kept in (({'HTTP_CF_IPCOUNTRY': 'pe'}, 'PE'), ({'HTTP_CF_IPCOUNTRY': 'XX'}, ''), ({}, '')):
+        # An address the edge could not place is never looked up: everyone's starts wait on this one.
+        lookup = self.patch('security.geo.get_country_for_ip')
+        for meta, kept in (({'HTTP_CF_IPCOUNTRY': 'pe'}, 'PE'), ({}, ''),
+                           ({'HTTP_CF_IPCOUNTRY': 'XX', 'REMOTE_ADDR': '8.8.8.8'}, ''),
+                           ({'HTTP_CF_IPCOUNTRY': 'T1', 'HTTP_X_FORWARDED_FOR': '8.8.8.8'}, '')):
             task = self.start(meta={**BUILD, **meta})
             self.assertEqual(AgentTask.objects.get(pk=task.pk).from_country, kept)
+        lookup.assert_not_called()
 
     def test_anyone_with_the_build_may_start(self):
         task = self.start()
