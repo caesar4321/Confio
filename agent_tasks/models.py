@@ -18,6 +18,9 @@ class AgentProfile(models.Model):
     site = models.CharField(max_length=253)
     provider = models.CharField(max_length=32)
     external_id = models.CharField(max_length=128)
+    # The country its browser was opened from when it was made ('' for one made before this was kept). A store
+    # keeps the country of a first visit in its cookies: see runner's stale profile.
+    country = models.CharField(max_length=2, blank=True, default='', db_default='')
     created_at = models.DateTimeField(auto_now_add=True)
     last_used_at = models.DateTimeField(auto_now=True)
 

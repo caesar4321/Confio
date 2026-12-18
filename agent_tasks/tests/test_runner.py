@@ -104,6 +104,44 @@ class LoopTests(StepBase):
         self.browser.goto.assert_called_once_with(f'https://{SITE}/')
         self.decide.assert_not_called()
 
+    def test_a_many_country_store_is_started_afresh_from_where_the_person_is(self):
+        opened = lambda: browsers.Session('s-x', 'wss://b', timezone.now() + timedelta(minutes=20))
+        queued = lambda **over: self.make_task(**{**dict(site='temu.com', country='', from_country='PE',
+                                                         state='queued', session_id='', connect_url='',
+                                                         session_expires_at=None), **over})
+        ours = lambda site='temu.com': AgentProfile.objects.get(user=self.user, site=site)
+        self.vendor.open.side_effect = lambda **kw: opened()
+        # Made before its country was kept, or from another country: the store would go on showing that one.
+        for was, made in (('', 'new-1'), ('CA', 'new-2')):
+            AgentProfile.objects.filter(user=self.user).delete()
+            AgentProfile.objects.create(user=self.user, site='temu.com', provider='fake', external_id='old', country=was)
+            self.vendor.create_profile.return_value = made
+            self.vendor.delete_profile.reset_mock()
+            task = self.step(queued())
+            self.vendor.delete_profile.assert_called_once_with('old')
+            self.assertEqual((ours().external_id, ours().country), (made, 'PE'))
+            self.assertEqual(self.vendor.open.call_args.kwargs['profile_id'], made)
+            AgentTask.objects.filter(pk=task.pk).delete()
+        # From the same country it is kept, with whatever sign-in it holds.
+        self.vendor.delete_profile.reset_mock()
+        task = self.step(queued())
+        self.vendor.delete_profile.assert_not_called()
+        self.assertEqual(ours().external_id, 'new-2')
+        AgentTask.objects.filter(pk=task.pk).delete()
+        # The vendor not answering: the old one still opens the store.
+        self.vendor.delete_profile.side_effect = browsers.BrowserUnavailable('down')
+        task = self.step(queued(from_country='MX'))
+        self.assertEqual((ours().external_id, ours().country), ('new-2', 'PE'))
+        self.assertEqual(self.vendor.open.call_args.kwargs['profile_id'], 'new-2')
+        AgentTask.objects.filter(pk=task.pk).delete()
+        self.vendor.delete_profile.side_effect = None
+        # A store of one country is the same store from anywhere: its profile is never thrown away.
+        self.vendor.delete_profile.reset_mock()
+        AgentProfile.objects.create(user=self.user, site=SITE, provider='fake', external_id='own', country='')
+        self.step(queued(site=SITE, country='BR'))
+        self.vendor.delete_profile.assert_not_called()
+        self.assertEqual(ours(SITE).external_id, 'own')
+
     def test_a_countryless_store_uses_the_persons_country_for_the_proxy_only(self):
         self.vendor.create_profile.return_value = 'profile-temu'
         self.vendor.open.return_value = browsers.Session('s-temu', 'wss://b', timezone.now() + timedelta(minutes=20))

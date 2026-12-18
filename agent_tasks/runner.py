@@ -369,23 +369,35 @@ class Step:
         task = self.task
         vendor = browsers.provider()
         profile = AgentProfile.objects.filter(user=task.user, site=task.site, provider=vendor.name).first()
+        document = getattr(task, 'kind', 'buy') == 'document'
+        where = _proxy_country(task)
+        # A store that sells in many countries from one address keeps, in its cookies, the country of the first
+        # visit: a profile made from another country (or before this was kept) would go on showing that one's
+        # goods and prices, wherever the person is now. Such a store is started afresh from where they are; a
+        # sign-in the person saved is typed again by the agent, one made by hand is asked again.
+        if (profile is not None and not document and not task.country and where and profile.country != where):
+            try:
+                vendor.delete_profile(profile.external_id)
+                profile.delete()
+                profile = None
+            except browsers.BrowserUnavailable:
+                pass   # the old one still opens the store
         if profile is None:
             external = vendor.create_profile()
             try:
                 with transaction.atomic():
                     profile = AgentProfile.objects.create(user=task.user, site=task.site, provider=vendor.name,
-                                                          external_id=external)
+                                                          external_id=external, country=where)
             except IntegrityError:
                 vendor.delete_profile(external)
                 profile = AgentProfile.objects.get(user=task.user, site=task.site, provider=vendor.name)
         profile.save(update_fields=['last_used_at'])
         # A booking may be paid by Pago Móvil on its own tab (pagomovil.keeps_session): a longer session.
-        document = getattr(task, 'kind', 'buy') == 'document'
         seconds = conf.get('AGENT_TASKS_RESERVE_SESSION_SECONDS' if getattr(task, 'kind', 'buy') == 'reserve'
                            else 'AGENT_TASKS_SESSION_SECONDS')
         # On a state's site a CAPTCHA is the person's own, in the live view: never solved for her; and her sign-in
         # there lives only as long as this session, never kept in the profile (documents.py).
-        session = vendor.open(profile_id=profile.external_id, country=_proxy_country(task), seconds=seconds,
+        session = vendor.open(profile_id=profile.external_id, country=where, seconds=seconds,
                               solve_captchas=not document, persist=not document)
         try:
             # A document's session is remembered for its downloads' purge (documents.purge), however it ends.
