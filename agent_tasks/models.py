@@ -65,6 +65,9 @@ class AgentTask(models.Model):
     site = models.CharField(max_length=253)
     country = models.CharField(max_length=2)  # where the store sells: its payment rail (countries.py)
     app_version = models.CharField(max_length=20, blank=True, default='')  # the build that started it
+    # Where the person was when they asked (the request's country, service.start): a store that does not say its
+    # own country is opened from there, where it would deliver. '' when unknown. db_default as shows_screen's.
+    from_country = models.CharField(max_length=2, blank=True, default='', db_default='')
 
     # That build can show the store's screen (service.shows_screen): a CAPTCHA is handed over only then.
     # db_default so tasks written by pre-deploy code still save.

@@ -39,6 +39,11 @@ class StartTests(ServiceBase):
             task = self.start(meta={**BUILD, 'HTTP_X_CONFIO_STORE_SCREEN': said})
             self.assertEqual(AgentTask.objects.get(pk=task.pk).shows_screen, said == '1')
 
+    def test_a_start_keeps_the_country_it_was_asked_from(self):
+        for meta, kept in (({'HTTP_CF_IPCOUNTRY': 'pe'}, 'PE'), ({'HTTP_CF_IPCOUNTRY': 'XX'}, ''), ({}, '')):
+            task = self.start(meta={**BUILD, **meta})
+            self.assertEqual(AgentTask.objects.get(pk=task.pk).from_country, kept)
+
     def test_anyone_with_the_build_may_start(self):
         task = self.start()
         self.assertEqual((task.state, task.site, task.goal), ('queued', SITE, 'compra um cabo usb c'))

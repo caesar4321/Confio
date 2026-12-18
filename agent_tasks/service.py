@@ -67,6 +67,15 @@ def shows_screen(meta):
     return str((meta or {}).get(conf.get('AGENT_TASKS_SCREEN_HEADER')) or '') == '1'
 
 
+def asked_from(meta):
+    """The country the request came from (its IP, as the edge says it), or '': where the person is now."""
+    try:
+        from security.geo import country_for_request
+        return str(country_for_request(meta) or '')[:2].upper()
+    except Exception:  # noqa: BLE001 - no hint is only no hint
+        return ''
+
+
 def documents_supported(meta):
     """This build shows the screen (her CAPTCHA and sign-in) and opens a document's card."""
     return (build_supported(meta) and shows_screen(meta)
@@ -253,6 +262,7 @@ def start(account, user, *, goal, site, meta=None, kind='buy', first_page='', ch
             earlier = list(mine.filter(pk__in=earlier, state='cancelled', reason='replaced', updated_at=now)
                            .values_list('pk', flat=True))
             task = AgentTask.objects.create(account=account, user=user, goal=goal, site=store, country=country,
+                                            from_country=asked_from(meta),
                                             app_version=str((meta or {}).get('HTTP_X_CONFIO_VERSION') or '')[:20],
                                             shows_screen=shows_screen(meta), kind=kind, pending_url=first_page,
                                             history=([{'did': runner.CHOSEN, 'result': str(chosen)[:120]}]

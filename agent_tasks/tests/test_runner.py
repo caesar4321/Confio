@@ -119,6 +119,13 @@ class LoopTests(StepBase):
             self.assertEqual(runner._proxy_country(SimpleNamespace(country='', user=self.user)), '')
         with mock.patch('ramps.rail_country.primary_rail_country', return_value='XX'):
             self.assertEqual(runner._proxy_country(SimpleNamespace(country='', user=self.user)), '')
+        # Where they asked from comes before the country of their rails; the store's own before both.
+        with mock.patch('ramps.rail_country.primary_rail_country', return_value='PY'):
+            ask = lambda **kw: runner._proxy_country(SimpleNamespace(user=self.user, **kw))
+            self.assertEqual(ask(country='', from_country='PE'), 'PE')
+            self.assertEqual(ask(country='MX', from_country='PE'), 'MX')
+            self.assertEqual(ask(country='', from_country=''), 'PY')
+            self.assertEqual(ask(country='', from_country='XX'), 'PY')
 
     def test_a_step_that_comes_after_ten_minutes_never_opens_the_browser(self):
         task = self.make_task(state='queued', provider='', session_id='', connect_url='', session_expires_at=None)

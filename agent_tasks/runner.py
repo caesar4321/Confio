@@ -224,9 +224,11 @@ def run_step(task_id, turn=None):
 
 
 def _proxy_country(task):
-    """The country for the browser's geo proxy: the store's own country, else the person's (so a .com
-    store still sees their region and currency, without binding task.country to a payment rail)."""
-    code = str(task.country or '').strip().upper()
+    """The country for the browser's geo proxy: the store's own country, else where the person was when
+    they asked (a .com store shows what it sells and delivers there), else the person's own (so the store
+    still sees a region and currency, without binding task.country to a payment rail)."""
+    code = (str(task.country or '').strip().upper()
+            or str(getattr(task, 'from_country', '') or '').strip().upper())
     if getattr(task, 'kind', 'buy') == 'document':
         from . import sites
         code = sites.state_country(task.site).upper()   # a state's site from its own country (many refuse others)
