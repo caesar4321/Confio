@@ -21,6 +21,7 @@ import random
 import re
 import time
 from datetime import datetime, timedelta, timezone as dt_timezone
+from types import SimpleNamespace
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.core.cache import cache
@@ -49,6 +50,8 @@ TITLES = {'en': 'Your day · Confío IA', 'pt': 'Seu dia · Confío IA'}
 LANGUAGE_NAMES = {'pt': 'português', 'en': 'English'}
 PUSH_TYPE = 'assistant_daily'
 
+TEAM_CHARS = 900   # a team message in the brief: whole, not the 240 of a reply
+
 INSTRUCTIONS = (
     'Eres Confío IA, el asistente de la persona. Cada mañana le cuentas su día como lo haría un amigo cercano que '
     'la conoce: primero lo que pasó desde ayer que todavía importa, después lo que viene hoy y mañana. Hablas de tú, '
@@ -76,6 +79,9 @@ INSTRUCTIONS = (
     'y no lo cuentes como pendiente. Un movimiento con "estado" completado (una recarga, un retiro o un envío por '
     'Pago Móvil) ya se pagó: su fecha es cuando la hizo, y ese "estado" vale más que cualquier respuesta anterior '
     'sobre esa orden; nunca digas que falta reenviarla ni que alguien le avisará. '
+    'Una respuesta con "del_equipo" la escribió el equipo de Confío: vale más que las respuestas de Confío IA de '
+    'antes de su hora y que "ultimo_resumen" sobre lo mismo; nunca la contradigas ni la pongas en duda con lo que '
+    'esas decían. Solo un movimiento de "lo_que_hizo" posterior a ella vale más. '
     'Nunca digas que el equipo de Confío hará algo o le escribirá. '
     'Nunca repitas lo que ya dijo "ultimo_resumen" si no hay nada nuevo. '
     '"casos_abiertos" son los reclamos que Confío IA sigue por ella con la atención al cliente de una empresa: si '
@@ -388,6 +394,7 @@ def _thread_words(user, now, local, sender_type, limit, chars, since=None, stamp
     narrows the window further; `stamps`, a list, gets each kept word's time (oldest first)."""
     from inbox.models import SupportMessage
     from whatsapp_link import service
+    from .context import is_team
     start = now - timedelta(days=CONTEXT_DAYS)
     if since is not None and since > start:
         start = since
@@ -398,15 +405,24 @@ def _thread_words(user, now, local, sender_type, limit, chars, since=None, stamp
             # What carried WhatsApp, Gmail or web text is not Confío IA's own words: it stays out (and so needs no
             # mark that a disconnect would erase it by).
             .exclude(metadata__has_any_keys=THIRD_PARTY_MARKS).order_by('-created_at')
-            .values_list('body', 'created_at')[:limit * 4])
+            .values_list('body', 'created_at', 'metadata', 'sender_user_id')[:limit * 4])
     words = []
-    for body, at in rows:
-        said = _no_long_numbers(service._shown(service._no_codes(service._shown(body, 1200)), chars))
+    for body, at, metadata, sender_user_id in rows:
+        team = is_team(SimpleNamespace(sender_type=sender_type, metadata=metadata, sender_user_id=sender_user_id))
+        # The team's message whole: cut at 240, Joseph's «your 110 BRL payment was bounced back» fell off its end.
+        said = _no_long_numbers(service._shown(service._no_codes(service._shown(body, 1200)),
+                                               max(chars, TEAM_CHARS) if team else chars))
         # A person's words that read as a code stay out. Confío IA's own replies are not a code someone sent: nearly
         # every one has «confirma», «verifica» or «clave» and a number (BEP20, C2P, US$1), and dropping them made
         # «Tu día» call answered questions unanswered (Pedro, Famaya 2026-12-10).
         if said and (sender_type == 'AGENT' or not service._reads_as_code(said)):
-            words.append({'cuando': _ago(at, local), 'hora': _clock(at, local), 'texto': said})
+            word = {'cuando': _ago(at, local), 'hora': _clock(at, local), 'texto': said}
+            # What the team wrote (a person on the team or a notice, not Confío IA's own reply) says so. Unmarked, the
+            # brief mixed it with older replies and told Joseph to ask whether a payment the team said was sent back
+            # would be returned (2026-12-17).
+            if team:
+                word['del_equipo'] = True
+            words.append(word)
             if stamps is not None:
                 stamps.append(at)
             if len(words) >= limit:
