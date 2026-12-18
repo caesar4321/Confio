@@ -395,7 +395,14 @@ def resume(account, user, task_id, view=None):
         runner.end(task, 'stopped', 'person_timeout', only={'state': 'needs_person'})
         raise TaskRefused('not_open')
     shown = {'shown_target': viewed_target(task, view)} if view else {}
-    history = [*(task.history or []), {'did': runner.RESUMED, 'result': 'they say it is done'}]
+    _go_on(task, 'they say it is done', **shown)
+    task.refresh_from_db()
+    return task
+
+
+def _go_on(task, said, **shown):
+    """The person's turn at the store's screen is over: the agent reads that page and goes on."""
+    history = [*(task.history or []), {'did': runner.RESUMED, 'result': said}]
     with transaction.atomic():
         if not AgentTask.objects.filter(pk=task.pk, state='needs_person', steps=task.steps).update(
                 # Reporting a paid Venezuelan order goes on in the browser, never back to the payment.
@@ -406,8 +413,36 @@ def resume(account, user, task_id, view=None):
                 history=history[-runner.HISTORY_KEPT:], updated_at=timezone.now(), **shown):
             raise TaskRefused('not_open')
         runner.kick(task.pk)
-    task.refresh_from_db()
-    return task
+
+
+def captcha_passed(task_pk, turn):
+    """Look at the store's screen while a CAPTCHA is the person's: once the page it was asked on has been left for
+    another of the store's, the agent goes on as if they had said "Ya está" (a build that shows no such button
+    after the puzzle, or a person who does not see it, would wait the whole turn out). Only the address is
+    compared, a fact: a CAPTCHA laid over a page that stays is still ended by their own "Ya está"."""
+    task = AgentTask.objects.filter(pk=task_pk).first()
+    if (task is None or task.state != 'needs_person' or task.reason != 'captcha' or task.steps != turn
+            or not task.session_id or not task.wait_until
+            or task.wait_until <= timezone.now() + timedelta(seconds=runner.WATCH_SECONDS)):
+        return False
+    asked = (task.order or {}).get('captcha_page')
+    if not asked:
+        return False
+    try:
+        _url, showing, target = browsers.provider(task.provider).live_view(
+            task.session_id, seconds=LIVE_VIEW_MIN_SECONDS)
+    except browsers.BrowserUnavailable:
+        showing, target = '', ''
+    # The tab they are looking at, when they opened one: that is the one read afterwards.
+    same_tab = not task.shown_target or target[:64] == task.shown_target
+    if showing and same_tab and runner.address(showing) != asked and sites.within(showing, task.site, house=True):
+        try:
+            _go_on(task, 'the page that asked is left')
+            return True
+        except TaskRefused:
+            return False   # answered meanwhile
+    runner.watch(task.pk, turn)
+    return False
 
 
 def _end_wait(task):

@@ -453,10 +453,15 @@ class HandOverTests(StepBase):
         task = self.step(task, snap())
         self.assertEqual((task.state, task.history[-1]['did']), ('working', runner.CAPTCHA))
         self.assertFalse(any('person' in str(call.args[2]) for call in self.post.call_args_list))
+        watch = self.patch('agent_tasks.runner.watch')
         for _ in range(runner.CAPTCHA_LOOKS - 1):
             task = self.step(task, snap(captcha=True))
         self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
         self.assertIn('comprobar que eres una persona', self.post.call_args.args[1])
+        # The page it was asked on is kept and looked at: left for another, the agent goes on by itself.
+        self.assertEqual(task.order['captcha_page'], runner.address(snap(captcha=True).url))
+        self.assertTrue(task.order['captcha_page'].startswith('https://'))
+        watch.assert_called_once_with(task.pk, task.steps)
         # They passed it: the agent goes on from that page.
         self.assertEqual(service.resume(self.account, self.user, task.internal_id).state, 'working')
 
@@ -524,7 +529,7 @@ class HandOverTests(StepBase):
         self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
         self.assertEqual(task.counts['asked_captcha'], 1)
         self.assertEqual(task.order, {'item': 'x', 'approved': None, 'allowed_step': None, 'request_approved': None,
-                                      'cap': None, 'held': True})
+                                      'cap': None, 'held': True, 'captcha_page': 'https://www.mercadolivre.com.br/'})
 
     def test_a_captcha_that_passed_does_not_count_for_the_next_one(self):
         for screen, most in ((True, runner.CAPTCHA_LOOKS), (False, runner.CAPTCHA_LOOKS_NO_SCREEN)):

@@ -287,6 +287,41 @@ class PersonsTurnTests(ServiceBase):
         task = self.waiting(checkout_at=timezone.now(), phase='ordered', reason='captcha')
         self.assertEqual(service.resume(self.account, self.user, task.internal_id).state, 'working')
 
+    def test_a_captcha_page_that_was_left_goes_on_without_their_word(self):
+        asked = 'https://www.' + SITE + '/verify.html'
+        task = self.waiting(reason='captcha', order={'held': True, 'captcha_page': asked}, steps=4)
+        watch = self.patch('agent_tasks.runner.watch')
+        look = lambda url, tab='t': setattr(self.vendor.live_view, 'return_value', ('https://live.invalid/x', url, tab))
+        # Still on it (whatever follows its path), on another site, or the vendor not answering: looked at again.
+        for showing in (asked + '?again=1', 'https://evil.com/'):
+            look(showing)
+            self.assertFalse(service.captcha_passed(task.pk, 4))
+        self.vendor.live_view.side_effect = service.browsers.BrowserUnavailable('down')
+        self.assertFalse(service.captcha_passed(task.pk, 4))
+        self.vendor.live_view.side_effect = None
+        self.assertEqual(watch.call_count, 3)
+        self.assertEqual(AgentTask.objects.get(pk=task.pk).state, 'needs_person')
+        # Another tab than the one they are looking at is not theirs to go on from.
+        AgentTask.objects.filter(pk=task.pk).update(shown_target='t')
+        look('https://www.' + SITE + '/home', tab='other')
+        self.assertFalse(service.captcha_passed(task.pk, 4))
+        # An older look, after the task moved on, does nothing and asks for no other.
+        self.assertFalse(service.captcha_passed(task.pk, 3))
+        self.assertEqual(watch.call_count, 4)
+        self.kick.reset_mock()
+        look('https://www.' + SITE + '/home')
+        self.assertTrue(service.captcha_passed(task.pk, 4))
+        task.refresh_from_db()
+        self.assertEqual((task.state, task.reason, task.wait_until), ('working', '', None))
+        self.assertEqual(task.history[-1]['did'], runner.RESUMED)
+        self.kick.assert_called_once_with(task.pk)
+        self.assertEqual(watch.call_count, 4)
+        # Any other turn of theirs is never ended this way.
+        AgentTask.objects.filter(pk=task.pk).update(state='needs_person', reason='approve',
+                                                    wait_until=timezone.now() + timedelta(minutes=4))
+        self.assertFalse(service.captcha_passed(task.pk, 4))
+        self.assertEqual(AgentTask.objects.get(pk=task.pk).state, 'needs_person')
+
     def test_a_captcha_on_the_stores_payment_house_is_shown_before_the_order(self):
         task = self.waiting(reason='captcha')
         self.vendor.live_view.return_value = ('https://live.invalid/x', 'https://www.mercadopago.com.br/checkout/v1', 't')

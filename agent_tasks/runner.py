@@ -60,6 +60,8 @@ BACK_TO_AGENT = frozenset({'login', 'captcha', 'step', 'gov_login'})
 # agent: it stops and says so. A build that cannot show the screen has only the looks: more of them.
 CAPTCHA, CAPTCHA_LOOKS, CAPTCHA_WAIT_SECONDS, MAX_CAPTCHA_ASKS = 'captcha', 3, 6, 3
 CAPTCHA_LOOKS_NO_SCREEN = 8
+# While a CAPTCHA is the person's: how often the page is looked at, to go on by itself once they are past it.
+WATCH_SECONDS = 4
 # Products shown in the chat for the person to pick one.
 CHOSEN, MAX_OPTIONS = 'the person chose', 5
 UNREAD = 'the payment was not read'
@@ -88,6 +90,24 @@ def kick(task_id, countdown=0):
                              expires=countdown + 300)
         except Exception:  # noqa: BLE001 - the sweep picks it up
             logger.exception('agent task step was not queued')
+    transaction.on_commit(send)
+
+
+def address(url):
+    """A page's address without what follows its path: what changes when a page is left for another."""
+    parts = urlsplit(str(url or '').strip())
+    return f'{parts.scheme}://{parts.netloc}{parts.path}'[:300] if parts.scheme and parts.netloc else ''
+
+
+def watch(task_id, turn, countdown=WATCH_SECONDS):
+    """Look, in a moment, whether the page a CAPTCHA was asked on has been left (service.captcha_passed)."""
+    def send():
+        from .tasks import watch as look
+        try:
+            look.apply_async(args=[task_id, turn], countdown=countdown, queue=conf.get('AGENT_TASKS_QUEUE'),
+                             expires=countdown + 60)
+        except Exception:  # noqa: BLE001 - their own "Ya está" still goes on
+            logger.exception('agent task watch was not queued')
     transaction.on_commit(send)
 
 
@@ -606,14 +626,17 @@ class Step:
         # paid order's report, whose money is at the store (pagomovil._submit checks payee, amount, item and address).
         # Their yes to type their own details on this site (reserve.fill_guest) stays too: it presses nothing, and a
         # form with its CAPTCHA on it would ask for one and the other in turns.
-        order = {**(task.order or {}), 'held': True}
+        # Where it was asked: once that page is left, the agent goes on without waiting for "Ya está".
+        order = {**(task.order or {}), 'held': True, 'captcha_page': address(self.seen_url)}
         guest = (order.get('request_approved') or {}).get('kind') == 'guest'
         order.update({key: None for key in ('approved', 'allowed_step', 'request_approved', 'cap')
                       if order.get(key) and not (guest and key == 'request_approved')})
         counts = operate.counted(task, 'asked_captcha')
         if denied:
             counts['asked_denied'] = 1
-        return self.hand_over('captcha', counts=counts, order=order)
+        self.hand_over('captcha', counts=counts, order=order)
+        if self.task.state == 'needs_person' and order['captcha_page']:
+            watch(self.task.pk, self.task.steps)
 
     def hand_checkout(self, kind='checkout', body=None):
         from . import service
