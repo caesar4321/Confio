@@ -11,6 +11,9 @@ same quotes the app's screens ask for, from the same code:
     payment_accounts.local_money.deposit_estimate, the price a received deposit
     is converted at. A withdrawal from it is priced per destination account,
     which the app asks for first, so it is not quoted here.
+  - Pago Móvil in bolívares (Recibir → Pago Móvil; VEXPay), top-ups only:
+    ramps.vexpay_topup.quote, the screen's own quote. "Tengo 200.000 bolívares,
+    ¿cuánto recibiré?" got no figure until 2026-12-18 (Víctor).
 
 Nothing is created or reserved: these are estimates, and the provider's figure
 changes by the minute. The app still shows the exact amount before confirming.
@@ -31,7 +34,7 @@ SPEC = {
         'Úsala cuando pregunte a cuánto le cambian, cuánto le cobran o cuánto le llega por recargar o retirar '
         'un monto; si no dijo el monto, pregúntalo antes de llamarla. direction: "recargar" o "retirar". amount: en una recarga, en su moneda local; en un retiro, '
         'en dólares. llegar_usd: solo en una recarga en la que pide cuánto tiene que pagar para que le lleguen X '
-        'dólares ("¿cuántos pesos para tener 200 dólares?"): X, con amount null; si no, null. currency: código ISO de la moneda local (BOB, BRL, COP…); null = la de su país. method: el '
+        'dólares ("¿cuántos pesos para tener 200 dólares?"): X, con amount null; si no, null. currency: código ISO de la moneda local (BOB, BRL, COP, VES…); null = la de su país. method: el '
         'medio que nombró ("Pix", "PSE", "Nequi", "transferencia"…), o null.'
     ),
     'parameters': {
@@ -271,6 +274,100 @@ def _koywe(viewer, direction, amount, code, wanted):
     if paid > 0 and received > 0:
         effective = paid / received if top_up else received / paid
         out['cambio_final_con_todo_incluido'] = _rate(effective, code)
+    return out
+
+
+VES_TOPUP = 'Pago Móvil (Recibir → Pago Móvil)'
+# The Pago Móvil screen asks for dollars and shows the bolívares: the chat says which dollar amount to type.
+VES_SCREEN_NOTE = ('La pantalla de Pago Móvil pide el monto en dólares: dile que escriba ahí "monto_en_la_app" y la app '
+                   'le muestra los bolívares exactos a pagar.')
+
+
+def _ve_gate(viewer):
+    """The refusal the Pago Móvil screen (ve_pagomovil_schema._preflight, the app's build) would give, or None."""
+    from ramps import ve_pagomovil
+    from security.minors import minor_refusal
+    if viewer.account_type != 'personal' or viewer.is_employee:
+        return 'Pago Móvil solo está disponible para cuentas personales.'
+    if not ve_pagomovil.enabled(ve_pagomovil.TOPUP):
+        return 'Las recargas en bolívares no están disponibles por ahora.'
+    if viewer.user is not None and minor_refusal(viewer.user):
+        return minor_refusal(viewer.user)
+    if not ve_pagomovil.client_supports(ve_pagomovil.TOPUP, viewer.request_meta or {}):
+        return ('Su versión de la app todavía no muestra la recarga con Pago Móvil: que actualice Confío desde la '
+                'tienda y la encuentra en Recibir → Pago Móvil.')
+    return None
+
+
+def _ves_per_dollar(viewer):
+    """The bolívares the screen asks per dollar now (VEXPay's quote with the screen's cushion), once per turn."""
+    from ramps.vexpay_topup import PAGO_MOVIL_CUSHION, _client
+    memo = getattr(viewer, '_ves_per_dollar', None)
+    if memo:
+        return memo
+    probe = _client().quote_usd(Decimal('100'))
+    rate = Decimal(str(probe['vesAmount'])) / 100 * PAGO_MOVIL_CUSHION
+    if rate <= 0:
+        raise ValueError('no rate')
+    try:
+        viewer._ves_per_dollar = rate
+    except Exception:  # noqa: BLE001 - asked again next time
+        pass
+    return rate
+
+
+def _vexpay(viewer, ves=None, usd=None):
+    """A Pago Móvil top-up priced by the screen's own quote (ramps.vexpay_topup.quote, asked in dollars): of `usd`
+    dollars, the amount typed on the screen, or of `ves` bolívares, turned into the dollars to type at the quote's
+    rate and never asking more bolívares than she has."""
+    from ramps import ve_pagomovil, vexpay
+    from ramps.vexpay_topup import _client, quote
+    from security.identity_status import is_identity_verified
+
+    refusal = _ve_gate(viewer)
+    if refusal:
+        return {'via': VES_TOPUP, 'disponible': False, 'motivo': refusal}
+    try:
+        if not vexpay.fee_terms(_client()).get('payout_available'):
+            # vexpay_topup.create refuses then: no quote that could not be paid.
+            return {'via': VES_TOPUP, 'disponible': False,
+                    'motivo': 'Las recargas en bolívares no están disponibles por ahora.'}
+        if usd is None:
+            usd = (Decimal(ves) / _ves_per_dollar(viewer)).quantize(Decimal('0.01'), rounding=ROUND_DOWN)
+        maximum = ve_pagomovil.optional_limit('VE_PAGOMOVIL_TOPUP_MAX_USD')
+        if maximum is not None and usd > maximum:
+            return {'via': VES_TOPUP, 'disponible': False,
+                    'motivo': f'El monto supera el máximo por recarga con Pago Móvil ({_usd(maximum)}).'}
+        terms = quote(usd)
+        if ves is not None and Decimal(terms['ves_amount']) > Decimal(ves):
+            # The rate moved between the two asks: once more, scaled under her bolívares.
+            usd = (usd * Decimal(ves) / Decimal(terms['ves_amount'])).quantize(Decimal('0.01'), rounding=ROUND_DOWN)
+            terms = quote(usd)
+    except ve_pagomovil.BelowMinimumError as exc:
+        motivo = str(exc)
+        try:
+            minimum = Decimal(re.search(r'\$([0-9]+(?:\.[0-9]+)?)', motivo).group(1))
+            motivo += f' Son unos {_local(_round_up(minimum * _ves_per_dollar(viewer)), "VES")}.'
+        except Exception:  # noqa: BLE001 - the dollar minimum alone
+            pass
+        return {'via': VES_TOPUP, 'disponible': False, 'motivo': motivo}
+    except ve_pagomovil.VePagoMovilError as exc:
+        return {'via': VES_TOPUP, 'disponible': False, 'motivo': str(exc)}
+    except Exception:  # noqa: BLE001 - provider down or an odd payload
+        logger.warning('Confio Assistant: Pago Móvil quote failed', exc_info=True)
+        return {'via': VES_TOPUP, 'disponible': False, 'motivo': UNAVAILABLE}
+    paid, received = Decimal(terms['ves_amount']), Decimal(terms['estimated_usdt'])
+    out = {'via': VES_TOPUP, 'disponible': True, 'medio': 'Pago Móvil', 'monto_en_la_app': _usd(usd),
+           'pagas': _local(paid, 'VES'), 'recibes_en_tu_saldo': _usd(received, down=True), '_recibe': received,
+           'comision_del_proveedor': _usd(terms['processor_fee_usd']), 'nota_pantalla': VES_SCREEN_NOTE}
+    if terms.get('rate'):
+        out['tipo_de_cambio_del_proveedor'] = _rate(terms['rate'], 'VES')
+    if Decimal(terms['confio_fee_usd']) > 0:
+        out['comision_de_confio'] = _usd(terms['confio_fee_usd'])
+    if paid > 0 and received > 0:
+        out['cambio_final_con_todo_incluido'] = _rate(paid / received, 'VES')
+    if viewer.user is not None and not is_identity_verified(viewer.user):
+        out['antes_de_recargar'] = 'Para crear la recarga primero tiene que verificar su identidad.'
     return out
 
 
@@ -543,6 +640,8 @@ def _target_data(viewer, target, code, method):
         own = _solve(lambda paid: _local_account(viewer, paid, code), target, rate)
         if own:
             quotes.append(own)
+    if code == 'VES':
+        quotes.append(_solve(lambda paid: _vexpay(viewer, paid), target, rate))
     koywe = _solve(lambda paid: _koywe(viewer, 'recargar', paid, code, method), target, rate)
     if koywe:
         quotes.append(koywe)
@@ -576,6 +675,10 @@ def _data(viewer, direction, amount, currency=None, method=None, texts=None, lle
     if not code:
         return {'disponible': False, 'motivo': 'Dime en qué moneda local.'}
     wrong = _wrong_unit(texts, direction, value, code)
+    if wrong and code == 'VES' and direction == 'recargar' and wrong.startswith('Lo escribió en dólares'):
+        # «Quiero recargar 50 dólares»: dollars are what the Pago Móvil screen asks for.
+        quotes = [_vexpay(viewer, usd=value)]
+        return {'disponible': any(q.get('disponible') for q in quotes), 'cotizaciones': quotes, 'nota': NOTE}
     if wrong:
         return {'disponible': False, 'motivo': wrong}
     quotes = []
@@ -588,6 +691,8 @@ def _data(viewer, direction, amount, currency=None, method=None, texts=None, lle
                        'disponible': False,
                        'motivo': ('Un retiro desde tu cuenta local se cotiza según la cuenta de destino: la app lo '
                                   'muestra en Enviar → A mi propia cuenta, al elegirla, antes de confirmar.')})
+    if code == 'VES' and direction == 'recargar':
+        quotes.append(_vexpay(viewer, value))
     koywe = _koywe(viewer, direction, value, code, method)
     rail = LOCAL_ACCOUNT_RAILS.get(code, '').lower()
     if koywe and quotes and method and rail and (method.strip().lower() in rail or rail.split()[0] in method.lower()):
