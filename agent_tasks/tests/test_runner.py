@@ -104,6 +104,7 @@ class LoopTests(StepBase):
         self.browser.goto.assert_called_once_with(f'https://{SITE}/')
         self.decide.assert_not_called()
 
+    @override_settings(AGENT_TASKS_GEO_PROXY=True)
     def test_a_many_country_store_is_started_afresh_from_where_the_person_is(self):
         opened = lambda: browsers.Session('s-x', 'wss://b', timezone.now() + timedelta(minutes=20))
         queued = lambda **over: self.make_task(**{**dict(site='temu.com', country='', from_country='PE',
@@ -135,8 +136,17 @@ class LoopTests(StepBase):
         self.assertEqual(self.vendor.open.call_args.kwargs['profile_id'], 'new-2')
         AgentTask.objects.filter(pk=task.pk).delete()
         self.vendor.delete_profile.side_effect = None
-        # A store of one country is the same store from anywhere: its profile is never thrown away.
+        # A country only guessed from their rails, or a browser not opened from any country, changes nothing.
         self.vendor.delete_profile.reset_mock()
+        with mock.patch('ramps.rail_country.primary_rail_country', return_value='BO'):
+            task = self.step(queued(from_country=''))
+        AgentTask.objects.filter(pk=task.pk).delete()
+        with override_settings(AGENT_TASKS_GEO_PROXY=False):
+            task = self.step(queued(from_country='MX'))
+        AgentTask.objects.filter(pk=task.pk).delete()
+        self.vendor.delete_profile.assert_not_called()
+        self.assertEqual(ours().external_id, 'new-2')
+        # A store of one country is the same store from anywhere: its profile is never thrown away.
         AgentProfile.objects.create(user=self.user, site=SITE, provider='fake', external_id='own', country='')
         self.step(queued(site=SITE, country='BR'))
         self.vendor.delete_profile.assert_not_called()

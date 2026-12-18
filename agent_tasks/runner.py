@@ -374,8 +374,12 @@ class Step:
         # A store that sells in many countries from one address keeps, in its cookies, the country of the first
         # visit: a profile made from another country (or before this was kept) would go on showing that one's
         # goods and prices, wherever the person is now. Such a store is started afresh from where they are; a
-        # sign-in the person saved is typed again by the agent, one made by hand is asked again.
-        if (profile is not None and not document and not task.country and where and profile.country != where):
+        # sign-in the person saved is typed again by the agent, one made by hand is asked again. Only when the
+        # request itself said where they are and the browser is really opened from there: a country guessed from
+        # their rails could change from one purchase to the next and take the sign-in with it each time.
+        known = str(getattr(task, 'from_country', '') or '').upper() == where and conf.get('AGENT_TASKS_GEO_PROXY')
+        if (profile is not None and not document and not task.country and where and known
+                and profile.country != where):
             try:
                 vendor.delete_profile(profile.external_id)
                 profile.delete()
