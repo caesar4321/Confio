@@ -979,6 +979,9 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         _store_pending_categorization(conversation, viewer, result.pending_categorization, reply)
     elif result.pending_watch:
         _store_pending_watch(conversation, viewer, result.pending_watch, reply)
+    if not waiting and conversation.business_id is None and getattr(account, 'account_type', '') == 'personal':
+        from . import pay_later
+        pay_later.answer_saved(reply, result)       # before the turn below stops counting as being answered
     turn.reply_message = reply
     turn.models_used = result.models_used
     turn.input_tokens = result.input_tokens
@@ -995,7 +998,7 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         memory.schedule_summary(conversation)
     if not waiting and conversation.business_id is None and getattr(account, 'account_type', '') == 'personal':
         from . import pay_later
-        pay_later.read_after(reply, result, request_meta)
+        pay_later.read_after(reply, result, request_meta, getattr(user_message, 'created_at', None))
 
     return AskOutcome(user_message=user_message, reply_message=reply, actions=result.actions,
                       lead_parts=lead_parts, mode='HUMAN' if waiting else 'AI',

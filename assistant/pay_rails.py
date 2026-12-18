@@ -140,7 +140,7 @@ def _account_step(account, method):
     '' when it is active."""
     from django.conf import settings
     from payment_accounts import activation, local_money
-    from payment_accounts.shortfall import shortfall
+    from payment_accounts.shortfall import opening_shortfall
     if method.iso2 == 'CO' and getattr(settings, 'COBRE_PAYMENT_ACCOUNTS_ENABLED', False):
         return ''       # Bre-B is then asked for through its own application, never this opening: no step is named
     row = _activation(account, method)
@@ -156,7 +156,7 @@ def _account_step(account, method):
     if row.status == 'provisioning':
         # An opening waits, silently, while its price does not fit in the balance (activation.prepare).
         due = activation._due(row)
-        return 'finish_open' if due > 0 and shortfall(account, due) is not None else 'opening'
+        return 'finish_open' if due > 0 and opening_shortfall(account, due) is not None else 'opening'
     if row.status == 'payment_pending' and row.payment_id and row.payment.status not in ('PENDING', 'FAILED'):
         return 'opening'    # signed and on its way: nothing left for the person to do
     return 'finish_open'
@@ -167,14 +167,14 @@ def _opening_cost(rail, viewer):
     asked for costs what activation will charge for it, never more than today's price."""
     try:
         from payment_accounts import activation, local_money
-        from payment_accounts.shortfall import shortfall
+        from payment_accounts.shortfall import opening_shortfall
         method = local_money.METHODS[rail.methods[0]]
         row = _activation(viewer.account, method)
         if row is not None and row.status in activation.OPEN_STATES:
             fee = activation._due(row)
         else:
             fee = activation.fee_for(viewer.account, method.country)
-        return fee, (shortfall(viewer.account, fee) if fee > 0 else None)
+        return fee, (opening_shortfall(viewer.account, fee) if fee > 0 else None)
     except Exception:  # noqa: BLE001 - the step is still said, without figures
         logger.warning('Confio Assistant: opening cost unavailable for %s', rail.key, exc_info=True)
         return None, None
@@ -333,8 +333,17 @@ def line_of_word_rail(word_rail, viewer, belt):
     return '' if current in ('', 'on', 'screen') else _line(rail, current, viewer, belt)
 
 
-REMEMBER = (' Si pidió hacer un pago, llama también a `remember_payment` (`{rail}`) en esta misma respuesta: así el '
+REMEMBER = (' Si pidió hacer un pago, llama también a `remember_payment` ({rail}) en esta misma respuesta: así el '
             'servidor le escribe aquí cuando termine cada paso.')
+
+
+def _remember(rails):
+    """One account serves several rails, and what is kept is the one they asked to pay with: the server writes back
+    with that rail's way of paying (a code pasted here, or the Enviar screen)."""
+    if len(rails) == 1:
+        return REMEMBER.format(rail=f'`{rails[0].key}`')
+    return REMEMBER.format(rail='con el medio que pidió: ' + '; '.join(
+        f'`{rail.key}` si es {rail.name}' for rail in rails))
 
 
 def _missing(rail, current, viewer, belt, rails=None):
@@ -342,7 +351,7 @@ def _missing(rail, current, viewer, belt, rails=None):
     never = ' No le pidas el código, la clave ni la cuenta de quien recibe todavía, ni digas que ya está disponible.'
     if current == 'opening':
         return ('su cuenta local está en apertura y todavía no está activa; no le falta hacer nada. Dilo así; no le '
-                f'digas que lo intente de nuevo ni des un plazo.{REMEMBER.format(rail=rail.key)}{never}')
+                f'digas que lo intente de nuevo ni des un plazo.{_remember(rails or [rail])}{never}')
     if current == 'account_off':
         return ('su cuenta local de este medio no está activa (no fue aprobada o fue cerrada). Dilo así, sin '
                 'dar motivos que no tienes; no le digas que lo intente de nuevo. Si el equipo de Confío ya le '
@@ -366,7 +375,7 @@ def _missing(rail, current, viewer, belt, rails=None):
                + f' ({cost}): deja la tarjeta de Recibir con `navigate` (`receive`); {path}')
     if missing is None:
         return (f'{opening}. {then}{_left_after(viewer, fee)} Dile ese paso en una frase, con su costo tal cual.'
-                f'{REMEMBER.format(rail=rail.key)}{never}')
+                f'{_remember(rails or [rail])}{never}')
     form = False
     try:
         from . import here
@@ -382,7 +391,7 @@ def _missing(rail, current, viewer, belt, rails=None):
     return ('le faltan dos pasos, en este orden. 1) Recargar: su saldo no alcanza para la apertura, le '
             f'faltan {usd(missing)} (según el saldo que se ve ahora); {topup}.{least} 2) Después, {second} ({cost}): '
             f'{path}. {then} Di los dos pasos en ese orden, una frase cada uno, con esas cifras tal cual; en esta '
-            f'respuesta deja solo lo del paso 1.{REMEMBER.format(rail=rail.key)}{never}')
+            f'respuesta deja solo lo del paso 1.{_remember(rails or [rail])}{never}')
 
 
 def _pagomovil_state(viewer, belt):

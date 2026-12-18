@@ -106,8 +106,8 @@ class PayRailStateTests(TestCase):
         from payment_accounts import local_money
         method = local_money.METHODS['br_qr']
         step = lambda: pay_rails._account_step(self.account, method)  # noqa: E731
-        short = patch('payment_accounts.shortfall.shortfall', return_value=Decimal('1'))
-        enough = patch('payment_accounts.shortfall.shortfall', return_value=None)
+        short = patch('payment_accounts.shortfall.opening_shortfall', return_value=Decimal('1'))
+        enough = patch('payment_accounts.shortfall.opening_shortfall', return_value=None)
         with patch('payment_accounts.activation.fee_for', return_value=Decimal('1')):
             self.assertEqual(step(), 'open')                       # never asked for
             self._row('awaiting_payment')
@@ -148,7 +148,7 @@ class PayRailStateTests(TestCase):
         belt = self._belt()
         rail = pay_rails.BY_KEY['pix_code']
         with patch('payment_accounts.activation.fee_for', return_value=Decimal('3')), \
-                patch('payment_accounts.shortfall.shortfall', side_effect=lambda account, total: total):
+                patch('payment_accounts.shortfall.opening_shortfall', side_effect=lambda account, total: total):
             self.assertEqual(pay_rails._opening_cost(rail, belt.viewer), (Decimal('3'), Decimal('3')))
             self._row('awaiting_payment', amount='1.00')      # accepted at US$1 before the price rose
             self.assertEqual(pay_rails._opening_cost(rail, belt.viewer), (Decimal('1.00'), Decimal('1.00')))
@@ -376,3 +376,26 @@ class ScannerNoteTests(TestCase):
                 self.assertIn('hoy no se puede', belt.navigate('pay_qr')['qr_de_su_pais'])
             with override_settings(BOLIVIA_QR_SEND_ENABLED=True, BOLIVIA_QR_SEND_MIN_APP_VERSION='5.2.9'):
                 self.assertNotIn('qr_de_su_pais', belt.navigate('pay_qr'))
+
+
+class OpeningFundsTests(TestCase):
+    """What an opening can be paid from: the Confío Dollars or the savings, whole, and never wallet USDT."""
+    def missing(self, cusd, usdt, savings, fee='1'):
+        from decimal import Decimal
+
+        from payment_accounts import shortfall
+        with patch('payment_accounts.shortfall._parts', return_value=(Decimal(cusd), Decimal(usdt), Decimal(savings))):
+            return shortfall.opening_shortfall(object(), Decimal(fee)), shortfall.dollars_held(object())
+
+    def test_usdt_alone_does_not_open_an_account(self):
+        from decimal import Decimal
+        self.assertEqual(self.missing('0', '40', '0'), (Decimal('1.00'), Decimal('40')))
+        self.assertEqual(self.missing('0.60', '40', '0.70')[0], Decimal('0.30'))     # never the two together
+        self.assertIsNone(self.missing('1', '0', '0')[0])
+        self.assertIsNone(self.missing('0', '0', '5')[0])
+
+    def test_the_two_rails_of_one_account_are_both_named_to_keep(self):
+        said = pay_rails._remember([pay_rails.BY_KEY['pix_code'], pay_rails.BY_KEY['pix_key']])
+        self.assertIn('`pix_code` si es', said)
+        self.assertIn('`pix_key` si es', said)
+        self.assertIn('(`spei`)', pay_rails._remember([pay_rails.BY_KEY['spei']]))

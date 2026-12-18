@@ -23,6 +23,28 @@ CENT = Decimal('0.01')
 
 def dollars_held(account):
     """The account's spendable dollars, or None when any part is unknown."""
+    parts = _parts(account)
+    return sum(parts) if parts is not None else None
+
+
+def opening_shortfall(account, fee_usd):
+    """Dollars missing to pay a local account's opening (rounded up to the cent), or None when nothing is missing
+    or the balance is not known. An opening is paid whole from the Confío Dollars or whole from the savings, never
+    from both together and never from wallet USDT (activation.require_opening_funds, bsc_flow.activation_unwrap_plan)."""
+    try:
+        fee = Decimal(str(fee_usd))
+    except Exception:  # noqa: BLE001
+        return None
+    parts = _parts(account)
+    if parts is None or fee <= 0:
+        return None
+    cusd, _usdt, savings = parts
+    missing = (fee - max(cusd, savings)).quantize(CENT, rounding=ROUND_UP)
+    return missing if missing > 0 else None
+
+
+def _parts(account):
+    """(Confío Dollars, free wallet USDT, what the savings redeem for), or None when any part is unknown."""
     address = (getattr(account, 'bsc_address', '') or '').strip()
     if not address:
         return None
@@ -37,15 +59,15 @@ def dollars_held(account):
 
         # USDT a prepared send or an off-ramp order already counts on is not this payment's.
         free_usdt = max(int(usdt) - int(vault.reserved_usdt_wei(account.user, address)), 0)
-        total = (Decimal(cusd) + Decimal(free_usdt)) / WEI
+        savings = Decimal(0)
         if shares:
             if not vault.vault_address():
                 return None
             out = vault.redeem_gross_usdt_out(int(shares), vault.p_plus_wad(), vault.current_oracle_price_wad())
             # Under the savings' redeem floor a payment cannot use it (infinia_fee_funding.quote_funding).
             if out >= vault.ONDO_MIN_REDEEM_WEI:
-                total += Decimal(out) / WEI
-        return total
+                savings = Decimal(out) / WEI
+        return Decimal(cusd) / WEI, Decimal(free_usdt) / WEI, savings
     except Exception:  # noqa: BLE001 - a note is never worth a failed answer
         logger.warning('shortfall: balance not read', exc_info=True)
         return None

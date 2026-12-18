@@ -23,25 +23,39 @@ def summarize_context(conversation_id):
 # A payment asked for before it could be made: the next step, once one ended (assistant/pay_later.py).
 @shared_task(name='assistant.resume_payment', bind=True, max_retries=6, soft_time_limit=60, time_limit=90,
              ignore_result=True)
-def resume_payment(self, user_id, step):
-    from .pay_later import BALANCE_RETRY_SECONDS, BALANCE_RETRIES, resume
-    done = resume(user_id, step)
+def resume_payment(self, user_id, step, at=None, waits=0):
+    from .pay_later import BALANCE_RETRY_SECONDS, BALANCE_RETRIES, WAIT_SECONDS, WAITS, resume
+    patient = waits < WAITS         # after that it is said anyway: late, never lost
+    done = resume(user_id, step, at=at, patient=patient)
     if done == 'later':
         if self.request.retries < BALANCE_RETRIES:
             raise self.retry(countdown=BALANCE_RETRY_SECONDS)
         # Still short after the top-up landed: it was less than the step needs, and that is said.
-        done = resume(user_id, 'short')
+        step = 'short'
+        done = resume(user_id, step, at=at, patient=patient)
+    if done == 'wait':
+        # They are being answered: its own count, apart from the balance's retries.
+        resume_payment.apply_async(args=[user_id, step, at, waits + 1], countdown=WAIT_SECONDS, queue='analytics',
+                                   retry=False)
     return done
 
 
 # Whether an answer that left a step's card was about a payment they asked for (assistant/pay_later.py).
 @shared_task(name='assistant.read_payment_request', soft_time_limit=60, time_limit=90, ignore_result=True)
-def read_payment_request(reply_id, meta):
-    from .pay_later import read_request
+def read_payment_request(reply_id, meta, waits=0):
+    from .pay_later import READ_EXPIRES, WAIT_SECONDS, WAITS, read_request, reading_done
+    done = ''
     try:
-        read_request(reply_id, meta)
+        done = read_request(reply_id, meta, patient=waits < WAITS)
+        if done == 'wait':
+            # Something they wrote since is being answered: read after it, a bounded number of times.
+            read_payment_request.apply_async(args=[reply_id, meta, waits + 1], countdown=WAIT_SECONDS,
+                                             queue='analytics', retry=False, expires=READ_EXPIRES)
     except Exception as exc:  # noqa: BLE001 - the answer stands; nothing is kept
         logger.warning('payment request not read: %s', type(exc).__name__)
+    finally:
+        if done != 'wait':
+            reading_done(reply_id)
 
 
 # What the least top-up leaves in dollars, for "con eso te quedarían unos US$23" (assistant/pay_rails.py).

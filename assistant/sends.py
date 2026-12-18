@@ -105,6 +105,15 @@ _NOT_A_SCAM = re.compile(r"\b(?:no creo que (?:sea|es)|nao acho que (?:seja|e)|i
 
 
 _LINES = {
+    'paid_meanwhile': {'es': 'Después de ese código hay otro pago de este tipo en la app, hecho o esperando tu '
+                             'firma, así que no preparo este: puede ser el mismo. Si quieres pagar ese código, '
+                             'pégalo de nuevo.',
+                       'pt': 'Depois desse código há outro pagamento deste tipo no app, feito ou esperando sua '
+                             'assinatura, então não preparo este: pode ser o mesmo. Se quiser pagar esse código, '
+                             'cole-o outra vez.',
+                       'en': 'After that code there is another payment of this kind in the app, made or waiting for '
+                             'your signature, so I am not preparing this one: it may be the same. If you want to pay '
+                             'that code, paste it again.'},
     'served': {'es': 'Ese código ya tiene su tarjeta arriba: revísala y confírmala ahí.',
                'pt': 'Esse código já tem o cartão acima: confira e confirme lá.',
                'en': 'That code already has its card above: check it and confirm it there.'},
@@ -462,6 +471,15 @@ def _without(text, codes):
     return text
 
 
+def _code_piece(text):
+    """A long unbroken run of characters, or a Pix code's own marker: what a code pasted without its head looks
+    like. Such a message is about that code, never about one kept from before."""
+    text = str(text or '')
+    # Every such code ends in its check field: "6304" and four hexadecimal characters.
+    return ('br.gov.bcb.pix' in text.casefold() or any(len(piece) >= 30 for piece in text.split())
+            or re.search(r'6304[0-9A-Fa-f]{4}(?![0-9A-Za-z])', text) is not None)
+
+
 def intents_codes(text):
     from payment_accounts.payment_intents import find_pix_codes
     return find_pix_codes(str(text or ''))
@@ -582,14 +600,27 @@ def propose(belt, rail, recipient):
                  if at == 0 or not any(code_tag(found) in served for found in intents.find_pix_codes(text))]
         try:
             code = intents.code_in_words(*texts)
+            from .pay_later import paid_after
+            if code not in latest and paid_after(belt, code):
+                # Pasted before, and a payment was made from the app since: it may be this one already paid, so
+                # only what was just written is read (and says there is no code in it).
+                code = intents.code_in_words(latest)
         except intents.IntentRefused as exc:
             # "Págalo", once the steps that stood in the way ended: the code they pasted then (pay_later.py). Only
             # when no code at all was read in these messages (never in place of one that is cut, or beside a "no").
-            # It is asked with a yes or no below, and its card is signed on the phone like any other.
+            # With its amount it is asked with a yes or no below; without one, how much is asked, naming who it
+            # pays (as for any code with no amount). Its card is signed on the phone like any other.
             from .pay_later import code_message, kept_language
-            kept = None
-            if exc.code == 'no_code' and not confirm.is_no(latest) and not any(
-                    _said_not_to_pay(text) for text in texts):
+            kept, why = None, exc.code
+            if why == 'not_asked' and not any(intents._CODE_START in text or intents.find_pix_codes(text)
+                                              for text in texts):
+                # A long message with no code, written before this one: what was just written is read alone.
+                try:
+                    intents.code_in_words(latest)
+                except intents.IntentRefused as alone:
+                    why = alone.code
+            if why == 'no_code' and not confirm.is_no(latest) and not any(
+                    _code_piece(text) or _said_not_to_pay(text) for text in texts):
                 kept = code_message(belt.viewer)
             if kept is None:
                 raise
@@ -670,6 +701,10 @@ def confirmed(belt, data, lang):
                        'en': "I can't prepare payments from here right now. Use Enviar or Pagar."}[lang], {}
     amount = data['request'].get('amount_usd')
     code = data['request'].get('code')
+    from .pay_later import paid_after
+    if code and paid_after(belt, code):
+        # Paid from the app between the question and the yes: it may be this one, and a static code pays twice.
+        return False, _LINES['paid_meanwhile'][lang], {}
     if amount in (None, '') and not (code and _has_amount(code)):
         return False, _failed(lang), {}     # never a card without the number they typed (or the code's own)
     request = {**{key: value for key, value in data['request'].items() if key != 'code_tag'},
