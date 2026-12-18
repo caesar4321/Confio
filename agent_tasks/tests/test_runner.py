@@ -462,6 +462,19 @@ class HandOverTests(StepBase):
         self.assertEqual(task.order['captcha_page'], runner.address(snap(captcha=True).url))
         self.assertTrue(task.order['captcha_page'].startswith('https://'))
         watch.assert_called_once_with(task.pk, task.steps)
+        # Met again after going on by itself, it is the same asking: not counted as the store asking once more,
+        # and after a few such times only their own "Ya está" ends the turn.
+        for went_on in (1, 2):
+            watch.reset_mock()
+            AgentTask.objects.filter(pk=task.pk).update(
+                state='working', reason='', wait_until=None,
+                history=[*task.history, {'did': runner.RESUMED, 'result': runner.WENT_ON}])
+            task.refresh_from_db()
+            for _ in range(runner.CAPTCHA_LOOKS + 1):
+                task = self.step(task, snap(captcha=True))
+            self.assertEqual((task.state, task.reason), ('needs_person', 'captcha'))
+            self.assertEqual((task.counts['asked_captcha'], task.counts['went_on']), (1, went_on))
+            self.assertEqual(watch.call_count, 1 if went_on < runner.MAX_WENT_ON else 0)
         # They passed it: the agent goes on from that page.
         self.assertEqual(service.resume(self.account, self.user, task.internal_id).state, 'working')
 

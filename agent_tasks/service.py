@@ -415,11 +415,12 @@ def _go_on(task, said, **shown):
         runner.kick(task.pk)
 
 
-def captcha_passed(task_pk, turn):
+def captcha_passed(task_pk, turn, left=''):
     """Look at the store's screen while a CAPTCHA is the person's: once the page it was asked on has been left for
     another of the store's, the agent goes on as if they had said "Ya está" (a build that shows no such button
     after the puzzle, or a person who does not see it, would wait the whole turn out). Only the address is
-    compared, a fact: a CAPTCHA laid over a page that stays is still ended by their own "Ya está"."""
+    compared, a fact: a CAPTCHA laid over a page that stays is still ended by their own "Ya está". The other page
+    has to be found twice running (`left`: what the last look found): one passed through on the way is not it."""
     task = AgentTask.objects.filter(pk=task_pk).first()
     if (task is None or task.state != 'needs_person' or task.reason != 'captcha' or task.steps != turn
             or not task.session_id or not task.wait_until
@@ -431,17 +432,23 @@ def captcha_passed(task_pk, turn):
     try:
         _url, showing, target = browsers.provider(task.provider).live_view(
             task.session_id, seconds=LIVE_VIEW_MIN_SECONDS)
-    except browsers.BrowserUnavailable:
+    except browsers.BrowserUnavailable as exc:
+        logger.info('agent task watch: the vendor did not say what is showing: %s', exc)
         showing, target = '', ''
     # The tab they are looking at, when they opened one: that is the one read afterwards.
     same_tab = not task.shown_target or target[:64] == task.shown_target
-    if showing and same_tab and runner.address(showing) != asked and sites.within(showing, task.site, house=True):
+    now = runner.address(showing)
+    if not (now and same_tab and now != asked and sites.within(showing, task.site, house=True)):
+        now = ''
+    if now and now == left:
+        if task.wait_until <= timezone.now():
+            return False   # their turn ran out while the vendor answered: the sweep ends it
         try:
-            _go_on(task, 'the page that asked is left')
+            _go_on(task, runner.WENT_ON)
             return True
         except TaskRefused:
             return False   # answered meanwhile
-    runner.watch(task.pk, turn)
+    runner.watch(task.pk, turn, now)
     return False
 
 

@@ -9,10 +9,10 @@ def step(task_id, turn=None):
     runner.run_step(task_id, turn)
 
 
-@shared_task(name='agent_tasks.watch', ignore_result=True, soft_time_limit=20, time_limit=25)
-def watch(task_id, turn):
+@shared_task(name='agent_tasks.watch', ignore_result=True, soft_time_limit=45, time_limit=50)
+def watch(task_id, turn, left=''):
     from . import service
-    service.captcha_passed(task_id, turn)
+    service.captcha_passed(task_id, turn, left)
 
 
 @shared_task(name='agent_tasks.heartbeat', ignore_result=True, soft_time_limit=10, time_limit=15)

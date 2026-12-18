@@ -309,17 +309,28 @@ class PersonsTurnTests(ServiceBase):
         self.assertFalse(service.captcha_passed(task.pk, 3))
         self.assertEqual(watch.call_count, 4)
         self.kick.reset_mock()
-        look('https://www.' + SITE + '/home')
-        self.assertTrue(service.captcha_passed(task.pk, 4))
+        # Another page of the store counts once it is found twice running: one passed through is not it.
+        home = 'https://www.' + SITE + '/home'
+        look(home)
+        self.assertFalse(service.captcha_passed(task.pk, 4))
+        watch.assert_called_with(task.pk, 4, home)
+        self.assertFalse(service.captcha_passed(task.pk, 4, 'https://www.' + SITE + '/on-the-way'))
+        self.assertEqual(AgentTask.objects.get(pk=task.pk).state, 'needs_person')
+        self.assertEqual(watch.call_count, 6)
+        self.assertTrue(service.captcha_passed(task.pk, 4, home))
         task.refresh_from_db()
         self.assertEqual((task.state, task.reason, task.wait_until), ('working', '', None))
-        self.assertEqual(task.history[-1]['did'], runner.RESUMED)
+        self.assertEqual((task.history[-1]['did'], task.history[-1]['result']), (runner.RESUMED, runner.WENT_ON))
         self.kick.assert_called_once_with(task.pk)
-        self.assertEqual(watch.call_count, 4)
+        self.assertEqual(watch.call_count, 6)
         # Any other turn of theirs is never ended this way.
         AgentTask.objects.filter(pk=task.pk).update(state='needs_person', reason='approve',
                                                     wait_until=timezone.now() + timedelta(minutes=4))
-        self.assertFalse(service.captcha_passed(task.pk, 4))
+        self.assertFalse(service.captcha_passed(task.pk, 4, home))
+        self.assertEqual(AgentTask.objects.get(pk=task.pk).state, 'needs_person')
+        # A turn that ran out is the sweep's to end, never gone on from.
+        AgentTask.objects.filter(pk=task.pk).update(reason='captcha', wait_until=timezone.now() + timedelta(seconds=2))
+        self.assertFalse(service.captcha_passed(task.pk, 4, home))
         self.assertEqual(AgentTask.objects.get(pk=task.pk).state, 'needs_person')
 
     def test_a_captcha_on_the_stores_payment_house_is_shown_before_the_order(self):

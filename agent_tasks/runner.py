@@ -54,6 +54,8 @@ RESULT_KEPT = 400
 CHECKOUT_TURN_MIN = timedelta(minutes=5)
 ASKED = 'asked the person: '
 RESUMED = 'the person took the screen'
+# What RESUMED says when nobody pressed "Ya está": the page that asked for a CAPTCHA was left (service.captcha_passed).
+WENT_ON, MAX_WENT_ON = 'the page that asked is left', 2
 BACK_TO_AGENT = frozenset({'login', 'captcha', 'step', 'gov_login'})
 # "Prove you are a person" is the person's step (founder, 2026-12-17). The agent looks again a few times, since
 # such a page often passes by itself, and then hands them the screen. Asked this many times, the store wants no
@@ -99,12 +101,13 @@ def address(url):
     return f'{parts.scheme}://{parts.netloc}{parts.path}'[:300] if parts.scheme and parts.netloc else ''
 
 
-def watch(task_id, turn, countdown=WATCH_SECONDS):
-    """Look, in a moment, whether the page a CAPTCHA was asked on has been left (service.captcha_passed)."""
+def watch(task_id, turn, left='', countdown=WATCH_SECONDS):
+    """Look, in a moment, whether the page a CAPTCHA was asked on has been left (service.captcha_passed).
+    `left`: the other page the last look found, to be found again before it counts."""
     def send():
         from .tasks import watch as look
         try:
-            look.apply_async(args=[task_id, turn], countdown=countdown, queue=conf.get('AGENT_TASKS_QUEUE'),
+            look.apply_async(args=[task_id, turn, left], countdown=countdown, queue=conf.get('AGENT_TASKS_QUEUE'),
                              expires=countdown + 60)
         except Exception:  # noqa: BLE001 - their own "Ya está" still goes on
             logger.exception('agent task watch was not queued')
@@ -631,11 +634,16 @@ class Step:
         guest = (order.get('request_approved') or {}).get('kind') == 'guest'
         order.update({key: None for key in ('approved', 'allowed_step', 'request_approved', 'cap')
                       if order.get(key) and not (guest and key == 'request_approved')})
-        counts = operate.counted(task, 'asked_captcha')
+        # A CAPTCHA met again after the agent went on by itself is the same asking, not the store asking once more:
+        # a check in several pages would otherwise use up the asks with the person in the middle of it. It goes on
+        # by itself only so many times, and after that their own "Ya está" ends the turn.
+        resumed = next((entry for entry in reversed(task.history or []) if entry.get('did') == RESUMED), None)
+        again = bool(resumed) and resumed.get('result') == WENT_ON
+        counts = operate.counted(task, 'went_on' if again else 'asked_captcha')
         if denied:
             counts['asked_denied'] = 1
         self.hand_over('captcha', counts=counts, order=order)
-        if self.task.state == 'needs_person' and order['captcha_page']:
+        if self.task.state == 'needs_person' and order['captcha_page'] and counts.get('went_on', 0) < MAX_WENT_ON:
             watch(self.task.pk, self.task.steps)
 
     def hand_checkout(self, kind='checkout', body=None):
