@@ -84,6 +84,16 @@ INSTRUCTIONS = (
     'esas decían. Solo un movimiento de "lo_que_hizo" posterior a ella vale más. '
     'Nunca digas que el equipo de Confío hará algo o le escribirá. '
     'Nunca repitas lo que ya dijo "ultimo_resumen" si no hay nada nuevo. '
+    '"inversiones" son sus acciones y Futuros abiertos de esta mañana. Cuéntalo en una o dos frases: cuánto '
+    'subieron o bajaron sus acciones en 24 horas ("cambio_24h_usd" y "cambio_24h_pct") y cuánto lleva ganado o '
+    'perdido desde que compró ("ganancia_desde_compra_usd", si viene); de Futuros, "ganancia_no_realizada_total_usd" '
+    '(nombra la posición si es una sola). Un número negativo es una baja o una pérdida: dilo con palabras ("bajaron '
+    'US$3,20"), sin signo menos. Usa esas cifras tal cual: no sumes acciones y Futuros ni calcules otras, no digas '
+    'que es ganancia ya cobrada (es si vendiera hoy) y nunca aconsejes comprar, vender o mantener ni digas qué '
+    'pasará. Si viene "cambio_24h_sin_algunas" o "ganancia_sin_algunas", di que esa cifra no incluye todas sus '
+    'acciones. Si "ultimo_resumen" ya dio las mismas cifras, no las repitas. Por sí solas valen un mensaje corto si '
+    'algo se movió (un cambio de 24 horas o una ganancia de Futuros distinta de cero). Este mensaje trae sus '
+    'inversiones por la mañana cuando se movieron: si pidió un reporte diario, nunca le digas que no existe. '
     '"casos_abiertos" son los reclamos que Confío IA sigue por ella con la atención al cliente de una empresa: si '
     'viene, menciónalos en una frase corta al final (con qué empresa y en qué está, según "estado"); nunca digas '
     'que respondieron o resolvieron algo que "estado" no dice, ni le pidas hacer nada por ellos. '
@@ -98,7 +108,7 @@ INSTRUCTIONS = (
     'contar: false si no hay nada nuevo o útil que valga un mensaje hoy (entonces push y mensaje vacíos); un saludo '
     'sin contenido nunca vale. También false si "sus_palabras" solo trae preguntas que "tus_respuestas" ya contestó '
     'y no queda nada pendiente para hoy o mañana (lo que dijo que haría, un pago, un viaje, algo sin resolver), y no '
-    'hay whatsapp, correo ni calendario: repetirle una respuesta no es contarle su día. Y false siempre que la '
+    'hay whatsapp, correo, calendario ni inversiones: repetirle una respuesta no es contarle su día. Y false siempre que la '
     'persona haya pedido que no le escribas, no le mandes mensajes o notificaciones o no le hagas preguntas. '
     'Escribe en el idioma de "idioma".'
 )
@@ -521,6 +531,111 @@ def _open_cases(link, connection):
     return out
 
 
+def _account(user):
+    from users.models import Account
+    return Account.objects.filter(user=user, account_type='personal', account_index=0,
+                                  deleted_at__isnull=True).first()
+
+
+def _day_moves():
+    """ticker -> price change over the last 24 h (percent), as the Acciones screen shows it."""
+    from decimal import Decimal
+    from cusd_plus import gm_api
+    from cusd_plus.schema import _gm_listing
+    moves = {}
+    for item in gm_api.all_market():
+        pm = item.get('primaryMarket') or {}
+        pct = pm.get('priceChangePct24h')
+        if pct is None or not pm.get('symbol'):
+            continue
+        listing = _gm_listing(item) or (pm['symbol'], pm['symbol'].removesuffix('on'), '')
+        moves[listing[1]] = Decimal(str(pct))
+    return moves
+
+
+def _stock_lines(address):
+    """Stocks held now: their value, how that value moved in 24 h and the gain since buying (only where every
+    unit's cost is known, as get_portfolio says it). None: nothing held, dust, or unknown."""
+    from decimal import Decimal
+    from .engine import _holdings, _stock_totals, _usd
+    unpriced = []
+    rows = _holdings(address, limit=None, unpriced=unpriced)
+    if not isinstance(rows, list) or not rows:
+        return None
+    value = sum(Decimal(r['valor_usd']) for r in rows)
+    if value < 1:
+        return None
+    moves = _day_moves()
+    change, known, moved = Decimal(0), Decimal(0), []
+    for row in rows:
+        pct = moves.get(row['ticker'])
+        if pct is None or pct <= -100:
+            continue
+        held = Decimal(row['valor_usd'])
+        delta = held * pct / (100 + pct)
+        change += delta
+        known += held
+        moved.append((abs(delta), {'ticker': row['ticker'], 'cambio_24h_pct': f'{pct.quantize(Decimal("0.1")) + 0:f}'}))
+    out = {'valor_usd': _usd(value)}
+    if known:
+        out['cambio_24h_usd'] = _usd(change)
+        out['cambio_24h_pct'] = f'{(change / (known - change) * 100).quantize(Decimal("0.1")) + 0:f}'
+        out['las_que_mas_se_movieron'] = [m for _, m in sorted(moved, key=lambda x: x[0], reverse=True)[:3]]
+        if known < value:
+            out['cambio_24h_sin_algunas'] = True  # some had no 24 h change: the figure leaves them out
+    totals = _stock_totals(rows, len(unpriced))
+    if 'acciones_total_ganancia_usd' in totals:
+        out['ganancia_desde_compra_usd'] = totals['acciones_total_ganancia_usd']
+        out['invertido_usd'] = totals['acciones_total_invertido_usd']
+        if 'acciones_sin_invertido_conocido' in totals:
+            out['ganancia_sin_algunas'] = True  # bought where the cost is unknown: not in that gain
+    return out
+
+
+def _futures_lines(user, account, local):
+    from blockchain.models import PerpPosition
+    from .engine import Viewer
+    from .futures import futures_data
+    if not PerpPosition.objects.filter(user=user).exclude(
+            state__in=(*PerpPosition.TERMINAL_STATES, 'cancelled', 'quoted')).exists():
+        return None
+    viewer = Viewer(user=user, account=account, account_type='personal', business_id=None,
+                    is_business_owner=False, tz=local.tzinfo)
+    data = futures_data(viewer)
+    rows = [p for p in data.get('posiciones') or [] if p.get('ganancia_no_realizada_usd') is not None
+            and p.get('estado') == 'abierta']
+    if not data.get('disponible') or not rows:
+        return None
+    return {'posiciones': [{'activo': p['activo'], 'lado': p['lado'].split(' ')[0], 'apalancamiento': p['apalancamiento'],
+                            'ganancia_no_realizada_usd': f"{p['ganancia_no_realizada_usd']:.2f}"} for p in rows],
+            'ganancia_no_realizada_total_usd': f"{sum(p['ganancia_no_realizada_usd'] for p in rows):.2f}"}
+
+
+def _investments(user, local):
+    """For investors: their stocks and open Futuros this morning. José asked for a daily "cuánto he ganado o perdido
+    en total por mis acciones y futuros" and was told no daily report exists (2026-12-18). Each part is read on its
+    own; one that fails or is empty is left out, and with neither the brief goes on without them."""
+    account = _account(user)
+    address = getattr(account, 'bsc_address', '') or ''
+    if account is None or not address:
+        return None
+    out = {}
+    for key, read in (('acciones', lambda: _stock_lines(address)),
+                      ('futuros', lambda: _futures_lines(user, account, local))):
+        try:
+            part = read()
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001 - never a guessed figure: that part is left out
+            logger.warning('Daily brief %s failed: %s', key, type(exc).__name__)
+            part = None
+        if key == 'acciones' and part and part.get('cambio_24h_usd', '0.00') in ('0.00', '-0.00'):
+            part = None  # nothing moved (a weekend, a closed market): no news, and no model call for it alone
+        if part:
+            out[key] = part
+    return out or None
+
+
 def gather(user, now, local):
     """(bundle, marks, mail_need_ids, connection, link, calendar_read, offer_id): marks say which sources it drew on.
     Empty bundle: nothing to tell."""
@@ -557,6 +672,9 @@ def gather(user, now, local):
         done = _done_items(user, now, local)
         if done:
             bundle['lo_que_hizo'] = done
+    money = _investments(user, local)
+    if money:
+        bundle['inversiones'] = money
     offer_id, offer = _open_offer(user, now, local)
     if offer:
         bundle['oferta_sin_respuesta'] = offer

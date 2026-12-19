@@ -8,6 +8,8 @@ inline reconcile those screens run: a chat read never moves a position.
 """
 import logging
 
+from celery.exceptions import SoftTimeLimitExceeded
+
 logger = logging.getLogger(__name__)
 
 SIDE_ES = {'long': 'largo (gana si el precio sube)', 'short': 'corto (gana si el precio baja)'}
@@ -53,6 +55,8 @@ def futures_data(viewer):
         from blockchain.models import PerpPosition
         from cusd_plus.perps_schema import position_rows
         rows = position_rows(viewer.user, wallet, reconcile=False)
+    except SoftTimeLimitExceeded:
+        raise  # a run out of time («Tu día»), not "no positions"
     except Exception:  # noqa: BLE001 - never a guessed number
         logger.warning('Confio Assistant: futures read failed', exc_info=True)
         rows = None

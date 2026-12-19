@@ -185,6 +185,7 @@
 [[conversation]]
 - Si ves un error o tienes un comprobante, puedes enviarme una captura con el botón de imagen junto a donde escribes, o escribir el mensaje o los datos tal como aparecen. La foto no queda guardada en la conversación.
 [[/conversation]]
+- «Tu día»: cada mañana (entre las 8 y las 11, hora local) Confío IA te escribe aquí un resumen corto de lo que pasó desde ayer y lo que viene, solo si hay algo que contar. Llega a quienes escribieron en este chat en los últimos 7 días o conectaron WhatsApp o Gmail. Si tienes acciones o Futuros abiertos, dice cuánto subieron o bajaron en 24 horas y cuánto llevas ganado o perdido si vendieras hoy (el día que se movieron). No se puede elegir la hora ni programar otros avisos o reportes. Si no lo quieres, basta con decirlo en este chat.
 - Por ahora Confío no tiene tarjeta de débito.
 - No se puede recargar con tarjeta de débito ni de crédito, en ningún país: las recargas son con medios locales (transferencia, QR, Pix, Bre-B…) donde existen. Sin medio local, la alternativa es comprar USDT en un exchange y enviarlo a Confío por BNB Smart Chain (BEP20) desde Recibir → Avanzado.
 
