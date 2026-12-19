@@ -56,6 +56,32 @@ export const useAccountManager = (): UseAccountManagerReturn => {
     return Array.from(m.values());
   }, []);
 
+  // The active account is set at once; its Algorand address follows when it
+  // is known. Deriving it asks Firebase for an ID token on Firebase's own
+  // network stack, which our IPv4-first client does not cover: on a network
+  // that hands out IPv6 but drops it, that ask never ends. Home waited for it
+  // and showed "—" for the total until the person left that Wi-Fi
+  // (2026-12-19). Algorand is deprecated (BSC-only accounts): nothing on Home
+  // needs the address first.
+  const fillAlgorandAddress = useCallback((account: StoredAccount) => {
+    authService.getAlgorandAddress({ type: account.type, index: account.index, businessId: account.business?.id })
+      .then((addr) => {
+        if (!addr) return;
+        setActiveAccount(prev => (prev && prev.id === account.id && prev.algorandAddress !== addr
+          ? { ...prev, algorandAddress: addr } : prev));
+      })
+      .catch(() => { });
+  }, [authService]);
+
+  // A re-selected account keeps the address it already had.
+  const selectActive = useCallback((account: StoredAccount) => {
+    setActiveAccount(prev => ({
+      ...account,
+      algorandAddress: account.algorandAddress || (prev && prev.id === account.id ? prev.algorandAddress : '') || '',
+    }));
+    fillAlgorandAddress(account);
+  }, [fillAlgorandAddress]);
+
   const ensureActiveAccountFrom = useCallback(async (list: StoredAccount[]) => {
     try {
       const ctx = await authService.getActiveAccountContext();
@@ -74,20 +100,10 @@ export const useAccountManager = (): UseAccountManagerReturn => {
       const expectedId = accountManager.contextToAccountId(ctx);
       const pick = list.find(a => a.id === expectedId) || list[0];
       if (pick) {
-        // Pass context explicitly to ensure address matches the account we're picking
-        // Since we don't have the full context object easily available for 'pick' here,
-        // we use the one we just fetched which SHOULD match 'pick' if the logic holds.
-        // But to be safer, let's reconstruct context from 'pick'
-        const pickContext: AccountContext = {
-          type: pick.type,
-          index: pick.index,
-          businessId: pick.business?.id
-        };
-        const addr = await authService.getAlgorandAddress(pickContext);
-        setActiveAccount({ ...pick, algorandAddress: addr ?? '' });
+        selectActive(pick);
       }
     } catch { }
-  }, [authService, accountManager]);
+  }, [authService, accountManager, selectActive]);
 
   // Own and inherited Cuenta inteligente entries. A failed read keeps what
   // was already known for that half: "could not ask" is not "has none".
@@ -229,19 +245,7 @@ export const useAccountManager = (): UseAccountManagerReturn => {
         : convertedAccounts.find(acc => acc.id === expectedActiveAccountId);
 
       if (active) {
-        // Get the address for the active account (may already be computed)
-        // Pass explicit context to avoid drift
-        const currentAddress = await authService.getAlgorandAddress({
-          type: active.type,
-          index: active.index,
-          businessId: active.business?.id
-        });
-        const activeWithAddress = {
-          ...active,
-          algorandAddress: currentAddress || ''
-        };
-
-        setActiveAccount(activeWithAddress);
+        selectActive(active);
 
         // Note: Profile refresh is handled by AuthContext, not here
         // This prevents circular dependencies and unnecessary network requests
@@ -255,7 +259,7 @@ export const useAccountManager = (): UseAccountManagerReturn => {
     } finally {
       setIsLoading(false);
     }
-  }, [authService, accountManager, serverAccountsData, profileData, dedupeById, ensureActiveAccountFrom]);
+  }, [authService, accountManager, serverAccountsData, profileData, dedupeById, ensureActiveAccountFrom, selectActive]);
 
   /* MOVED HERE TO FIX HOISTING ISSUE */
   const refreshAccounts = useCallback(async () => {
@@ -388,7 +392,6 @@ export const useAccountManager = (): UseAccountManagerReturn => {
         const name = ctx.type === 'business'
           ? (profileData?.businessProfile?.name || 'Negocio')
           : (profileData?.userProfile?.firstName || profileData?.userProfile?.username || 'Personal');
-        const addr = await authService.getAlgorandAddress({ type: ctx.type, index: ctx.index, businessId: ctx.businessId });
         const fallback: StoredAccount = {
           id: accountManager.contextToAccountId(ctx),
           name,
@@ -397,7 +400,7 @@ export const useAccountManager = (): UseAccountManagerReturn => {
           phone: undefined, // personal accounts show no phone number
           category: profileData?.businessProfile?.category,
           avatar: (name || 'N').charAt(0).toUpperCase(),
-          algorandAddress: addr ?? '',
+          algorandAddress: '',
           createdAt: new Date().toISOString(),
           isActive: true,
           business: ctx.type === 'business' && ctx.businessId ? {
@@ -415,9 +418,10 @@ export const useAccountManager = (): UseAccountManagerReturn => {
             || smartPlaceholderAccount(activeCtx))
           : fallback;
         setActiveAccount(prev => prev ?? activeFallback);
+        if (activeCtx.type !== 'smart') fillAlgorandAddress(fallback);
       } catch { }
     }
-  }, [apolloClient, convertServerAccounts, profileData?.userProfile?.firstName, profileData?.userProfile?.username, dedupeById, ensureActiveAccountFrom, loadSmartAccounts, accountManager]);
+  }, [apolloClient, convertServerAccounts, profileData?.userProfile?.firstName, profileData?.userProfile?.username, dedupeById, ensureActiveAccountFrom, loadSmartAccounts, accountManager, fillAlgorandAddress]);
 
   // Load accounts on mount and when server data changes
   useEffect(() => {
@@ -455,9 +459,7 @@ export const useAccountManager = (): UseAccountManagerReturn => {
         const ctx = await authService.getActiveAccountContext();
         if (ctx.type === 'business' && ctx.businessId) {
           const expectedId = `business_${ctx.businessId}_${ctx.index}`;
-          // Pass context explicitly
-          const addr = await authService.getAlgorandAddress(ctx);
-          setActiveAccount(prev => prev && prev.id === expectedId ? prev : ({
+          const placed = {
             id: expectedId,
             name: bp.name,
             type: 'business',
@@ -465,10 +467,14 @@ export const useAccountManager = (): UseAccountManagerReturn => {
             phone: undefined,
             category: bp.category,
             avatar: (bp.name || 'N').charAt(0).toUpperCase(),
-            algorandAddress: addr ?? '',
+            algorandAddress: '',
             createdAt: new Date().toISOString(),
             isActive: true,
-          } as StoredAccount));
+            business: { id: ctx.businessId, name: bp.name, category: bp.category, createdAt: new Date().toISOString() },
+          } as StoredAccount;
+          setActiveAccount(prev => (prev && prev.id === expectedId ? prev : placed));
+          // Fills only while this account is the active one (whichever object holds it).
+          fillAlgorandAddress(placed);
         }
       } catch { }
     })();
@@ -622,21 +628,8 @@ export const useAccountManager = (): UseAccountManagerReturn => {
           console.error('useAccountManager - Error refreshing profile after account switch:', error);
         }
 
-        // Get the computed address after the switch
-        // Address computation happens during authService.switchAccount while loading spinner is active
-        // Pass explicit context for the NEW active account
-        const computedAddress = await authService.getAlgorandAddress({
-          type: newActiveAccount.type,
-          index: newActiveAccount.index,
-          businessId: newActiveAccount.business?.id
-        });
-        if (computedAddress) {
-          const activeWithAddress = {
-            ...newActiveAccount,
-            algorandAddress: computedAddress
-          };
-          setActiveAccount(activeWithAddress);
-        }
+        // The address follows when known: the switch does not wait for it.
+        fillAlgorandAddress(newActiveAccount);
       }
     } catch (error) {
       console.error('Error switching account:', error);
@@ -644,7 +637,7 @@ export const useAccountManager = (): UseAccountManagerReturn => {
     } finally {
       setIsLoading(false);
     }
-  }, [authService, serverAccountsData, profileData]);
+  }, [authService, serverAccountsData, profileData, fillAlgorandAddress]);
 
   const createAccount = useCallback(async (
     name: string,
