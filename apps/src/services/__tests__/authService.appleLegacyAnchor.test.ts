@@ -6,6 +6,15 @@
  * that V1 address: RECOVERY-APPLE-KEYCHAIN every time.
  */
 const mockMutate = jest.fn();
+const mockRefresh = jest.fn();
+const mockSetCurrentAddress = jest.fn();
+// Unsigned JWTs: only the payload (account, expiry) is read client-side.
+const jwt = (name: string, expInSeconds = 3600) => {
+  const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+  return `${b64({ alg: 'none' })}.${b64({ name, exp: Math.floor(Date.now() / 1000) + expInSeconds })}.sig`;
+};
+const SWITCHED = jwt('switched');
+const STORED = jwt('stored');
 
 jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 jest.mock('@react-native-google-signin/google-signin', () => ({ GoogleSignin: { configure: jest.fn() } }));
@@ -26,17 +35,23 @@ jest.mock('react-native-keychain', () => ({
   setGenericPassword: jest.fn().mockResolvedValue(true),
   getGenericPassword: jest.fn().mockResolvedValue({ password: 'jwt' }),
   getInternetCredentials: jest.fn().mockResolvedValue(null),
+  ACCESSIBLE: { AFTER_FIRST_UNLOCK: 'AfterFirstUnlock' },
 }));
 jest.mock('../../apollo/client', () => ({
   apolloClient: { mutate: (...args: any[]) => mockMutate(...args) },
+  refreshAccessToken: (...args: any[]) => mockRefresh(...args),
   AUTH_KEYCHAIN_SERVICE: 'auth', AUTH_KEYCHAIN_USERNAME: 'auth',
 }));
 jest.mock('../../apollo/mutations', () => ({ WEB3AUTH_LOGIN: {} }));
+const mockActiveContext = { current: { type: 'personal', index: 0 } as any };
 jest.mock('../../utils/accountManager', () => ({
-  AccountManager: { getInstance: () => ({ setActiveAccountContext: jest.fn() }) },
+  AccountManager: { getInstance: () => ({
+    setActiveAccountContext: jest.fn(async (c: any) => { mockActiveContext.current = c; }),
+    getActiveAccountContext: jest.fn(async () => mockActiveContext.current),
+  }) },
 }));
 jest.mock('../../utils/deviceFingerprint', () => ({ DeviceFingerprint: { generateFingerprint: jest.fn().mockResolvedValue(null) } }));
-jest.mock('../algorandService', () => ({}));
+jest.mock('../algorandService', () => ({ __esModule: true, default: { setCurrentAddress: (...a: any[]) => mockSetCurrentAddress(...a) } }));
 jest.mock('../oauthStorageService', () => ({
   oauthStorage: {
     storeOAuthSubject: jest.fn(),
@@ -89,35 +104,119 @@ describe('the other legacy checks get the registered address too (Google and App
   let service: any;
   let inspect: jest.SpyInstance;
 
+  // A switch that the server answered with a token for the account.
+  const switchClient = { mutate: jest.fn(async (_o: any) => ({ data: { switchAccountToken: { token: SWITCHED, payload: {} } } })) };
+  const flush = async () => { for (let i = 0; i < 20; i += 1) await new Promise<void>(r => setTimeout(() => r(), 0)); };
+
   beforeEach(() => {
+    mockActiveContext.current = { type: 'personal', index: 0 };
+    const Keychain = require('react-native-keychain');
+    Keychain.getGenericPassword.mockResolvedValue({ password: JSON.stringify({ accessToken: STORED, refreshToken: 'r' }) });
     service = AuthService.getInstance() as any;
     service.auth = { currentUser: {} };
     jest.spyOn(service, 'getServerAccountForContext')
       .mockResolvedValue({ algorandAddress: V1_ADDRESS, isKeylessMigrated: false });
     inspect = jest.spyOn(service, 'getLegacyAddressIfMigrationPending').mockRejectedValue(stop);
   });
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    jest.restoreAllMocks();
+    require('react-native-keychain').getGenericPassword.mockResolvedValue({ password: 'jwt' });
+  });
 
   const lastAnchor = () => inspect.mock.calls[inspect.mock.calls.length - 1][5];
+  const lastPinned = () => inspect.mock.calls[inspect.mock.calls.length - 1][6];
 
-  it('when computing the account address', async () => {
+  it('when computing the account address (with the token read at the start)', async () => {
     await service.computeAndStoreAlgorandAddress(personal);
     expect(inspect).toHaveBeenCalled();
     expect(lastAnchor()).toBe(V1_ADDRESS);
+    expect(lastPinned()).toBe(STORED);
+  });
+
+  it('a token near its expiry is refreshed before it is pinned', async () => {
+    const old = jwt('stored', 60);
+    const renewed = jwt('renewed');
+    require('react-native-keychain').getGenericPassword.mockResolvedValue({ password: JSON.stringify({ accessToken: old, refreshToken: 'r' }) });
+    mockRefresh.mockReset().mockResolvedValue(renewed);
+    await service.computeAndStoreAlgorandAddress(personal);
+    expect(mockRefresh).toHaveBeenCalledWith({ accessToken: old, refreshToken: 'r' });
+    expect(lastPinned()).toBe(renewed);
+  });
+
+  it('computing is skipped for an account that is not the active one', async () => {
+    await expect(service.computeAndStoreAlgorandAddress({ type: 'business', index: 0, businessId: '1' })).resolves.toBe('');
+    expect(inspect).not.toHaveBeenCalled();
   });
 
   it('when a switch re-derives a stored address (and could register a replacement)', async () => {
     jest.spyOn(service, 'getStoredAlgorandAddress').mockResolvedValue(V1_ADDRESS);
-    await service.switchAccount('personal_0');
+    await service.switchAccount('personal_0', switchClient);
+    await flush();
     expect(inspect).toHaveBeenCalled();
     expect(lastAnchor()).toBe(V1_ADDRESS);
+    expect(lastPinned()).toBe(SWITCHED);
+  });
+
+  it('a switch registers the stored address under the switched account\'s token', async () => {
+    jest.spyOn(service, 'getStoredAlgorandAddress').mockResolvedValue(V1_ADDRESS);
+    inspect.mockResolvedValue({ legacyAddress: null, derivedLegacyAddress: null, inspectionSucceeded: true });
+    // A seed is cached: no derivation, straight to the registration.
+    require('react-native-keychain').getInternetCredentials.mockResolvedValueOnce({ username: 'personal_0', password: 'seed' });
+    mockMutate.mockReset().mockResolvedValue({ data: { updateAccountAlgorandAddress: { success: true } } });
+    await service.switchAccount('personal_0', switchClient);
+    await flush();
+    const register = mockMutate.mock.calls.find(c => c[0]?.variables?.algorandAddress === V1_ADDRESS);
+    expect(register?.[0].context).toEqual({ pinnedAuthToken: SWITCHED, skipProactiveRefresh: true });
+  });
+
+  it('a switch makes the account\'s stored address current at once', async () => {
+    jest.spyOn(service, 'getStoredAlgorandAddress').mockResolvedValue(V1_ADDRESS);
+    jest.spyOn(service, 'syncAlgorandAfterSwitch').mockImplementation(() => new Promise(() => {}));
+    mockSetCurrentAddress.mockReset();
+    await service.switchAccount('personal_0', switchClient);
+    expect(mockSetCurrentAddress).toHaveBeenCalledWith(V1_ADDRESS);
+  });
+
+  it('a switch to an account with no stored address clears the current one', async () => {
+    jest.spyOn(service, 'getStoredAlgorandAddress').mockResolvedValue(null);
+    jest.spyOn(service, 'syncAlgorandAfterSwitch').mockImplementation(() => new Promise(() => {}));
+    mockSetCurrentAddress.mockReset();
+    await service.switchAccount('personal_0', switchClient);
+    expect(mockSetCurrentAddress).toHaveBeenCalledWith('');
   });
 
   it('when a switch derives an address that was never stored', async () => {
     jest.spyOn(service, 'getStoredAlgorandAddress').mockResolvedValue(null);
-    await service.switchAccount('personal_0');
+    await service.switchAccount('personal_0', switchClient);
+    await flush();
     expect(inspect).toHaveBeenCalled();
     expect(lastAnchor()).toBe(V1_ADDRESS);
+    expect(lastPinned()).toBe(SWITCHED);
+  });
+});
+
+// 2026-12-19: on a Wi-Fi that hands out IPv6 but drops it, Firebase's own
+// network stack never answers, and the switch waited on the Algorand step.
+describe('a switch does not wait for the Algorand step', () => {
+  let service: any;
+  const switchClient = { mutate: jest.fn(async (_o: any) => ({ data: { switchAccountToken: { token: SWITCHED, payload: {} } } })) };
+
+  beforeEach(() => {
+    service = AuthService.getInstance() as any;
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('returns while the step never ends', async () => {
+    const step = jest.spyOn(service, 'syncAlgorandAfterSwitch').mockImplementation(() => new Promise(() => {}));
+    await expect(service.switchAccount('personal_0', switchClient)).resolves.toBeUndefined();
+    expect(step).toHaveBeenCalledWith('personal_0', { type: 'personal', index: 0 }, SWITCHED);
+  });
+
+  it('runs no step without a token for the account', async () => {
+    const step = jest.spyOn(service, 'syncAlgorandAfterSwitch').mockResolvedValue(undefined);
+    await service.switchAccount('personal_0');
+    await service.switchAccount('personal_0', { mutate: jest.fn(async () => { throw new Error('offline'); }) });
+    expect(step).not.toHaveBeenCalled();
   });
 });
 

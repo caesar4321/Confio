@@ -102,7 +102,7 @@ export function redactAddress(address?: string | null): string {
 // fatal; none of them may assume it didn't happen.
 export async function registerAlgorandAddressChecked(
   algorandAddress: string,
-  opts?: { isV2Wallet?: boolean; context?: string },
+  opts?: { isV2Wallet?: boolean; context?: string; pinnedAuthToken?: string },
 ): Promise<{ success: boolean; error?: string; payload?: any }> {
   const context = opts?.context || 'unknown';
   const reportFailure = async (reason: string) => {
@@ -126,6 +126,11 @@ export async function registerAlgorandAddressChecked(
         opts?.isV2Wallet === undefined
           ? { algorandAddress }
           : { algorandAddress, isV2Wallet: opts.isV2Wallet },
+      // The server files the address under the JWT's account: a caller that
+      // may run after a later switch pins the token of the account it means.
+      context: opts?.pinnedAuthToken
+        ? { pinnedAuthToken: opts.pinnedAuthToken, skipProactiveRefresh: true }
+        : undefined,
     });
     const payload = res?.data?.updateAccountAlgorandAddress;
     if (payload?.success) {
@@ -2503,14 +2508,31 @@ export class AuthService {
     try {
       console.log('🔐 Computing Algorand address for account context:', accountContext);
 
-      // Ensure we have JWT tokens before attempting pepper-protected derivation
+      // Ensure we have JWT tokens before attempting pepper-protected derivation.
+      // The pepper and the registration both answer for the JWT's account, so
+      // this runs only for the active account and pins the token read here:
+      // a switch while it waits (it can wait long, on Firebase) must not mix
+      // another account's pepper or file this address under another account.
+      let pinnedAuthToken: string | undefined;
       try {
+        if (!(await this.isActiveContext(accountContext))) {
+          console.log('Not the active account; skipping wallet derivation for it');
+          return '';
+        }
         const creds = await Keychain.getGenericPassword({
           service: AUTH_KEYCHAIN_SERVICE,
           username: AUTH_KEYCHAIN_USERNAME
         });
         if (!creds || !creds.password) {
           console.log('No JWT found in Keychain; skipping wallet derivation until after login');
+          return '';
+        }
+        try {
+          pinnedAuthToken = JSON.parse(creds.password)?.accessToken || undefined;
+        } catch { }
+        if (pinnedAuthToken) pinnedAuthToken = await this.freshPinnedToken(pinnedAuthToken);
+        if (!pinnedAuthToken) {
+          console.log('No access token in Keychain; skipping wallet derivation until after login');
           return '';
         }
       } catch (_) {
@@ -2578,6 +2600,7 @@ export class AuthService {
         provider,
         accountContext,
         serverAccount.algorandAddress,
+        pinnedAuthToken,
       );
       if (!legacyInspection.inspectionSucceeded && !serverAccount.isKeylessMigrated) {
         // Same rule as the login flows: a V1-pending user must not get a V2
@@ -2595,7 +2618,9 @@ export class AuthService {
           provider,               // Provider
           requireKeyedAccountType(accountContext.type),
           accountContext.index,
-          accountContext.businessId
+          accountContext.businessId,
+          undefined,
+          pinnedAuthToken,
         );
         return wallet.address;
       })());
@@ -2609,13 +2634,21 @@ export class AuthService {
 
       // Store the address for this account
       await this.storeAlgorandAddress(walletAddress, accountContext);
-      await (await import('./algorandService')).default.setCurrentAddress(walletAddress);
+      if (await this.isActiveContext(accountContext)) {
+        await (await import('./algorandService')).default.setCurrentAddress(walletAddress);
+      }
 
       // Also update on server
       // This is the self-heal path a wiped keychain lands on. A refusal here is
       // precisely the split-brain condition, so it must not pass silently.
+      const registerToken = pinnedAuthToken ? await this.freshPinnedToken(pinnedAuthToken) : undefined;
+      if (!registerToken) {
+        console.log('No token for this account to register its address; next time');
+        return walletAddress;
+      }
       const registration = await registerAlgorandAddressChecked(walletAddress, {
         context: 'compute_and_store',
+        pinnedAuthToken: registerToken,
       });
       if (registration.success) {
         console.log('Updated server with new address');
@@ -3234,6 +3267,9 @@ export class AuthService {
 
     console.log('AuthService - Active account context set');
 
+    // The token issued for the switched-to account, if the server gave one.
+    let switchedToken: string | undefined;
+
     // If apolloClient is provided, get a new JWT token with the updated account context
     if (apolloClient) {
       try {
@@ -3318,6 +3354,16 @@ export class AuthService {
           );
 
           console.log('AuthService - Updated JWT token stored');
+          switchedToken = data.switchAccountToken.token;
+
+          // The current Algorand address follows the switch now, not when the
+          // Algorand step below ends (it may never end): the account's stored
+          // address, or none. Otherwise the previous account's address stays
+          // current, and P2P registers it under this account's token.
+          try {
+            const stored = await this.getStoredAlgorandAddress({ ...accountContext });
+            await (await import('./algorandService')).default.setCurrentAddress(stored || '');
+          } catch { }
 
           // Ensure businessId is present in context after switch (owner path may omit it in input)
           try {
@@ -3357,6 +3403,67 @@ export class AuthService {
     // 2. The same user can have multiple accounts (personal + business)
     // 3. All accounts share the same wallet authentication
 
+    // The Algorand step (stored-address sync, legacy restore) runs after the
+    // switch instead of inside it. It asks Firebase for an ID token on
+    // Firebase's own network stack, which our IPv4-first client does not
+    // cover: on a Wi-Fi that hands out IPv6 but drops it, that ask never
+    // ends, and the switch never finished (2026-12-19). Algorand is
+    // deprecated; nothing after a switch needs this address first.
+    // Its server calls carry the token issued for THIS account, so a later
+    // switch cannot file this account's address under another one. Without
+    // that token it waits for the next switch or sign-in.
+    if (switchedToken) {
+      const ctx: AccountContext = { ...accountContext };
+      void this.syncAlgorandAfterSwitch(accountId, ctx, switchedToken).catch(() => { });
+    }
+  }
+
+  /**
+   * A pinned token that is still good: the one given, or, within 5 minutes of
+   * its expiry, its refresh. A refresh keeps the token's own account (the
+   * account is read from the token), so the pin stays on the same account.
+   * Pinned requests are not refreshed by the client, and the Algorand step can
+   * wait on Firebase for longer than a token lives. Undefined when it cannot
+   * be had: the caller skips that call rather than send another account's.
+   */
+  private async freshPinnedToken(token: string): Promise<string | undefined> {
+    try {
+      const exp = jwtDecode<{ exp?: number }>(token)?.exp;
+      if (typeof exp === 'number' && exp * 1000 - Date.now() > 5 * 60 * 1000) {
+        return token;
+      }
+      const creds = await Keychain.getGenericPassword({
+        service: AUTH_KEYCHAIN_SERVICE,
+        username: AUTH_KEYCHAIN_USERNAME
+      });
+      const refreshToken = creds && creds.password ? JSON.parse(creds.password)?.refreshToken : undefined;
+      if (!refreshToken) return undefined;
+      const { refreshAccessToken } = await import('../apollo/client');
+      return (await refreshAccessToken({ accessToken: token, refreshToken })) || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Whether `ctx` is still the active account context. */
+  private async isActiveContext(ctx: AccountContext): Promise<boolean> {
+    try {
+      const now = await AccountManager.getInstance().getActiveAccountContext();
+      return now.type === ctx.type
+        && (now.index ?? 0) === (ctx.index ?? 0)
+        && String(now.businessId ?? '') === String(ctx.businessId ?? '');
+    } catch {
+      return false;
+    }
+  }
+
+  /** The Algorand half of a switch, after it: see switchAccount. */
+  private async syncAlgorandAfterSwitch(
+    accountId: string,
+    accountContext: AccountContext,
+    switchedToken: string,
+  ): Promise<void> {
+    let pinnedAuthToken = switchedToken;
     // Generate new Algorand address for the switched account context
     try {
       console.log('AuthService - Generating Algorand address for account:', {
@@ -3416,6 +3523,7 @@ export class AuthService {
                 provider,
                 accountContext,
                 serverAccountForSeed === 'unknown' ? undefined : serverAccountForSeed.algorandAddress,
+                pinnedAuthToken,
               );
               if (!seedMigrationInspection.inspectionSucceeded) {
                 // Opportunistic seed migration only: never overwrite the
@@ -3436,7 +3544,9 @@ export class AuthService {
                   provider,
                   requireKeyedAccountType(accountContext.type),
                   accountContext.index,
-                  accountContext.businessId
+                  accountContext.businessId,
+                  undefined,
+                  pinnedAuthToken,
                 );
                 return wallet?.address || '';
               })());
@@ -3463,10 +3573,14 @@ export class AuthService {
         }
 
         // Update the backend with the final address (stored or migrated)
-        if (apolloClient) {
+        {
           try {
+            const token = await this.freshPinnedToken(pinnedAuthToken);
+            if (!token) throw new Error('no token for this account');
+            pinnedAuthToken = token;
             const registration = await registerAlgorandAddressChecked(finalAddress, {
               context: 'stored_address_sync',
+              pinnedAuthToken,
             });
             if (registration.success) {
               console.log('AuthService - Updated backend with stored/migrated Algorand address');
@@ -3533,6 +3647,7 @@ export class AuthService {
         provider,
         accountContext,
         serverAccountForSwitch.algorandAddress,
+        pinnedAuthToken,
       );
       if (!switchInspection.inspectionSucceeded && !serverAccountForSwitch.isKeylessMigrated) {
         // Same rule as the login flows: a V1-pending user must not get a V2
@@ -3550,7 +3665,9 @@ export class AuthService {
           provider,
           requireKeyedAccountType(accountContext.type),    // personal or business; a smart context returned above
           accountContext.index,   // Use the actual account index
-          accountContext.businessId // Pass the businessId for business accounts
+          accountContext.businessId, // Pass the businessId for business accounts
+          undefined,
+          pinnedAuthToken,        // the pepper is this account's, whatever is active by now
         );
         return wallet.address;
       })());
@@ -3567,13 +3684,20 @@ export class AuthService {
 
       // Store the address in keychain for future use
       await this.storeAlgorandAddress(walletAddress, accountContext);
-      await (await import('./algorandService')).default.setCurrentAddress(walletAddress);
+      // The current address follows the active account only.
+      if (await this.isActiveContext(accountContext)) {
+        await (await import('./algorandService')).default.setCurrentAddress(walletAddress);
+      }
 
-      // Update the current account's Algorand address in the backend if needed
-      if (apolloClient) {
+      // Update this account's Algorand address in the backend if needed
+      {
         try {
+          const token = await this.freshPinnedToken(pinnedAuthToken);
+          if (!token) throw new Error('no token for this account');
+          pinnedAuthToken = token;
           const registration = await registerAlgorandAddressChecked(walletAddress, {
             context: 'account_switch',
+            pinnedAuthToken,
           });
           if (registration.success) {
             console.log('AuthService - Updated backend with new Algorand address');
@@ -3588,19 +3712,6 @@ export class AuthService {
       // Non-fatal error - continue with the switch
     }
 
-    // Verify that the address changes for the new account context
-    try {
-      const newAlgorandAddress = await this.getAlgorandAddress();
-      console.log('AuthService - Account switch completed with address:', {
-        accountId: accountId,
-        accountType: accountContext.type,
-        accountIndex: accountContext.index,
-        address: newAlgorandAddress,
-        note: accountContext.type === 'personal' ? 'Personal account (index 0)' : `Business account (index ${accountContext.index})`
-      });
-    } catch (error) {
-      console.error('AuthService - Error getting new address after account switch:', error);
-    }
   }
 
   /**
