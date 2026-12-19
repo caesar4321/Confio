@@ -11,7 +11,7 @@ DEFAULTS = {
     # Test accounts (BO, VE, GT): funded, so they need a way to see every step.
     'ASSISTANT_GUIDE_PREVIEW_USER_IDS': (4, 5, 21),
     # Everyday turns (support, navigation, quick questions).
-    'CONFIO_ASSISTANT_MODEL': 'gemini-4-hydrogen',  # Google Cloud credit; Privacy 1.16.0 names Google (2026-11-26)
+    'CONFIO_ASSISTANT_MODEL': 'gemini-helium',  # replaced gemini-4-hydrogen 2026-12-19; Google Cloud credit; Privacy names Google
     'CONFIO_ASSISTANT_REASONING_EFFORT': 'low',
     # A gemini-* model answers through assistant/gemini.py (paid tier, Google Cloud credit). Past this many
     # seconds, or on any Gemini failure, the fallback model answers the rest of the turn.
@@ -69,6 +69,7 @@ DEFAULTS = {
     # USD per 1M tokens: (input, cached input, output); transcription per minute.
     'CONFIO_ASSISTANT_PRICES': {
         'gpt-6-luna': ('0.10', '0.01', '0.50'),
+        'gemini-helium': ('1.50', '0.075', '7.50'),
         'gemini-4-hydrogen': ('1.50', '0.075', '7.50'),
         'gpt-6.1-sol': ('2.00', '0.10', '10.00'),
         'gpt-6.2-sol': ('2.00', '0.10', '10.00'),

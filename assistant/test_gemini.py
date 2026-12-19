@@ -39,7 +39,7 @@ class TransportTests(SimpleTestCase):
 
     def test_tool_choice_effort_and_search_map_to_gemini(self):
         spec = {'type': 'function', 'name': 'navigate', 'parameters': {'type': 'object', 'properties': {}}}
-        body = gemini.request_body({'model': 'gemini-4-hydrogen', 'instructions': 'sé breve', 'input': 'hola',
+        body = gemini.request_body({'model': 'gemini-helium', 'instructions': 'sé breve', 'input': 'hola',
                                     'tools': [spec], 'tool_choice': 'none', 'reasoning': {'effort': 'low'}})
         self.assertEqual(body['systemInstruction']['parts'][0]['text'], 'sé breve')
         self.assertEqual(body['toolConfig']['functionCallingConfig']['mode'], 'NONE')
@@ -79,17 +79,17 @@ class TransportTests(SimpleTestCase):
         with patch('assistant.gemini.requests.post') as post:
             post.return_value.status_code = 200
             post.return_value.json.return_value = gemini_text('hola')
-            gemini.post({'model': 'gemini-4-hydrogen', 'input': 'hola'}, timeout=5)
+            gemini.post({'model': 'gemini-helium', 'input': 'hola'}, timeout=5)
         url = post.call_args.args[0]
         self.assertNotIn('g-key', url)
         self.assertEqual(post.call_args.kwargs['headers']['x-goog-api-key'], 'g-key')
         self.assertEqual(post.call_args.kwargs['timeout'], 5)
 
 
-@override_settings(GEMINI_API_KEY='g-key', OPENAI_API_KEY='test-key', CONFIO_ASSISTANT_MODEL='gemini-4-hydrogen')
+@override_settings(GEMINI_API_KEY='g-key', OPENAI_API_KEY='test-key', CONFIO_ASSISTANT_MODEL='gemini-helium')
 class FallbackTests(SimpleTestCase):
     def test_a_failed_gemini_call_moves_the_turn_to_the_fallback_model(self):
-        payload = {'model': 'gemini-4-hydrogen', 'input': [
+        payload = {'model': 'gemini-helium', 'input': [
             {'type': 'function_call', 'call_id': 'c1', 'name': 'x', 'arguments': '{}', gemini._PART_KEY: {'a': 1}}]}
         with patch('assistant.gemini.post', side_effect=gemini.GeminiUnavailable('Gemini 503')), \
                 patch('assistant.engine._openai_responses', return_value=text_response('ok')) as openai:
@@ -102,24 +102,24 @@ class FallbackTests(SimpleTestCase):
         billed = {'input_tokens': 500, 'input_tokens_details': {'cached_tokens': 0}, 'output_tokens': 40}
         with patch('assistant.gemini.post', side_effect=gemini.GeminiUnavailable('empty', usage=billed)), \
                 patch('assistant.engine._openai_responses', return_value=text_response('ok')):
-            data = engine._openai_post({'model': 'gemini-4-hydrogen', 'input': 'x'})
-        self.assertEqual(data['_gemini_usage'], ('gemini-4-hydrogen', billed))
+            data = engine._openai_post({'model': 'gemini-helium', 'input': 'x'})
+        self.assertEqual(data['_gemini_usage'], ('gemini-helium', billed))
         result = engine.TurnResult(reply='')
-        engine._meter(result, data, 'gemini-4-hydrogen')
-        self.assertEqual(result.models_used, ['gpt-6-luna', 'gemini-4-hydrogen'])
+        engine._meter(result, data, 'gemini-helium')
+        self.assertEqual(result.models_used, ['gpt-6-luna', 'gemini-helium'])
         self.assertGreater(result.google_cost_usd, 0)
         self.assertLess(result.google_cost_usd, result.cost_usd)  # luna's part stays OpenAI's
 
     def test_a_slow_caller_keeps_its_own_shorter_limit(self):
         with patch('assistant.gemini.post', return_value=text_response('ok')) as post:
-            data = engine._openai_post({'model': 'gemini-4-hydrogen', 'input': 'x'}, timeout=5)
+            data = engine._openai_post({'model': 'gemini-helium', 'input': 'x'}, timeout=5)
         self.assertEqual(post.call_args.kwargs['timeout'], 5)
-        self.assertEqual(data['_provider_model'], 'gemini-4-hydrogen')
+        self.assertEqual(data['_provider_model'], 'gemini-helium')
 
     def test_json_schema_calls_and_hosted_searches_stay_on_openai(self):
         for extra in ({'text': {'format': {'type': 'json_object'}}}, {'tools': [{'type': 'web_search'}]},
                       {'include': ['web_search_call.action.sources']}):
-            payload = {'model': 'gemini-4-hydrogen', 'input': 'x', **extra}
+            payload = {'model': 'gemini-helium', 'input': 'x', **extra}
             with patch('assistant.gemini.post') as model, \
                     patch('assistant.engine._openai_responses', return_value=text_response('ok')):
                 data = engine._openai_post(payload)
@@ -132,10 +132,10 @@ class FallbackTests(SimpleTestCase):
     def test_without_a_fallback_the_turn_is_unavailable(self):
         with patch('assistant.gemini.post', side_effect=gemini.GeminiUnavailable('down')), \
                 self.assertRaises(engine.AssistantUnavailable):
-            engine._openai_post({'model': 'gemini-4-hydrogen', 'input': 'x'})
+            engine._openai_post({'model': 'gemini-helium', 'input': 'x'})
 
 
-@override_settings(GEMINI_API_KEY='g-key', OPENAI_API_KEY='test-key', CONFIO_ASSISTANT_MODEL='gemini-4-hydrogen')
+@override_settings(GEMINI_API_KEY='g-key', OPENAI_API_KEY='test-key', CONFIO_ASSISTANT_MODEL='gemini-helium')
 class CardPassTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='ana', email='ana@example.com', password='x',
@@ -170,7 +170,7 @@ class CardPassTests(TestCase):
         self.assertIn('navigate', [tool.get('name') for tool in model.call_args_list[0].args[0]['tools']])
         openai.assert_not_called()
         turn = AssistantTurn.objects.get()
-        self.assertEqual(turn.models_used, ['gemini-4-hydrogen'])
+        self.assertEqual(turn.models_used, ['gemini-helium'])
         # The answer step: 400 fresh * 1.50 + 600 cached * 0.075 + 100 out * 7.50 (per 1M); the call step sent none
         self.assertEqual(str(turn.cost_usd), '0.001395')
         self.assertEqual(turn.google_cost_usd, turn.cost_usd)  # all of it billed by Google
