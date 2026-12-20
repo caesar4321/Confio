@@ -16,7 +16,7 @@ export function chatPose(s: {
   if (s.speaking) return undefined;
   if (s.error) return 'failed';
   if (s.thinking) return s.signal === 'search' ? 'search' : undefined;
-  if (s.composing) return 'sleep';
+  if (s.composing) return undefined;
   if (s.meeting) return 'welcome';
   if (s.signal === 'brief' || s.signal === 'negotiate' || s.signal === 'deal') return s.signal;
   return undefined;

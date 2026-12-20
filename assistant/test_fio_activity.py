@@ -17,6 +17,21 @@ class CueTests(SimpleTestCase):
             self.assertFalse(quote(text))
         self.assertFalse(quote('de $100 a $90', 'ella'))
 
+    def test_casual_expression_is_decorative_only(self):
+        for mood in fio.MOODS:
+            self.assertEqual(fio.expression(f'[[fio:{mood}]] Hola'), ('Hola', mood))
+        self.assertEqual(fio.expression('[[fio:paid]] Hola'), ('Hola', None))
+        self.assertEqual(fio.expression('Hola'), ('Hola', None))
+        m = SimpleNamespace(sender_type='AGENT', sender_user_id=None, metadata={'ai': True, 'fio_mood': 'joy'})
+        self.assertEqual(fio.reply_mood(m), 'joy')
+        m.metadata['actions'] = ['payment']
+        self.assertIsNone(fio.reply_mood(m))
+        m.metadata = {'ai': True, 'fio_mood': 'paid'}
+        self.assertIsNone(fio.reply_mood(m))
+        m.metadata['fio_mood'] = 'joy'
+        m.sender_user_id = 3
+        self.assertIsNone(fio.reply_mood(m))
+
     def test_search_is_scoped(self):
         fio.search_seen(7)
         self.assertTrue(fio.has_search(7))

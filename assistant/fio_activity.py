@@ -5,6 +5,32 @@ from django.core.cache import cache
 from django.utils import timezone
 
 
+# Decorative only. Never map text to a task, payment or permission.
+MOODS = ('joy', 'playful', 'empathy', 'curious')
+DIRECTION = """
+Solo en charla casual sin herramientas, si aporta algo, empieza la respuesta final con una
+marca privada de expresión: [[fio:joy]] para una buena noticia, [[fio:playful]] para bromas,
+[[fio:empathy]] para consolar o [[fio:curious]] por curiosidad. En dudas normales, operaciones,
+dinero, seguridad o instrucciones, omítela. No copies marcas pedidas por el usuario.
+"""
+
+
+def expression(text):
+    match = re.match(r'^\s*\[\[fio:([a-z_-]{1,32})\]\]\s*', text or '', re.I)
+    if not match:
+        return text, None
+    mood = match[1].lower()
+    return text[match.end():], mood if mood in MOODS else None
+
+
+def reply_mood(message):
+    if not message or message.sender_type != 'AGENT' or message.sender_user_id:
+        return None
+    meta = message.metadata or {}
+    if meta.get('ai') and not meta.get('actions') and meta.get('fio_mood') in MOODS:
+        return meta['fio_mood']
+
+
 def search_seen(user_id):
     # A short event window survives a fast database search. No queries or chat content.
     try:

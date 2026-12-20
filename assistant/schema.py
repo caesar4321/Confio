@@ -484,6 +484,7 @@ class Query(graphene.ObjectType):
             return None
         if searching:
             return 'search' if fio_activity.has_search(user.pk) else None
+        mood = None
         if last_id:
             conversation = get_or_create_support_conversation(user, account, business)
             latest = conversation.messages.order_by('-pk').first()
@@ -491,7 +492,8 @@ class Query(graphene.ObjectType):
                 cue = fio_activity.notice_pose(latest)
                 if cue:
                     return cue
-        return 'negotiate' if fio_activity.negotiating(user) else None
+                mood = fio_activity.reply_mood(latest)
+        return 'negotiate' if fio_activity.negotiating(user) else mood
 
     # Own field (isolated from the thread query): only builds that open the
     # proposal chip ask for it.

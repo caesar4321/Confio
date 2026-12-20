@@ -817,6 +817,11 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
             body = body.replace(NOTICE_LEAD, _NOTICE_LEADS[result.pending_watch['lang']])
         body = f'{body}\n\n{watch_confirmation_question(result.pending_watch)}'
     metadata = {'ai': True, 'actions': result.actions}
+    from .fio_activity import MOODS
+    if (getattr(result, 'fio_mood', None) in MOODS and body == result.reply
+            and not (result.actions or result.tools or result.payment_intent or result.payment_refusal
+                     or result.pending_action or result.writes or result.rule_proposal)):
+        metadata['fio_mood'] = result.fio_mood
     # Her kept WhatsApp messages were read for this answer, so it may quote them: tagged, to go with that link
     # (whatsapp_link.chat.erase). Unlinked while it was being thought: what it found is not kept at all.
     whatsapp_read = getattr(result, 'whatsapp_read', None)

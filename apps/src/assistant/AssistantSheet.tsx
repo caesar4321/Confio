@@ -1,6 +1,7 @@
 import { chatPose, cueLabel } from './fioSignals';
 import { gql } from '@apollo/client';
 import FioScene from './FioScene';
+import FioCompanion from './FioCompanion';
 // The Confio Assistant chat: typed text or voice notes in, answers plus screen
 // actions out. The same thread the team answers in after a handoff.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -339,7 +340,9 @@ function TypingDots() {
   );
 }
 
-function Bubble({ message, onAction, onWalk, roomy, onPrepared }: {
+function Bubble({ message, onAction, onWalk, roomy, onPrepared, companion, status }: {
+  companion?: React.ReactNode;
+  status?: string;
   message: AssistantMessage;
   onAction: (target: OpenTarget) => void;
   onWalk: () => void;
@@ -457,12 +460,15 @@ function Bubble({ message, onAction, onWalk, roomy, onPrepared }: {
     // beside its words and the cards are not squeezed into the bubble's column.
     <View>
     <View style={[styles.messageRow, mine && styles.messageRowMine]}>
-      {ai ? (
+      {ai ? companion ?? (
         <View style={styles.msgAvatar}>
           <AssistantMascot size={26} animated={false} />
         </View>
       ) : null}
-    <View style={[styles.row, mine ? styles.rowMine : styles.rowTheirs]}>
+    <View style={[styles.row, mine ? styles.rowMine : styles.rowTheirs, companion ? {flexShrink: 1} : null]}>
+      {companion ? <Text style={styles.replyName} accessibilityLiveRegion="polite">
+        {status ? 'Fío · ' + status : 'Fío'}
+      </Text> : null}
       <Pressable
         onLongPress={words ? copy : undefined}
         delayLongPress={350}
@@ -958,6 +964,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             guideStep: guideReply?.step ?? null,
           },
         }) : await ask({
+          context: { headers: { 'X-Fio-Chat': '1' } },
           variables: {
             body: body || null,
             audioBase64: input.voice?.base64 ?? null,
@@ -1432,6 +1439,19 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     }
   };
 
+  const [entering, setEntering] = useState(false);
+  const present = isOpen && appActive && channel === 'ia' && aiEnabled && mode === 'AI'
+    && !showPlus && !callLive && !threadError;
+  useEffect(() => {
+    setEntering(present);
+    if (!present) return;
+    const timer = setTimeout(() => setEntering(false), 1650);
+    return () => clearTimeout(timer);
+  }, [present]);
+  useEffect(() => {
+    if (thinking || draft || speaking || recordingMs !== null) setEntering(false);
+  }, [present, thinking, draft, speaking, recordingMs]);
+
   // AI mode only: in a handed-off thread a chip would send a canned prompt to the team.
   // While a first step is being said its chips are the only ones offered.
   const guideStep = embedded && !thinking ? homeGuide.guide : null;
@@ -1444,10 +1464,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     pollInterval: !fioActive ? 0 : thinking ? 1600 : 30000,
     context: { queryDeduplication: false },
   });
+  const reaction = fioActive && !cueError ? cueData?.fioActivity : null;
+  const composing = !!draft.trim();
   const scene = chatPose({
     listening: recordingMs !== null, speaking, thinking, error: !!error,
-    composing: kbUp && !!draft.trim(), meeting: guideStep?.step === 'meet',
-    signal: fioActive && !cueError ? cueData?.fioActivity : null,
+    composing, meeting: guideStep?.step === 'meet',
+    signal: reaction,
   });
   // Inicio polls for as long as it is on screen, and Apollo reports every
   // poll as loading: there, only a load with no answer yet counts, or an
@@ -1486,6 +1508,13 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       ))}
     </View>
   ) : null;
+  const companion = (size = 48) => (
+    <FioCompanion key={lastMessageId || 'greeting'} active={present} size={size}
+      mood={homeGuide.pending && mood === 'idle' ? 'thinking' : mood}
+      scene={scene} entering={entering} composing={composing} reaction={reaction}
+      protectedTurn={!thinking && !!reversed[0]?.actions?.length} />
+  );
+  const inlineStatus = scene ? cueLabel[scene] : undefined;
   // In a thread with history: one more message from the assistant, the newest.
   // Once the person has written back, the reply above already answers the
   // step's sentence: only its chips stay, lined up with the assistant's text.
@@ -1493,11 +1522,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     guideChipsEl ? <View style={styles.guideChipsAlone}>{guideChipsEl}</View> : null
   ) : guideStep ? (
     <View style={styles.messageRow}>
-      <View style={styles.msgAvatar}>
-        <AssistantMascot
-          size={26} animated={false} />
-      </View>
-      <View style={[styles.row, styles.rowTheirs]}>
+      {companion()}
+      <View style={[styles.row, styles.rowTheirs, {flexShrink: 1}]}>
         <View style={[styles.bubble, styles.bubbleTheirs]}>
           <Text style={styles.bubbleText}>{guideStep.text}</Text>
         </View>
@@ -1506,10 +1532,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     </View>
   ) : embedded && homeGuide.pending && !thinking ? (
     <View style={styles.messageRow}>
-      <View style={styles.msgAvatar}>
-        <AssistantMascot
-          size={26} mood="thinking" animated={false} />
-      </View>
+      {companion()}
       <View style={[styles.bubble, styles.bubbleTheirs, styles.typing]}>
         <TypingDots />
       </View>
@@ -1537,8 +1560,11 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               data={reversed}
               inverted
               keyExtractor={(m) => m.id}
-              renderItem={({ item }) => (
-                <Bubble message={item} onAction={runAction} onWalk={close} roomy={embedded}
+              renderItem={({ item, index }) => (
+                <Bubble message={item} status={inlineStatus}
+                  companion={present && index === 0 && item.role === 'assistant' && !thinking
+                    && !(guideStep && !homeGuide.replied) && !homeGuide.pending ? companion() : undefined}
+                  onAction={runAction} onWalk={close} roomy={embedded}
                   onPrepared={() => { void refetch(); }} />
               )}
               contentContainerStyle={styles.list}
@@ -1578,11 +1604,9 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                   </View>
                 ) : thinking ? (
                   <View style={styles.messageRow}>
-                    <View style={styles.msgAvatar}>
-                      <AssistantMascot
-                        size={26} mood="thinking" animated={!embedded && isOpen && appActive} />
-                    </View>
+                    {present ? companion() : <AssistantMascot size={26} mood="thinking" animated={present} />}
                     <View style={[styles.bubble, styles.bubbleTheirs, styles.typing]}>
+                      {inlineStatus ? <Text style={styles.replyName}>{inlineStatus}</Text> : null}
                       <TypingDots />
                     </View>
                   </View>
@@ -1607,11 +1631,6 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     const empty = !firstLoad && !messages.length && !thinking;
     // Whether people or the assistant answer is known once the thread is.
     const answeredByAi = mode === 'AI' && (data?.assistantThread ? !!data.assistantThread.enabled : aiEnabled);
-    const fioMood = homeGuide.pending && mood === 'idle' ? 'thinking' : mood;
-    const fioStatus = fioMood === 'listening' ? 'Te escucho'
-      : fioMood === 'talking' ? 'Hablando'
-      : fioMood === 'thinking' ? 'Pensando…'
-      : fioMood === 'concerned' ? 'Revisa el mensaje' : 'Asistente de IA';
     // Photos are for the assistant: the team cannot open them (they are not kept).
     const canAttach = answeredByAi;
     return (
@@ -1635,14 +1654,6 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         ) : (
           <>
             {humanBannerEl}
-            {answeredByAi && !empty && !firstLoad ? (
-              <View style={styles.fioHeader} testID="fio-chat-header">
-                {scene ? <FioScene scene={scene} size={scene === 'welcome' ? 86 : 56} active={isOpen && appActive} />
-                  : <AssistantMascot size={36} mood={fioMood} animated={isOpen && appActive} />}
-                <Text style={styles.fioName} accessibilityRole="header">Fío</Text>
-                <Text style={styles.fioStatus} numberOfLines={1} accessibilityLiveRegion="polite">{(scene && cueLabel[scene]) || fioStatus}</Text>
-              </View>
-            ) : null}
             {firstLoad ? (
               <View style={styles.homeCenter}>
                 <ActivityIndicator color={EMERALD} />
@@ -1665,8 +1676,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               >
                 {answeredByAi ? (
                   <View style={styles.homeMascot}>
-                    {scene ? <FioScene scene={scene} size={112} active={isOpen && appActive} />
-                      : <AssistantMascot size={76} mood={fioMood} animated={isOpen && appActive} />}
+                    {companion(104)}
                     {guideStep || !homeGuide.settled || homeGuide.pending ? <Text style={styles.fioName}>Fío</Text> : null}
                   </View>
                 ) : null}
@@ -1843,7 +1853,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                   ) : id === 'mensajes' ? (
                     <Icon name="message-circle" size={22} color={EMERALD_DARK} />
                   ) : id === 'ia' ? (
-                    scene && channel === 'ia' ? <FioScene scene={scene} size={40} active={fioActive} />
+                    present && (thinking || reversed[0]?.role === 'assistant') ? <AssistantMascot size={36} animated={false} />
+                    : scene && channel === 'ia' ? <FioScene scene={scene} size={40} active={fioActive} />
                       : <AssistantMascot size={36} mood={channel === 'ia' ? mood : 'idle'} animated={channel === 'ia'} />
                   ) : (
                     <ChannelAvatar channel={{ id } as any} large />
@@ -2347,12 +2358,8 @@ const styles = StyleSheet.create({
   recText: { fontSize: 15, color: '#991B1B' },
   disclaimer: { fontSize: 11, color: '#9CA3AF', textAlign: 'center', paddingHorizontal: 24, paddingTop: 8 },
   // ── The conversation as Inicio ──
-  fioHeader: {
-    flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, paddingVertical: 5,
-    backgroundColor: '#F3FCF8', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#D3EDE3',
-  },
+  replyName: { color: EMERALD_DARK, fontWeight: '600', fontSize: 13, marginLeft: 5, marginBottom: 3 },
   fioName: { color: EMERALD_DARK, fontWeight: '700', fontSize: 17 },
-  fioStatus: { flexShrink: 1, color: '#42645B', fontSize: 13 },
   home: { flex: 1, backgroundColor: '#FFFFFF' },
   homeCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 24 },
   homeEmptyScroll: { flex: 1 },

@@ -4661,6 +4661,10 @@ def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, 
     from .verification_note import verification_note
     system += colombia_pause_note(country) + rejected_order_note(viewer) + verification_note(viewer)
     system += language_note(belt)
+    if ((viewer.request_meta or {}).get('HTTP_X_FIO_CHAT') == '1'
+            and viewer.account_type == 'personal' and not belt.waiting_for_team):
+        from .fio_activity import DIRECTION
+        system += DIRECTION
     if belt._pay_rails_offered() and not belt.waiting_for_team:
         from . import pay_rails
         system += pay_rails.section(viewer, belt)
@@ -4788,6 +4792,8 @@ NOTICE_LEAD = 'Por ahora no está disponible, y todavía no hay fecha.'
 
 
 def _finish(result):
+    from .fio_activity import expression
+    result.reply, result.fio_mood = expression(result.reply)
     if not result.reply:
         if result.pending_action:
             result.reply = result.pending_action['question']

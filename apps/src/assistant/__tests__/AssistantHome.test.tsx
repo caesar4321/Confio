@@ -366,7 +366,11 @@ describe('a thread with history', () => {
   it('keeps Fío visible across replies and removes the AI header for human support', async () => {
     const history = [message('1', 'assistant', 'Listo.')];
     let tree = await mountThenLoad(thread(history));
-    expect(texts(tree)).toEqual(expect.arrayContaining(['Fío', 'Asistente de IA']));
+    expect(texts(tree)).toContain('Fío');
+    expect(tree.root.findAllByProps({testID: 'fio-chat-header'})).toHaveLength(0);
+    await act(async () => { button(tree, 'Fío').props.onPress(); });
+    expect(tree.root.findAllByProps({mood: 'happy'}).length).toBeGreaterThan(0);
+    expect(mockAsk).not.toHaveBeenCalled();
     await type(tree, 'hola');
     await act(async () => { button(tree, 'Enviar').props.onPress(); });
     expect(texts(tree).filter(t => t === 'Fío')).toHaveLength(1);

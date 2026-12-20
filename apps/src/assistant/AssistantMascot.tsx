@@ -17,7 +17,7 @@ export function callMood(state: string, muted: boolean): MascotMood {
 const motion: Record<MascotMood, [number, number, number, number]> = {
   idle: [4, 1, 760, 1], thinking: [-9, 1, 760, -1], listening: [7, 2, 550, -1],
   talking: [-2, 3, 180, -1], working: [0, 3, 450, -1], happy: [5, 5, 240, 2],
-  concerned: [-6, 0, 360, 1], review: [0, -2, 450, 1], muted: [0, 0, 0, 0],
+  concerned: [-6, 0, 360, 1], review: [-10, -2, 450, 1], muted: [0, 0, 0, 0],
 };
 
 type Props = { size?: number; mood?: MascotMood; animated?: boolean };

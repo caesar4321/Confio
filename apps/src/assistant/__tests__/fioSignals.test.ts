@@ -10,7 +10,7 @@ it('separates real task cues and prioritizes the current interaction', () => {
   expect(chatPose({...idle, listening:true, signal:'deal'})).toBe('listen');
   expect(chatPose({...idle, thinking:true, signal:'search'})).toBe('search');
   expect(chatPose({...idle, thinking:true, signal:'deal'})).toBeUndefined();
-  expect(chatPose({...idle, composing:true, signal:'brief'})).toBe('sleep');
+  expect(chatPose({...idle, composing:true, signal:'brief'})).toBeUndefined();
   expect(chatPose({...idle, error:true, signal:'deal'})).toBe('failed');
   for (const signal of ['deal','negotiate','brief']) expect(chatPose({...idle, signal})).toBe(signal);
   for (const signal of ['search','paid','unknown']) expect(chatPose({...idle, signal})).toBeUndefined();
