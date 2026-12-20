@@ -8,8 +8,9 @@ import { gql } from '@apollo/client';
 // 4: each chat's last 48 hours (both sides, hers from her phone too) kept encrypted as context.
 // 5: each chat's last 30 days kept encrypted, and she can ask the assistant about them. The server takes 4 and 5
 // and still reports 4 as its text, so a build on 4 keeps linking; a number above this one means "update".
+// 6: her groups too, only once she asks for them in the conversation (the server takes 4, 5 and 6).
 // The text is consentText() and CONSENT_DATA in rules.ts: change them together.
-export const WHATSAPP_CONSENT_VERSION = 5;
+export const WHATSAPP_CONSENT_VERSION = 6;
 
 export type WhatsAppState = 'none' | 'pairing' | 'linked' | 'gone' | 'failed';
 

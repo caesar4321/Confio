@@ -9,7 +9,8 @@ export const CONSENT_POINTS: { icon: string; text: string }[] = [
   { icon: 'eye-off', text: 'No marcamos nada como leído ni apareces «en línea».' },
 ];
 /** Always in sight before linking: what is read, by whom, for how long. */
-export const CONSENT_DATA = 'Recibimos los mensajes de tus chats personales (no grupos) mientras siga vinculado. '
+export const CONSENT_DATA = 'Recibimos los mensajes de tus chats personales mientras siga vinculado; los de tus grupos, solo si me lo '
+  + 'pides. '
   + 'Guardamos cifrados los últimos 30 días de cada chat, para entender la conversación y para que me preguntes '
   + 'por ellos; una IA marca lo importante y lo guardamos cifrado mientras siga vinculado. '
   + 'Al vincularlo te dejamos una nota en tu propio chat, para que sepas que se vinculó.';
@@ -30,9 +31,13 @@ export function consentText(): string[] {
       + 'vinculó: si alguien te pidió el código con engaños, lo ves ahí. Es el único mensaje que Confío escribe sin '
       + 'que lo apruebes.',
     'Mientras siga vinculado, recibimos los mensajes de tus chats personales, como cualquier dispositivo '
-      + 'vinculado: los que te escriben y los que tú envías desde tu teléfono. No recibimos grupos ni estados, no '
+      + 'vinculado: los que te escriben y los que tú envías desde tu teléfono. No recibimos estados ni canales, no '
       + 'marcamos nada como leído y no apareces «en línea». Los mensajes que parecen códigos o contraseñas se '
       + 'descartan sin guardarse.',
+    'Tus grupos, solo si me lo pides en nuestra conversación («lee mis grupos»). Desde ese momento recibimos el '
+      + 'texto de todos tus grupos (quién escribió y qué), no lo anterior, y lo guardamos cifrado igual que tus '
+      + 'chats. No te mando notificaciones por tus grupos: un modelo de IA te los resume cuando me preguntas y en '
+      + '«Tu día». Nunca escribimos en un grupo. Si me pides que deje de leerlos, borramos lo guardado de ellos.',
     'Guardamos cifrados los últimos 30 días de cada chat, para entender la conversación completa (los mensajes '
       + 'partidos, lo que ya respondiste) y no sugerirte algo fuera de contexto; lo más antiguo se borra solo.',
     'Puedes preguntarme por esos mensajes en nuestra conversación («¿qué me dijo Ana del sábado?»): un modelo de '

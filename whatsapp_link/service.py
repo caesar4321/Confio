@@ -48,11 +48,13 @@ MAX_NAME = 120
 # 4: each chat's last 48 hours (both sides, hers from her phone too) kept sealed as context.
 # 5: each chat's last 30 days kept sealed, and she can ask the assistant about them (founder 2026-11-26: on
 # every link, whichever of the two texts it accepted).
+# 6: says her groups are read once she asks for them in the conversation (groups_at); nothing else changed, so a
+# link under 4 or 5 keeps running and is asked in the chat instead.
 # CONSENT_VERSION is the oldest text a link may run under, and what builds are told to show: a build whose text
 # is 4 keeps linking and is never told to update. TEXT_VERSION is the text of today's builds.
 CONSENT_VERSION = 4
-TEXT_VERSION = 5
-ACCEPTED_CONSENT = (CONSENT_VERSION, TEXT_VERSION)
+TEXT_VERSION = 6
+ACCEPTED_CONSENT = (CONSENT_VERSION, 5, TEXT_VERSION)
 NOTICE_TYPE = 'whatsapp_link'
 LIMITS = {'link': 10, 'refresh': 30, 'write': 40}
 TITLE = 'Confío IA'

@@ -221,8 +221,8 @@ TERMS = {
 
 PRIVACY = {
     'title': 'Política de Privacidad',
-    'version': '1.23.0',
-    'last_updated': '2026-12-17',
+    'version': '1.24.0',
+    'last_updated': '2026-12-20',
     'is_legally_binding': True,
     'sections': [
         {
@@ -427,7 +427,20 @@ PRIVACY = {
             ]
         },
         {
-            'title': '9. Contacto',
+            'title': '9. Su WhatsApp vinculado (opcional)',
+            'content': [
+                'Esta sección se aplica si usted vincula su WhatsApp a Confío IA. Es una función opcional. Confío se vincula como un dispositivo más de su cuenta de WhatsApp, desde nuestros servidores, con el código que WhatsApp le pide confirmar en su teléfono; lo verá como «Chrome» en Dispositivos vinculados',
+                'Qué recibimos: mientras siga vinculado, los mensajes de sus chats personales, tanto los que le escriben como los que usted envía desde su teléfono. No recibimos estados ni canales, no marcamos nada como leído y usted no aparece «en línea». Los mensajes que parecen códigos o contraseñas se descartan sin guardarse',
+                'Sus grupos, solo si usted lo pide: no recibimos los mensajes de sus grupos salvo que usted se lo pida a Confío IA en su conversación. Desde ese momento, y no antes, recibimos el texto de todos sus grupos, con el nombre del grupo y de quien escribió. No analizamos cada mensaje de un grupo ni le enviamos notificaciones por ellos: una inteligencia artificial los resume cuando usted pregunta y en «Tu día», y busca en ellos cuando usted se lo pide. Confío nunca escribe en un grupo. Puede apagarlo cuando quiera diciéndoselo a Confío IA; al hacerlo borramos los mensajes de grupos guardados. Lo que Confío IA ya le contó permanece en su conversación',
+                'Qué guardamos y por cuánto tiempo: cifrados, los últimos 30 días de cada chat personal y, si los activó, de sus grupos; lo más antiguo se borra automáticamente. De lo importante de sus chats personales guardamos además, cifrado, un aviso mientras su WhatsApp siga vinculado, y los borradores de respuesta que aún no envió',
+                'Para qué: una inteligencia artificial lee sus chats personales para marcar lo importante (cobros, pedidos, entregas, citas o alguien que espera su respuesta), contárselo en su conversación con Confío IA con respuestas sugeridas, recordárselo si sigue pendiente y avisarle con una notificación que dice quién le escribió y qué. También busca en los mensajes guardados cuando usted pregunta por ellos. Confío IA puede equivocarse',
+                'Quién los procesa: los proveedores de inteligencia artificial indicados en la sección 3, por cuenta de Confío y sin usarlos para entrenar sus modelos, y Amazon Web Services, que aloja nuestros servidores y nuestra base de datos en Suiza. Las notificaciones pasan por los servicios de Apple o de Google, como toda notificación. Estos mensajes incluyen lo que otras personas le escriben a usted: los usamos solo para lo descrito en esta sección y solo para usted',
+                'Qué enviamos: solo los mensajes que usted aprueba en Confío, uno por uno, a sus chats personales. Al vincularlo, Confío escribe una sola nota en su chat con usted mismo para que sepa que se vinculó. Nunca pagamos nada desde WhatsApp',
+                'Cómo desvincular y borrar: en Confío IA, abra «WhatsApp, correo y calendario», luego WhatsApp, y desvincúlelo; o quite el dispositivo desde su teléfono, en Dispositivos vinculados. Al desvincularlo borramos los mensajes guardados, los avisos y los borradores sin enviar. Las copias de seguridad automáticas de la base de datos se eliminan a los 7 días'
+            ]
+        },
+        {
+            'title': '10. Contacto',
             'content': {
                 'email': 'privacy@confio.lat',
                 'telegram': 'https://t.me/confio4world'
