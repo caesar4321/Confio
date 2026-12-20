@@ -102,12 +102,27 @@ class BriefLanguageTests(SimpleTestCase):
             daily_brief.write({}, 'en', SimpleNamespace(strftime=lambda fmt: 'Monday'))
         self.assertEqual(json.loads(post.call_args[0][0]['input'])['idioma'], 'English')
 
+    def test_fio_intro_stays_out_of_the_lock_screen(self):
+        import json
+        from . import guide
+        for step in ('meet', 'opening'):
+            self.assertIn('Soy Fío', guide.STEPS[step].text)
+            self.assertIn('Sou o Fío', guide._in_portuguese(guide.STEPS[step]).text)
+        body = 'Carlos necesita una respuesta hoy.'
+        raw = json.dumps({'contar': True, 'mensaje': body, 'push': ''})
+        with mock.patch('assistant.engine._openai_post', return_value={}), mock.patch(
+                'assistant.engine._output_text', return_value=raw):
+            for lang, hello in daily_brief.HELLO.items():
+                brief = daily_brief.write({}, lang, SimpleNamespace(strftime=lambda fmt: 'Monday'))
+                self.assertEqual(brief['mensaje'], hello + body)
+                self.assertEqual(brief['push'], body)
+
     def test_the_push_title_follows_the_language(self):
         with mock.patch('notifications.utils.create_notification') as create:
             daily_brief._push(SimpleNamespace(id=1), 'You received 10 USD', lang='en')
             daily_brief._push(SimpleNamespace(id=1), 'Recibiste 10 USD')
         self.assertEqual([c.kwargs['title'] for c in create.call_args_list],
-                         ['Your day · Confío IA', 'Tu día · Confío IA'])
+                         ['Your day with Fío', 'Tu día con Fío'])
 
     def test_gmail_first_look_is_told_english_too(self):
         import json

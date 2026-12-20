@@ -1160,7 +1160,7 @@ def _ask_her(errand_id, target, lang, steps, kind=''):
         logger.warning('WhatsApp errand %s question not posted: %s', errand.pk, type(exc).__name__)
         return
     if posted is not None:
-        service._notify(errand.link.user, words['needs_you_push'], {'kind': 'messages'})
+        service._notify(errand.link.user, words['needs_you_push'], {'kind': 'messages'}, title='Fío · WhatsApp')
 
 
 # ------------------------------------------------------------------ her answer
@@ -1319,6 +1319,7 @@ def _tell(errand_id):
         return
     words = LINES[_lang(fields.get('lang'))]
     targets = fields.get('targets') or []
+    discount = any(t.get('state') == OFFER and t.get('fio_discount') is True for t in targets)
     lines = [words['title'].format(goal=chat._quote(fields.get('goal'), 90)), '']
     for target in targets:
         state = target.get('state')
@@ -1336,14 +1337,15 @@ def _tell(errand_id):
     try:
         posted = chat._post(errand.link.user, '\n'.join(lines), f'whatsapp-errand:{errand.pk}',
                             extra={'web_numbers': [t['phone'] for t in targets if t.get('phone')],
-                                   'fio_discount': any(t.get('state') == OFFER and t.get('fio_discount') is True
-                                                       for t in targets)})
+                                   'fio_discount': discount})
     except Exception as exc:  # noqa: BLE001 - by type: a summary quotes businesses
         logger.warning('WhatsApp errand %s summary not posted: %s', errand.pk, type(exc).__name__)
         return
     if posted is not None:
+        title = {'es': 'Fío encontró un descuento', 'pt': 'O Fío encontrou um desconto',
+                 'en': 'Fío found a discount'}[_lang(fields.get('lang'))] if discount else 'Fío · WhatsApp'
         service._notify(errand.link.user, words['push'].format(goal=_plain(fields.get('goal'), 60)),
-                        {'kind': 'messages'})
+                        {'kind': 'messages'}, title=title)
 
 
 def _tell_case(errand, fields):
@@ -1377,7 +1379,7 @@ def _tell_case(errand, fields):
         return
     if posted is not None:
         service._notify(errand.link.user, words[push].format(who=_named(target.get('name')) or _who(target)),
-                        {'kind': 'messages'})
+                        {'kind': 'messages'}, title='Fío · WhatsApp')
 
 
 def forget(link):

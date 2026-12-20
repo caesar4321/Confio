@@ -57,8 +57,8 @@ LATER = 'Ahora no'
 # (Brazil, 2026-11-28). Keyed by the Spanish text; a text not here stays Spanish.
 # The walks' screen sentences stay Spanish: they name the app's own (Spanish) buttons.
 PORTUGUESE = {
-    'Soy Fío, tu asistente de IA en Confío. ¿Qué hacemos hoy?':
-        'Sou o Fío, seu assistente de IA no Confío. O que vamos fazer hoje?',
+    'Soy Fío, tu asistente personal de IA en Confío. 🐾 ¿Qué hacemos hoy?':
+        'Sou o Fío, seu assistente pessoal de IA no Confío. 🐾 O que vamos fazer hoje?',
     'Empezar': 'Começar',
     '¿Para qué te gustaría usar Confío? Cuéntamelo con tus palabras.':
         'Para que você gostaria de usar o Confío? Me conta com suas palavras.',
@@ -66,7 +66,7 @@ PORTUGUESE = {
     '¿Qué puedo hacer aquí?': 'O que posso fazer aqui?',
     '¿Mi dinero está seguro?': 'Meu dinheiro está seguro?',
     'No sé todavía': 'Ainda não sei',
-    'Soy tu asistente. ¿Para qué te gustaría usar Confío?': 'Sou seu assistente. Para que você gostaria de usar o Confío?',
+    'Soy Fío, tu asistente personal de IA. 🐾 ¿Para qué te gustaría usar Confío?': 'Sou o Fío, seu assistente pessoal de IA. 🐾 Para que você gostaria de usar o Confío?',
     'Ahorrar en dólares': 'Poupar em dólares',
     'Enviar o recibir dinero de mi familia': 'Enviar ou receber dinheiro da minha família',
     'Invertir': 'Investir',
@@ -192,7 +192,7 @@ MEET_MAX_SHOWS = 3
 
 STEPS = {
     'meet': Step(
-        'meet', 'Soy Fío, tu asistente de IA en Confío. ¿Qué hacemos hoy?',
+        'meet', 'Soy Fío, tu asistente personal de IA en Confío. 🐾 ¿Qué hacemos hoy?',
         brief='Salúdala por su nombre y preséntate como Fío, su asistente de IA en Confío.',
         chips=(Chip('Empezar', 'skip'),)),
     'opening_words': Step(
@@ -201,8 +201,8 @@ STEPS = {
         chips=(Chip('¿Qué es Confío?', 'ask'), Chip('¿Qué puedo hacer aquí?', 'ask'),
                Chip('¿Mi dinero está seguro?', 'ask'), Chip('No sé todavía', 'probe', answer='other'))),
     'opening': Step(
-        'opening', 'Soy tu asistente. ¿Para qué te gustaría usar Confío?',
-        brief='Salúdala por su nombre, di que eres su asistente y pregúntale para qué le gustaría usar Confío.',
+        'opening', 'Soy Fío, tu asistente personal de IA. 🐾 ¿Para qué te gustaría usar Confío?',
+        brief='Salúdala por su nombre, di que eres Fío, su asistente de IA, y pregúntale para qué le gustaría usar Confío.',
         chips=(*(Chip(label, 'probe', answer=key) for key, label in GUIDE_ANSWERS), Chip(LATER, 'dismiss'))),
     'verify': Step(
         'verify', 'Para recargar, primero necesitas verificar tu identidad. ¿Empezamos ahora?',

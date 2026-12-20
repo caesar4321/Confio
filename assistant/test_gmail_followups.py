@@ -346,8 +346,8 @@ class ReminderPushTests(GmailPilotTest):
             self.assertTrue(chat.push_follow_up(connection, 2))
             self.assertFalse(chat.push_follow_up(connection, 1))  # one Gmail push an hour
         kwargs = created.call_args.kwargs
-        self.assertEqual(kwargs['title'], 'Pendiente · Gmail')
-        self.assertEqual(kwargs['message'], '2 correos siguen pendientes. Te lo recuerdo en Confío IA.')
+        self.assertEqual(kwargs['title'], 'Fío · Gmail')
+        self.assertEqual(kwargs['message'], '2 correos siguen pendientes. Te lo recuerdo en el chat de Fío.')
         need.refresh_from_db()
         self.assertIsNone(need.notified_at)
 

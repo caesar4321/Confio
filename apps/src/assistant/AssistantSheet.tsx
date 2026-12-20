@@ -586,6 +586,8 @@ const HOME_ASK_TEAM = 'Escríbenos y el equipo de Confío te responde aquí.';
 export default function AssistantSheet({ home }: { home?: AssistantHomeProps } = {}) {
   const insets = useSafeAreaInsets();
   const embedded = !!home;
+  const {userProfile: fioProfile} = useAuth();
+  const fioBr = (fioProfile?.country || fioProfile?.phoneCountry || '').toUpperCase() === 'BR';
   const {
     isOpen: boxOpen, close: closeBox, consumePrompt, consumePlus, consumeCall, consumeChannel, consumeDmFolder, consumeVoiceNote,
     consumeVoiceNoteData, openSeq: boxSeq, route, plan,
@@ -1508,13 +1510,40 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       ))}
     </View>
   ) : null;
+  // Local and transient. Never send a message, interrupt dictation or change a card.
+  const [petLine, setPetLine] = useState('');
+  const petMessage = useRef<string | undefined>(undefined);
+  const petUntil = useRef(0);
+  const petCount = useRef(0);
+  useEffect(() => {
+    setPetLine('');
+    petUntil.current = 0;
+    petCount.current = 0;
+  }, [activeAccount?.id, present]);
+  useEffect(() => {
+    if (!petLine) return;
+    if (thinking || speaking || composing || scene || lastMessageId !== petMessage.current) {
+      setPetLine('');
+      return;
+    }
+    const timer = setTimeout(() => setPetLine(''), 1900);
+    return () => clearTimeout(timer);
+  }, [petLine, thinking, speaking, composing, scene, lastMessageId]);
+  const onPet = () => {
+    if (Date.now() < petUntil.current || !present || guideStep || error) return;
+    petUntil.current = Date.now() + 20000;
+    petMessage.current = lastMessageId;
+    const words = fioBr ? ['Tô aqui! 🐾', 'Pode falar!'] : ['¡Aquí estoy! 🐾', 'Te escucho.'];
+    setPetLine(words[petCount.current++ % words.length]);
+  };
   const companion = (size = 48) => (
     <FioCompanion key={lastMessageId || 'greeting'} active={present} size={size}
+      onPet={onPet} portuguese={fioBr}
       mood={homeGuide.pending && mood === 'idle' ? 'thinking' : mood}
       scene={scene} entering={entering} composing={composing} reaction={reaction}
       protectedTurn={!thinking && !!reversed[0]?.actions?.length} />
   );
-  const inlineStatus = scene ? cueLabel[scene] : undefined;
+  const inlineStatus = scene ? cueLabel[scene] : (petLine || undefined);
   // In a thread with history: one more message from the assistant, the newest.
   // Once the person has written back, the reply above already answers the
   // step's sentence: only its chips stay, lined up with the assistant's text.
@@ -1690,8 +1719,13 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                   <View style={styles.homePending}><TypingDots /></View>
                 ) : (
                   <>
-                    <Text style={styles.homeHello}>{home?.name ? `Hola, ${home.name}.` : 'Hola.'}{answeredByAi ? ' Soy Fío.' : ''}</Text>
-                    <Text style={styles.homeAsk}>{answeredByAi ? HOME_ASK : HOME_ASK_TEAM}</Text>
+                    <Text style={styles.homeHello}>{answeredByAi && fioBr
+                      ? (home?.name ? 'Oi, ' + home.name + '! Sou o Fío.' : 'Oi! Sou o Fío.')
+                      : (home?.name ? 'Hola, ' + home.name + '.' : 'Hola.') + (answeredByAi ? ' Soy Fío.' : '')}</Text>
+                    {answeredByAi ? <Text style={styles.fioIntro} accessibilityLiveRegion="polite">
+                      {petLine || (fioBr ? 'Seu assistente pessoal de IA no Confío. 🐾' : 'Tu asistente personal de IA en Confío. 🐾')}
+                    </Text> : null}
+                    <Text style={styles.homeAsk}>{answeredByAi ? (fioBr ? 'O que você quer que eu faça hoje?' : HOME_ASK) : HOME_ASK_TEAM}</Text>
                   </>
                 )}
                 {showStarters ? (
@@ -2359,6 +2393,7 @@ const styles = StyleSheet.create({
   disclaimer: { fontSize: 11, color: '#9CA3AF', textAlign: 'center', paddingHorizontal: 24, paddingTop: 8 },
   // ── The conversation as Inicio ──
   replyName: { color: EMERALD_DARK, fontWeight: '600', fontSize: 13, marginLeft: 5, marginBottom: 3 },
+  fioIntro: { fontSize: 16, lineHeight: 22, color: EMERALD_DARK },
   fioName: { color: EMERALD_DARK, fontWeight: '700', fontSize: 17 },
   home: { flex: 1, backgroundColor: '#FFFFFF' },
   homeCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 24 },

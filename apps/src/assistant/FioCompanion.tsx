@@ -13,10 +13,12 @@ type Props = {
   entering?: boolean;
   composing?: boolean;
   protectedTurn?: boolean;
+  onPet?: () => void;
+  portuguese?: boolean;
 };
 
 export default function FioCompanion({
-  active, mood, scene, reaction, size = 48, entering, composing, protectedTurn,
+  active, mood, scene, reaction, size = 48, entering, composing, protectedTurn, onPet, portuguese,
 }: Props) {
   const [tap, setTap] = useState(0);
   const [petting, setPetting] = useState(false);
@@ -61,8 +63,13 @@ export default function FioCompanion({
   // Even on a payment card a tap can only replay the current pose.
   return <Pressable testID="fio-companion" accessibilityRole="button"
     accessibilityLabel={body && cueLabel[body] ? 'Fío · ' + cueLabel[body] : 'Fío'}
-    accessibilityHint={busy ? 'Repetir el gesto' : 'Acariciar a Fío'}
-    disabled={!active} onPress={() => { setTap(n => n + 1); setPetting(!busy); }}
+    accessibilityHint={portuguese ? (busy ? 'Repetir o gesto' : 'Fazer carinho no Fío')
+      : (busy ? 'Repetir el gesto' : 'Acariciar a Fío')}
+    disabled={!active} onPress={() => {
+      setTap(n => n + 1);
+      setPetting(!busy);
+      if (!busy && !composing) onPet?.();
+    }}
     style={{width: size, height: size, alignItems: 'center', justifyContent: 'center'}}>
     {picture}
   </Pressable>;

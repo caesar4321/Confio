@@ -43,7 +43,7 @@ CALENDAR_SECONDS = 60
 # A calendar that failed this often today no longer holds the mail part of the notice.
 CALENDAR_TRIES = 3
 MANY = 9
-TITLE, WHERE = 'Confío IA', 'Te lo cuento en Confío IA.'
+TITLE, WHERE = 'Fío · Confío', 'Te lo cuento en el chat de Fío.'
 # The counts, when the morning push cannot name what it is (notice). Since 2026-12-03 it names the first thing
 # to attend and the next event: their cleaned words only (summary, sender, title), never a number from a mail.
 WORDS = {'payment': ('pago', 'pagos'), 'deadline': ('vencimiento', 'vencimientos'),
@@ -253,7 +253,7 @@ def notice(kinds, events, first_need=None, first_event=None, today=None, now=Non
         logger.warning('Gmail morning wording failed: %s', type(exc).__name__)
         specific = ''
     if specific:
-        return 'Tu día · Confío IA', specific
+        return 'Tu día con Fío', specific
     parts = [_counted(kinds[kind], WORDS[kind]) for kind in WORDS if kinds.get(kind)]
     lines = []
     if parts:

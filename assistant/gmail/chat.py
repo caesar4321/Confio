@@ -262,7 +262,7 @@ def push_follow_up(connection, count, first=None):
         from notifications.models import NotificationType
         from notifications.utils import create_notification
         words = 'Un correo sigue pendiente' if count == 1 else f'{count} correos siguen pendientes'
-        words = f'{words}. Te lo recuerdo en Confío IA.'
+        words = f'{words}. Te lo recuerdo en el chat de Fío.'
         try:
             data = crypto.unseal(first.sealed) if first is not None else {}
             if data.get('summary'):  # named only by what the reader wrote about it
@@ -271,7 +271,7 @@ def push_follow_up(connection, count, first=None):
                 words += f' y {count - 1} más' if count > 1 else ''
         except Exception:  # noqa: BLE001 - the plain count instead
             pass
-        create_notification(user=connection.user, notification_type=NotificationType.SYSTEM, title='Pendiente · Gmail',
+        create_notification(user=connection.user, notification_type=NotificationType.SYSTEM, title='Fío · Gmail',
                             message=words, data={'type': NOTICE_TYPE})
         return True
     except Exception as exc:  # noqa: BLE001
@@ -291,8 +291,8 @@ def _notify_case(user, words):
             return False
         from notifications.models import NotificationType
         from notifications.utils import create_notification
-        create_notification(user=user, notification_type=NotificationType.SYSTEM, title='Confío IA',
-                            message=f'{words} Te lo cuento en Confío IA.', data={'type': NOTICE_TYPE})
+        create_notification(user=user, notification_type=NotificationType.SYSTEM, title='Fío · Confío',
+                            message=f'{words} Te lo cuento en el chat de Fío.', data={'type': NOTICE_TYPE})
         return True
     except Exception as exc:  # noqa: BLE001
         logger.warning('Gmail case push failed: %s', type(exc).__name__)

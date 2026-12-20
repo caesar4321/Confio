@@ -17,6 +17,7 @@ const mockGuidePress = jest.fn();
 const mockFinishReply = jest.fn();
 const mockSetMicBusy = jest.fn();
 let mockThread: any;
+let mockCountry = 'MX';
 let mockThreadError: unknown;
 let mockThreadLoading = false;
 let mockGuide: any = null;
@@ -42,7 +43,7 @@ jest.mock('../../components/common/AppText', () => {
 });
 jest.mock('../../contexts/AccountContext', () => ({ useAccount: () => ({ activeAccount: mockAccount }) }));
 jest.mock('../../contexts/AuthContext', () => ({
-  useAuth: () => ({ userProfile: { username: 'ana' }, refreshProfile: jest.fn(async () => {}) }),
+  useAuth: () => ({ userProfile: { username: 'ana', country: mockCountry }, refreshProfile: jest.fn(async () => {}) }),
 }));
 jest.mock('../../assets/svg/WhatsApp.svg', () => 'WhatsAppLogo');
 jest.mock('../PaymentIntentCard', () => ({ PaymentIntentCard: 'PaymentIntentCard' }));
@@ -362,6 +363,18 @@ describe('the primary button', () => {
   });
 });
 
+it('introduces Fío by name in Brazilian Portuguese and keeps petting local', async () => {
+  mockCountry = 'BR';
+  try {
+    const tree = await mount(home());
+    expect(texts(tree)).toContain('Oi, Ana! Sou o Fío.');
+    await act(async () => { button(tree, 'Fío').props.onPress(); });
+    expect(texts(tree)).toContain('Tô aqui! 🐾');
+    expect(mockAsk).not.toHaveBeenCalled();
+    await act(async () => tree.unmount());
+  } finally { mockCountry = 'MX'; }
+});
+
 describe('a thread with history', () => {
   it('keeps Fío visible across replies and removes the AI header for human support', async () => {
     const history = [message('1', 'assistant', 'Listo.')];
@@ -371,6 +384,7 @@ describe('a thread with history', () => {
     await act(async () => { button(tree, 'Fío').props.onPress(); });
     expect(tree.root.findAllByProps({mood: 'happy'}).length).toBeGreaterThan(0);
     expect(mockAsk).not.toHaveBeenCalled();
+    expect(texts(tree)).toContain('Fío · ¡Aquí estoy! 🐾');
     await type(tree, 'hola');
     await act(async () => { button(tree, 'Enviar').props.onPress(); });
     expect(texts(tree).filter(t => t === 'Fío')).toHaveLength(1);

@@ -455,7 +455,7 @@ class NoticeTests(GmailPilotTest):
 
     def test_every_word_of_the_notice_is_ours_and_counts_are_capped(self):
         title, body = sync.notice({kind: 2 for kind in reader.KINDS}, 2)
-        self.assertEqual(title, 'Confío IA')
+        self.assertEqual(title, 'Fío · Confío')
         for words in (*sync.WORDS.values(), sync.EVENTS):
             self.assertIn(f'2 {words[1]}', body)
         self.assertEqual(sync.notice({'reply': 150}, 0)[1], f'Tienes por atender: más de 9 correos por responder. {sync.WHERE}')
@@ -473,13 +473,13 @@ class SpecificNoticeTests(GmailPilotTest):
         event = {'title': 'Vuelo a Mendoza', 'starts_at': at, 'all_day': False}
         need = self.row('payment', 'Factura de luz de diciembre', 'Edenor', DAY)
         title, body = sync.notice({'payment': 1, 'reply': 1}, 2, need, event, DAY)
-        self.assertEqual(title, 'Tu día · Confío IA')
+        self.assertEqual(title, 'Tu día con Fío')
         self.assertEqual(body, 'Hoy a las 15:00: Vuelo a Mendoza (y 1 más en tu calendario). '
                                'Hoy: «Factura de luz de diciembre» (Edenor) y 1 más por atender.')
 
     def test_a_need_without_a_summary_is_counted_not_named(self):
         self.assertEqual(sync.notice({'trip': 1}, 0, self.row('trip'), None, DAY),
-                         ('Confío IA', f'Tienes por atender: 1 viaje. {sync.WHERE}'))
+                         ('Fío · Confío', f'Tienes por atender: 1 viaje. {sync.WHERE}'))
         event = {'title': 'Dentista', 'starts_at': None, 'all_day': True}
         self.assertEqual(sync.notice({'trip': 1}, 1, self.row('trip'), event, DAY)[1],
                          'Hoy: Dentista. Por atender: 1 viaje.')
