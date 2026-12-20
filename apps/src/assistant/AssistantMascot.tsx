@@ -1,3 +1,4 @@
+import {useFioAsset} from './fioRemote';
 import React, { useEffect, useState } from 'react';
 import { AccessibilityInfo, AppState } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
@@ -29,7 +30,9 @@ function MovingFio({ size, mood }: Required<Omit<Props, 'animated'>>) {
   const [active, setActive] = useState(AppState.currentState !== 'background');
   const [reduced, setReduced] = useState(true);
   const phase = useSharedValue(0);
-  const [tilt, lift, duration, count] = motion[mood];
+  const [tilt, lift, , defaultCount] = motion[mood];
+  const {ms: duration, cycles, sha} = useFioAsset(`face.${mood}`, 0);
+  const count = mood === 'muted' ? 0 : cycles || defaultCount;
   useEffect(() => {
     let live = true;
     const app = AppState.addEventListener('change', s => setActive(s === 'active'));
@@ -46,7 +49,7 @@ function MovingFio({ size, mood }: Required<Omit<Props, 'animated'>>) {
     const opts = { duration, easing: Easing.inOut(Easing.quad) };
     phase.value = withRepeat(withSequence(withTiming(1, opts), withTiming(0, opts)), count);
     return () => cancelAnimation(phase);
-  }, [active, reduced, phase, mood, duration, count]);
+  }, [active, reduced, phase, mood, sha, duration, count]);
   const style = useAnimatedStyle(() => ({
     transform: [{ translateY: -phase.value * size * lift / 112 }, { rotate: (phase.value * tilt) + 'deg' as `${number}deg` }],
   }));

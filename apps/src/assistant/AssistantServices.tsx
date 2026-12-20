@@ -1,3 +1,4 @@
+import {watchFio} from './fioRemote';
 // Background duties of Confio Assistant while the user is signed in:
 //  - load the Assistant+ plan,
 //  - run the "Confío" wake word (Assistant+, opted in, app in foreground, no call,
@@ -13,6 +14,7 @@ import { useAssistant } from './AssistantContext';
 import { WakeWordListener } from './wakeWord';
 
 export default function AssistantServices() {
+  useEffect(watchFio, []);
   const { isAuthenticated, isLoading } = useAuth();
   const { plan, setPlan, isOpen, open, setInCall, aiEnabled, micBusy } = useAssistant();
   const call = useCall();

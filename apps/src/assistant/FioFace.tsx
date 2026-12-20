@@ -1,3 +1,4 @@
+import {useFioAsset} from './fioRemote';
 import React from 'react';
 import { Image, View } from 'react-native';
 import Animated, { type SharedValue, useAnimatedStyle } from 'react-native-reanimated';
@@ -20,23 +21,23 @@ export type MascotMood = keyof typeof portraits;
 type Props = { size: number; mood: MascotMood; phase?: SharedValue<number> };
 
 function Strip({ size, mood, phase }: Required<Props>) {
-  const [source, frames] = portraits[mood];
+  const {source, cols: frames, onError, sha} = useFioAsset(`face.${mood}`, portraits[mood][0]);
   const step = useAnimatedStyle(() => ({
     transform: [{ translateX: -size * Math.round(phase.value * (frames - 1)) }],
   }));
   return (
     <Animated.View style={[{ width: size * frames, height: size }, step]}>
-      <Image accessible={false} fadeDuration={0} source={source} resizeMode="stretch" style={{ width: size * frames, height: size }} />
+      <Image key={sha} onError={onError} accessible={false} fadeDuration={0} source={source} resizeMode="stretch" style={{ width: size * frames, height: size }} />
     </Animated.View>
   );
 }
 
 export default function FioFace({ size, mood, phase }: Props) {
-  const [source, frames] = portraits[mood];
+  const {source, cols: frames, onError, sha} = useFioAsset(`face.${mood}`, portraits[mood][0]);
   return (
     <View pointerEvents="none" style={{ width: size, height: size, overflow: 'hidden', direction: 'ltr' }}>
       {phase && frames > 1 ? <Strip key={mood} size={size} phase={phase} mood={mood} /> :
-        <Image key={mood} accessible={false} fadeDuration={0} source={source} resizeMode="stretch" style={{ width: size * frames, height: size }} />}
+        <Image key={mood + sha} onError={onError} accessible={false} fadeDuration={0} source={source} resizeMode="stretch" style={{ width: size * frames, height: size }} />}
     </View>
   );
 }

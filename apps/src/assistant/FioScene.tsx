@@ -1,8 +1,9 @@
+import {useFioAsset} from './fioRemote';
 import React, { useEffect, useState } from 'react';
 import { AccessibilityInfo, AppState, Image, View, useWindowDimensions } from 'react-native';
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
-// 4 columns × 3 rows. Only short, bounded runs, even on long-lived tabs.
+// The bundled sheets have 4 columns × 3 rows. Only short, bounded runs, even on long-lived tabs.
 const clips = {
   welcome: [require('./fio/body/welcome.png'), 520, 3],
   brief: [require('./fio/body/brief.png'), 1300, 2],
@@ -21,7 +22,8 @@ export type Scene = keyof typeof clips;
 export default function FioScene({ scene, size = 72, active = true }: {
   scene: Scene; size?: number; active?: boolean;
 }) {
-  const [source, duration, cycles] = clips[scene];
+  const {source, onError, ms: duration, cycles, cols, rows, sha} = useFioAsset(`body.${scene}`, clips[scene][0]);
+  const frames = cols * rows;
   const [motion, setMotion] = useState(false);
   const [front, setFront] = useState(AppState.currentState !== 'background');
   const { width } = useWindowDimensions();
@@ -45,19 +47,19 @@ export default function FioScene({ scene, size = 72, active = true }: {
       entry.value = -width;
       entry.value = withTiming(0, {duration: 840, easing: Easing.out(Easing.quad)});
     }
-    position.value = withRepeat(withTiming(12, {duration, easing: Easing.linear}), cycles);
+    position.value = withRepeat(withTiming(frames, {duration, easing: Easing.linear}), cycles);
     return () => { cancelAnimation(position); cancelAnimation(entry); };
-  }, [active, motion, front, scene, duration, cycles, width, position, entry]);
+  }, [active, motion, front, scene, sha, frames, duration, cycles, width, position, entry]);
   const slide = useAnimatedStyle(() => ({transform: [{translateX: entry.value}]}));
   const frame = useAnimatedStyle(() => {
-    const n = Math.floor(position.value) % 12;
-    return {transform: [{translateX: -(n % 4) * size}, {translateY: -Math.floor(n / 4) * size}]};
+    const n = Math.floor(position.value) % frames;
+    return {transform: [{translateX: -(n % cols) * size}, {translateY: -Math.floor(n / cols) * size}]};
   });
   return <Animated.View testID={'fio-' + scene} pointerEvents="none"
     style={[{width: size, height: size, direction: 'ltr', overflow: 'hidden'}, slide]}>
-    <Animated.View style={[{width: size * 4, height: size * 3}, frame]}>
-      <Image key={scene} accessible={false} fadeDuration={0} source={source} resizeMode="stretch"
-        style={{width: size * 4, height: size * 3}} />
+    <Animated.View style={[{width: size * cols, height: size * rows}, frame]}>
+      <Image key={scene + sha} onError={onError} accessible={false} fadeDuration={0} source={source} resizeMode="stretch"
+        style={{width: size * cols, height: size * rows}} />
     </Animated.View>
   </Animated.View>;
 }
