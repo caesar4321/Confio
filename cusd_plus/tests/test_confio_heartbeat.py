@@ -19,7 +19,7 @@ _NO_REAL_SECRET = None
 
 def setUpModule():
     # No test in this module may read the real Telegram secret (and so post to
-    # the real ops or PUBLIC group). Tests that need a secret patch get_secret
+    # the real ops group). Tests that need a secret patch get_secret
     # themselves; everything else gets "no secret" = log-only.
     global _NO_REAL_SECRET
     _NO_REAL_SECRET = mock.patch('config.ops_alerts.get_secret',
@@ -504,49 +504,39 @@ class DailyReportEdgeTests(SimpleTestCase):
         alert.assert_not_called()
 
 
-class PublicNoticeTests(SimpleTestCase):
-    def setUp(self):
-        from config import ops_alerts
-        self.ops = ops_alerts
-        self.resp = mock.MagicMock(ok=True)
-        self.resp.json.return_value = {'ok': True}
-
-    def _post(self, secret, fn, text='x'):
-        with mock.patch.object(self.ops, 'get_secret', return_value=secret), \
-                mock.patch.object(self.ops.requests, 'post', return_value=self.resp) as post:
-            ok = fn(text)
-        return ok, post
-
-    def test_public_notice_goes_only_to_the_public_group(self):
+@override_settings(CONFIO_HEARTBEAT_ADDRESS=HEARTBEAT)
+class InternalOnlyTests(SimpleTestCase):
+    def test_daily_report_only_sends_once_to_ops_even_with_legacy_public_id(self):
+        from config import ops_alerts as ops
         secret = {'bot_token': 'T', 'chat_id': '-100ops', 'public_chat_id': '-100pub'}
-        ok, post = self._post(secret, self.ops.send_public_notice)
-        self.assertTrue(ok)
-        self.assertEqual(post.call_args.kwargs['json']['chat_id'], '-100pub')
-        ok, post = self._post(secret, self.ops.send_ops_alert)
-        self.assertEqual(post.call_args.kwargs['json']['chat_id'], '-100ops')
+        for result in ({'beat': '0x1'}, {'skipped': 'recent'}):
+            with (
+                self.subTest(result=result),
+                mock.patch.object(hb, '_rpc', FakeChain(last_beat=NOW - 60, balance=10**15)),
+                mock.patch.object(ops, 'cache'),
+                mock.patch.object(ops, 'get_secret', return_value=secret),
+                mock.patch.object(ops.requests, 'post') as post,
+            ):
+                post.return_value.json.return_value = {'ok': True}
+                self.assertTrue(hb.daily_report(result))
+                post.assert_called_once()
+                self.assertEqual(post.call_args.kwargs['json']['chat_id'], '-100ops')
 
-    def test_no_public_group_configured_sends_nothing(self):
-        ok, post = self._post({'bot_token': 'T', 'chat_id': '-100ops'}, self.ops.send_public_notice)
-        self.assertFalse(ok)
-        post.assert_not_called()
+    def test_no_fallback_to_public_group(self):
+        from config import ops_alerts as ops
+        with mock.patch.object(ops, 'get_secret', return_value={'bot_token': 'T', 'public_chat_id': '-100pub'}), mock.patch.object(ops.requests, 'post') as post:
+            self.assertFalse(ops.send_ops_alert('check'))
+            post.assert_not_called()
 
-    @override_settings(CONFIO_HEARTBEAT_ADDRESS=HEARTBEAT)
-    def test_daily_public_notice_carries_no_internal_details(self):
-        with mock.patch.object(hb, '_rpc', FakeChain(last_beat=NOW - 60, balance=10**15)), \
-                mock.patch.object(hb, 'send_ops_alert', return_value=True), \
-                mock.patch.object(hb, 'send_public_notice', return_value=True) as public:
-            hb.daily_report({'beat': '0x' + 'ab' * 32})
-        text = public.call_args.args[0]
-        self.assertIn('https://bscscan.com/tx/0x' + 'ab' * 32, text)
-        for internal in ('BNB', 'emisor', 'congelad', BEATER, 'Salida de emergencia', 'poco'):
-            self.assertNotIn(internal.lower(), text.lower())
-
-    @override_settings(CONFIO_HEARTBEAT_ADDRESS=HEARTBEAT)
-    def test_failed_beat_posts_nothing_public(self):
-        with mock.patch.object(hb, 'post_heartbeat', side_effect=hb.HeartbeatError('x')), \
-                mock.patch.object(hb, 'send_ops_alert'), \
-                mock.patch.object(hb, 'send_public_notice') as public, \
-                mock.patch.object(hb.post_confio_heartbeat, 'retry', side_effect=RuntimeError('retry')):
-            with self.assertRaises(RuntimeError):
-                hb.post_confio_heartbeat.run()
-        public.assert_not_called()
+    def test_external_watchdog_checks_destination_before_sending(self):
+        import io
+        import json
+        from scripts.ops import heartbeat_watchdog as watchdog
+        env = {'OPS_ALERT_TELEGRAM_BOT_TOKEN': 'test', 'OPS_ALERT_TELEGRAM_CHAT_ID': '-100'}
+        for title, allowed in [('Confío Alerta', True), ('Community', False)]:
+            room = dict(title=title, type='supergroup', id=-100)
+            responses = [io.StringIO(json.dumps(dict(ok=True, result=room))), io.StringIO('{"ok":true}')]
+            with mock.patch.dict(watchdog.os.environ, env), mock.patch.object(watchdog.urllib.request, 'urlopen', side_effect=responses) as send:
+                self.assertEqual(watchdog.telegram('check'), allowed)
+                self.assertEqual(send.call_count, 2 if allowed else 1)
+                self.assertTrue(send.call_args_list[0].args[0].full_url.endswith('/getChat'))

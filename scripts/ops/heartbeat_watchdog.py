@@ -64,13 +64,23 @@ def telegram(text):
     if not token or not chat:
         print('::error::Telegram secrets missing; alert not delivered:', text)
         return False
-    req = urllib.request.Request(
-        f'https://api.telegram.org/bot{token}/sendMessage',
-        data=json.dumps({'chat_id': chat, 'text': text, 'disable_web_page_preview': True}).encode(),
-        headers={'Content-Type': 'application/json', 'User-Agent': UA})
-    try:
+    def api(method, **params):
+        req = urllib.request.Request(
+            f'https://api.telegram.org/bot{token}/{method}',
+            data=json.dumps(dict(chat_id=chat, **params)).encode(),
+            headers={'Content-Type': 'application/json', 'User-Agent': UA})
         with urllib.request.urlopen(req, timeout=15) as resp:
-            return json.load(resp).get('ok') is True
+            return json.load(resp)
+
+    try:
+        lookup = api('getChat')
+        room = lookup.get('result') or {}
+        if (not lookup.get('ok') or str(room.get('id')) != chat
+                or room.get('title') != 'Confío Alerta'
+                or room.get('type') not in ('group', 'supergroup')):
+            print('::error::Unexpected heartbeat alert destination')
+            return False
+        return api('sendMessage', text=text, disable_web_page_preview=True).get('ok') is True
     except Exception as exc:  # noqa: BLE001
         print('::error::Telegram send failed:', type(exc).__name__)
         return False

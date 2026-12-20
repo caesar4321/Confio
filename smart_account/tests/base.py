@@ -209,7 +209,6 @@ class SmartAccountTestCase(TestCase):
         self.ops_alert = mock.patch('config.ops_alerts.send_ops_alert', return_value=True)
         self.ops_alert_mock = self.ops_alert.start()
         patches = self.chain.patches() + [
-            mock.patch('config.ops_alerts.send_public_notice', return_value=True),
             mock.patch('config.ops_alerts._send', return_value=True),
             mock.patch('notifications.utils.send_push_notification', return_value={'success': True, 'sent': 0, 'failed': 0}),
             mock.patch('security.identity_status.is_identity_verified', side_effect=lambda u: u.pk not in self.unverified),

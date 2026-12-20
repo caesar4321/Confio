@@ -88,7 +88,6 @@ class InfiniaPayoutSteps:
                 mock.patch('security.face_step_up.require_face_step_up', self.face),
                 mock.patch('security.face_step_up.step_up_applies', return_value=True),
                 mock.patch('config.ops_alerts.send_ops_alert', self.alerts),
-                mock.patch('config.ops_alerts.send_public_notice', return_value=True),
                 mock.patch('config.ops_alerts._send', return_value=True),
                 mock.patch('notifications.utils.send_push_notification', self.pushed),
                 mock.patch('smart_account.assistant_ops._starts_late_in_month', return_value=False, create=True),
