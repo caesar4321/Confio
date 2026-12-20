@@ -3,10 +3,12 @@ Legal documents content in Spanish. These are the legally binding versions of ou
 Each document is a dictionary with sections, where each section has a title and content.
 """
 
+from .entity import AGENT_ADDRESS, ENTITY_DESCRIPTION
+
 TERMS = {
     'title': 'Términos de Servicio',
-    'version': '1.11.0',
-    'last_updated': '2026-12-06',
+    'version': '1.12.0',
+    'last_updated': '2026-12-20',
     'is_legally_binding': True,
     'sections': [
         {
@@ -16,11 +18,11 @@ TERMS = {
         {
             'title': '2. Definiciones',
             'content': [
-                {'term': 'Confío', 'definition': 'La plataforma y servicios proporcionados por Duende Limited, sociedad constituida en la República de Seychelles. "Confío", "nosotros" y "nuestro" se refieren a Duende Limited.'},
+                {'term': 'Confío', 'definition': f'La plataforma y los servicios que ofrece {ENTITY_DESCRIPTION}. {AGENT_ADDRESS} En estos términos, "Confío", "nosotros" y "nuestro" se refieren a CONFÍO GLOBAL, S.A.'},
                 {'term': 'Usuario', 'definition': 'Cualquier persona que utilice nuestros servicios.'},
                 {'term': 'Servicios', 'definition': 'Incluye la billetera, transferencias y cualquier otra funcionalidad ofrecida por Confío.'},
                 {'term': 'Monedas', 'definition': 'Incluye cUSD, cUSD+, CONFIO y cualquier otra moneda soportada.'},
-                {'term': 'cUSD (Confío Dollar)', 'definition': 'Token emitido por Duende Limited sobre BNB Chain, respaldado 1:1 por USDT y convertible únicamente en USDT conforme a la sección 5. No es dinero de curso legal ni otorga derecho a recibir dólares estadounidenses.'},
+                {'term': 'cUSD (Confío Dollar)', 'definition': 'Token emitido por CONFÍO GLOBAL, S.A. sobre BNB Chain, respaldado 1:1 por USDT y convertible únicamente en USDT conforme a la sección 5. No es dinero de curso legal ni otorga derecho a recibir dólares estadounidenses.'},
                 {'term': 'a-cUSD (Antiguo Confío Dollar)', 'definition': 'Versión anterior de cUSD sobre Algorand, respaldada 1:1 por USDC y convertible únicamente en USDC a través de su contrato inteligente.'},
                 {'term': 'cUSD+', 'definition': 'Token que representa cUSD depositado en la función de ahorro con rendimiento, respaldado 1:1 por USDY de Ondo Finance.'},
                 {'term': 'USDT', 'definition': 'Stablecoin emitida por Tether, un tercero ajeno a Confío. Las recargas hacia la función de ahorro se acreditan primero en USDT sobre BNB Chain y se convierten a cUSD+ solo si usted es elegible conforme a la sección 12.'},
@@ -47,8 +49,8 @@ TERMS = {
         {
             'title': '5. Confío Dollar (cUSD)',
             'content': [
-                'cUSD es un token emitido por Duende Limited sobre BNB Chain. Cada cUSD en circulación está respaldado por un USDT depositado en un contrato inteligente público, cuyo saldo cualquier persona puede verificar en la blockchain.',
-                'El único derecho que otorga cUSD es convertirlo en USDT a través de ese contrato inteligente, a razón de 1:1 menos la comisión de conversión. Duende Limited no se obliga a pagar, recomprar ni canjear cUSD por dólares estadounidenses ni por ninguna otra moneda de curso legal.',
+                'cUSD es un token emitido por CONFÍO GLOBAL, S.A. sobre BNB Chain. Cada cUSD en circulación está respaldado por un USDT depositado en un contrato inteligente público, cuyo saldo cualquier persona puede verificar en la blockchain.',
+                'El único derecho que otorga cUSD es convertirlo en USDT a través de ese contrato inteligente, a razón de 1:1 menos la comisión de conversión. CONFÍO GLOBAL, S.A. no se obliga a pagar, recomprar ni canjear cUSD por dólares estadounidenses ni por ninguna otra moneda de curso legal.',
                 'El nombre "Confío Dollar" y la palabra "dólares" en la app describen la unidad de valor que sigue cUSD; no representan un derecho a recibir dólares estadounidenses.',
                 'cUSD no es dinero de curso legal, ni un depósito bancario, ni una cuenta de pago. No está protegido por seguros de depósito (como FDIC) ni por fondos de garantía estatales.',
                 'cUSD no genera rendimiento ni intereses, y Confío no le paga ningún rendimiento por mantenerlo.',
@@ -221,10 +223,14 @@ TERMS = {
 
 PRIVACY = {
     'title': 'Política de Privacidad',
-    'version': '1.24.0',
+    'version': '1.25.0',
     'last_updated': '2026-12-20',
     'is_legally_binding': True,
     'sections': [
+        {
+            'title': 'Responsable del tratamiento',
+            'content': f'El responsable del tratamiento de sus datos personales es {ENTITY_DESCRIPTION}. {AGENT_ADDRESS}'
+        },
         {
             'title': '1. Información que Recopilamos',
             'content': {
@@ -452,10 +458,14 @@ PRIVACY = {
 
 DELETION = {
     'title': 'Eliminación de Datos',
-    'version': '1.2.3',
-    'last_updated': '2026-11-25',
+    'version': '1.3.0',
+    'last_updated': '2026-12-20',
     'is_legally_binding': True,
     'sections': [
+        {
+            'title': 'Responsable de las solicitudes',
+            'content': f'La entidad que gestiona las solicitudes de eliminación de datos es {ENTITY_DESCRIPTION}. {AGENT_ADDRESS}'
+        },
         {
             'title': '1. Proceso de Eliminación',
             'content': [

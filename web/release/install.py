@@ -40,3 +40,13 @@ for target, data in pending:
     source.chmod(0o644)
     source.replace(target)
 print("Verified landing assets, installed", len(pending))
+
+# WhiteNoise can serve this file before the Django llms_txt view.
+guidance = (web / "public/llms.txt").read_bytes()
+published = web / "build/llms.txt"
+if not published.exists() or published.read_bytes() != guidance:
+    with NamedTemporaryFile(dir=published.parent, delete=False) as f:
+        f.write(guidance)
+    source = Path(f.name)
+    source.chmod(0o644)
+    source.replace(published)

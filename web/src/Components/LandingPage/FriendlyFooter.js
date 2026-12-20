@@ -92,15 +92,16 @@ const FriendlyFooter = () => {
         <div className={styles.bottom}>
           <p className={styles.copyright}>
             {t(
-              'Confío es un servicio de Duende Limited, sociedad constituida en la República de Seychelles.',
-              'Confío is a service of Duende Limited, a company incorporated in the Republic of Seychelles.',
-              'Confío는 세이셸 공화국에 설립된 Duende Limited의 서비스입니다.'
+              'Confío es un servicio de CONFÍO GLOBAL, S.A., sociedad constituida en la República de Panamá e inscrita en el Registro Público de Panamá bajo el folio mercantil 155793807.',
+              'Confío is operated by CONFÍO GLOBAL, S.A., incorporated in the Republic of Panama and registered in the Public Registry of Panama under commercial folio 155793807.',
+              'Confío는 파나마 공화국에 설립된 CONFÍO GLOBAL, S.A.가 운영합니다. 파나마 상업등기번호는 155793807입니다.'
             )}
             <br />
-            Suite 102 Aarti Chambers, Mont Fleuri, Victoria, Mahé, Seychelles
+            {t('Dirección del agente residente', 'Resident agent address', '등록대리인 주소')}{' · '}
+            PH Neo Plaza, tercer piso, oficina 304, Calle Eusebio A. Morales, El Cangrejo, Panamá, República de Panamá
           </p>
           <p className={styles.copyright}>
-            © {new Date().getFullYear()} Duende Limited. {t('Todos los derechos reservados', 'All rights reserved', '모든 권리 보유')}
+            © {new Date().getFullYear()} CONFÍO GLOBAL, S.A. {t('Todos los derechos reservados', 'All rights reserved', '모든 권리 보유')}
           </p>
         </div>
       </div>

@@ -87,7 +87,7 @@ data = {
 				"paragraphs": [
 					"'We'(referred from Confío Terms of Service) store our users' private data on the servers located in Switzerland to protect our users' privacy to the maximum. By using the 'Confío Services'(referred from Confío Terms of Service), you are agreeing to transfer, process, and store your data in Switzerland.",
 					"As well as our Terms of Service, we reserve the right to change this Privacy Policy at any time. We will inform you through the Services before the updated Privacy Policy goes into effect. If you do not agree with our updated Privacy Policy, you must discontinue using the Confío Services. You can do so at any time by deleting your Confío account.",
-					"This Privacy Policy sets out the essential details relating to your personal data relationship with Duende Limited'(referred from Confío Terms of Service). This Privacy Policy applies to all Confío services. The terms governing your use of the Confío Services are defined in our Terms of Service."
+					"Current operator: CONFÍO GLOBAL, S.A., Republic of Panama (commercial folio 155793807). For the current Privacy Policy, see https://confio.lat/privacy."
 				]
 			},
 			{

@@ -13,7 +13,8 @@
 - Ninguna opción de ahorro o inversión en Confío tiene ganancias garantizadas.
 
 ## Quién está detrás de Confío
-- Confío fue fundada por Julian Moon, de Corea del Sur, graduado de la Universidad Yonsei. Programador autodidacta, creó en 2019 la app Duende (empresa Duende Limited) y luego la renombró Confío, que significa "yo confío".
+- Confío es un servicio de CONFÍO GLOBAL, S.A., sociedad constituida en la República de Panamá, folio mercantil 155793807. La dirección de su agente residente es PH Neo Plaza, tercer piso, oficina 304, Calle Eusebio A. Morales, El Cangrejo, Panamá, República de Panamá.
+- Confío fue fundada por Julian Moon, de Corea del Sur, graduado de la Universidad Yonsei. Programador autodidacta, creó en 2019 la app Duende y luego la renombró Confío, que significa "yo confío".
 - Empezó al ver cómo la hiperinflación en Venezuela dejaba a la gente sin poder comprar comida ni gasolina: quiso que los dólares digitales sirvieran a las personas.
 - Julian explica Confío en español en redes sociales (en TikTok: @julianmoonluna), con una audiencia de unas 480.000 personas.
 - Confío es de código abierto: la app, el servidor y los contratos están publicados en GitHub (github.com/caesar4321/Confio) y los contratos están verificados en BscScan.

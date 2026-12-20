@@ -6,7 +6,7 @@ data = {
 				"paragraphs": [
 					"Welcome to Confío!",
 					"Confío is a cryptocurrency and e-commerce platform that enables everyone to easily use cryptocurrencies in their everyday life. Our mission is to give people the power to take control of their finance. To push forward our mission, we provide various services through websites, or software applications(together, the 'Confío Services’ or ‘Services’)",
-					"The Services are provided to you by Duende Limited, a Seychelles company. Duende Limited was organized under the laws of Seychelles, and operates under the laws of Seychelles. By using our Services, you are agreeing to these terms and you are entering into a binding contract with Duende Limited. These terms govern your use of our Services. If you do not agree with our terms, you must not use the Services. The terms ‘we’, ‘us’, or ‘Confío’ refer to Duende Limited.",
+					"Current operator: CONFÍO GLOBAL, S.A., Republic of Panama (commercial folio 155793807). For the current Terms of Service, see https://confio.lat/terms.",
 					"Our Services evolve constantly and we may need to update these terms from time to time. As such, we reserve the right to change these terms at any time. We will inform you through the Services before the updated terms go into effect. If you do not agree with our updated terms, you must discontinue using the Confío Services."
 				]
 			},

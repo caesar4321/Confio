@@ -22,7 +22,7 @@ data = {
 			{
 				"header": "4. Who's Behind Confío?",
 				"paragraphs": [
-					"Confío was started by Julian, a fresh graduate from Yonsei University in Korea back then, who always wished to change the world for a better place. He founded Duende Limited in 2019 in Seychelles and developed the Duende app from scratch as a self-taught programmer. He did everything from planning to developing the app to marketing. After that, he changed the name to Confío for rebranding to form a new team and supportive community with a fresh atmosphere."
+					"Confío was started by Julian, a fresh graduate from Yonsei University in Korea back then, who always wished to change the world for a better place. In 2019, he developed the Duende app from scratch as a self-taught programmer. He did everything from planning to developing the app to marketing. After that, he changed the name to Confío for rebranding to form a new team and supportive community with a fresh atmosphere. Today, CONFÍO GLOBAL, S.A. operates Confío in the Republic of Panama (commercial folio 155793807)."
 				]
 			},
 			{

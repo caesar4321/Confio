@@ -18,6 +18,7 @@ from django.views.decorators.csrf import csrf_exempt
 import requests
 from graphql_jwt.utils import jwt_decode
 from security.geo import country_of
+from users.legal.entity import CONFIO_LEGAL_ENTITY
 
 logger = logging.getLogger(__name__)
 
@@ -58,16 +59,6 @@ CONFIO_ORGANIZATION = {
             'icon': '/images/$CONFIO.png',
         },
     ],
-}
-
-# The operator named in the binding Terms (users/legal/documents.py). The SPA
-# shell prints it before JS runs, so reviewers that do not execute JavaScript
-# (Meta's business review) still see who runs the site.
-CONFIO_LEGAL_ENTITY = {
-    'name': 'Duende Limited',
-    'jurisdiction': 'República de Seychelles',
-    'address': 'Suite 102 Aarti Chambers, Mont Fleuri, Victoria, Mahé, Seychelles',
-    'email': 'support@confio.lat',
 }
 
 JULIAN_MOON_PERSON = {
@@ -159,7 +150,7 @@ def llms_txt(request):
         '',
         '> Public site guidance for AI assistants and other machine readers.',
         '',
-        '> Last reviewed: 2026-11-25.',
+        '> Last reviewed: 2026-12-20.',
         '',
         '## Site',
         '- Canonical site: https://confio.lat/',
@@ -169,6 +160,7 @@ def llms_txt(request):
         '- XML sitemap: https://confio.lat/sitemap.xml',
         '',
         '## Entity Facts',
+        f"- Operated by {CONFIO_LEGAL_ENTITY['name']} (Republic of Panama, commercial folio {CONFIO_LEGAL_ENTITY['folio']}).",
         '- Confío is an AI assistant app for Latin America: a person writes what they need in a chat (send money, buy U.S. stocks, shop online, pay a QR) and Confío prepares it; the person approves every payment before anything moves.',
         '- It works with the person’s digital dollars, held in a non-custodial wallet in their own name on BNB Smart Chain. Confío is not a bank.',
         '- Julian Moon is the founder of Confío and publishes founder commentary separately from Confío News.',
