@@ -11,6 +11,7 @@
 // straight into the savings funding flow — investing money always passes
 // through the sweep account, never around it.
 
+import { dateLocale } from '../i18n/dates';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
@@ -258,7 +259,7 @@ export const BuyStockScreen = () => {
               { label: 'Invertiste desde tu ahorro', value: fmtUsd(amount) },
               { label: 'Comisión de Confío', value: `${fmtUsd(quote.costUsd)} (${formatDecimal(quote.costPct)}%)` },
               { label: 'Recibiste', value: `≈ ${formatNumber(settledTokens, { maximumFractionDigits: 4 })} ${stock.ticker}`, color: colors.primaryDark },
-              { label: 'Fecha', value: `${new Date().toLocaleDateString('es-ES')} · ${new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` },
+              { label: 'Fecha', value: `${new Date().toLocaleDateString(dateLocale('es-ES'))} · ${new Date().toLocaleTimeString(dateLocale('es-ES'), { hour: '2-digit', minute: '2-digit' })}` },
               { label: 'Estado', value: 'Completado', color: colors.success, icon: 'check-circle' },
             ]}
           />

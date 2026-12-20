@@ -175,10 +175,14 @@ import messagingService from '../services/messagingService';
 import { pushNotificationService } from '../services/pushNotificationService';
 import { deepLinkHandler } from '../utils/deepLinkHandler';
 import { usePushNotificationContext } from '../hooks/usePushNotificationContext';
+import { t } from '../i18n/translate';
+import { useAppLanguage } from '../i18n/useAppLanguage';
 const Stack = createNativeStackNavigator<MainStackParamList>();
 
 export const MainNavigator = () => {
   const { checkAndShowPrompt } = usePushNotificationContext();
+  // Native header titles are drawn by the navigator, not AppText: re-render on a language change.
+  useAppLanguage();
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -476,7 +480,7 @@ export const MainNavigator = () => {
         {/* Keep legacy Discover links working through the restored tab. */}
         <Stack.Screen name="Send" component={TransferScreen} options={{ headerShown: true, header: () => <SendStackHeader /> }} />
         <Stack.Screen name="Discover" component={DiscoverEntryScreen} />
-        <Stack.Screen name="Employees" component={EmployeesScreen} options={{ headerShown: true, title: 'Empleados' }} />
+        <Stack.Screen name="Employees" component={EmployeesScreen} options={{ headerShown: true, title: t('Empleados') }} />
         <Stack.Screen name="LocalTransferStatus" component={LocalTransferStatusScreen} options={{ headerShown: false }} />
         <Stack.Screen name="PendingIncoming" component={PendingIncomingScreen} options={{ headerShown: false }} />
         <Stack.Screen name="LocalLimitIncrease" component={LocalLimitIncreaseScreen} options={{ headerShown: false }} />

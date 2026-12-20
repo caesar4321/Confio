@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useCallback } from 'react';
 import { View, StyleSheet, TouchableOpacity, Alert, ScrollView, Image } from 'react-native';
 import { Text, TextInput } from '../components/common/AppText';
@@ -340,7 +341,7 @@ export const PayeeDetailScreen = () => {
                   <View style={styles.historyRow}>
                     <View>
                       <Text style={styles.historyAmount}>cUSD {formatAmountString(h.netAmount)}</Text>
-                      <Text style={styles.historyDate}>{new Date(h.when).toLocaleDateString('es-ES')}</Text>
+                      <Text style={styles.historyDate}>{new Date(h.when).toLocaleDateString(dateLocale('es-ES'))}</Text>
                     </View>
                     <View style={styles.historyBadges}>
                       <View style={[styles.badge, styles.badgeSecondary]}>

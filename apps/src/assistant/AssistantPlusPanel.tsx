@@ -1,6 +1,7 @@
 // Confio Assistant+ (hidden for now). There are no store purchases: the
 // server grants and bills Assistant+ itself, and this panel shows anyone it
 // already marks as Plus what's included and their status.
+import { dateLocale } from '../i18n/dates';
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
@@ -29,7 +30,7 @@ function formatDate(iso?: string | null) {
     return '';
   }
   try {
-    return new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' });
+    return new Date(iso).toLocaleDateString(dateLocale('es'), { day: 'numeric', month: 'long', year: 'numeric' });
   } catch {
     return iso.slice(0, 10);
   }

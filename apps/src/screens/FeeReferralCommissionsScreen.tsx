@@ -1,3 +1,4 @@
+import { inAppLanguage } from '../i18n/dates';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
@@ -51,7 +52,7 @@ type Row =
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const MONTHS_FULL = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre',
   'octubre', 'noviembre', 'diciembre'];
-const monthName = (key: string): string => MONTHS_FULL[Number(key.split('-')[1]) - 1] ?? '';
+const monthName = (key: string): string => inAppLanguage(MONTHS_FULL)[Number(key.split('-')[1]) - 1] ?? '';
 
 const usd = (value: number | string): string => `US$${formatSmallAmount(Number(value) || 0)}`;
 
@@ -68,7 +69,7 @@ const dayLabel = (localDate: string, today: string): string => {
   if (today && localDate === shiftDay(today, -1)) return 'Ayer';
   const [y, m, d] = localDate.split('-').map(Number);
   const sameYear = today ? Number(today.slice(0, 4)) === y : true;
-  return `${d} de ${MONTHS[m - 1] ?? ''}${sameYear ? '' : ` ${y}`}`;
+  return `${d} de ${inAppLanguage(MONTHS)[m - 1] ?? ''}${sameYear ? '' : ` ${y}`}`;
 };
 
 /** Last six months as bars. The month on show is solid, the rest faded;
@@ -101,7 +102,7 @@ const MonthBars: React.FC<{
             <View style={styles.barTrack}>
               <View style={[styles.bar, { height, opacity: active ? 1 : 0.4 }]} />
             </View>
-            <Text style={[styles.barLabel, active && styles.barLabelCurrent]}>{MONTHS[monthIndex] ?? ''}</Text>
+            <Text style={[styles.barLabel, active && styles.barLabelCurrent]}>{inAppLanguage(MONTHS)[monthIndex] ?? ''}</Text>
           </TouchableOpacity>
         );
       })}

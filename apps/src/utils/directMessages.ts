@@ -1,3 +1,4 @@
+import { inAppLanguage } from '../i18n/dates';
 export type DirectMessageStatus = 'sending' | 'pending' | 'approved' | 'rejected' | 'failed' | 'unsent';
 
 export type DirectMessage = {
@@ -81,5 +82,5 @@ export const chatTime = (iso: string, now: Date = new Date()): string => {
   yesterday.setDate(now.getDate() - 1);
   if (date.toDateString() === yesterday.toDateString()) return 'ayer';
   const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-  return `${date.getDate()} ${months[date.getMonth()]}`;
+  return `${date.getDate()} ${inAppLanguage(months)[date.getMonth()]}`;
 };

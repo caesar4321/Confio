@@ -1,6 +1,7 @@
 // Display helpers for Cuenta inteligente. Money stays a decimal string from
 // the server to the screen: the only arithmetic here is integer (cents or
 // token base units), never floats.
+import { dateLocale } from '../../i18n/dates';
 import { formatUsdAmount, getSeparators, normalizeAmountInput } from '../../utils/numberLocale';
 import { DEX_TRADING_UI_ENABLED } from '../../config/features';
 
@@ -95,7 +96,7 @@ const parseDate = (iso: string | null | undefined): Date | null => {
 /** "20 nov 2026" */
 export function shortDate(iso: string | null | undefined): string {
   const d = parseDate(iso);
-  return d ? d.toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  return d ? d.toLocaleDateString(dateLocale('es'), { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 }
 
 /** Whole days from now until `iso` (0 when today or past). */

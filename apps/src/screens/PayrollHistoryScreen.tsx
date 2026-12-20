@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useMemo, useCallback } from 'react';
 import { View, StyleSheet, TouchableOpacity, FlatList, RefreshControl } from 'react-native';
 import { Text } from '../components/common/AppText';
@@ -63,7 +64,7 @@ const PayrollHistoryScreen = () => {
       <View style={styles.row}>
         <View style={{ flex: 1 }}>
           <Text style={styles.amount}>${formatAmountString(item.amount)}</Text>
-          <Text style={styles.date}>{new Date(item.when).toLocaleDateString('es-ES')}</Text>
+          <Text style={styles.date}>{new Date(item.when).toLocaleDateString(dateLocale('es-ES'))}</Text>
         </View>
         <View style={styles.badges}>
           <View style={[styles.badge, styles.badgeSecondary]}>

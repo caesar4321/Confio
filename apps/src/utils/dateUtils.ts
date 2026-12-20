@@ -2,6 +2,8 @@
  * Date formatting utilities for the Confío app
  * All functions respect the device's local timezone settings
  */
+import { inAppLanguage } from '../i18n/dates';
+
 
 // Month names in Spanish
 const MONTH_NAMES_ES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -24,7 +26,7 @@ export const formatLocalDateTime = (dateString: string): string => {
   
   // Format date parts using the device's local timezone
   const day = date.getDate().toString().padStart(2, '0');
-  const month = MONTH_NAMES_ES[date.getMonth()];
+  const month = inAppLanguage(MONTH_NAMES_ES)[date.getMonth()];
   const year = date.getFullYear();
   
   // Get hours in device's local timezone
@@ -51,7 +53,7 @@ export const formatLocalDate = (dateString: string): string => {
   }
   
   const day = date.getDate().toString().padStart(2, '0');
-  const month = MONTH_NAMES_ES[date.getMonth()];
+  const month = inAppLanguage(MONTH_NAMES_ES)[date.getMonth()];
   const year = date.getFullYear();
   
   return `${day} ${month} ${year}`;

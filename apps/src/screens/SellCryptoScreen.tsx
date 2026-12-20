@@ -10,6 +10,7 @@
 // from the discovery catalog: a holder whose country was blocked (no
 // cryptoMarket) or whose token was delisted can always sell.
 
+import { dateLocale } from '../i18n/dates';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -235,7 +236,7 @@ export const SellCryptoScreen = () => {
                 ? [{ label: 'Comisión de Confío', value: `${fmtUsd(settledFee.usd)} (${feePctLabel(settledFee.bps)}%)` }]
                 : []),
               { label: `Recibido en ${settledDest}`, value: `≈ ${fmtUsd(settledNetUsd)}`, color: colors.primaryDark },
-              { label: 'Fecha', value: `${new Date().toLocaleDateString('es-ES')} · ${new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` },
+              { label: 'Fecha', value: `${new Date().toLocaleDateString(dateLocale('es-ES'))} · ${new Date().toLocaleTimeString(dateLocale('es-ES'), { hour: '2-digit', minute: '2-digit' })}` },
               { label: 'Estado', value: 'Completado', color: colors.success, icon: 'check-circle' },
             ]}
           />

@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -123,9 +124,9 @@ const PIX_CHARGE_MIN_LEFT_MS = 10 * 60 * 1000;
 const chargeExpiry = (iso: string): string => {
   const when = new Date(iso);
   if (Number.isNaN(when.getTime())) return '';
-  const time = when.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+  const time = when.toLocaleTimeString(dateLocale('es'), { hour: '2-digit', minute: '2-digit' });
   return when.toDateString() === new Date().toDateString() ? `hoy ${time}`
-    : `${when.toLocaleDateString('es', { day: 'numeric', month: 'short' })} ${time}`;
+    : `${when.toLocaleDateString(dateLocale('es'), { day: 'numeric', month: 'short' })} ${time}`;
 };
 
 // Same check digits as the server, checked locally before Continue.

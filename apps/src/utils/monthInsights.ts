@@ -1,5 +1,6 @@
 // Pure rules for the Tu mes insight cards (docs/designs/tu-mes-insights.md).
 // No React here, so every rule is unit-tested on its own.
+import { inAppLanguage } from '../i18n/dates';
 import type { MonthSummary, ProtectionValue, SavingsEarned } from '../apollo/monthSummary';
 import { formatDecimal } from './numberLocale';
 import { capitalize, monthName } from './monthSummary';
@@ -111,7 +112,7 @@ const MONTH_SHORT = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'se
 
 /** "5 oct" */
 export function shortDate(month: number, day: number): string {
-  return `${day} ${MONTH_SHORT[(month - 1 + 12) % 12]}`;
+  return `${day} ${inAppLanguage(MONTH_SHORT)[(month - 1 + 12) % 12]}`;
 }
 
 const LOCAL_SYMBOL: Record<string, string> = { BOB: 'Bs', VES: 'Bs', ARS: '$' };

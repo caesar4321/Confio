@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React from 'react';
 import {
   View,
@@ -287,7 +288,7 @@ export const ReferralRewardClaimScreen: React.FC = () => {
               <View style={styles.rewardMetaItem}>
                 <Icon name="calendar" size={12} color={colors.textSecondary} />
                 <Text style={styles.rewardMeta}>
-                  {new Date(referral.createdAt).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })}
+                  {new Date(referral.createdAt).toLocaleDateString(dateLocale('es'), { day: 'numeric', month: 'short', year: 'numeric' })}
                 </Text>
               </View>
             </View>
@@ -339,7 +340,7 @@ export const ReferralRewardClaimScreen: React.FC = () => {
               <View style={styles.rewardMetaItem}>
                 <Icon name="calendar" size={12} color={colors.textSecondary} />
                 <Text style={styles.rewardMeta}>
-                  {new Date(referral.createdAt).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })}
+                  {new Date(referral.createdAt).toLocaleDateString(dateLocale('es'), { day: 'numeric', month: 'short', year: 'numeric' })}
                 </Text>
               </View>
             </View>

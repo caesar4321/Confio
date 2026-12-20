@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useState } from 'react';
 import {
   View,
@@ -56,7 +57,7 @@ const Stars = ({ rating, size = 16 }: { rating: number; size?: number }) => (
 );
 
 const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
+  new Date(iso).toLocaleDateString(dateLocale('es'), { day: 'numeric', month: 'short', year: 'numeric' });
 
 // The headline figure is always the USD value of what reviewers reported, so
 // the tag under it must describe the number, not the payout method list —

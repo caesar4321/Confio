@@ -1,4 +1,5 @@
 // What Confío IA keeps about the person in this account: see, delete, switch off, wipe.
+import { dateLocale } from '../../i18n/dates';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useApolloClient, type DocumentNode } from '@apollo/client';
@@ -13,7 +14,7 @@ const LOAD_FAILED = 'No pude cargar tu memoria. Inténtalo de nuevo.';
 const CHANGE_FAILED = 'No pude guardar el cambio. Inténtalo de nuevo.';
 
 const day = (value: string) =>
-  new Date(value).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
+  new Date(value).toLocaleDateString(dateLocale('es'), { day: 'numeric', month: 'short', year: 'numeric' });
 
 export default function MemorySheet({ onClose }: { onClose: () => void }) {
   const client = useApolloClient();

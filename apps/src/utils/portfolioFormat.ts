@@ -6,6 +6,7 @@
  * Separators follow the viewer's country like every number in the app
  * (utils/numberLocale): "1.234,56" in VE/CO/AR…, "1,234.56" in MX/PE/US….
  */
+import { inAppLanguage } from '../i18n/dates';
 import { getSeparators } from './numberLocale';
 
 const DECIMAL = /^([+-])?(\d+)(?:\.(\d+))?$/;
@@ -142,7 +143,7 @@ export const formatMemberSince = (value: string | null | undefined): string | nu
   if (!match) return null;
   const month = Number(match[2]);
   if (month < 1 || month > 12) return null;
-  return `${MONTHS_ES[month - 1]} ${match[1]}`;
+  return `${inAppLanguage(MONTHS_ES)[month - 1]} ${match[1]}`;
 };
 
 /** "2026-03-02" → "2 mar"; the year is added when it isn't the current one. */
@@ -151,7 +152,7 @@ export const formatShortDate = (value: string | null | undefined, now: Date = ne
   if (!match) return null;
   const month = Number(match[2]);
   if (month < 1 || month > 12) return null;
-  const label = `${Number(match[3])} ${MONTHS_ES[month - 1]}`;
+  const label = `${Number(match[3])} ${inAppLanguage(MONTHS_ES)[month - 1]}`;
   return Number(match[1]) === now.getFullYear() ? label : `${label} ${match[1]}`;
 };
 

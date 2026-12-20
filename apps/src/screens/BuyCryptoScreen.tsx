@@ -8,6 +8,7 @@
 // The one-time risk disclosure (served by cryptoCapabilities) is confirmed
 // before the first purchase; the relay refuses a buy without it.
 
+import { dateLocale } from '../i18n/dates';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -259,7 +260,7 @@ export const BuyCryptoScreen = () => {
                 ? [{ label: 'Comisión de Confío', value: `${fmtUsd(settledFee.usd)} (${feePctLabel(settledFee.bps)}%)` }]
                 : []),
               { label: 'Recibiste', value: `≈ ${units} ${asset.ticker}`, color: colors.primaryDark },
-              { label: 'Fecha', value: `${new Date().toLocaleDateString('es-ES')} · ${new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` },
+              { label: 'Fecha', value: `${new Date().toLocaleDateString(dateLocale('es-ES'))} · ${new Date().toLocaleTimeString(dateLocale('es-ES'), { hour: '2-digit', minute: '2-digit' })}` },
               { label: 'Estado', value: 'Completado', color: colors.success, icon: 'check-circle' },
             ]}
           />

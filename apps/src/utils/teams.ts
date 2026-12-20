@@ -1,3 +1,4 @@
+import { inAppLanguage } from '../i18n/dates';
 import { formatDecimal } from './numberLocale';
 
 // Teams and the league (server: teams/). The palette and limits mirror teams/rules.py.
@@ -27,7 +28,7 @@ export const championLabel = (month: string): string => {
   const match = /^(\d{4})-(\d{2})$/.exec(month || '');
   if (!match) return '';
   const index = Number(match[2]) - 1;
-  return index >= 0 && index < 12 ? `Campeón de ${MONTHS[index]} ${match[1]}` : '';
+  return index >= 0 && index < 12 ? `Campeón de ${inAppLanguage(MONTHS)[index]} ${match[1]}` : '';
 };
 
 /** "Clasificas en 3 días" while an all-time run is too short; null otherwise. */

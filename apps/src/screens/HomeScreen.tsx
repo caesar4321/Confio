@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import { reportGuideTap, useGuideAnchor } from '../assistant/guidePointer';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
@@ -1599,13 +1600,13 @@ export const HomeScreen = ({ embedded = false }: { embedded?: boolean } = {}) =>
               <Icon name="award" size={20} color={colors.white} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.payrollTitle}>{billingSummaryData.myBillingSummary.entry.institutionName} · Cuota de {new Date(`${billingSummaryData.myBillingSummary.entry.periodStart}T12:00:00`).toLocaleDateString('es-PE', { month: 'long', year: 'numeric' })}</Text>
+              <Text style={styles.payrollTitle}>{billingSummaryData.myBillingSummary.entry.institutionName} · Cuota de {new Date(`${billingSummaryData.myBillingSummary.entry.periodStart}T12:00:00`).toLocaleDateString(dateLocale('es-PE'), { month: 'long', year: 'numeric' })}</Text>
               <Text style={styles.payrollSubtitle}>
                 {billingSummaryData.myBillingSummary.entry.applicationStatus
                   ? 'Pago confirmado · Actualización de tu institución pendiente. No necesitas pagar nuevamente.'
                   : billingSummaryData.myBillingSummary.entry.status === 'payment_pending'
                     ? 'Pago en proceso · Revisa su estado antes de intentar nuevamente.'
-                    : `${formatMinorMoney(Number(billingSummaryData.myBillingSummary.entry.amountRemainingMinor), billingSummaryData.myBillingSummary.entry.currency)} · Vence ${new Date(billingSummaryData.myBillingSummary.entry.dueAt).toLocaleDateString('es-PE')}`}
+                    : `${formatMinorMoney(Number(billingSummaryData.myBillingSummary.entry.amountRemainingMinor), billingSummaryData.myBillingSummary.entry.currency)} · Vence ${new Date(billingSummaryData.myBillingSummary.entry.dueAt).toLocaleDateString(dateLocale('es-PE'))}`}
               </Text>
               <Text style={styles.payrollSubtitle}>{billingSummaryData.myBillingSummary.entry.status === 'paid' || billingSummaryData.myBillingSummary.entry.status === 'payment_pending' ? 'Ver estado' : 'Ver cuota'}</Text>
             </View>

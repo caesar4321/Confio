@@ -1,3 +1,4 @@
+import { dateLocale } from '../../i18n/dates';
 import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
@@ -92,7 +93,7 @@ export const StoreReviews = ({ storeId, avgRating, ratingCount, preview, onSeeAl
           <View style={styles.reviewHead}>
             <Stars value={r.rating} />
             <Text style={styles.meta} numberOfLines={1}>
-              @{r.author} · {new Date(r.createdAt).toLocaleDateString('es-BO', { day: 'numeric', month: 'short' })}
+              @{r.author} · {new Date(r.createdAt).toLocaleDateString(dateLocale('es-BO'), { day: 'numeric', month: 'short' })}
             </Text>
           </View>
           {r.comment ? <Text style={styles.comment}>{r.comment}</Text> : null}

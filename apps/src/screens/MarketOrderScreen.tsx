@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useEffect, useState } from 'react';
 import { useNumberLocale } from '../contexts/NumberLocaleProvider';
 import { ActivityIndicator, Alert, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
@@ -56,7 +57,7 @@ const actionCopy = (action: Action, status: string): Copy => {
 };
 
 const fmtDate = (iso?: string | null) =>
-  iso ? new Date(iso).toLocaleString('es-BO', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  iso ? new Date(iso).toLocaleString(dateLocale('es-BO'), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 
 export const MarketOrderScreen = () => {
   useNumberLocale(); // amounts follow the user's number format, live

@@ -4,6 +4,8 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import Icon from 'react-native-vector-icons/Feather';
 import { View, StyleSheet, Platform } from 'react-native';
 import { Text } from '../components/common/AppText';
+import { t } from '../i18n/translate';
+import { useAppLanguage } from '../i18n/useAppLanguage';
 import { getFocusedRouteNameFromRoute, useNavigation, useNavigationState, useRoute } from '@react-navigation/native';
 import { NavigationProp } from '@react-navigation/native';
 import { BottomTabParamList, RootStackParamList } from '../types/navigation';
@@ -55,6 +57,8 @@ type TabNavigatorNavigationProp = NavigationProp<RootStackParamList>;
 
 export const BottomTabNavigator = () => {
   const navigation = useNavigation<TabNavigatorNavigationProp>();
+  // Tab labels are drawn by the tab bar itself, not AppText: translated here, again on a language change.
+  const language = useAppLanguage();
   const { unreadNotifications, currentAccountAvatar, profileMenu } = useHeader();
   const { activeAccount, isLoading: accountsLoading } = useAccount();
   // New Comunidad posts badge the Invertir tab (Comunidad lives inside it).
@@ -169,9 +173,9 @@ export const BottomTabNavigator = () => {
         </View>
       </GuideAnchorView>
     ),
-    tabBarAccessibilityLabel: 'Pagar con QR',
+    tabBarAccessibilityLabel: t('Pagar con QR'),
     tabBarButton: !canSendFunds ? () => null : undefined,
-  }), [canSendFunds]);
+  }), [canSendFunds, language]);
 
   // Charge tab options - only show for business accounts
   const chargeTabOptions = useMemo(() => ({
@@ -239,7 +243,7 @@ export const BottomTabNavigator = () => {
             // Comprar still has a menu with the person's money in it.
             freezeOnBlur: !conversationHome,
             lazy: !conversationHome,
-            tabBarLabel: 'Inicio',
+            tabBarLabel: t('Inicio'),
             tabBarIcon: ({ color, size }: any) => <GuideAnchorView id="tab_home"><Icon name="home" size={size} color={color} /></GuideAnchorView>
           }}
         />
@@ -265,7 +269,7 @@ export const BottomTabNavigator = () => {
                 currentAccountAvatar="U"
               />
             ),
-            tabBarLabel: 'Invertir',
+            tabBarLabel: t('Invertir'),
             tabBarIcon: ({ color, size }) => <GuideAnchorView id="tab_invest"><Icon name="trending-up" size={size} color={color} /></GuideAnchorView>,
             tabBarBadge: investBadge === null ? undefined : investBadge,
             tabBarBadgeStyle: investBadge === ''
@@ -309,7 +313,7 @@ export const BottomTabNavigator = () => {
                 currentAccountAvatar="U"
               />
             ),
-            tabBarLabel: 'Comprar',
+            tabBarLabel: t('Comprar'),
             tabBarIcon: ({ color, size }) => <GuideAnchorView id="tab_comprar"><Icon name="shopping-bag" size={size} color={color} /></GuideAnchorView>,
           }}
         />
@@ -319,7 +323,7 @@ export const BottomTabNavigator = () => {
           component={ProfileScreen}
           options={{
             header: conversationHome ? ProfileDrawerHeader : () => <ProfileHeader />,
-            tabBarLabel: 'Perfil',
+            tabBarLabel: t('Perfil'),
             tabBarIcon: ({ color, size }: any) => <GuideAnchorView id="tab_profile"><Icon name="user" size={size} color={color} /></GuideAnchorView>
           }}
         />

@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useMemo, useState, useCallback } from 'react';
 import { View, StyleSheet, TouchableOpacity, FlatList, RefreshControl, ScrollView, Platform, StatusBar } from 'react-native';
 import { Text } from '../components/common/AppText';
@@ -54,7 +55,7 @@ const monthsAgo = (months: number) => {
 const formatDate = (iso?: string | null) => {
   if (!iso) return 'Sin fecha';
   const d = new Date(iso);
-  return d.toLocaleDateString('es', {
+  return d.toLocaleDateString(dateLocale('es'), {
     year: 'numeric',
     month: 'short',
     day: 'numeric'

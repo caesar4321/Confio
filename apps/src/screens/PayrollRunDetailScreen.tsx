@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   View,
@@ -29,7 +30,7 @@ type RouteProps = RouteProp<MainStackParamList, 'PayrollRunDetail'>;
 const formatDate = (iso?: string | null) => {
   if (!iso) return 'Sin fecha';
   const d = new Date(iso);
-  return d.toLocaleDateString('es', {
+  return d.toLocaleDateString(dateLocale('es'), {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
@@ -41,7 +42,7 @@ const formatDate = (iso?: string | null) => {
 const formatShortDate = (iso?: string | null) => {
   if (!iso) return 'Sin fecha';
   const d = new Date(iso);
-  return d.toLocaleDateString('es', { year: 'numeric', month: 'short', day: 'numeric' });
+  return d.toLocaleDateString(dateLocale('es'), { year: 'numeric', month: 'short', day: 'numeric' });
 };
 
 /** What the employee actually RECEIVED. settledAmount is decoded from the

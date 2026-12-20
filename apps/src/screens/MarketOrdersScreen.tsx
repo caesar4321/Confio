@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useCallback, useRef, useState } from 'react';
 import { useNumberLocale } from '../contexts/NumberLocaleProvider';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
@@ -95,7 +96,7 @@ export const MarketOrdersScreen = () => {
               <Text style={styles.meta} numberOfLines={1}>
                 {item.quantity > 1 ? `${item.quantity} unidades · ` : ''}
                 {role === 'buyer' ? item.store?.name : item.buyerDisplayName}
-                {item.createdAt ? ` · ${new Date(item.createdAt).toLocaleDateString('es-BO', { day: 'numeric', month: 'short' })}` : ''}
+                {item.createdAt ? ` · ${new Date(item.createdAt).toLocaleDateString(dateLocale('es-BO'), { day: 'numeric', month: 'short' })}` : ''}
               </Text>
               <StatusPill status={item.status} label={orderStatusLabel(item.status, item.role)} />
             </View>

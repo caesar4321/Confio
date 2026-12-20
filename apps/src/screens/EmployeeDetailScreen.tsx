@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useState } from 'react';
 import {
   View,
@@ -247,7 +248,7 @@ export const EmployeeDetailScreen = () => {
               <View style={styles.detailContent}>
                 <Text style={styles.detailLabel}>Fecha de Contratación</Text>
                 <Text style={styles.detailValue}>
-                  {new Date(employeeData.hiredAt).toLocaleDateString('es-ES')}
+                  {new Date(employeeData.hiredAt).toLocaleDateString(dateLocale('es-ES'))}
                 </Text>
               </View>
             </View>

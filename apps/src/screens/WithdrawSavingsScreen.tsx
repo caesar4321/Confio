@@ -10,6 +10,7 @@
 //   bridge back), remote-config threshold, partial-fill max.
 // - onConfirm(): biometric sign + atomic tx + resumable state machine.
 
+import { dateLocale } from '../i18n/dates';
 import React, { useMemo, useState } from 'react';
 import {
   View,
@@ -94,7 +95,7 @@ export const WithdrawSavingsScreen = () => {
               { label: 'Retiraste de tu ahorro', value: fmtUsd(amount) },
               { label: 'Costo de conversión', value: `${fmtUsd(quote.costUsd)} (${formatDecimal(quote.costPct)}%)` },
               { label: 'Recibido en cUSD', value: fmtUsd(quote.receiveUsd), color: colors.primaryDark },
-              { label: 'Fecha', value: `${new Date().toLocaleDateString('es-ES')} · ${new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` },
+              { label: 'Fecha', value: `${new Date().toLocaleDateString(dateLocale('es-ES'))} · ${new Date().toLocaleTimeString(dateLocale('es-ES'), { hour: '2-digit', minute: '2-digit' })}` },
               { label: 'Estado', value: 'Completado', color: colors.success, icon: 'check-circle' },
             ]}
           />

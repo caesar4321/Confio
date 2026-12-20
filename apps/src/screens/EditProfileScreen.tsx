@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, TouchableOpacity, Alert, Platform, StatusBar, ScrollView } from 'react-native';
 import { Text, TextInput } from '../components/common/AppText';
@@ -243,7 +244,7 @@ export const EditProfileScreen = () => {
             </View>
             <Text style={styles.verifiedBannerText}>
               Tu nombre legal ya no puede ser modificado.
-              {verifiedDateIso && ` Verificado el ${new Date(verifiedDateIso).toLocaleDateString('es-ES', {
+              {verifiedDateIso && ` Verificado el ${new Date(verifiedDateIso).toLocaleDateString(dateLocale('es-ES'), {
                 year: 'numeric',
                 month: 'long',
                 day: 'numeric'

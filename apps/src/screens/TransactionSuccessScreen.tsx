@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import { confirmedPose } from '../assistant/fioSignals';
 import FioScene from '../assistant/FioScene';
 import { transactionReceiptRoute } from '../utils/transactionRoutes';
@@ -360,8 +361,8 @@ export const TransactionSuccessScreen = () => {
     (transactionData as any).status,
   );
   const isConfirmed = settledStatus === 'CONFIRMED';
-  const currentDate = new Date().toLocaleDateString('es-ES');
-  const currentTime = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  const currentDate = new Date().toLocaleDateString(dateLocale('es-ES'));
+  const currentTime = new Date().toLocaleTimeString(dateLocale('es-ES'), { hour: '2-digit', minute: '2-digit' });
 
   const needsInvitation = transactionData.type === 'sent'
     && !Boolean(transactionData.isOnConfio)

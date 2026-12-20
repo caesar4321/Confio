@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React from 'react';
 import { View, StyleSheet, Platform } from 'react-native';
 import { Text } from './common/AppText';
@@ -25,7 +26,7 @@ interface PayrollRunReceiptViewProps {
 const formatDate = (iso?: string | null) => {
   if (!iso) return 'Sin fecha';
   const d = new Date(iso);
-  return d.toLocaleDateString('es', {
+  return d.toLocaleDateString(dateLocale('es'), {
     year: 'numeric',
     month: 'long',
     day: 'numeric',

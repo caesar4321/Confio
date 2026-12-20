@@ -7,6 +7,7 @@
 // month reads as a crash the month after) and a feed of recent operations
 // (amount + country + time can identify someone).
 
+import { inAppLanguage } from '../i18n/dates';
 import React from 'react';
 import {
   View,
@@ -93,7 +94,7 @@ export const FundFlowScreen = () => {
 
   const since = flow?.since ? new Date(flow.since) : null;
   const sinceLabel = since && !isNaN(since.getTime())
-    ? `Desde ${MONTHS_ES[since.getUTCMonth()]} de ${since.getUTCFullYear()}`
+    ? `Desde ${inAppLanguage(MONTHS_ES)[since.getUTCMonth()]} de ${since.getUTCFullYear()}`
     : null;
 
   const deposited = flow?.depositedUsd ?? 0;

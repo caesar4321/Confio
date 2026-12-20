@@ -8,6 +8,7 @@
 // buy/sale split in dollars and counts, how many people trade, a typical
 // purchase, and the most traded stocks. A stock is ranked only once at
 // least three different people traded it, so no row points at one person.
+import { inAppLanguage } from '../i18n/dates';
 import React from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
@@ -159,7 +160,7 @@ export const StocksActivityScreen = () => {
   const whole = (n: number | null | undefined) => (n == null ? '—' : formatDecimal(n, { decimals: 0 }));
   const since = stats?.since ? new Date(stats.since) : null;
   const sinceLabel = since && !isNaN(since.getTime())
-    ? `desde ${MONTHS_ES[since.getUTCMonth()]} de ${since.getUTCFullYear()}`
+    ? `desde ${inAppLanguage(MONTHS_ES)[since.getUTCMonth()]} de ${since.getUTCFullYear()}`
     : null;
   // The split is withheld below the privacy floor (one side would expose a
   // single person's trades): then only the counts show.

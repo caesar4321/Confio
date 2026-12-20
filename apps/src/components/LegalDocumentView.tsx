@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React from 'react';
 import { View, ScrollView, StyleSheet, Linking, TouchableOpacity } from 'react-native';
 import { Text } from './common/AppText';
@@ -174,7 +175,7 @@ export const LegalDocumentView = ({ docType, renderHeader }: {
   // A date has no time: noon keeps it the same day west of UTC.
   const updatedAt = new Date(
     String(lastUpdated).length === 10 ? `${lastUpdated}T12:00:00` : lastUpdated,
-  ).toLocaleDateString('es-ES', {
+  ).toLocaleDateString(dateLocale('es-ES'), {
     day: 'numeric',
     month: 'long',
     year: 'numeric',

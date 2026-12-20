@@ -1,3 +1,4 @@
+import { inAppLanguage } from '../i18n/dates';
 import { formatUsdAmount } from './numberLocale';
 // Shared helpers for "Tu mes" (month summary): labels, money formatting,
 // timezone. Copy is Spanish (user-facing); identifiers are English.
@@ -9,7 +10,7 @@ export const MONTHS_ES = [
 ];
 
 export function monthName(month: number): string {
-  return MONTHS_ES[(month - 1 + 12) % 12] ?? '';
+  return inAppLanguage(MONTHS_ES)[(month - 1 + 12) % 12] ?? '';
 }
 
 export function capitalize(text: string): string {

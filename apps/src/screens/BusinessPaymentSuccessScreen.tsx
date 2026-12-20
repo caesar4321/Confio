@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import { transactionReceiptRoute } from '../utils/transactionRoutes';
 import React, { useState, useEffect } from 'react';
 import {
@@ -155,8 +156,8 @@ export const BusinessPaymentSuccessScreen = () => {
 
   // Format date and time
   const paymentDate = new Date(paymentData.createdAt);
-  const formattedDate = paymentDate.toLocaleDateString('es-ES');
-  const formattedTime = paymentDate.toLocaleTimeString('es-ES', {
+  const formattedDate = paymentDate.toLocaleDateString(dateLocale('es-ES'));
+  const formattedTime = paymentDate.toLocaleTimeString(dateLocale('es-ES'), {
     hour: '2-digit',
     minute: '2-digit'
   });

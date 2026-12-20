@@ -7,6 +7,7 @@
 // Preview uses Ondo's non-binding soft quote; confirmation requests a fresh
 // binding redemption attestation and atomically settles back into cUSD+.
 
+import { dateLocale } from '../i18n/dates';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
@@ -218,7 +219,7 @@ export const SellStockScreen = () => {
               { label: 'Vendiste', value: fmtUsd(amount) },
               { label: 'Comisión de Confío', value: `${fmtUsd(quote.costUsd)} (${formatDecimal(quote.costPct)}%)` },
               { label: 'Recibido en tu ahorro', value: fmtUsd(settledReceiveUsd), color: colors.primaryDark },
-              { label: 'Fecha', value: `${new Date().toLocaleDateString('es-ES')} · ${new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` },
+              { label: 'Fecha', value: `${new Date().toLocaleDateString(dateLocale('es-ES'))} · ${new Date().toLocaleTimeString(dateLocale('es-ES'), { hour: '2-digit', minute: '2-digit' })}` },
               { label: 'Estado', value: 'Completado', color: colors.success, icon: 'check-circle' },
             ]}
           />

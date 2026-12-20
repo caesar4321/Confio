@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -247,7 +248,7 @@ export const EditBusinessScreen = () => {
               <View style={styles.infoRow}>
                 <Text style={styles.infoLabel}>Verificado el:</Text>
                 <Text style={styles.infoValue}>
-                  {new Date(businessVerifiedDate).toLocaleDateString('es-ES', { year: 'numeric', month: 'long', day: 'numeric' })}
+                  {new Date(businessVerifiedDate).toLocaleDateString(dateLocale('es-ES'), { year: 'numeric', month: 'long', day: 'numeric' })}
                 </Text>
               </View>
             )}

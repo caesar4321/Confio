@@ -14,6 +14,7 @@
 // - onConfirm(): becomes biometric sign + atomic tx submit + state machine
 //   (IDLE → QUOTED → SUBMITTED → BRIDGING → DONE, resumable on failure).
 
+import { dateLocale } from '../i18n/dates';
 import React, { useMemo, useState } from 'react';
 import {
   View,
@@ -117,7 +118,7 @@ export const ConvertSavingsScreen = () => {
               { label: 'Convertiste', value: `${fmtUsd(amount)} cUSD` },
               { label: 'Costo de conversión', value: `${fmtUsd(quote.costUsd)} (${formatDecimal(quote.costPct)}%)` },
               { label: 'Recibido en tu ahorro', value: fmtUsd(quote.receiveUsd), color: colors.primaryDark },
-              { label: 'Fecha', value: `${new Date().toLocaleDateString('es-ES')} · ${new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` },
+              { label: 'Fecha', value: `${new Date().toLocaleDateString(dateLocale('es-ES'))} · ${new Date().toLocaleTimeString(dateLocale('es-ES'), { hour: '2-digit', minute: '2-digit' })}` },
               { label: 'Estado', value: 'Completado', color: colors.success, icon: 'check-circle' },
             ]}
           />

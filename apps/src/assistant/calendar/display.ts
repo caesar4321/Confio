@@ -1,4 +1,5 @@
 // How calendars and events read on screen: names the phone left untranslated, accounts, and days.
+import { inAppLanguage } from '../../i18n/dates';
 import type { DeviceCalendar, DeviceEvent } from './deviceCalendar';
 
 // Samsung (and other Android builds) hand back their resource keys instead of the translated names.
@@ -63,7 +64,7 @@ export function dayLabel(at: number, now = Date.now()): string {
   if (dayKey(date) === dayKey(tomorrow)) {
     return 'Mañana';
   }
-  return `${WEEKDAYS[date.getDay()]} ${date.getDate()} ${MONTHS[date.getMonth()]}`;
+  return `${inAppLanguage(WEEKDAYS)[date.getDay()]} ${date.getDate()} ${inAppLanguage(MONTHS)[date.getMonth()]}`;
 }
 
 export function timeLabel(event: DeviceEvent): string {

@@ -8,6 +8,7 @@
  * key after a fresh Confío Face check. Revoking only asks to confirm. Nothing
  * here can sign, so there is nothing secret to hide or wipe.
  */
+import { dateLocale } from '../i18n/dates';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -69,7 +70,7 @@ const formatDate = (iso?: string | null): string | null => {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
+  return date.toLocaleDateString(dateLocale('es'), { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
 export const AgentApiKeyScreen = () => {

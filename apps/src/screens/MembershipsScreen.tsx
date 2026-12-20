@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -318,7 +319,7 @@ export const MembershipsScreen = () => {
                     </View>
                     <Text style={styles.amount}>{money(row.amountRemainingMinor, row.currency)}</Text>
                     <Text style={styles.period}>{row.description || row.periodKey || `${row.periodStart} – ${row.periodEnd}`}</Text>
-                    <Text style={styles.reference}>Vence {new Date(row.dueAt).toLocaleDateString('es-PE')}</Text>
+                    <Text style={styles.reference}>Vence {new Date(row.dueAt).toLocaleDateString(dateLocale('es-PE'))}</Text>
                     {['open', 'past_due', 'payment_pending'].includes(row.status) && (
                       <TouchableOpacity
                         style={styles.payButton}
@@ -348,7 +349,7 @@ export const MembershipsScreen = () => {
                       {row.institutionApplicationStatus && (
                         <Text style={styles.reference}>
                           {row.institutionApplicationStatus === 'acknowledged'
-                            ? `Institución: pago registrado${['active', 'habil'].includes(row.institutionMemberStatus || '') ? ' · membresía activa' : ['inactive', 'inhabil'].includes(row.institutionMemberStatus || '') ? ' · membresía inactiva' : ''}${row.institutionAppliedAt ? ` · ${new Date(row.institutionAppliedAt).toLocaleDateString('es-PE')}` : ''}`
+                            ? `Institución: pago registrado${['active', 'habil'].includes(row.institutionMemberStatus || '') ? ' · membresía activa' : ['inactive', 'inhabil'].includes(row.institutionMemberStatus || '') ? ' · membresía inactiva' : ''}${row.institutionAppliedAt ? ` · ${new Date(row.institutionAppliedAt).toLocaleDateString(dateLocale('es-PE'))}` : ''}`
                             : ['rejected', 'mismatch'].includes(row.institutionApplicationStatus)
                               ? 'La institución está revisando la aplicación. No vuelvas a pagar.'
                               : 'Esperando confirmación de la institución. No vuelvas a pagar.'}

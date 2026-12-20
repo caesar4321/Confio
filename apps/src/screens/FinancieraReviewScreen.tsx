@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n/dates';
 import React, { useState } from 'react';
 import {
   View,
@@ -59,7 +60,7 @@ const shortAddress = (addr: string) =>
   addr.length > 14 ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr;
 
 const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short' });
+  new Date(iso).toLocaleDateString(dateLocale('es'), { day: 'numeric', month: 'short' });
 
 const VerificationGate = ({ onBack, onVerify }: { onBack: () => void; onVerify: () => void }) => (
   <View style={styles.gate}>
