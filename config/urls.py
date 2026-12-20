@@ -7,6 +7,7 @@ from django.contrib import admin
 from django.http import HttpResponseBadRequest, HttpResponseNotFound
 from django.urls import path, include, re_path
 from django.views.decorators.csrf import csrf_exempt
+from assistant import fio_views
 from django.contrib.admin.views.decorators import staff_member_required
 from graphene_django.views import GraphQLView
 from agent_tasks.views import document as agent_document_view
@@ -197,6 +198,8 @@ urlpatterns = [
     path(f'{settings.ADMIN_PATH}/', confio_admin_site.urls),
     # Her government document's PDF (agent_tasks/views.py): under /graphql/, the one path the app's host proxies.
     path('graphql/agent-document/<str:token>/', agent_document_view, name='agent-document'),
+    path('graphql/fio/v1/manifest.json', fio_views.manifest),
+    re_path(r'^graphql/fio/v1/(?P<digest>[a-f0-9]{64})\.png$', fio_views.sprite),
     path('graphql/', csrf_exempt(LoggingGraphQLView.as_view(graphiql=True))),
     path('v1/', include('billing.api.urls')),
     path('portal/login/', portal_login_redirect, name='portal_login'),
