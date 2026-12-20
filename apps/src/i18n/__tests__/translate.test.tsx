@@ -132,4 +132,11 @@ describe('the shipped pt-BR catalog', () => {
       expect([source, slots(target)]).toEqual([source, slots(source)]);
     }
   });
+  it('reads the payment card countdown as time left, not a price (2026-12-20)', () => {
+    setCatalog(require('../pt-BR.json'));
+    expect(translateChildren(['Vale ', '4:52'], 'pt')).toBe('Válido por 4:52');
+    expect(translateChildren(
+      ['Este precio vale ', '4:52', ' más. Confío te pide tu rostro y nada se paga antes de eso.'], 'pt',
+    )).toBe('Este preço vale por mais 4:52. O Confío pede seu rosto e nada é pago antes disso.');
+  });
 });

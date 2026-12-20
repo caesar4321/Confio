@@ -451,7 +451,7 @@ def confirmed(belt, data, lang='es'):
         target = f'{side}:{amount:.2f}'
         label = f'{"Comprar" if side == "buy" else "Vender"} {money(amount)} de {short}'
     reply = {'es': PREPARED_REPLY,
-             'pt': 'Deixei o cartão: confira o preço e a taxa e toque em Aprobar. Ainda não foi feito nada.',
+             'pt': 'Deixei o cartão: confira o preço e a taxa e toque em Aprovar. Ainda não foi feito nada.',
              'en': 'I left the card: check the price and the fee and tap Aprobar there. Nothing has been done yet.'}[lang]
     signed_card = {'type': 'trade', 'ticker': ticker, 'target': target, 'label': label}
     routed = _hands_off(belt, data, lang, signed_card=signed_card, diy=_diy_screen('stock', side, ticker))
