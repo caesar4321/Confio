@@ -206,7 +206,8 @@ def _chip_language(viewer, state):
 
 def person_language(viewer, country):
     """'pt' or 'es': the language of this person's own recent messages (never a
-    chip they tapped); before they wrote, Portuguese for people in Brazil."""
+    chip they tapped); before they wrote, the app's language (X-Confio-Language),
+    and on builds that do not send it, Portuguese for people in Brazil."""
     own = [text for text in _own_messages(viewer, since=timezone.now() - timedelta(days=HISTORY_DAYS), limit=20)
            if not _is_chip(text)]
     if own:
@@ -218,6 +219,11 @@ def person_language(viewer, country):
                 return 'pt' if language(own[:5]) == 'pt' else 'es'
         except Exception:  # noqa: BLE001 - chips are a nicety
             logger.warning('suggestions: language unknown', exc_info=True)
+    from notifications.i18n import request_language
+
+    app_language = request_language(getattr(viewer, 'request_meta', None))
+    if app_language:
+        return app_language
     return 'pt' if (country or '').upper() == 'BR' else 'es'
 
 

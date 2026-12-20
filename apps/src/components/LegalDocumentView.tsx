@@ -6,6 +6,7 @@ import gql from 'graphql-tag';
 import { SkeletonLoader } from './SkeletonLoader';
 import { EmptyState } from './EmptyState';
 import { colors } from '../config/theme';
+import { useAppLanguage } from '../i18n/useAppLanguage';
 
 const GET_LEGAL_DOCUMENT = gql`
   query GetLegalDocument($docType: String!, $language: String) {
@@ -46,9 +47,10 @@ export const LegalDocumentView = ({ docType, renderHeader }: {
   docType: RouteParams['docType'];
   renderHeader: (title: string) => React.ReactNode;
 }) => {
-
+  const language = useAppLanguage();
   const { loading, error, data, refetch } = useQuery(GET_LEGAL_DOCUMENT, {
-    variables: { docType, language: 'es' },
+    // The server sends the Portuguese translation when there is one for this exact version, else Spanish.
+    variables: { docType, language },
   });
 
   const handleTelegramPress = async () => {
@@ -113,7 +115,7 @@ export const LegalDocumentView = ({ docType, renderHeader }: {
           </TouchableOpacity>
         );
       }
-      return <Text style={styles.paragraph}>{content}</Text>;
+      return <Text noTranslate style={styles.paragraph}>{content}</Text>;
     }
     if (Array.isArray(content)) {
       // Check if this is a definitions array (array of objects with term and definition)
@@ -122,8 +124,8 @@ export const LegalDocumentView = ({ docType, renderHeader }: {
           <View style={styles.definitionsContainer}>
             {content.map((item: any, index: number) => (
               <View key={index} style={styles.definitionItem}>
-                <Text style={styles.termText}>{item.term}</Text>
-                <Text style={styles.definitionText}>{item.definition}</Text>
+                <Text noTranslate style={styles.termText}>{item.term}</Text>
+                <Text noTranslate style={styles.definitionText}>{item.definition}</Text>
               </View>
             ))}
           </View>
@@ -135,7 +137,7 @@ export const LegalDocumentView = ({ docType, renderHeader }: {
           {content.map((item, index) => (
             <View key={index} style={styles.listItem}>
               <Text style={styles.bulletPoint}>•</Text>
-              <Text style={styles.listItemText}>
+              <Text noTranslate style={styles.listItemText}>
                 {typeof item === 'string' ? item : renderContent(item)}
               </Text>
             </View>
@@ -148,7 +150,7 @@ export const LegalDocumentView = ({ docType, renderHeader }: {
         <View>
           {Object.entries(content).map(([key, value]) => (
             <View key={key} style={styles.contentSection}>
-              <Text style={styles.subheading}>
+              <Text noTranslate style={styles.subheading}>
                 {key.replace(/_/g, ' ').toUpperCase()}
               </Text>
               {key === 'telegram' ? (
@@ -187,7 +189,7 @@ export const LegalDocumentView = ({ docType, renderHeader }: {
         </Text>
         {parsedSections.map((section: LegalSection, index: number) => (
           <View key={index} style={styles.section}>
-            <Text style={styles.sectionTitle} accessibilityRole="header">{section.title}</Text>
+            <Text noTranslate style={styles.sectionTitle} accessibilityRole="header">{section.title}</Text>
             {renderContent(section.content)}
           </View>
         ))}

@@ -40,19 +40,19 @@ export function WhatsAppNoticeCard({ action, fallback }: { action: ChatAction; f
   const { data } = useQuery<any>(GET_WHATSAPP, { fetchPolicy: 'cache-first', errorPolicy: 'ignore' });
   const notice = ((data?.whatsAppLink?.notices ?? []) as WhatsAppNotice[]).find((n) => n.id === String(action.target));
   if (!notice) {
-    return <Text style={styles.fallback}>{fallback}</Text>;
+    return <Text noTranslate style={styles.fallback}>{fallback}</Text>;
   }
   const followUp = action.label === 'siguió';
   return (
     <View style={styles.notice}>
       <View style={styles.noticeHead}>
         <WhatsAppLogo width={18} height={18} />
-        <Text style={styles.noticeFrom} numberOfLines={1}>{notice.chat || 'WhatsApp'}</Text>
+        <Text noTranslate style={styles.noticeFrom} numberOfLines={1}>{notice.chat || 'WhatsApp'}</Text>
         {notice.time ? <Text style={styles.noticeTime}>{notice.time}</Text> : null}
       </View>
       {followUp ? <Text style={styles.noticeNote}>siguió escribiendo</Text> : null}
       <View style={styles.incoming}>
-        <Text style={styles.incomingText}>{notice.preview}</Text>
+        <Text noTranslate style={styles.incomingText}>{notice.preview}</Text>
       </View>
       <View style={styles.kindRow}>
         <View style={styles.kindChip}>
@@ -60,7 +60,7 @@ export function WhatsAppNoticeCard({ action, fallback }: { action: ChatAction; f
           <Text style={styles.kindText}>{NOTICE_LABELS[notice.kind] ?? 'Parece importante'}</Text>
         </View>
       </View>
-      {notice.summary ? <Text style={styles.summary}>{notice.summary}</Text> : null}
+      {notice.summary ? <Text noTranslate style={styles.summary}>{notice.summary}</Text> : null}
       <Text style={styles.ask}>¿Qué le respondo?</Text>
     </View>
   );
@@ -341,7 +341,7 @@ export function WhatsAppDraftCard({ draftId }: { draftId: string }) {
             : message || !canSend ? 'concerned' : 'review'} />
       </View>
       <View style={styles.bubble}>
-        <Text style={styles.body} selectable>{draft.body}</Text>
+        <Text noTranslate style={styles.body} selectable>{draft.body}</Text>
         {draft.status === 'sent' ? <Icon name="check" size={14} color={colors.successText} style={styles.tick} /> : null}
       </View>
       {view.status && draft.status !== 'draft' ? <Text style={styles.status} accessibilityLiveRegion="polite">{view.status}</Text> : null}

@@ -117,7 +117,7 @@ export const MyCommunityPostsScreen = () => {
           </View>
           <Text style={styles.date}>{formatLocalDate(item.publishedAt || item.createdAt)}</Text>
         </View>
-        <Text style={styles.body} numberOfLines={4}>{item.body}</Text>
+        <Text noTranslate style={styles.body} numberOfLines={4}>{item.body}</Text>
         {item.imageUrl ? (
           <Image source={{ uri: item.imageUrl }} style={styles.image} resizeMode="cover" />
         ) : item.hasImage ? (

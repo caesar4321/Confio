@@ -1801,36 +1801,23 @@ class Query(EmployeeQueries, PaidOfferQueries, graphene.ObjectType):
 
 	def resolve_legalDocument(self, info, docType, language=None):
 		logger.info(f"Received legal document request for type: {docType}, language: {language}")
-		
-		# For now, we'll always return Spanish content
-		if docType == 'terms':
-			return LegalDocumentType(
-				title=TERMS['title'],
-				content=TERMS['sections'],
-				version=TERMS['version'],
-				last_updated=TERMS['last_updated'],
-				language='es',
-				is_legally_binding=TERMS['is_legally_binding']
-			)
-		elif docType == 'privacy':
-			return LegalDocumentType(
-				title=PRIVACY['title'],
-				content=PRIVACY['sections'],
-				version=PRIVACY['version'],
-				last_updated=PRIVACY['last_updated'],
-				language='es',
-				is_legally_binding=PRIVACY['is_legally_binding']
-			)
-		elif docType == 'deletion':
-			return LegalDocumentType(
-				title=DELETION['title'],
-				content=DELETION['sections'],
-				version=DELETION['version'],
-				last_updated=DELETION['last_updated'],
-				language='es',
-				is_legally_binding=DELETION['is_legally_binding']
-			)
-		return None
+		from notifications.i18n import request_language
+		from .legal.translations import localized
+
+		documents = {'terms': TERMS, 'privacy': PRIVACY, 'deletion': DELETION}
+		if docType not in documents:
+			return None
+		# The app's language when the caller did not name one (pt only for a fully translated version).
+		requested = language or request_language(getattr(info.context, 'META', None))
+		document, served = localized(documents[docType], docType, requested)
+		return LegalDocumentType(
+			title=document['title'],
+			content=document['sections'],
+			version=document['version'],
+			last_updated=document['last_updated'],
+			language=served,
+			is_legally_binding=document['is_legally_binding']
+		)
 
 	def resolve_me(self, info):
 		user = getattr(info.context, 'user', None)

@@ -22,7 +22,7 @@
 // `<Text>` / `useRef<TextInput>(null)` unchanged after the import swap.
 // Direct react-native Text/TextInput imports are banned by ESLint
 // (@typescript-eslint/no-restricted-imports in .eslintrc.js); this file is the one exception.
-import React, { createContext, forwardRef, useContext } from 'react';
+import React, { createContext, forwardRef, useContext, useSyncExternalStore } from 'react';
 import {
   StyleSheet,
   // eslint-disable-next-line @typescript-eslint/no-restricted-imports
@@ -32,6 +32,8 @@ import {
 } from 'react-native';
 import type { StyleProp, TextInputProps, TextProps, TextStyle } from 'react-native';
 import { fontFamily } from '../../config/theme';
+import { getLanguage, subscribeLanguage } from '../../i18n/language';
+import { translate, translateChildren } from '../../i18n/translate';
 
 type Weight = NonNullable<TextStyle['fontWeight']>;
 type Slot = 'regular' | 'medium' | 'semibold' | 'bold';
@@ -154,12 +156,31 @@ export function resolveFontStyle(
   };
 }
 
-export const Text = forwardRef<RNText, TextProps>(function Text({ style, ...props }, ref) {
+// pt-BR: the copy is written in Spanish and translated here, where it is
+// drawn (src/i18n). In Spanish nothing changes. `noTranslate` keeps text as
+// written: a person's own words that could look like app copy.
+const useAppLanguage = () => useSyncExternalStore(subscribeLanguage, getLanguage);
+const translatedLabel = (label: unknown, language: ReturnType<typeof getLanguage>) =>
+  (typeof label === 'string' ? translate(label, language) : label) as string | undefined;
+
+export type AppTextProps = TextProps & { noTranslate?: boolean };
+
+export const Text = forwardRef<RNText, AppTextProps>(function Text({ style, noTranslate, ...props }, ref) {
   const parent = useContext(TextTypography);
+  const language = useAppLanguage();
   const resolved = resolveFontStyle(style, parent);
+  const translated = language !== 'es' && !noTranslate;
   return (
     <TextTypography.Provider value={resolved.typography}>
-      <RNText ref={ref} {...props} style={resolved.style} />
+      <RNText
+        ref={ref}
+        {...props}
+        style={resolved.style}
+        {...(translated ? {
+          accessibilityLabel: translatedLabel(props.accessibilityLabel, language),
+          children: translateChildren(props.children, language) as React.ReactNode,
+        } : null)}
+      />
     </TextTypography.Provider>
   );
 });
@@ -169,6 +190,11 @@ export const TextInput = forwardRef<RNTextInput, TextInputProps>(function TextIn
   { style, ...props },
   ref,
 ) {
-  return <RNTextInput ref={ref} {...props} style={resolveFontStyle(style).style} />;
+  const language = useAppLanguage();
+  const translated = language === 'es' ? null : {
+    placeholder: translatedLabel(props.placeholder, language),
+    accessibilityLabel: translatedLabel(props.accessibilityLabel, language),
+  };
+  return <RNTextInput ref={ref} {...props} {...translated} style={resolveFontStyle(style).style} />;
 });
 export type TextInput = RNTextInput;

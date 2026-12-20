@@ -8,6 +8,7 @@ import * as Keychain from 'react-native-keychain';
 import DeviceInfo from 'react-native-device-info';
 import { apolloClient } from '../apollo/client';
 import { REGISTER_FCM_TOKEN, UNREGISTER_FCM_TOKEN } from '../graphql/mutations/notifications';
+import { getLanguage } from '../i18n/language';
 import { navigationRef } from '../navigation/RootNavigation';
 import notificationDedup from './notificationDeduplication';
 import {
@@ -70,6 +71,7 @@ class MessagingService {
   private pendingNotificationData: any | null = null;
   private pendingNotificationRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private registrationInFlight: { key: string; promise: Promise<void> } | null = null;
+  private confirmedLanguage: string | null = null;
 
   constructor() {
     this.instanceId = `msg_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
@@ -243,6 +245,16 @@ class MessagingService {
     }
   }
 
+  /** A push token is known on this phone (signed in, push allowed): re-registering makes sense. */
+  hasRegisteredToken(): boolean {
+    return !!this.fcmToken;
+  }
+
+  /** The language the server last confirmed for this phone's pushes; null before any registration. */
+  registeredLanguage(): string | null {
+    return this.confirmedLanguage;
+  }
+
   async getFCMToken(forceServerRegistration: boolean = false): Promise<string | null> {
     try {
       // Check if we have a stored token
@@ -299,7 +311,8 @@ class MessagingService {
       throw error;
     }
 
-    const registrationKey = `${this.deviceId}:${token}`;
+    // The language is part of the key: a registration for the new language is not the one in flight.
+    const registrationKey = `${this.deviceId}:${token}:${getLanguage()}`;
     if (this.registrationInFlight) {
       if (this.registrationInFlight.key === registrationKey) {
         return this.registrationInFlight.promise;
@@ -319,6 +332,8 @@ class MessagingService {
     const registrationPromise = (async () => {
       const deviceName = await DeviceInfo.getDeviceName();
       const appVersion = DeviceInfo.getVersion();
+      // The X-Confio-Language header of this request is the language the server stores.
+      const language = getLanguage();
 
       const result = await apolloClient.mutate({
         mutation: REGISTER_FCM_TOKEN,
@@ -334,6 +349,7 @@ class MessagingService {
       if (result.data?.registerFcmToken?.success !== true) {
         throw new Error('Server did not confirm FCM token registration');
       }
+      this.confirmedLanguage = language;
 
       console.log('FCM token registered successfully');
     })();

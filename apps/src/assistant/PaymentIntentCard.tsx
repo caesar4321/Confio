@@ -98,9 +98,9 @@ function ReviewSheet({ intent, onClose, onApprove }: {
             <Text style={styles.sheetTitle}>Revisa antes de pagar</Text>
 
             <Text style={styles.sheetLabel}>Le pagas a</Text>
-            <Text style={styles.sheetPayee}>{intent.payeeName}</Text>
+            <Text noTranslate style={styles.sheetPayee}>{intent.payeeName}</Text>
             <PayeeLevel intent={intent} />
-            {intent.payeeAccount ? <Text style={styles.sheetDetail}>{intent.payeeAccount}</Text> : null}
+            {intent.payeeAccount ? <Text noTranslate style={styles.sheetDetail}>{intent.payeeAccount}</Text> : null}
             {intent.payeeDocument ? <Text style={styles.sheetDetail}>Documento {intent.payeeDocument}</Text> : null}
 
             <View style={styles.rule} />
@@ -278,7 +278,7 @@ export function PaymentIntentCard({ messageId, onLeaveBox }: {
         </View>
         {state.key === 'open' && left && !stage ? <Text style={styles.cardLeft}>Vale {left}</Text> : null}
       </View>
-      <Text style={styles.cardPayee} numberOfLines={2}>{intent.payeeName}</Text>
+      <Text noTranslate style={styles.cardPayee} numberOfLines={2}>{intent.payeeName}</Text>
       <PayeeLevel intent={intent} />
       <View style={styles.rule} />
       <Line label={intent.amountExact ? 'Recibe' : 'Recibe aprox.'} value={local(intent)} />

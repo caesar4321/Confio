@@ -1721,7 +1721,7 @@ export const TradeChatScreen: React.FC = () => {
               <Icon name={iconName} size={16} color={isPaymentFromUser ? '#ffffff' : colors.primary} style={styles.paymentIcon} />
               <Text style={[styles.paymentInfoTitle, isPaymentFromUser && styles.userPaymentInfoTitle]}>Datos de pago compartidos</Text>
             </View>
-            <Text style={[styles.paymentInfoText, isPaymentFromUser && styles.userPaymentInfoText]}>{msg.text}</Text>
+            <Text noTranslate style={[styles.paymentInfoText, isPaymentFromUser && styles.userPaymentInfoText]}>{msg.text}</Text>
             <Text style={[styles.paymentInfoTimestamp, isPaymentFromUser && styles.userPaymentInfoTimestamp]}>
               {formatTimestamp(msg.timestamp)}
             </Text>

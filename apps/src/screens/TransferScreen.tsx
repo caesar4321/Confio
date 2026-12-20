@@ -196,7 +196,7 @@ const RecentCard = memo(({ person, onPress }: { person: any; onPress: (person: a
     </View>
     <View style={styles.contactInfo}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <Text style={[styles.contactName, { flexShrink: 1 }]} numberOfLines={1}>{person.displayName}</Text>
+        <Text noTranslate style={[styles.contactName, { flexShrink: 1 }]} numberOfLines={1}>{person.displayName}</Text>
       </View>
       <Text style={styles.contactPhone}>
         {person.receivesByQrOnly ? 'Cobra con QR' : `@${person.username}`}

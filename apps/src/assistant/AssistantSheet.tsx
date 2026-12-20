@@ -491,7 +491,7 @@ function Bubble({ message, onAction, onWalk, roomy, onPrepared, companion, statu
           // A Gmail message told here (assistant/gmail): drawn as a card; any other body stays plain text.
           <MailNoticeCard body={words} kind={message.actions.find((a) => a.type === 'mail_notice')?.label} />
         ) : words ? (
-          <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>
+          <Text noTranslate style={[styles.bubbleText, mine && styles.bubbleTextMine]}>
             {words}
           </Text>
         ) : null}

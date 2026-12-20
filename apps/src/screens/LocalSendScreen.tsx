@@ -924,7 +924,7 @@ function InfiniaLocalSendScreen() {
             <Text style={styles.initialsText}>{initialsOf(destination.holderName)}</Text>
           </View>
           <View style={styles.savedCopy}>
-            <Text style={styles.savedTitle}>{destination.holderName}</Text>
+            <Text noTranslate style={styles.savedTitle}>{destination.holderName}</Text>
             <Text style={styles.savedText}>
               {[destination.institution, destination.holderDocument].filter(Boolean).join(' · ') || destination.label}
             </Text>
@@ -1070,7 +1070,7 @@ function InfiniaLocalSendScreen() {
                     <TouchableOpacity key={row.id} style={[styles.savedCard, selected && styles.savedCardSelected]}
                       onPress={() => pickSaved(row)} activeOpacity={0.7}>
                       <View style={styles.savedCopy}>
-                        <Text style={styles.savedTitle}>{row.holderName || row.label}</Text>
+                        <Text noTranslate style={styles.savedTitle}>{row.holderName || row.label}</Text>
                         {row.holderName ? <Text style={styles.savedText}>{row.label}</Text> : null}
                       </View>
                       <View style={[styles.radioOuter, selected && styles.radioOuterChecked]}>
@@ -1442,7 +1442,7 @@ function InfiniaLocalSendScreen() {
                   {destination.holderName ? <View style={styles.reviewRow}>
                     <Icon name="user" size={16} color={colors.textSecondary} />
                     <Text style={styles.reviewLabel}>Para</Text>
-                    <Text style={styles.reviewValue}>{destination.holderName}</Text>
+                    <Text noTranslate style={styles.reviewValue}>{destination.holderName}</Text>
                   </View> : null}
                   <View style={styles.reviewRow}>
                     <Icon name="credit-card" size={16} color={colors.textSecondary} />

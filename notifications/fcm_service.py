@@ -326,6 +326,48 @@ def send_batch_notifications(
     notification = None,
     channel_id: str = 'default'
 ) -> Dict[str, Any]:
+    """Sends in each phone's app language: Spanish as written, Brazilian
+    Portuguese through notifications.i18n for phones registered in 'pt'.
+    Pushes on the Comunidad and messages channels carry people's own words
+    and always go out as written."""
+    from .i18n import VERBATIM_CHANNELS, normalize_language, translate
+
+    try:
+        languages = dict(FCMDeviceToken.objects.filter(id__in=[t[1] for t in tokens if t[1] is not None])
+                         .values_list('id', 'language'))
+    except Exception:  # noqa: BLE001 - unknown language: Spanish, as before
+        logger.warning('push: token languages unavailable', exc_info=True)
+        languages = {}
+    groups: Dict[str, List[tuple]] = {}
+    for token in tokens:
+        groups.setdefault(normalize_language(languages.get(token[1], '')), []).append(token)
+    if channel_id in VERBATIM_CHANNELS or (len(groups) <= 1 and 'pt' not in groups):
+        return _send_batch_notifications_in_language(tokens, title, body, data, badge_count, notification, channel_id)
+
+    combined = {'success': False, 'sent': 0, 'failed': 0, 'errors': [], 'invalid_tokens': []}
+    for language, group in groups.items():
+        result = _send_batch_notifications_in_language(
+            group, translate(title, language), translate(body, language), data, badge_count, notification, channel_id,
+        )
+        combined['sent'] += result.get('sent', 0)
+        combined['failed'] += result.get('failed', 0)
+        combined['errors'] += result.get('errors', [])
+        combined['invalid_tokens'] += result.get('invalid_tokens', [])
+        combined['success'] = combined['success'] or bool(result.get('success'))
+        for key, value in result.items():
+            combined.setdefault(key, value)
+    return combined
+
+
+def _send_batch_notifications_in_language(
+    tokens: List[tuple],
+    title: str,
+    body: str,
+    data: Dict[str, str],
+    badge_count: Optional[int] = None,
+    notification = None,
+    channel_id: str = 'default'
+) -> Dict[str, Any]:
     """
     Send notifications using FCM batch send (multicast)
     
@@ -653,7 +695,8 @@ def register_device_token(
     device_type: str,
     device_id: str,
     device_name: Optional[str] = None,
-    app_version: Optional[str] = None
+    app_version: Optional[str] = None,
+    language: str = '',
 ) -> FCMDeviceToken:
     """
     Register or update an FCM device token
@@ -668,6 +711,7 @@ def register_device_token(
         device_id: Unique device identifier
         device_name: Device model/name
         app_version: App version
+        language: The app's language ('es'/'pt'), from the X-Confio-Language header; '' if not sent
     
     Returns:
         FCMDeviceToken instance
@@ -700,6 +744,7 @@ def register_device_token(
                 'device_id': device_id,
                 'device_name': device_name or '',
                 'app_version': app_version or '',
+                'language': language or '',
                 'is_active': True,
                 'last_used': registration_time,
                 'failure_count': 0,

@@ -24,6 +24,8 @@ import { CONVERSATION_HOME_ENABLED } from '../config/features';
 import DeviceInfo from 'react-native-device-info';
 import { Button } from '../components/common/Button';
 import { profileDisplayInfo } from './profileDisplayInfo';
+import { chooseAppLanguage, languageRowValue } from '../i18n/languagePicker';
+import { useAppLanguageChoice } from '../i18n/useAppLanguage';
 import { useFloatingPrimaryInset } from '../home/useFloatingPrimaryInset';
 
 // Utility function to format phone number with country code
@@ -32,6 +34,7 @@ import { useFloatingPrimaryInset } from '../home/useFloatingPrimaryInset';
 type ProfileScreenNavigationProp = NativeStackNavigationProp<MainStackParamList>;
 
 export const ProfileScreen = () => {
+  const languageChoice = useAppLanguageChoice();
   // Room for the floating Pagar button at the end of the list (conversation home).
   const language = useAppLanguage();
   const floatingInset = useFloatingPrimaryInset();
@@ -455,6 +458,17 @@ export const ProfileScreen = () => {
                 <Icon name="chevron-right" size={16} color={colors.text.light} />
               </TouchableOpacity>
             )}
+
+            <TouchableOpacity
+              style={styles.cardOption}
+              onPress={() => chooseAppLanguage()}
+              accessibilityRole="button"
+            >
+              <Icon name="globe" size={18} color={colors.text.secondary} />
+              <Text style={styles.cardOptionText}>Idioma</Text>
+              <Text style={{ color: colors.text.light, marginRight: 6 }}>{languageRowValue(languageChoice)}</Text>
+              <Icon name="chevron-right" size={16} color={colors.text.light} />
+            </TouchableOpacity>
 
             {showAgentApiKey && (
               <TouchableOpacity

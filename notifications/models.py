@@ -221,6 +221,9 @@ class FCMDeviceToken(models.Model):
     device_id = models.CharField(max_length=255, blank=True, help_text="Unique device identifier")
     device_name = models.CharField(max_length=255, blank=True, help_text="Device model/name")
     app_version = models.CharField(max_length=50, blank=True)
+    # The app language this phone registered with ('es' or 'pt'; '' = an older
+    # build that did not say, treated as Spanish). Push texts follow it.
+    language = models.CharField(max_length=5, blank=True, default='')
     
     # Token status
     is_active = models.BooleanField(default=True)

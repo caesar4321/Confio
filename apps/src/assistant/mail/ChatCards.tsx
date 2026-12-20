@@ -149,10 +149,10 @@ export function MailNoticeCard({ body, kind }: { body: string; kind?: string | n
     <View style={styles.notice} accessible accessibilityLabel={`Correo de ${notice.sender}: ${notice.subject}`}>
       <View style={styles.head}>
         <View style={styles.noticeLogo}><GmailLogo size={16} /></View>
-        <Text style={styles.noticeFrom} numberOfLines={1}>{notice.sender}</Text>
+        <Text noTranslate style={styles.noticeFrom} numberOfLines={1}>{notice.sender}</Text>
         <Text style={styles.noticeVia}>Gmail</Text>
       </View>
-      <Text style={styles.noticeSubject} numberOfLines={3}>{notice.subject}</Text>
+      <Text noTranslate style={styles.noticeSubject} numberOfLines={3}>{notice.subject}</Text>
       {notice.summary ? <Text style={styles.noticeSummary}>Según el correo: {notice.summary}</Text> : null}
       {chip ? (
         <View style={styles.kindChip}>
@@ -248,7 +248,7 @@ export function MailDraftCard({ draftId }: { draftId: string }) {
         <Line label="Para" value={draft.to} strong />
         {draft.sender ? <Line label="De" value={draft.sender} /> : null}
         <Line label="Asunto" value={draft.subject} />
-        <Text style={styles.body} selectable>{draft.body}</Text>
+        <Text noTranslate style={styles.body} selectable>{draft.body}</Text>
       </View>
       {draft.replyToDiffers ? (
         <View style={styles.warn}>
@@ -287,7 +287,7 @@ function Line({ label, value, strong = false }: { label: string; value: string; 
   return (
     <View style={styles.line}>
       <Text style={styles.lineLabel}>{label}</Text>
-      <Text style={[styles.lineValue, strong && styles.lineStrong]} numberOfLines={2} selectable>{value}</Text>
+      <Text noTranslate style={[styles.lineValue, strong && styles.lineStrong]} numberOfLines={2} selectable>{value}</Text>
     </View>
   );
 }

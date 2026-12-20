@@ -156,13 +156,33 @@ LANGUAGE_NAMES = {'pt': 'portugués', 'en': 'inglés'}
 
 
 def language_note(belt):
-    """The language the last message is written in, when it is not Spanish (the words decide,
-    confirm.language): short Portuguese messages were answered in Spanish (2026-11-25)."""
+    """The reply's language when it is not Spanish (resolved_language): short Portuguese messages
+    were answered in Spanish (2026-11-25); a phone set to Portuguese is answered in Portuguese
+    until the person writes in Spanish."""
     try:
         name = LANGUAGE_NAMES.get(belt.language())
     except Exception:  # noqa: BLE001 - no note, the prompt's own rule stands
         return ''
-    return f'\nEl último mensaje de la persona está en {name}: contesta todo en {name}.\n' if name else ''
+    if not name:
+        return ''
+    return f'\nLa persona usa el {name} (sus mensajes o el idioma de su app): contesta todo en {name}.\n'
+
+
+def resolved_language(viewer, last_user_message):
+    """'es', 'pt' or 'en', one answer for the prose and for the labels code writes: the last
+    message when its words decide; else the person's recent messages, then the app's language
+    (suggestions.person_language); else Spanish. An "ok" or "100" never switches a conversation."""
+    from .confirm import _language_of, language
+
+    if last_user_message and _language_of([last_user_message]):
+        return language([last_user_message])
+    try:
+        from .suggestions import person_language
+
+        return person_language(viewer, None)
+    except Exception:  # noqa: BLE001 - Spanish, as before
+        logger.warning('assistant: language unresolved', exc_info=True)
+        return 'es'
 
 
 # The walk ("Muéstrame") of each topic, and the card that does the same step from the chat.
@@ -2386,9 +2406,12 @@ class Toolbelt:
         return self._walk_keys
 
     def language(self):
-        """'es', 'pt' or 'en': the language of the message being answered, for the labels code writes."""
-        from .confirm import language
-        return language([self.last_user_message]) if self.last_user_message else 'es'
+        """'es', 'pt' or 'en': the reply's language (resolved_language), for the labels code writes."""
+        cached = getattr(self, '_resolved_language', None)
+        if cached is None or cached[0] != self.last_user_message:
+            cached = (self.last_user_message, resolved_language(self.viewer, self.last_user_message))
+            self._resolved_language = cached
+        return cached[1]
 
     def show_steps(self, topic):
         if topic not in self._walks():
@@ -3372,8 +3395,7 @@ class Toolbelt:
         return proposal if proposal.get('ok') is False else self._attach_rule_proposal(proposal)
 
     def _lang(self):
-        from . import confirm
-        return confirm.language([self.last_user_message])
+        return self.language()
 
     def _ask_amount(self, kind, args, question):
         from . import confirm

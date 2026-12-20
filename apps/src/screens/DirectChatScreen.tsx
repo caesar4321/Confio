@@ -382,7 +382,7 @@ export const DirectChatScreen = () => {
             </View>
           ) : null}
           {item.body ? (
-            <Text style={[styles.body, tip ? styles.tipNote : mine && styles.textMine]}>{item.body}</Text>
+            <Text noTranslate style={[styles.body, tip ? styles.tipNote : mine && styles.textMine]}>{item.body}</Text>
           ) : null}
           {tip ? (
             // Only a real, confirmed payment renders this card (the server

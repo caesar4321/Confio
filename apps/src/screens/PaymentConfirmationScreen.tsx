@@ -662,7 +662,7 @@ export const PaymentConfirmationScreen = () => {
                 <Text style={styles.avatarText}>{currentPayment.avatar}</Text>
               </View>
               <View style={styles.recipientInfo}>
-                <Text style={styles.recipientName}>{currentPayment.recipient}</Text>
+                <Text noTranslate style={styles.recipientName}>{currentPayment.recipient}</Text>
                 <View style={styles.recipientMeta}>
                   <Text style={styles.recipientCategory}>{currentPayment.recipientType}</Text>
                   {currentPayment.verification ? (

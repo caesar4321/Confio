@@ -362,7 +362,7 @@ export default function BoliviaQrSendScreen({ initialQr, onBack }: {
               <View style={local.recipientRow}>
                 <View style={local.recipientIcon}><Icon name="user" size={18} color={colors.primaryDark} /></View>
                 <View style={local.flex}>
-                  <Text style={local.recipientName} numberOfLines={2}>{recipient.holderName}</Text>
+                  <Text noTranslate style={local.recipientName} numberOfLines={2}>{recipient.holderName}</Text>
                   <Text style={local.recipientMeta} numberOfLines={1}>
                     {[recipient.bankName, recipient.accountLast4 ? `···${recipient.accountLast4}` : ''].filter(Boolean).join('  ·  ')}
                   </Text>

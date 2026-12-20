@@ -3,6 +3,7 @@ import DeviceInfo from 'react-native-device-info';
 import { getKeychainDiagnostic } from './keychainDiagnostic';
 import { ASSISTANT_MEMORY_ENABLED } from '../assistant/memory/flag';
 import { CONVERSATION_HOME_ENABLED } from '../config/features';
+import { getLanguage } from '../i18n/language';
 
 // Compatibility hints only: the backend independently requires and grades
 // Rekognition sessions. Never send a client-side "face passed" assertion.
@@ -12,6 +13,9 @@ export const mobileClientHeaders = (): Record<string, string> => {
     'X-Confio-Version': DeviceInfo.getVersion(),
     'X-Confio-Build': DeviceInfo.getBuildNumber(),
     'X-Confio-Face-Capable': '1',
+    // The app's language (es or pt): the assistant's first words, the push texts
+    // and the legal documents follow it until the person writes in another one.
+    'X-Confio-Language': getLanguage(),
   };
   // This build has the Memoria screen: without it the server keeps no memory for the person.
   if (ASSISTANT_MEMORY_ENABLED) headers['X-Confio-Memory'] = '1';

@@ -8,18 +8,23 @@
  * starts in the phone's language and switches if the stored choice differs.
  */
 import { NativeModules, Platform } from 'react-native';
-import * as Keychain from 'react-native-keychain';
 
 export type AppLanguage = 'es' | 'pt';
 /** null = follow the phone. */
 export type LanguageChoice = AppLanguage | null;
 
 const SERVICE = 'com.confio.app.language';
+// Loaded when used: every Text reads this module, and tests and early boot
+// code must not need the keychain's native module just to render.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const keychain = (): typeof import('react-native-keychain') => require('react-native-keychain');
 const listeners = new Set<() => void>();
 
 let choice: LanguageChoice = null;
 let device: AppLanguage = readDeviceLanguage();
 let current: AppLanguage = device;
+// Bumped by every explicit choice: a slower boot read must not undo a newer choice.
+let choiceRevision = 0;
 
 /** 'pt' for any Portuguese locale (pt-BR, pt-PT, pt_BR), else 'es'. */
 export function languageOfLocale(locale: string | null | undefined): AppLanguage {
@@ -62,27 +67,33 @@ export function subscribeLanguage(listener: () => void): () => void {
 
 /** Reads the stored choice. Unreadable or absent means "follow the phone". */
 export async function loadLanguageChoice(): Promise<void> {
+  const revision = choiceRevision;
+  let loaded: LanguageChoice = null;
   try {
-    const stored = await Keychain.getGenericPassword({ service: SERVICE });
+    const stored = await keychain().getGenericPassword({ service: SERVICE });
     const value = stored ? stored.password : null;
-    choice = value === 'es' || value === 'pt' ? value : null;
+    loaded = value === 'es' || value === 'pt' ? value : null;
   } catch {
-    choice = null;
+    loaded = null;
   }
+  if (revision !== choiceRevision) return;
+  choice = loaded;
   apply(true);
 }
 
 /** Saves the person's choice (null = follow the phone) and switches the app now. */
 export async function setLanguageChoice(next: LanguageChoice): Promise<void> {
+  choiceRevision += 1;
   choice = next;
   apply(true);
   try {
     if (next) {
+      const Keychain = keychain();
       await Keychain.setGenericPassword('language', next, {
         service: SERVICE, accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
       });
     } else {
-      await Keychain.resetGenericPassword({ service: SERVICE });
+      await keychain().resetGenericPassword({ service: SERVICE });
     }
   } catch {
     // The app already switched; only the next launch would forget the choice.

@@ -11,6 +11,7 @@ from users.models import User, Account
 from graphql_jwt.decorators import login_required
 from users.jwt_context import get_jwt_business_context_with_validation
 from .fcm_service import register_device_token, unregister_device_token, send_test_push
+from .i18n import request_language
 
 
 class NotificationTypeEnum(graphene.Enum):
@@ -865,7 +866,8 @@ class RegisterFCMToken(graphene.Mutation):
                 device_type=device_type,
                 device_id=device_id,
                 device_name=device_name,
-                app_version=app_version
+                app_version=app_version,
+                language=request_language(getattr(info.context, 'META', None)),
             )
             
             return RegisterFCMToken(success=True, device_token=device_token)

@@ -112,7 +112,7 @@ export default function MailDraftView({ initial, onBack, onSent, onSending, onNo
         <Text style={styles.label}>Asunto</Text>
         <Text style={styles.value}>{confirmed.subject}</Text>
         <Text style={styles.label}>Mensaje</Text>
-        <Text style={styles.value}>{confirmed.body}</Text>
+        <Text noTranslate style={styles.value}>{confirmed.body}</Text>
         {notice}
         {closed ? null : <Action label="Enviar este correo" onPress={sendNow} disabled={busy} />}
         <Link
