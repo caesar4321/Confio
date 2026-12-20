@@ -51,7 +51,7 @@ func (b *bridge) pair(link, grant, phone, country string, seconds int) (string, 
 	}
 	if _, err := b.db.Exec(`INSERT INTO bridge_link (link, grant_id, state, country, route) VALUES ($1, $2, 'pairing', $3, $4)
 		ON CONFLICT (link) DO UPDATE SET grant_id = $2, state = 'pairing', jid = '', country = $3, route = $4,
-		updated_at = now()`, link, grant, country, b.proxies.Key(country)); err != nil {
+		groups = false, updated_at = now()`, link, grant, country, b.proxies.Key(country)); err != nil {
 		return "", err
 	}
 	d := &device{link: link, grant: grant, phone: phone, country: country, started: time.Now(),

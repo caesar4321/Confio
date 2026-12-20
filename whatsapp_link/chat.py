@@ -319,6 +319,24 @@ CONSENT_CHANGED = ('Cambié cómo leo tu WhatsApp: ahora entiendo la conversaci�
                    'Revisar.')
 
 
+GROUPS_OFFER = (
+    'Novedad: ahora también puedo leer tus grupos de WhatsApp y contarte lo que pasó sin que los abras: qué se '
+    'decidió, fechas, pagos y lo que te dijeron a ti. Te lo resumo cuando me preguntes («¿qué pasó en el grupo '
+    'Familia?») y en «Tu día».\n\n'
+    'Hoy no los leo. Si quieres, dime «lee mis grupos»: desde ese momento guardo cifrado, hasta 30 días, el texto '
+    'de todos tus grupos. No te mando notificaciones por ellos, no escribo en ninguno y lo apagas cuando quieras.')
+
+
+def offer_groups(link):
+    """Once per pairing: Confío IA tells a linked person it can read her groups if she asks. Our own fixed words
+    (the chat model reads them, so her "sí" makes sense to it); no push. True when it was posted now."""
+    from inbox.models import SupportMessage
+    tag = f'whatsapp-groups-offer:{link.pk}:{link.grant}'
+    if SupportMessage.objects.filter(conversation__user=link.user, metadata__notice=tag).exists():
+        return False
+    return _post(link.user, GROUPS_OFFER, tag, theirs=False) is not None
+
+
 def ask_consent(link, version):
     """Once per version: the assistant tells a linked person the text changed and nothing is read until they
     review it (the Revisar chip opens the WhatsApp screen on builds that know it). True when it was posted now."""

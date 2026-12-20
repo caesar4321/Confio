@@ -80,6 +80,7 @@ func (b *bridge) routes() http.Handler {
 		}
 		reply(w, http.StatusOK, map[string]any{"state": state, "grant": d.grant, "connected": d.client.IsConnected()})
 	})
+	b.groupRoutes(mux)
 	return mux
 }
 

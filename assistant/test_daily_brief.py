@@ -428,3 +428,33 @@ class OpenOfferTests(BriefBase):
         with mock.patch('assistant.daily_brief.OFFERS_SINCE', MORNING - timedelta(hours=1)):
             daily_brief.send(self.user, MORNING)
         self.assertNotIn('oferta_sin_respuesta', self.bundle())
+
+
+class GroupBriefTests(BriefBase):
+    """Her groups that moved since yesterday reach «Tu día» summed up, only once she asked for them."""
+
+    def said(self, text, n, to_me=False, chat='120363000000000001@g.us', name='Familia'):
+        self.event(self.link, 'message', chat=chat, name=name, group=True, sender='Tía Rosa', phone='', text=text,
+                   id=f'G{n}', at=int((MORNING - timedelta(hours=3)).timestamp()), from_me=False, to_me=to_me)
+
+    def test_a_group_with_something_said_to_her_is_summed_up(self):
+        from whatsapp_link.models import WhatsAppLink
+        self.patch('whatsapp_link.bridge.groups', return_value={'ok': True, 'groups': 2})
+        digest = self.patch('whatsapp_link.classify.digest', return_value={
+            'para_ella': ['Tía Rosa le pidió llevar el carbón'], 'temas': ['a', 'b', 'c']})
+        local = MORNING.astimezone(tz(timedelta(hours=-4)))
+        self.said('¿llevas el carbón?', 1, to_me=True)
+        self.assertEqual(daily_brief._group_items(self.link, MORNING, local), [])  # not asked for: nothing kept
+        WhatsAppLink.objects.filter(pk=self.link.pk).update(groups_at=MORNING - timedelta(days=1))
+        self.link.refresh_from_db()
+        self.said('¿llevas el carbón?', 2, to_me=True)
+        self.said('hola', 3, chat='120363000000000002@g.us', name='Vecinos')  # one line, nothing to her: left out
+        from whatsapp_link.models import WhatsAppInbox
+        WhatsAppInbox.objects.update(created_at=MORNING - timedelta(hours=3))
+        items = daily_brief._group_items(self.link, MORNING, local)
+        self.assertEqual(items, [{'grupo': 'Familia', 'mensajes': 1,
+                                  'le_dijeron_a_ella': ['Tía Rosa le pidió llevar el carbón'], 'temas': ['a', 'b']}])
+        digest.assert_called_once()
+        bundle, marks = daily_brief.gather(self.user, MORNING, local)[:2]
+        self.assertEqual(bundle['grupos'][0]['grupo'], 'Familia')
+        self.assertTrue(marks['whatsapp'])

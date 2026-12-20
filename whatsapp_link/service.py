@@ -499,8 +499,8 @@ def _start_link(user, phone, consent_version, country=''):
             raise LinkRefused('already_linked')
         fields = dict(state=WhatsAppLink.State.PAIRING, reason='', sealed_phone=_seal(digits), phone_hint=digits[-4:],
                       phone_key=phone_key(digits), provider=PROVIDER,
-                      sealed_code='', code_at=None, linked_at=None, history_at=None, next_sync_at=None, failures=0,
-                      consent_version=consent_version, grant=uuid.uuid4(), session_expires_at=None)
+                      sealed_code='', code_at=None, linked_at=None, history_at=None, groups_at=None, next_sync_at=None,
+                      failures=0, consent_version=consent_version, grant=uuid.uuid4(), session_expires_at=None)
         if link is None:
             link = WhatsAppLink.objects.create(user=user, **fields)
         else:
@@ -568,7 +568,7 @@ def unlink(user, ended_by=WhatsAppLinkRecord.EndedBy.CONFIO, grant=None, only_pe
             _track(user.pk, ended, link, ended_by=str(ended_by))
         WhatsAppLink.objects.filter(pk=link.pk).update(
             reason='unlinking', grant=uuid.uuid4(), sealed_code='', code_at=None, sealed_phone='', next_sync_at=None,
-            history_at=None, updated_at=timezone.now())
+            history_at=None, groups_at=None, updated_at=timezone.now())
     _forget_pushes(user.pk)
     from . import chat
     chat.erase(user)  # what the assistant said about it in the conversation goes too
@@ -725,13 +725,33 @@ def _arrived(link, data):
     if link.state != WhatsAppLink.State.LINKED or link.consent_version < CONSENT_VERSION or note_pending(link):
         return  # nothing is read before the note is written, nor under an older consent
     row = {'name': str(data.get('name') or '')[:MAX_NAME], 'preview': str(data.get('text') or '')[:1000]}
-    if not row['preview'] or private(row):
-        return
     chat_id = str(data.get('chat') or '')
+    is_group = data.get('group') is True or chat_id.endswith(GROUP_SUFFIX)
+    # A group's name is not a sender's: only the words of the message can make it a code.
+    if not row['preview'] or private({'preview': row['preview']} if is_group else row):
+        return
     if not chat_id:
         return
     from_me = data.get('from_me') is True
     key = _key(str(link.user_id), str(link.grant), str(data.get('id') or ''), chat_id)
+    if is_group:
+        # A group's message: kept to be asked about and summed up, only once she asked for her groups. Never
+        # looked at (no notice, no push: WhatsApp already told her), never an errand's, never an answer of hers.
+        if link.groups_at is None:
+            _groups_off_again(link)
+            return
+        with transaction.atomic():
+            # Under the link's lock, as turning them off is: a message never lands after its erase. And only what
+            # was written since she said yes: one that waited in the bridge from an earlier yes is not kept.
+            current = _mine(link).select_for_update().filter(state=WhatsAppLink.State.LINKED).exclude(
+                reason='unlinking').first()
+            if current is None or current.groups_at is None \
+                    or int(data.get('at') or 0) < int(current.groups_at.timestamp()):
+                return
+            WhatsAppInbox.objects.get_or_create(link=link, source_key=key, defaults={
+                'chat_key': _chat_key(link, chat_id), 'from_me': from_me, 'is_group': True,
+                'looked_at': timezone.now(), 'sealed': _seal(_group_fields(data, chat_id, row))})
+        return
     _row, made = WhatsAppInbox.objects.get_or_create(link=link, source_key=key, defaults={
         'chat_key': _chat_key(link, chat_id), 'from_me': from_me, 'looked_at': timezone.now() if from_me else None,
         'sealed': _seal({'chat': chat_id, 'name': row['name'], 'phone': str(data.get('phone') or ''),
@@ -752,6 +772,70 @@ def _arrived(link, data):
 
 
 HISTORY_PER_EVENT = 500
+GROUPS_OFFER_AFTER = timedelta(hours=1)  # after linking: the link's own first messages come first
+GROUP_SUFFIX = '@g.us'  # how WhatsApp names a group's chat
+NO_GROUP_NAME = 'Grupo'
+
+
+def _group_fields(data, chat_id, row) -> dict:
+    """What is kept of a group's message, sealed: the group, who wrote it (as she saved them, else as they call
+    themselves; nothing on her own), whether it was said to her (a mention, a reply to hers), the text and when."""
+    return {'chat': chat_id, 'name': row['name'], 'group': True,
+            'sender': '' if data.get('from_me') is True else str(data.get('sender') or '')[:MAX_NAME],
+            'to_me': data.get('to_me') is True, 'phone': '', 'text': row['preview'], 'at': int(data.get('at') or 0)}
+
+
+def _groups_off_again(link):
+    """A group's message came for a link whose groups are not read: the bridge is told again (its copy of the
+    switch was lost, or the call that turned it off failed). At most once an hour per link; nothing is kept."""
+    if cache.add(f'whatsapp-link:groups-off:{link.pk}:{link.grant}', 1, 3600):
+        try:
+            bridge.groups(link.pk, link.grant, False)
+        except Exception as exc:  # noqa: BLE001 - by type; asked again in an hour
+            logger.warning('WhatsApp bridge still passes groups for link %s: %s', link.pk, type(exc).__name__)
+
+
+def groups_on(link) -> bool:
+    return link is not None and link.groups_at is not None
+
+
+def set_groups(user, on) -> dict:
+    """She asked, in the conversation, for her groups to be read too (or no longer). On: the bridge starts passing
+    their text from now (nothing older is fetched). Off: it stops, and every group message kept is erased now.
+    {'on', 'groups'}: how many groups she is in, when WhatsApp said (else None)."""
+    link = _linked_of(user)
+    count = None
+    if on:
+        # Her yes first, so a message the bridge passes right away is hers to keep; undone if the bridge never
+        # heard (a switch saved here alone would promise what does not happen).
+        changed = _mine(link).filter(state=WhatsAppLink.State.LINKED, groups_at__isnull=True).exclude(
+            reason='unlinking').update(groups_at=timezone.now())
+        cache.delete(f'whatsapp-link:groups-off:{link.pk}:{link.grant}')
+        try:
+            answer = bridge.groups(link.pk, link.grant, True)
+        except Exception as exc:  # noqa: BLE001 - by type
+            logger.warning('WhatsApp groups not turned on for link %s: %s', link.pk, type(exc).__name__)
+            if changed:
+                with transaction.atomic():
+                    _mine(link).select_for_update().update(groups_at=None)
+                    WhatsAppInbox.objects.filter(link=link, is_group=True).delete()
+            raise LinkRefused('whatsapp') from exc
+        found = answer.get('groups') if isinstance(answer, dict) else None
+        count = found if isinstance(found, int) and not isinstance(found, bool) and found >= 0 else None
+        if changed:
+            _track(user.pk, 'groups_on', link)
+        return {'on': True, 'groups': count}
+    with transaction.atomic():
+        _mine(link).select_for_update().first()
+        changed = _mine(link).filter(groups_at__isnull=False).update(groups_at=None)
+        WhatsAppInbox.objects.filter(link=link, is_group=True).delete()
+    if changed:
+        _track(user.pk, 'groups_off', link)
+    try:
+        bridge.groups(link.pk, link.grant, False)
+    except Exception as exc:  # noqa: BLE001 - by type; a group message that still comes is dropped and it is told again
+        logger.warning('WhatsApp groups not turned off in the bridge for link %s: %s', link.pk, type(exc).__name__)
+    return {'on': False, 'groups': None}
 
 
 def _business(data) -> str:
@@ -781,7 +865,8 @@ def _past(link, data):
     for item in items[:HISTORY_PER_EVENT]:
         if not isinstance(item, dict):
             continue
-        if item.get('answered') is True or item.get('from_me') is True:
+        if (item.get('answered') is True or item.get('from_me') is True) and item.get('group') is not True \
+                and not str(item.get('chat') or '').endswith(GROUP_SUFFIX):
             # Her answer after the link (a voice note, a sticker, a reaction: only when) settles a wait like a live one.
             at = item.get('at')
             if isinstance(at, (int, float)) and not isinstance(at, bool) and at >= linked:
@@ -794,13 +879,16 @@ def _past(link, data):
             at = int(item.get('at') or 0)
         except (TypeError, ValueError):
             continue
-        if not row['preview'] or not chat_id or at <= 0 or private(row):
+        is_group = item.get('group') is True or chat_id.endswith(GROUP_SUFFIX)
+        if not row['preview'] or not chat_id or at <= 0 or private({'preview': row['preview']} if is_group else row):
             continue
         when = datetime.fromtimestamp(min(at, int(now.timestamp())), tz=dt_timezone.utc)
         if when < since:
             continue
         from_me = item.get('from_me') is True
         key = _key(str(link.user_id), str(link.grant), str(item.get('id') or ''), chat_id)
+        if is_group:
+            continue  # a group's messages are kept from her yes on, never from the history of before it
         new = not from_me and at >= linked  # written after the link: a new message, looked at as one
         rows[key] = WhatsAppInbox(
             link=link, source_key=key, chat_key=_chat_key(link, chat_id), from_me=from_me,
@@ -881,7 +969,8 @@ def chat_names(link) -> list:
     her own side's. Two rows a chat, however many messages it or any other chat holds. Unsealed for this answer,
     stored nowhere else."""
     since = _history_since()
-    rows = (WhatsAppInbox.objects.filter(link=link, created_at__gte=since)
+    # People's chats only: a group is not a contact (assistant.memory keeps who a contact is to her).
+    rows = (WhatsAppInbox.objects.filter(link=link, is_group=False, created_at__gte=since)
             .order_by('chat_key', 'from_me', '-created_at', '-pk').distinct('chat_key', 'from_me')
             .values_list('chat_key', 'from_me', 'sealed'))
     names, nameless = {}, set()
@@ -923,11 +1012,11 @@ def history(link, *, chat=None, words=None, days=None) -> tuple:
     # Every word of the name, in any order: "Genesis esposa" finds the chat saved as "Esposa Génesis".
     who = [part for part in _fold(chat).split() if part]
     terms = [term for term in _fold(words).split() if len(term) > 1][:6]
-    kept = WhatsAppInbox.objects.filter(link=link, created_at__gte=since)
+    kept_all = WhatsAppInbox.objects.filter(link=link, created_at__gte=since)
     # By chat id: a chat is the one asked for when any of its lines carries that name, and all of its lines come
     # with it, hers too (hers can carry another name: her number, where the contact is not saved).
     names, labels, named, matches = {}, {}, set(), {}
-    read, before, whole = 0, None, True
+    whole = True
 
     def asked(loose=False):
         if loose:  # the saved name whole, inside what she asked ("Genesis esposa" ⊇ "Genesis"), never a part of it
@@ -939,37 +1028,43 @@ def history(link, *, chat=None, words=None, days=None) -> tuple:
         # times), pk among equals.
         return rows.filter(Q(created_at__lt=cursor[0]) | Q(created_at=cursor[0], pk__lt=cursor[1])) if cursor else rows
 
-    while True:
-        page = list(older(kept, before).order_by('-created_at', '-pk')[:HISTORY_PAGE])
-        for row in page:
-            data = _unseal(row.sealed, {})
-            text = data.get('text')
-            if not text:
-                continue
-            cid, name = data.get('chat') or '', data.get('name') or ''
-            names.setdefault(cid, set()).add(_fold(name))
-            if name and cid not in named and (not row.from_me or cid not in labels):
-                labels[cid] = name  # the chat is called what the contact is called now: the newest of their lines
-                if not row.from_me:
-                    named.add(cid)
-            folded, where = _folded(text)
-            hits = sum(term in folded for term in terms)
-            if terms and not hits:
-                continue
-            of_chat = matches.setdefault(cid, [])
-            if terms or len(of_chat) <= HISTORY_LINES:  # the latest of a chat: no more than an answer carries
-                of_chat.append((hits, int(data.get('at') or 0) or int(row.created_at.timestamp()), row.pk, row.from_me,
-                                text, folded, where))
-        read += len(page)
-        if len(page) < HISTORY_PAGE:
-            break
-        before = (page[-1].created_at, page[-1].pk)
-        if not terms and sum(len(matches[cid]) for cid in asked()) >= HISTORY_LINES:
-            whole = False  # the latest was asked for, and that much is here; older ones were not read
-            break
-        if read >= HISTORY_ROWS:
-            whole = not older(kept, before).exists()
-            break
+    # People's chats and groups are each read with their own budget: a busy group never hides what a person wrote.
+    for kept in (kept_all.filter(is_group=False), kept_all.filter(is_group=True)):
+        read, before = 0, None
+        while True:
+            page = list(older(kept, before).order_by('-created_at', '-pk')[:HISTORY_PAGE])
+            for row in page:
+                data = _unseal(row.sealed, {})
+                text = data.get('text')
+                if not text:
+                    continue
+                cid, name = data.get('chat') or '', data.get('name') or ''
+                if row.is_group:
+                    name = name or NO_GROUP_NAME
+                names.setdefault(cid, set()).add(_fold(name))
+                if name and cid not in named and (not row.from_me or cid not in labels):
+                    labels[cid] = name  # the chat is called what the contact is called now: the newest of their lines
+                    if not row.from_me:
+                        named.add(cid)
+                folded, where = _folded(text)
+                hits = sum(term in folded for term in terms)
+                if terms and not hits:
+                    continue
+                of_chat = matches.setdefault(cid, [])
+                if terms or len(of_chat) <= HISTORY_LINES:  # the latest of a chat: no more than an answer carries
+                    of_chat.append((hits, int(data.get('at') or 0) or int(row.created_at.timestamp()), row.pk,
+                                    row.from_me, text, folded, where,
+                                    (data.get('sender') or '') if row.is_group else None))
+            read += len(page)
+            if len(page) < HISTORY_PAGE:
+                break
+            before = (page[-1].created_at, page[-1].pk)
+            if not terms and sum(len(matches[cid]) for cid in asked()) >= HISTORY_LINES:
+                whole = False  # the latest was asked for, and that much is here; older ones were not read
+                break
+            if read >= HISTORY_ROWS:
+                whole = whole and not older(kept, before).exists()
+                break
     # "Genesis esposa" for the chat saved as "Genesis": a word she adds (who the person is to her) is not in the
     # name. Only when no chat carries every word, and never "Genesis hermana" for "Esposa Génesis".
     # Loose only when no saved chat name carries every word, whatever its messages hold.
@@ -981,11 +1076,94 @@ def history(link, *, chat=None, words=None, days=None) -> tuple:
     best = sorted(found, key=lambda pair: (-pair[0][0], -pair[0][1], -pair[0][2]))
     if len(best) > HISTORY_LINES:
         whole = False
-    lines = [{'chat': labels.get(cid) or '', 'de': 'ella' if from_me else 'contacto',
-              'texto': _excerpt(text, folded, where, terms), 'at': at}
-             for (_hits, at, _pk, from_me, text, folded, where), cid in sorted(
-                 best[:HISTORY_LINES], key=lambda pair: (pair[0][1], pair[0][2]))]
+        # A busy group never takes a person's lines out of the answer: groups get at most half when both match.
+        people = [pair for pair in best if pair[0][7] is None]
+        of_groups = [pair for pair in best if pair[0][7] is not None]
+        if people and of_groups:
+            room = min(len(of_groups), max(HISTORY_LINES // 2, HISTORY_LINES - len(people)))
+            best = people[:HISTORY_LINES - room] + of_groups[:room]
+    lines = []
+    for (_hits, at, _pk, from_me, text, folded, where, sender), cid in sorted(
+            best[:HISTORY_LINES], key=lambda pair: (pair[0][1], pair[0][2])):
+        line = {'chat': labels.get(cid) or '', 'de': 'ella' if from_me else 'contacto',
+                'texto': _excerpt(text, folded, where, terms), 'at': at}
+        if sender is not None:  # a group's: who of the group wrote it
+            line.update(grupo=True, autor=sender)
+        lines.append(line)
     return lines, whole
+
+
+GROUP_ROWS = 6000    # the newest group messages one summary reads, of all her groups together
+GROUP_LINES = 400    # of one group, the newest
+GROUP_CHARS = 300    # of one message
+GROUP_TEXT = 40000   # characters of one group handed to the model: the newest that fit
+
+
+def group_talk(link, *, since, group=None) -> list:
+    """Her groups' kept messages since `since`, for a summary: [{chat, name, total, said_to_her, cut, lines:
+    [{quien, texto, at, para_ella}]}], the busiest first; `lines` oldest first, the newest GROUP_LINES that fit
+    GROUP_TEXT (`cut`: older ones of that time were left out). `group`: only the groups named so. Unsealed for this answer, stored nowhere else."""
+    since = max(since, _history_since())
+    who = [part for part in _fold(group).split() if part]
+    kept = WhatsAppInbox.objects.filter(link=link, is_group=True, created_at__gte=since)
+    if who:
+        # The group she named is found among all her groups first, so a quiet one is never lost behind busy ones.
+        # Every word she said ("vecinos sol"); else, as people name a group ("el de los vecinos"), any of its
+        # longer words that is a whole word of the group's name.
+        known = _group_chats(link)
+        keys = [key for key, name in known if all(part in _fold(name) for part in who)]
+        if not keys:
+            long_words = {part for part in who if len(part) >= 4}
+            keys = [key for key, name in known if long_words & set(_fold(name).split())]
+        if not keys:
+            return []
+        kept = kept.filter(chat_key__in=keys)
+    rows = kept.order_by('-created_at', '-pk').values_list('from_me', 'sealed', 'created_at')[:GROUP_ROWS]
+    found = {}
+    for from_me, sealed, created_at in rows.iterator(chunk_size=HISTORY_PAGE):
+        data = _unseal(sealed, {})
+        text, cid = data.get('text'), data.get('chat') or ''
+        if not text or not cid:
+            continue
+        one = found.setdefault(cid, {'chat': cid, 'name': '', 'total': 0, 'said_to_her': 0, 'cut': False,
+                                     'lines': [], 'size': 0})
+        if not one['name'] and data.get('name'):
+            one['name'] = data['name']  # the newest name it goes by
+        one['total'] += 1
+        one['said_to_her'] += 1 if data.get('to_me') else 0
+        text = text[:GROUP_CHARS]
+        if len(one['lines']) >= GROUP_LINES or one['size'] + len(text) > GROUP_TEXT:
+            one['cut'] = True
+            continue
+        one['size'] += len(text)
+        one['lines'].append({'quien': 'usuario' if from_me else (data.get('sender') or 'alguien'), 'texto': text,
+                             'at': int(data.get('at') or 0) or int(created_at.timestamp()),
+                             'para_ella': bool(data.get('to_me'))})
+    out = []
+    for one in found.values():
+        one['name'] = one['name'] or NO_GROUP_NAME
+        one['lines'].reverse()  # read newest first: among messages of the same second, the order they came in
+        one['lines'].sort(key=lambda line: line['at'])
+        one.pop('size')
+        out.append(one)
+    out.sort(key=lambda one: (-one['said_to_her'], -one['total']))
+    return out
+
+
+def _group_chats(link) -> list:
+    """[(chat_key, name)] of the groups she has kept messages of: each by the newest name it goes by."""
+    rows = (WhatsAppInbox.objects.filter(link=link, is_group=True, created_at__gte=_history_since())
+            .order_by('chat_key', '-created_at', '-pk').distinct('chat_key').values_list('chat_key', 'sealed'))
+    return [(key, _unseal(sealed, {}).get('name') or NO_GROUP_NAME) for key, sealed in rows]
+
+
+def group_names(link) -> list:
+    """The names of the groups she has kept messages of."""
+    names = []
+    for _key, name in _group_chats(link):
+        if name not in names:
+            names.append(name)
+    return names
 
 
 CONTEXT_LINES = 15
@@ -1112,7 +1290,8 @@ def _help_again(link):
 def _gone(link, reason='gone', ended_by=WhatsAppLinkRecord.EndedBy.PHONE):
     """Unlinked from the phone (or WhatsApp ended the device): what came from it goes."""
     if not _mine(link).filter(state=WhatsAppLink.State.LINKED).update(
-            state=WhatsAppLink.State.GONE, reason=reason, next_sync_at=None, sealed_phone='', history_at=None):
+            state=WhatsAppLink.State.GONE, reason=reason, next_sync_at=None, sealed_phone='', history_at=None,
+            groups_at=None):
         return
     _track(link.user_id, 'gone', reason=reason)
     link.notices.all().delete()
@@ -1690,6 +1869,19 @@ def sweep():
                         {'kind': 'messages'})
         except Exception as exc:  # noqa: BLE001 - asked again at the next sweep
             logger.warning('WhatsApp consent ask for link %s failed: %s', link.pk, type(exc).__name__)
+    # A linked WhatsApp whose groups are not read: told once, in the conversation, that they can be (no push).
+    for link in WhatsAppLink.objects.filter(
+            state=WhatsAppLink.State.LINKED, groups_at__isnull=True, consent_version__gte=CONSENT_VERSION,
+            sealed_phone='', linked_at__lt=now - GROUPS_OFFER_AFTER).exclude(reason='unlinking').select_related(
+            'user').order_by('?')[:200]:  # any 200: those already told are skipped by the cache, not re-picked first
+        offered = f'whatsapp-link:groups-offered:{link.pk}:{link.grant}'
+        if cache.get(offered):
+            continue
+        try:
+            chat.offer_groups(link)
+            cache.set(offered, 1, 30 * 86400)  # asked or already there: not looked up again at every sweep
+        except Exception as exc:  # noqa: BLE001 - offered at the next sweep
+            logger.warning('WhatsApp groups offer for link %s failed: %s', link.pk, type(exc).__name__)
     # Browser profiles from before whatsmeow (Browserbase): deleted.
     for link_id, provider, context_id in WhatsAppLink.objects.exclude(context_id='').exclude(
             provider=PROVIDER).values_list('pk', 'provider', 'context_id')[:20]:

@@ -195,7 +195,7 @@ _NOTHING_AFTER_A_NO = frozenset({'prepare_payment', 'propose_stock_trade', 'prop
                                  'smart_account_alerts', 'categorize_transactions', 'act_here',
                                  'prepare_whatsapp_reply', 'start_whatsapp_errand', 'answer_whatsapp_errand',
                                  'start_whatsapp_case', 'prepare_mail', 'start_mail_case',
-                                 'propose_comprar_purchase'})
+                                 'propose_comprar_purchase', 'set_whatsapp_groups'})
 PAYMENT_CODE_WINDOW = timedelta(minutes=15)
 # Replies code writes when the model left none.
 DONE_REPLY = 'Listo.'
@@ -2035,6 +2035,8 @@ class Toolbelt:
             from whatsapp_link import assistant_tool as whatsapp_tool
             specs.append(whatsapp_tool.spec())
             specs.append(whatsapp_tool.history_spec())
+            specs.append(whatsapp_tool.summary_spec())
+            specs.append(whatsapp_tool.groups_spec())
             from whatsapp_link import errands as whatsapp_errands
             specs.append(whatsapp_errands.spec())
             specs.append(whatsapp_errands.case_spec())
@@ -2329,6 +2331,8 @@ class Toolbelt:
             'start_whatsapp_case': self.start_whatsapp_case,
             'answer_whatsapp_errand': self.answer_whatsapp_errand,
             'search_whatsapp_messages': self.search_whatsapp_messages,
+            'summarize_whatsapp_groups': self.summarize_whatsapp_groups,
+            'set_whatsapp_groups': self.set_whatsapp_groups,
             'prepare_mail': self.prepare_mail,
             'start_mail_case': self.start_mail_case,
             'ask_my_mail': self.ask_my_mail,
@@ -2337,7 +2341,8 @@ class Toolbelt:
         if name in ('prepare_whatsapp_reply', 'start_whatsapp_errand', 'start_whatsapp_case', 'answer_whatsapp_errand') \
                 and not self.whatsapp_ready():
             handler = None
-        if name == 'search_whatsapp_messages' and not self.whatsapp_ready():
+        if name in ('search_whatsapp_messages', 'summarize_whatsapp_groups', 'set_whatsapp_groups') \
+                and not self.whatsapp_ready():
             handler = None
         if name in ('prepare_mail', 'start_mail_case') and not self.mail_ready():
             handler = None
@@ -2692,7 +2697,7 @@ class Toolbelt:
         'start_store_task', 'withdraw_payment_card', 'prepare_whatsapp_reply', 'start_whatsapp_errand',
         'get_government_document', 'start_whatsapp_case', 'answer_whatsapp_errand', 'prepare_mail', 'start_mail_case',
         # Her chats are hers and third parties': after reading them, no free-text web query leaves either.
-        'search_whatsapp_messages',
+        'search_whatsapp_messages', 'summarize_whatsapp_groups', 'set_whatsapp_groups',
         # Her mail and calendar, the same: hers and third parties'.
         'ask_my_mail', 'get_my_calendar',
     })
@@ -2885,6 +2890,39 @@ class Toolbelt:
             # The reply may quote them: it is tagged to go with that link (assistant.service).
             self.result.whatsapp_read = answer.get('_grant') or ''
         return answer
+
+    def summarize_whatsapp_groups(self, group=None, hours=None):
+        # What happened in her groups, summed up by a small model that has no tools. Like a search of her chats,
+        # what comes back is other people's words: once it brought any, the model gets no more tools this turn.
+        # One per message: each group summed up is a model call.
+        if self.saw_web:
+            return {'ok': False, '_denied': True,
+                    'motivo': 'No leo tus grupos en el mismo mensaje en que busqué en internet. Pídemelo aparte.'}
+        if 'summarize_whatsapp_groups' in self.paid_used:
+            return {'ok': False, '_denied': True, 'motivo': 'Un resumen de grupos por mensaje.'}
+        self.paid_used.add('summarize_whatsapp_groups')
+        from whatsapp_link import assistant_tool as whatsapp_tool
+        answer = whatsapp_tool.summary_call(self.viewer, group=group, hours=hours)
+        if answer.get('grupos'):
+            self.saw_whatsapp = True
+            self.result.whatsapp_read = answer.get('_grant') or ''
+        return answer
+
+    def set_whatsapp_groups(self, on=None):
+        # Her groups are read only on her own word, typed in this message: never after a page, a chat or a mail put
+        # other people's words in this turn's context, and never where no message of hers is known (a live voice call).
+        if self.saw_web or self.saw_whatsapp or getattr(self, 'saw_mail', False) or self.result.tools:
+            # The first thing this turn does, or nothing: no tool's answer (a counterparty's name, a page) came before.
+            return {'ok': False, '_denied': True, 'motivo': 'Pídemelo en un mensaje aparte.'}
+        if not isinstance(on, bool):
+            return {'ok': False, '_denied': True, 'motivo': 'Falta saber si los enciende o los apaga.'}
+        if on and not self.payment_texts:  # typed by her in this message: not a tapped chip, not a call
+            return {'ok': False, '_denied': True, 'motivo': 'Pídemelo por escrito.'}
+        if 'set_whatsapp_groups' in self.paid_used:
+            return {'ok': False, '_denied': True, 'motivo': 'Ya lo cambié en este mensaje.'}
+        self.paid_used.add('set_whatsapp_groups')
+        from whatsapp_link import assistant_tool as whatsapp_tool
+        return whatsapp_tool.groups_call(self.viewer, on)
 
     def prepare_whatsapp_reply(self, chat=None, phone=None, text=None):
         # Never from what a web page or a WhatsApp message said: only the person asks for a reply. The model
@@ -4734,7 +4772,7 @@ def _run_tool(belt, result, name, args):
         'name': f'{name}:denied' if denied else name,
         # What she searched her chats for (a contact's name, her words) is not kept with the turn.
         # Nor what she asked her mail.
-        'args': {} if name in ('search_whatsapp_messages', 'ask_my_mail') else args,
+        'args': {} if name in ('search_whatsapp_messages', 'summarize_whatsapp_groups', 'ask_my_mail') else args,
         'ok': 'error' not in tool_output,
         'ms': int((time.monotonic() - started) * 1000),
     })

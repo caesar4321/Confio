@@ -42,6 +42,9 @@ type device struct {
 	codeAt    time.Time
 	refreshes int
 	sendMu    sync.Mutex // one send at a time per person, at a person's pace
+	// Her groups are passed on only once she said yes in Confío (groups.go). Guarded by bridge.mu.
+	groups     bool
+	groupNames groupNames
 }
 
 type bridge struct {
@@ -104,15 +107,18 @@ func clientLog() waLog.Logger { return waLog.Stdout("wa", "WARN", false) }
 
 // restore connects every linked device again after a restart.
 func (b *bridge) restore(ctx context.Context) error {
-	rows, err := b.db.QueryContext(ctx, `SELECT link, grant_id, jid, country, route FROM bridge_link WHERE state = 'linked'`)
+	rows, err := b.db.QueryContext(ctx, `SELECT link, grant_id, jid, country, route, groups FROM bridge_link WHERE state = 'linked'`)
 	if err != nil {
 		return err
 	}
-	type row struct{ link, grant, jid, country, route string }
+	type row struct {
+		link, grant, jid, country, route string
+		groups                           bool
+	}
 	var linked []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.link, &r.grant, &r.jid, &r.country, &r.route); err != nil {
+		if err := rows.Scan(&r.link, &r.grant, &r.jid, &r.country, &r.route, &r.groups); err != nil {
 			rows.Close()
 			return err
 		}
@@ -163,7 +169,7 @@ func (b *bridge) restore(ctx context.Context) error {
 			log.Printf("ALERT link %s: its proxy route %q no longer resolves; left offline", r.link, r.route)
 			continue
 		}
-		d := &device{link: r.link, grant: r.grant, country: r.country, paired: true}
+		d := &device{link: r.link, grant: r.grant, country: r.country, paired: true, groups: r.groups}
 		d.client = whatsmeow.NewClient(dev, clientLog())
 		if err := b.route(d); err != nil {
 			log.Printf("link %s: %v", r.link, err)
@@ -230,6 +236,16 @@ func (b *bridge) handle(d *device, raw any) {
 		own := []string{d.client.Store.GetLID().User}
 		if d.client.Store.ID != nil {
 			own = append(own, d.client.Store.ID.User)
+		}
+		if evt.Info.IsGroup {
+			if b.readsGroups(d) {
+				author := func(info types.MessageInfo) string { return nameOf(ctx, d.client, info) }
+				group := func(jid types.JID) string { return d.groupName(ctx, jid) }
+				if data, ok := groupMessage(group, author, evt, own...); ok {
+					b.enqueue(ctx, d.link, d.grant, "message", data)
+				}
+			}
+			return
 		}
 		withNumber(&evt.Info, d.number(ctx))
 		if data, ok := incoming(ctx, func(info types.MessageInfo) string { return nameOf(ctx, d.client, info) }, evt, own...); ok {

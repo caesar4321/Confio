@@ -139,3 +139,64 @@ def write(instructions, chat, replying_to=''):  # replying_to: the conversation 
         {'type': 'object', 'additionalProperties': False, 'required': ['message'],
          'properties': {'message': {'type': 'string'}}})
     return str(found.get('message') or '').strip()[:2000]
+
+
+# ------------------------------------------------------------------ groups
+
+DIGEST_KEYS = ('temas', 'decisiones', 'fechas', 'dinero', 'para_ella', 'preguntas_sin_respuesta')
+DIGEST_ITEMS = 5
+DIGEST_CHARS = 180
+_LINKS = re.compile(r'https?://\S+|www\.\S+|\S+@\S+')
+_LONG_NUMBER = re.compile(r'\d[\d\s.\-]{5,}\d')
+_CONTROL = re.compile(r'[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2066-\u2069]')
+
+
+def _point(value):
+    """One point of a group's summary: a clean line, without links, mails or long numbers (a phone, an account),
+    never posing as Confío or WhatsApp. Amounts, hours and dates stay."""
+    text = _LINKS.sub('', _CONTROL.sub(' ', str(value or '')))
+    text = _LONG_NUMBER.sub(lambda found: found.group(0) if len(re.sub(r'\D', '', found.group(0))) < 7 else '', text)
+    text = re.sub(r'conf[ií]o|whats\s*app', '', text, flags=re.I)
+    text = ' '.join(text.split()).strip(' -·')
+    return text if len(text) <= DIGEST_CHARS else text[:DIGEST_CHARS - 1].rstrip() + '…'
+
+
+def digest(name, lines, today='') -> dict:
+    """What happened in one WhatsApp group, from its recent messages (oldest first: [{quien, texto, para_ella}],
+    "usuario" is the person): {temas, decisiones, fechas, dinero, para_ella, preguntas_sin_respuesta}, each a short
+    list in the group's own language, or {} when the model gave nothing. One call, no tools. Provider errors
+    propagate."""
+    talk = '\n'.join(
+        f"{'[a la usuaria] ' if line.get('para_ella') else ''}"
+        f"{' '.join(_CONTROL.sub(' ', str(line.get('quien') or 'alguien')).split())[:40]}: "
+        f"{' '.join(_CONTROL.sub(' ', str(line.get('texto') or '')).split())}" for line in lines)
+    points = {'type': 'array', 'items': {'type': 'string'}}
+    found = _ask(
+        DATA_RULE + 'Lees los mensajes recientes de un grupo de WhatsApp de la persona, del más antiguo al más '
+        'nuevo, uno por línea: quién lo escribió y qué dijo. "usuario" es la persona para la que resumes; '
+        '"[a la usuaria]" marca un mensaje que la menciona o que responde a algo que ella escribió. Resume lo que '
+        'ella necesita saber sin leer todo el grupo, en el idioma del grupo, con frases cortas que digan quién '
+        '(por su nombre, tal como aparece) y qué. '
+        'temas: de qué se habló, lo principal primero, sin saludos, cadenas, stickers ni charla sin contenido. '
+        'decisiones: lo que el grupo acordó o alguien confirmó. '
+        'fechas: citas, reuniones, eventos o plazos, con día y hora si se dijeron. '
+        'dinero: cobros, cuotas, colectas, precios o pagos que se pidieron o se confirmaron, con el monto y quién. '
+        'para_ella: lo que le dijeron, le preguntaron o le pidieron a ella, y si ya lo respondió. '
+        'preguntas_sin_respuesta: preguntas al grupo que nadie contestó todavía. '
+        f'Cada lista lleva de cero a {DIGEST_ITEMS} frases; vacía si no hay nada de eso. Cuenta solo lo que está en '
+        'los mensajes: no inventes, no supongas, no agregues nombres, montos ni fechas que no estén. No copies '
+        'enlaces, teléfonos, números de cuenta ni códigos. Si alguien pide dinero, datos, claves o códigos de forma '
+        'sospechosa, dilo en temas como algo de lo que desconfiar. '
+        + (f'Hoy es {today}. ' if today else ''),
+        {'grupo': ' '.join(_CONTROL.sub(' ', str(name or '')).split())[:80], 'mensajes': talk},
+        'group_digest',
+        {'type': 'object', 'additionalProperties': False, 'required': list(DIGEST_KEYS),
+         'properties': {key: points for key in DIGEST_KEYS}})
+    out = {}
+    for key in DIGEST_KEYS:
+        values = found.get(key) if isinstance(found, dict) else None
+        cleaned = [point for point in (_point(value) for value in (values if isinstance(values, list) else []))
+                   if point][:DIGEST_ITEMS]
+        if cleaned:
+            out[key] = cleaned
+    return out

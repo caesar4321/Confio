@@ -41,6 +41,9 @@ class WhatsAppLink(models.Model):
     # The version of the text the person accepted before linking (service.CONSENT_VERSION).
     consent_version = models.PositiveSmallIntegerField(default=0)
     linked_at = models.DateTimeField(null=True, blank=True)
+    # When she said yes, in the conversation, to her groups being read too (service.set_groups); null: groups are
+    # dropped by the bridge, as the text she accepted says. Asked again on every pairing.
+    groups_at = models.DateTimeField(null=True, blank=True)
     # The last chat history WhatsApp handed the device (service._past): null when none came (linked before the
     # bridge took it, or WhatsApp sent none), so a search can say what it holds.
     history_at = models.DateTimeField(null=True, blank=True)
@@ -175,7 +178,9 @@ class WhatsAppLinkRecord(models.Model):
 
 
 class WhatsAppInbox(models.Model):
-    """A message of a one-to-one chat, sealed: from someone to the person, or hers (from_me, written on her phone).
+    """A message of a one-to-one chat or, once she asked for them (WhatsAppLink.groups_at), of a group, sealed:
+    from someone to the person, or hers (from_me, written on her phone). A group's message also keeps who wrote it
+    (sender) and whether it was said to her (to_me); it is never looked at (no notice, no push): only asked about.
     The chat's last CONTEXT_HOURS (48) are the context every look reads (service.sync). Messages are kept
     HISTORY_DAYS (30), so she can ask about them (service.history), never past that, and erased with the link.
     A message from someone waits for its look (looked_at null)."""
@@ -184,9 +189,11 @@ class WhatsAppInbox(models.Model):
     source_key = models.CharField(max_length=64)  # an HMAC of WhatsApp's message id: delivered twice, kept once
     chat_key = models.CharField(max_length=64, blank=True, default='', db_index=True)  # an HMAC of the chat
     from_me = models.BooleanField(default=False)
+    is_group = models.BooleanField(default=False)
     looked_at = models.DateTimeField(null=True, blank=True)
-    sealed = models.TextField()  # {chat, name, phone, text, at}
+    sealed = models.TextField()  # {chat, name, phone, text, at}; a group's: {chat, name, group, sender, to_me, text, at}
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['link', 'source_key'], name='whatsapp_inbox_once')]
+        indexes = [models.Index(fields=['link', 'is_group', '-created_at'], name='whatsapp_inbox_group_idx')]

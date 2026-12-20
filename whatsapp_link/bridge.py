@@ -71,6 +71,11 @@ def send(link_id, grant, message_id, text, *, to='', own_chat=False):
                                    'self': bool(own_chat), 'text': text}, timeout=110)
 
 
+def groups(link_id, grant, on):
+    """Her groups are passed on from now (or no longer). {'ok', 'groups': how many she is in, -1 unknown}."""
+    return _call('POST', '/groups', {'link': str(link_id), 'grant': str(grant), 'on': bool(on)}, timeout=40)
+
+
 def logout(link_id, grant=''):
     """With a grant, only that pairing's device (a late logout never touches a newer pairing); without, all."""
     _call('POST', '/logout', {'link': str(link_id), 'grant': str(grant or '')}, timeout=40)

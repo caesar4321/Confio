@@ -185,6 +185,8 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		// The route it was linked through ("" direct, "*", or a country): one that no longer resolves is never
 		// silently taken direct.
 		`ALTER TABLE bridge_link ADD COLUMN IF NOT EXISTS route TEXT NOT NULL DEFAULT ''`,
+		// Her groups are passed on only once she said yes to it in Confío (groups.go).
+		`ALTER TABLE bridge_link ADD COLUMN IF NOT EXISTS groups BOOLEAN NOT NULL DEFAULT false`,
 		// One row per send id: a retried request never sends again. Kept for a week.
 		`CREATE TABLE IF NOT EXISTS bridge_sent (
 			id TEXT PRIMARY KEY, link TEXT NOT NULL, state TEXT NOT NULL, message_id TEXT NOT NULL DEFAULT '',
