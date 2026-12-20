@@ -4,179 +4,179 @@
     "cols": 4,
     "cycles": 2,
     "ms": 1100,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 3,
-    "sha": "e13daa9a1b8a22849b1836dae65d7fa4a65e254b7a8742e87edb425f41754f61"
+    "sha": "86e0cf72e49f4f6a8f58d836eeec0cf423e98a6b8925b576f41e0502abbbc84f"
   },
   "body.brief": {
     "cell": 192,
     "cols": 4,
     "cycles": 2,
     "ms": 1300,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 3,
-    "sha": "d05a3201afa8a87aae2fecf0d03873252173439656c62f7cee0e43b6475fd663"
+    "sha": "eb120e0c2ef2602e92b878b11b4919fd793027c15a2b118f9816d2699471ae86"
   },
   "body.deal": {
     "cell": 192,
     "cols": 4,
     "cycles": 3,
     "ms": 840,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 3,
-    "sha": "76351f004bfa0b623c52e84cd4e3eec4770ed69481ac3c083642f4ec040e50f2"
+    "sha": "b82d515ac468e98fc46c91bf299881b1ea4d2806af00e2b6fa2b0f9702046e99"
   },
   "body.failed": {
     "cell": 192,
     "cols": 4,
     "cycles": 1,
     "ms": 1600,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 3,
-    "sha": "c559cd0dbb091619bab4382a2ba1037771fdc984fdcc78f47287e01c4a9efa44"
+    "sha": "71848d66006f837549f3de13702dc85ffcca2b5d2c0e896d50cbc3d0ddde7043"
   },
   "body.listen": {
     "cell": 192,
     "cols": 4,
     "cycles": 6,
     "ms": 1040,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 3,
-    "sha": "de685fa885c28e76c2f48d4b756fc80c33ab0deb8cd8e7b96b2d513e75d4d42a"
+    "sha": "96f0c5c61dcf3a90d9cef12cf8172aa8026933771ed88fc7081710877e1a0830"
   },
   "body.negotiate": {
     "cell": 192,
     "cols": 4,
     "cycles": 4,
     "ms": 1250,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 3,
-    "sha": "09c2154c3652272fe29769bdf5ca46238fbcfbac71ceaec7cb3fbafce355bad9"
+    "sha": "72ae2845647c615ecbd81d0c51a2daa168e2256ad815da95ea9b33269704572a"
   },
   "body.paid": {
     "cell": 192,
     "cols": 4,
     "cycles": 2,
     "ms": 760,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 3,
-    "sha": "fbac29f350b1aa3f8ae3a63f71448422b26ed031279c0865e4ebc7cd8eb00969"
+    "sha": "a1204f0aeaba6c81a496c72e94ec58f1205b27e1d3de99e2ad7d6a1a8abb87f7"
   },
   "body.search": {
     "cell": 192,
     "cols": 4,
     "cycles": 4,
     "ms": 930,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 3,
-    "sha": "cf9081111eea9ed757c6e1b3edbf0f6abd33f51b55c3d163fe9836213cd5417a"
+    "sha": "b944d99a10d26e623b0478a5f625a9b8ddf663707d3d58c30a4fb2b6b0aa3fa8"
   },
   "body.sleep": {
     "cell": 192,
     "cols": 4,
     "cycles": 2,
     "ms": 2400,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 3,
-    "sha": "b7fd712adff36c23e41e4871a02565307484b047575f808fc3771b5ca7fda940"
+    "sha": "0a77b8fb52e351c7a1a2051796efe9277084678a59377c6746b48bb8ef94e573"
   },
   "body.wait": {
     "cell": 192,
     "cols": 4,
     "cycles": 2,
     "ms": 1750,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 3,
-    "sha": "1a7f961e9da15ec63146c89a2b07f864547babfd55f4d11dcf500d7d0d60399c"
+    "sha": "c7458ec165242beb5bdfc5cc763cba4a5ab6595a5070a8c60f01d5c6fcb4d9fd"
   },
   "body.welcome": {
     "cell": 192,
     "cols": 4,
     "cycles": 3,
     "ms": 520,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 3,
-    "sha": "3fac4024a24932f4e3fb4e1d75b2e40e14371c5d5eadc7688dbb7e9b90123642"
+    "sha": "8f7e9faa6f94e6c169225fae8e7f664c53f350930026e76fc6704228fd593c0c"
   },
   "face.concerned": {
     "cell": 256,
     "cols": 1,
     "cycles": 1,
     "ms": 360,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 1,
-    "sha": "0449f92679f8d6eb55a3c9eb3af8269015b3db8e9b2823337bdd3c9c91880bee"
+    "sha": "4a6ce4e25d3b3124b8935a51fdb1b9db103d3a96cd949fc3b890c6698efecd99"
   },
   "face.happy": {
     "cell": 256,
     "cols": 5,
     "cycles": 2,
     "ms": 240,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 1,
-    "sha": "a41b101b453838df18be580d3e4e9d4d6198ad418aef5302b350622eefcc43c9"
+    "sha": "e8e9b89f8d1fe6b9fcca6d833458a2045036efa4b36710562a21d7011ca5dbf9"
   },
   "face.idle": {
     "cell": 256,
     "cols": 1,
     "cycles": 1,
     "ms": 760,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 1,
-    "sha": "ac31f252568e63749f227105caba134f48efb932b3b48c382f072c30e3261b1b"
+    "sha": "d1501dc57271f8fd93f3fdfac0dda786a39f3e23eac446280b4c52eb881b9fd2"
   },
   "face.listening": {
     "cell": 256,
     "cols": 5,
     "cycles": 0,
     "ms": 550,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 1,
-    "sha": "e2e9a35d8fbc2f91aa70f68e9e8fa84e7a74a594f29d4cde373dc5ebb1cf1e78"
+    "sha": "20e83ee1f3c1ae46cde0af13316dbc9973995357eac70f8dfb5fb5fde918fc3b"
   },
   "face.muted": {
     "cell": 256,
     "cols": 1,
     "cycles": 0,
     "ms": 500,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 1,
-    "sha": "ac41131ab94f96f5703c7e61da3b91a53d7564626eca67fb20485eae2b83a131"
+    "sha": "64ebe32318db9943b685c2d887d367b3232fabf3f1b65dd2f18ae1edaf1ae540"
   },
   "face.review": {
     "cell": 256,
     "cols": 1,
     "cycles": 1,
     "ms": 450,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 1,
-    "sha": "08aafe48faacf8ec06a56901482bf64719f05a006a67e4593f85b32a9cb8751d"
+    "sha": "6202c93d6b495ec16490d28365d4fcd09283073a97bcca881c9c749ade92644f"
   },
   "face.talking": {
     "cell": 256,
     "cols": 5,
     "cycles": 0,
     "ms": 180,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 1,
-    "sha": "3724eae9aef4affe5a7abae4c2990f29b9aa137a125225a938f169b22e0e10c6"
+    "sha": "210ea7bd6754092da3362352bf4123eb9e178853d026a7921a2201896b43706e"
   },
   "face.thinking": {
     "cell": 256,
     "cols": 5,
     "cycles": 0,
     "ms": 760,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 1,
-    "sha": "85f90832f00c2f937eadb700913315c0dc360a696df1a105e5a168be02e70b37"
+    "sha": "8654b38905adf888792b6aa3310376166dee88f9fa89b6522285694d63868a45"
   },
   "face.working": {
     "cell": 256,
     "cols": 5,
     "cycles": 0,
     "ms": 450,
-    "name": "original",
+    "name": "clean_v1",
     "rows": 1,
-    "sha": "553f5666511c1c9f7877136f85b7ec246fbe53cc45db5f48b992d65e106b9bec"
+    "sha": "302d495c618d76b6c838964a5e1e1b36b6c17787c4b12abaae17ad8e92925509"
   }
 }

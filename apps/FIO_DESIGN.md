@@ -6,7 +6,7 @@
 
 ## Identity
 
-Fío is the AI assistant. Keep the accent in both languages. Use the florist film's clay dog, one upright ear on the viewer's left, a folded ear on the right, large eyes with two catchlights, a cream muzzle, a mint collar and a gold-rimmed C. Glasses appear for focused tasks. Keep human support, user photos and payment recipients visually distinct. Never offer a name, pet or color picker.
+Fío is the AI assistant. Keep the accent in both languages. Use the florist film's clay dog, one upright ear on the viewer's left, a folded ear on the right, large eyes with two catchlights, a plain cream muzzle without whisker dots, freckles or dimples, a mint collar and a gold-rimmed C. Glasses appear for focused tasks. Keep human support, user photos and payment recipients visually distinct. Never offer a name, pet or color picker.
 
 The source rig is in Confio-Marketing at `fio/estudio.py`. Preserve the materials, asymmetric ears and softbox lighting. Caramel #DF8B3E, ear #BB5827, almond #FFE7BC, mint #3CE2B1, deep teal #075556 and gold #FFBB37 are material inputs. Render with AgX on transparent film. Use the same angle and collar baseline across poses. Inspect at 26, 40, 76 and 140 points.
 
