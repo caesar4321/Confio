@@ -1,4 +1,6 @@
 import { reportGuideTap, useGuideAnchor, useScrollToGuidePointer } from '../assistant/guidePointer';
+import FioFace from '../assistant/FioFace';
+import { useAppLanguage } from '../i18n/useAppLanguage';
 import React from 'react';
 import { View, StyleSheet, TouchableOpacity, ScrollView, Platform, Linking, Image, Alert, AppState, AppStateStatus } from 'react-native';
 import { Text } from '../components/common/AppText';
@@ -31,6 +33,7 @@ type ProfileScreenNavigationProp = NativeStackNavigationProp<MainStackParamList>
 
 export const ProfileScreen = () => {
   // Room for the floating Pagar button at the end of the list (conversation home).
+  const language = useAppLanguage();
   const floatingInset = useFloatingPrimaryInset();
   const verificationAnchor = useGuideAnchor('profile_verification');
   const inviteAnchor = useGuideAnchor('profile_invite');
@@ -573,6 +576,15 @@ export const ProfileScreen = () => {
                 <Icon name="chevron-right" size={16} color={colors.text.light} />
               </TouchableOpacity>
             ) : null}
+            <TouchableOpacity style={styles.cardOption} accessibilityRole="button"
+              onPress={() => navigation.navigate('OfficialChannels')}>
+              <FioFace size={24} mood="idle" />
+              <View style={styles.biometricTextContainer}>
+                <Text style={styles.biometricTitle}>{language === 'pt' ? 'Confío nas redes' : 'Confío en redes'}</Text>
+                <Text style={styles.biometricStatusText}>TikTok · Instagram · YouTube · Facebook</Text>
+              </View>
+              <Icon name="chevron-right" size={16} color={colors.text.light} />
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.cardOption}
               onPress={handleTelegramPress}

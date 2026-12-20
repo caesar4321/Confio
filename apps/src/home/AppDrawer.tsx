@@ -9,6 +9,8 @@
 // A plain overlay inside the tab navigator, not a Modal: what its rows open
 // (dialogs, the assistant's box) are Modals themselves, and iOS cannot
 // present one modal from under another.
+import FioFace from '../assistant/FioFace';
+import { useAppLanguage } from '../i18n/useAppLanguage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -299,6 +301,7 @@ function DrawerPanel({
     return () => clearTimeout(timer);
   }, [isOpen, mounted]);
 
+  const language = useAppLanguage();
   if (!mounted) {
     return null;
   }
@@ -512,6 +515,11 @@ function DrawerPanel({
                 onPress={leave('invite', () => (navigationRef as any).navigate('Main', { screen: 'Invite' }))}
               />
             ) : null}
+            <Row
+              mark={<FioFace size={24} mood="idle" />}
+              label={language === 'pt' ? 'Confío nas redes' : 'Confío en redes'}
+              onPress={leave('official_channels', () => (navigationRef as any).navigate('Main', { screen: 'OfficialChannels' }))}
+            />
             <Row
               icon="heart"
               label="El fundador"

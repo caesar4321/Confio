@@ -118,3 +118,15 @@
     font-size: 0.85rem;
   }
 }
+.social { margin-top: 1.25rem; display: grid; gap: .75rem; justify-items: start; }
+.identity, .networks, .selector { display: flex; align-items: center; gap: .5rem; }
+.identity { text-align: left; color: #cbd5e1; font-size: .9rem; }
+.identity strong { color: white; font-size: 1rem; }
+.identity img { border-radius: 50%; background: #d1fae5; }
+.selector { padding: 3px; background: #1f2937; border-radius: 24px; gap: 0; }
+.selector button { font: inherit; font-size: .875rem; color: #e5e7eb; border: 0; border-radius: 22px; background: transparent; padding: 0 .85rem; min-height: 40px; cursor: pointer; }
+.selector button[aria-pressed="true"] { background: #6ee7b7; color: #052e26; }
+.networks a { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: white; }
+.networks img { object-fit: contain; }
+.networks a:hover, .social :focus-visible { outline: 2px solid #6ee7b7; outline-offset: 3px; }
+@media (max-width: 768px) { .social { justify-items: center; } }

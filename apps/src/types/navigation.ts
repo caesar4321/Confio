@@ -588,6 +588,7 @@ export type MainStackParamList = {
   FeeReferralCommissions: undefined;
   /** "Invitar": the invite link and code (menu row, and a line in Perfil). */
   Invite: undefined;
+  OfficialChannels: undefined;
   Founder: undefined;
   ConfioTokenInfo: undefined;
   LatamCommunity: undefined;

@@ -121,6 +121,7 @@ import { RampAddressScreen } from '../screens/RampAddressScreen';
 import { AgentStoresScreen } from '../agentTasks/AgentStoresScreen';
 import FeeReferralCommissionsScreen from '../screens/FeeReferralCommissionsScreen';
 import InviteScreen from '../screens/InviteScreen';
+import OfficialChannelsScreen from '../screens/OfficialChannelsScreen';
 import FounderScreen from '../screens/FounderScreen';
 import { ConfioTokenInfoScreen } from '../screens/ConfioTokenInfoScreen';
 import { LatamCommunityScreen } from '../screens/LatamCommunityScreen';
@@ -840,6 +841,7 @@ export const MainNavigator = () => {
         <Stack.Screen name="ReferralFriendJoined" component={InviteScreen} options={{ headerShown: false }} />
         <Stack.Screen name="ReferralActionPrompt" component={InviteScreen} options={{ headerShown: false }} />
         <Stack.Screen name="ReferralEventDetail" component={InviteScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="OfficialChannels" component={OfficialChannelsScreen} options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen name="Founder" component={FounderScreen} options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen
           name="ConfioTokenInfo"

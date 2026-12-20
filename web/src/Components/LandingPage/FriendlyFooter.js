@@ -1,7 +1,44 @@
-import React from 'react';
+import React, { useState } from 'react';
+import fio from '../../images/fio-social.png';
+import tiktok from '../../images/TikTok.png';
 import { Link } from 'react-router-dom';
 import { useLanguage } from '../../contexts/LanguageContext';
 import styles from '../../styles/FriendlyFooter.module.css';
+
+export function OfficialChannels() {
+  const { language, t } = useLanguage();
+  const [choice, setChoice] = useState(null);
+  const brasil = choice ?? (language === 'pt' || (language !== 'es' && /^pt\b/i.test(navigator.language)));
+  const handle = brasil ? 'confio4brasil' : 'confio4world';
+  const channel = brasil ? 'UCX1uLqWxvP4u1mR3UAtwS6A' : 'UCNiWc8tG8ZRpMjXNlpBXRYg';
+  const page = brasil ? '1496253223571435' : '105522788079123';
+  const title = brasil ? 'Confío nas redes' : t('Confío en redes', 'Follow Confío', 'Confío 공식 채널');
+  return (
+    <nav aria-label={title} className={styles.social}>
+      <div className={styles.identity}>
+        <img src={fio} width="44" height="44" alt="Fío" loading="lazy" />
+        <div><strong>{title}</strong><div aria-live="polite">@{handle}</div></div>
+      </div>
+      <div className={styles.selector}>
+        <button type="button" lang="es" aria-pressed={!brasil} onClick={() => setChoice(false)}>Español</button>
+        <button type="button" lang="pt-BR" aria-pressed={brasil} onClick={() => setChoice(true)}>Português</button>
+      </div>
+      <div className={styles.networks}>
+        {[
+          ['TikTok', tiktok, 'https://www.tiktok.com/@' + handle],
+          ['Instagram', '/images/Instagram.png', 'https://www.instagram.com/' + handle + '/'],
+          ['YouTube', '/images/YouTube.png', 'https://www.youtube.com/channel/' + channel],
+          ['Facebook', '/images/Facebook.png', 'https://www.facebook.com/' + page],
+        ].map(([name, icon, url]) => (
+          <a key={name} href={url} aria-label={name + (brasil ? ' · Confío Brasil' : ' · Confío')}
+            target="_blank" rel="noopener noreferrer" title={name}>
+            <img src={icon} alt="" width="24" height="24" loading="lazy" />
+          </a>
+        ))}
+      </div>
+    </nav>
+  );
+}
 
 const FriendlyFooter = () => {
   const { t } = useLanguage();
@@ -15,6 +52,7 @@ const FriendlyFooter = () => {
             <p className={styles.tagline}>
               {t('Confío en vos.', 'We trust you.', '당신을 믿습니다.')}
             </p>
+            <OfficialChannels />
           </div>
           
           <div className={styles.links}>

@@ -4,6 +4,8 @@ import React from 'react';
 import { Keyboard, Text as RNText } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 
+jest.mock('../../assistant/FioFace', () => 'FioFace');
+jest.mock('../../i18n/useAppLanguage', () => ({ useAppLanguage: () => 'es' }));
 const mockNavigate = jest.fn();
 const mockOpenAssistant = jest.fn();
 const mockLogHomeNav = jest.fn();
@@ -409,7 +411,12 @@ describe('the screens', () => {
     let tree = await openDrawer(await mount());
     const rows = texts(tree);
     expect(rows.indexOf('Invitar')).toBeGreaterThan(rows.indexOf('Mensajes'));
-    expect(rows.indexOf('El fundador')).toBe(rows.indexOf('Invitar') + 1);
+    expect(rows.indexOf('Confío en redes')).toBe(rows.indexOf('Invitar') + 1);
+    expect(rows.indexOf('El fundador')).toBe(rows.indexOf('Confío en redes') + 1);
+    await press(tree, 'Confío en redes');
+    expect(lastNavigation()).toEqual(['Main', { screen: 'OfficialChannels' }]);
+    await act(async () => tree.unmount());
+    tree = await openDrawer(await mount());
     await press(tree, 'Invitar');
     expect(lastNavigation()).toEqual(['Main', { screen: 'Invite' }]);
     expect(drawer.isOpen).toBe(false);
