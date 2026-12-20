@@ -104,8 +104,8 @@ android {
         applicationId "com.Confio.Confio"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 209
-        versionName "5.4.8"
+        versionCode 211
+        versionName "5.5.0"
         // Google Maps SDK key (Comprar's delivery pin), from the git-crypted
         // apps/android/.env; restricted to this package + signing SHA-1.
         manifestPlaceholders = [GOOGLE_MAPS_API_KEY: envProperties['GOOGLE_MAPS_API_KEY'] ?: '']
