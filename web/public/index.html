@@ -12,7 +12,7 @@
     <meta property="og:title" content="{{ title }}" />
     <meta property="og:description" content="{{ ogDescription }}" />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://confio.lat/" />
+    <meta property="og:url" content="{{ ogUrl }}" />
     <meta property="og:locale" content="{{ ogLocale }}" />
     <meta property="og:image" content="{{ ogImage }}" />
     <meta property="og:image:width" content="1200" />
@@ -24,6 +24,9 @@
     <meta name="twitter:image" content="{{ ogImage }}" />
     <meta name="twitter:site" content="@confio4world" />
     <meta name="twitter:creator" content="@confio4world" />
+    <link rel="{{ hreflangRel }}" hreflang="es" href="https://confio.lat/" />
+    <link rel="{{ hreflangRel }}" hreflang="pt-BR" href="https://confio.lat/pt" />
+    <link rel="{{ hreflangRel }}" hreflang="x-default" href="https://confio.lat/" />
     <link
       href="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/css/bootstrap.min.css"
       rel="stylesheet"

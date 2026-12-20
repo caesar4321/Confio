@@ -33,11 +33,11 @@ const FriendlyFounder = () => {
           <div className={styles.imageContainer}>
             <img 
               src={julianImage} 
-              alt="Julian Moon - Fundador de Confío" 
+              alt={t('Julian Moon - Fundador de Confío', 'Julian Moon - Founder of Confío', '줄리안 문 - Confío 창업자')} 
               className={styles.founderImage}
             />
             <div className={styles.imageBadge}>
-              <span>Fundador & CEO</span>
+              <span>{t('Fundador & CEO', 'Founder & CEO', '창업자 & CEO')}</span>
             </div>
           </div>
 

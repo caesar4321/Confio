@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet';
+import { useLanguage } from '../../contexts/LanguageContext';
 import '../Verification/Verification.css';
 
 const APP_STORE = 'https://apps.apple.com/app/id6472662314';
@@ -35,6 +36,7 @@ const tryAppThenStore = (appLink, storeUrl) => {
 
 const LinkSendPage = () => {
   const { ref } = useParams();
+  const { t } = useLanguage();
   const { hash } = useLocation();
   const [copied, setCopied] = useState(false);
   const valid = REF_RE.test(ref || '') && KEY_RE.test(hash || '');
@@ -89,7 +91,7 @@ const LinkSendPage = () => {
   return (
     <div className="verification-container">
       <Helmet>
-        <title>Te enviaron dinero | Confío</title>
+        <title>{`${t('Te enviaron dinero')} | Confío`}</title>
         <meta name="robots" content="noindex" />
         <meta name="theme-color" content="#10B981" />
       </Helmet>
@@ -99,34 +101,34 @@ const LinkSendPage = () => {
         </div>
         {!valid ? (
           <>
-            <h1>Link incompleto</h1>
+            <h1>{t('Link incompleto')}</h1>
             <p className="verification-message">
-              Abre el link tal como te llegó por WhatsApp, completo.
+              {t('Abre el link tal como te llegó por WhatsApp, completo.')}
             </p>
           </>
         ) : (
           <>
-            <h1>Te enviaron dólares por Confío</h1>
-            <p className="verification-message">Ábrelo en la app de Confío para recibirlo.</p>
+            <h1>{t('Te enviaron dólares por Confío')}</h1>
+            <p className="verification-message">{t('Ábrelo en la app de Confío para recibirlo.')}</p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '20px' }}>
               <button type="button" onClick={openApp} style={{ ...primary, border: 'none', fontSize: '16px', cursor: 'pointer' }}>
-                Abrir en Confío
+                {t('Abrir en Confío')}
               </button>
               <button type="button" onClick={copy} style={secondary}>
-                {copied ? 'Link copiado' : 'Copiar link'}
+                {copied ? t('Link copiado') : t('Copiar link')}
               </button>
             </div>
             <ol style={{ textAlign: 'left', fontSize: '14px', color: '#374151', lineHeight: 1.6, marginTop: '24px' }}>
-              <li>Descarga Confío y crea tu cuenta.</li>
-              <li>Vuelve a WhatsApp y toca el link otra vez: se abre en Confío.</li>
-              <li>O copia el link y, en Recibir, toca «Tengo un link de envío».</li>
+              <li>{t('Descarga Confío y crea tu cuenta.')}</li>
+              <li>{t('Vuelve a WhatsApp y toca el link otra vez: se abre en Confío.')}</li>
+              <li>{t('O copia el link y, en Recibir, toca «Tengo un link de envío».')}</li>
             </ol>
             <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginTop: '8px' }}>
               {!isAndroid && <a href={APP_STORE} style={store}>App Store</a>}
               {!isIos && <a href={PLAY_STORE} style={store}>Google Play</a>}
             </div>
             <p style={{ fontSize: '12px', color: '#6B7280', marginTop: '20px' }}>
-              Si no lo recibes en 7 días, el dinero vuelve a quien te lo envió.
+              {t('Si no lo recibes en 7 días, el dinero vuelve a quien te lo envió.')}
             </p>
           </>
         )}

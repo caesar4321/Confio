@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery, gql } from '@apollo/client';
 import { Helmet } from 'react-helmet';
+import { useLanguage } from '../../contexts/LanguageContext';
 import './Verification.css';
 
 const VERIFY_TRANSACTION = gql`
@@ -25,6 +26,7 @@ const VERIFY_TRANSACTION = gql`
 
 const TransactionVerificationPage = () => {
     const { hash } = useParams();
+    const { t, language } = useLanguage();
     const { loading, error, data } = useQuery(VERIFY_TRANSACTION, {
         variables: { transactionHash: hash },
         skip: !hash,
@@ -37,7 +39,7 @@ const TransactionVerificationPage = () => {
     useEffect(() => {
         if (data?.verifyTransaction?.timestamp) {
             const d = new Date(data.verifyTransaction.timestamp);
-            setFormattedDate(d.toLocaleDateString('es-AR', {
+            setFormattedDate(d.toLocaleDateString(language === 'pt' ? 'pt-BR' : 'es-AR', {
                 year: 'numeric',
                 month: 'long',
                 day: 'numeric',
@@ -52,12 +54,12 @@ const TransactionVerificationPage = () => {
                 console.error('Error parsing metadata', e);
             }
         }
-    }, [data]);
+    }, [data, language]);
 
     if (loading) return (
         <div className="verification-container loading">
             <div className="spinner"></div>
-            <p className="loading-text">Verificando transacción...</p>
+            <p className="loading-text">{t('Verificando transacción...')}</p>
         </div>
     );
 
@@ -70,25 +72,25 @@ const TransactionVerificationPage = () => {
         switch (type) {
             case 'PAYROLL':
                 return {
-                    title: 'Comprobante de Nómina',
-                    sender: 'Empresa',
-                    recipient: 'Empleado',
-                    message: 'Pago de nómina verificado'
+                    verifiedTitle: t('Comprobante de Nómina Verificado'),
+                    sender: t('Empresa'),
+                    recipient: t('Empleado'),
+                    message: t('Pago de nómina verificado')
                 };
             case 'PAYMENT':
                 return {
-                    title: 'Comprobante de Pago',
-                    sender: 'Pagador',
-                    recipient: 'Comercio',
-                    message: 'Pago a comercio verificado'
+                    verifiedTitle: t('Comprobante de Pago Verificado'),
+                    sender: t('Pagador'),
+                    recipient: t('Comercio'),
+                    message: t('Pago a comercio verificado')
                 };
             case 'TRANSFER':
             default:
                 return {
-                    title: 'Comprobante de Transacción',
-                    sender: 'Remitente',
-                    recipient: 'Destinatario',
-                    message: 'Transacción verificada'
+                    verifiedTitle: t('Comprobante de Transacción Verificado'),
+                    sender: t('Remitente'),
+                    recipient: t('Destinatario'),
+                    message: t('Transacción verificada')
                 };
         }
     };
@@ -100,19 +102,18 @@ const TransactionVerificationPage = () => {
         return (
             <div className="verification-container invalid">
                 <Helmet>
-                    <title>Verificación Fallida | Confío</title>
+                    <title>{t('Verificación Fallida')} | Confío</title>
                 </Helmet>
                 <div className="verification-card">
                     <div className="status-icon-circle error">
                         <i className="fas fa-times"></i>
                     </div>
-                    <h1>No encontrada</h1>
+                    <h1>{t('No encontrada')}</h1>
                     <p className="verification-message">
-                        No pudimos encontrar esta transacción en nuestros registros.
-                        El código puede ser incorrecto o la transacción no existe.
+                        {t('No pudimos encontrar esta transacción en nuestros registros. El código puede ser incorrecto o la transacción no existe.')}
                     </p>
                     <div className="hash-box">
-                        <div className="hash-label">Código consultado:</div>
+                        <div className="hash-label">{t('Código consultado:')}</div>
                         <div className="hash-value">{hash}</div>
                     </div>
                 </div>
@@ -123,7 +124,7 @@ const TransactionVerificationPage = () => {
     return (
         <div className={`verification-container ${isValid ? 'valid' : 'revoked'}`}>
             <Helmet>
-                <title>{isValid ? `${labels.title} Verificado` : 'Transacción Revocada'} | Confío</title>
+                <title>{isValid ? labels.verifiedTitle : t('Transacción Revocada')} | Confío</title>
                 <meta name="theme-color" content={isValid ? '#10B981' : '#EF4444'} />
             </Helmet>
 
@@ -137,7 +138,7 @@ const TransactionVerificationPage = () => {
                         <i className={`fas ${isValid ? 'fa-check' : 'fa-exclamation-triangle'}`}></i>
                     </div>
                     <h2 className={`status-title ${isValid ? 'text-success' : 'text-danger'}`}>
-                        {isValid ? 'Comprobante Validado' : (isRevoked ? 'Transacción Revocada' : 'Transacción Inválida')}
+                        {isValid ? t('Comprobante Validado') : (isRevoked ? t('Transacción Revocada') : t('Transacción Inválida'))}
                     </h2>
                     <p className="verification-subtext">{result.verificationMessage || labels.message}</p>
                 </div>
@@ -145,7 +146,7 @@ const TransactionVerificationPage = () => {
                 {isValid && (
                     <div className="details-card">
                         <div className="amount-section">
-                            <span className="amount-label">Monto Total</span>
+                            <span className="amount-label">{t('Monto Total')}</span>
                             <div className="amount-display">
                                 {result.amount} <small>{result.currency === 'CUSD' ? 'cUSD' : result.currency}</small>
                             </div>
@@ -170,14 +171,14 @@ const TransactionVerificationPage = () => {
 
                         {parsedMetadata?.referenceId && (
                             <div className="info-row single">
-                                <label>Referencia</label>
+                                <label>{t('Referencia')}</label>
                                 <div className="info-value">{parsedMetadata.referenceId}</div>
                             </div>
                         )}
 
                         {parsedMetadata?.memo && (
                             <div className="info-row single">
-                                <label>Concepto</label>
+                                <label>{t('Concepto')}</label>
                                 <div className="info-value">{parsedMetadata.memo}</div>
                             </div>
                         )}
@@ -188,7 +189,7 @@ const TransactionVerificationPage = () => {
 
                         <div className="certification-badge">
                             <i className="fas fa-shield-alt"></i>
-                            <span>Confío certifica la autenticidad de este comprobante.</span>
+                            <span>{t('Confío certifica la autenticidad de este comprobante.')}</span>
                         </div>
                     </div>
                 )}

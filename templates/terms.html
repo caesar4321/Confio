@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 
-{% block title %}Términos de Servicio - Confío{% endblock %}
+{% block title %}{{ page.title }} - Confío{% endblock %}
 {% block canonical_url %}https://confio.lat/terms{% endblock %}
 {% block og_url %}https://confio.lat/terms{% endblock %}
-{% block meta_description %}Términos de Servicio de Confío.{% endblock %}
-{% block og_description %}Términos de Servicio de Confío.{% endblock %}
+{% block meta_description %}{{ page.description }}{% endblock %}
+{% block og_description %}{{ page.description }}{% endblock %}
 
 {% block content %}
 <div class="legal-container">
-  <h1>Términos de Servicio</h1>
-  <p class="last-updated">Versión {{ version }} · Última actualización: {{ last_updated }}</p>
+  <h1>{{ page.title }}</h1>
+  <p class="last-updated">{{ page.version }} {{ version }} · {{ page.updated }}: {{ last_updated }}</p>
   {% for section in sections %}
   <section>
     <h2>{{ section.title }}</h2>
@@ -31,7 +31,7 @@
     </ul>
     {% endfor %}
     {% if section.contact %}
-    <p>Para preguntas sobre estos términos, contáctenos en:</p>
+    <p>{{ page.contact }}</p>
     {% if section.contact.email %}<p>Email: <a href="mailto:{{ section.contact.email }}">{{ section.contact.email }}</a></p>{% endif %}
     {% if section.contact.telegram %}<p>Telegram: <a href="{{ section.contact.telegram }}" rel="noopener">{{ section.contact.telegram }}</a></p>{% endif %}
     {% endif %}
@@ -39,7 +39,7 @@
   {% endfor %}
 
   <div class="back-link">
-    <a href="/">← Volver a Confío</a>
+    <a href="{{ page.home }}">← {{ page.back }}</a>
   </div>
 </div>
 {% endblock %}

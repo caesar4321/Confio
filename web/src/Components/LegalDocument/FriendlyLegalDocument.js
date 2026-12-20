@@ -7,8 +7,8 @@ import { useLanguage } from '../../contexts/LanguageContext';
 import styles from '../../styles/FriendlyLegalDocument.module.css';
 
 const GET_LEGAL_DOCUMENT = gql`
-  query GetLegalDocument($docType: String!) {
-    legalDocument(docType: $docType) {
+  query GetLegalDocument($docType: String!, $language: String) {
+    legalDocument(docType: $docType, language: $language) {
       title
       content
       version
@@ -21,9 +21,10 @@ const GET_LEGAL_DOCUMENT = gql`
 
 const FriendlyLegalDocument = ({ type }) => {
   const navigate = useNavigate();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { loading, error, data } = useQuery(GET_LEGAL_DOCUMENT, {
-    variables: { docType: type },
+    // Portuguese when the server has a translation of this exact version; Spanish otherwise.
+    variables: { docType: type, language: language === 'pt' ? 'pt' : 'es' },
     fetchPolicy: 'network-only',
   });
 

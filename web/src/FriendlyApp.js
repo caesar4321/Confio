@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { ApolloProvider } from '@apollo/client';
 import client from './apollo/client';
-import { LanguageProvider } from './contexts/LanguageContext';
+import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
 
 // Friendly Fintech Components
 import FriendlyHeader from './Components/LandingPage/FriendlyHeader';
@@ -26,19 +26,24 @@ import PortalConsole from './Components/Portal/PortalConsole';
 
 import './FriendlyApp.css';
 
+// The home page's tab title, in the visitor's language (the server sends the same one in the HTML).
+const LANDING_TITLES = {
+  es: 'Confío: pedíselo y listo',
+  pt: 'Confío: peça e pronto',
+  en: 'Confío: just ask, and it’s done',
+  ko: 'Confío: 말만 하면 끝',
+};
+
+function LandingTitle() {
+  const { language } = useLanguage();
+  useEffect(() => {
+    document.title = LANDING_TITLES[language] || LANDING_TITLES.es;
+  }, [language]);
+  return null;
+}
+
 function FriendlyApp() {
   useEffect(() => {
-    // Set page title based on user language
-    const titles = {
-      es: 'Confío: pedíselo y listo',
-      en: 'Confío: just ask, and it’s done',
-      ko: 'Confío: 말만 하면 끝',
-      default: 'Confío: pedíselo y listo'
-    };
-
-    const lang = (navigator.language || navigator.userLanguage).slice(0, 2);
-    document.title = titles[lang] || titles.default;
-
     // Add smooth scrolling
     document.documentElement.style.scrollBehavior = 'smooth';
 
@@ -82,8 +87,10 @@ function FriendlyApp() {
         <Router>
           <div className="FriendlyApp">
             <Routes>
-              <Route path="/" element={
+              {['/', '/pt'].map((path) => (
+              <Route key={path} path={path} element={
                 <>
+                  <LandingTitle />
                   <FriendlyHeader />
                   <main>
                     <FriendlyHeroSection />
@@ -96,6 +103,7 @@ function FriendlyApp() {
                   <FriendlyFooter />
                 </>
               } />
+              ))}
               <Route path="/terms" element={<TermsPage />} />
               <Route path="/privacy" element={<PrivacyPage />} />
               <Route path="/deletion" element={<DeletionPage />} />

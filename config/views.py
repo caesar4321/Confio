@@ -1,4 +1,5 @@
 from django.shortcuts import redirect, render
+from django.utils.cache import patch_vary_headers
 from django.utils import timezone
 from django.utils.translation import get_language_from_request
 from django.views.generic import TemplateView
@@ -335,38 +336,68 @@ def _resolve_main_assets():
     return js_url, css_url
 
 
-def index(request):
+SITE_LANGUAGES = ('es', 'en', 'ko', 'pt')
+# Set by the website's language switcher (web/src/contexts/LanguageContext.js).
+LANGUAGE_COOKIE = 'confio_lang'
+
+
+def visitor_language(request):
+	"""The website language for this request: a language link (confio.lat/pt,
+	?lang=xx), then the visitor's own choice on the site (cookie), then the
+	browser's language. Never the visitor's IP."""
+	if request.path.rstrip('/') == '/pt':
+		return 'pt'
+	for chosen in (request.GET.get('lang', ''), request.COOKIES.get(LANGUAGE_COOKIE, '')):
+		if chosen.lower() in SITE_LANGUAGES:
+			return chosen.lower()
 	# Link-preview crawlers (WhatsApp, Facebook, Telegram) usually send no
 	# Accept-Language; those previews must come out in Spanish, not English.
 	if not request.META.get('HTTP_ACCEPT_LANGUAGE'):
-		lang = 'es'
-	else:
-		lang = get_language_from_request(request).lower()
-		if 'ko' in lang:
-			lang = 'ko'
-		elif 'es' in lang:
-			lang = 'es'
-		else:
-			lang = 'en'
+		return 'es'
+	lang = get_language_from_request(request).lower()
+	if 'ko' in lang:
+		return 'ko'
+	if lang.startswith('pt'):
+		return 'pt'
+	if 'es' in lang:
+		return 'es'
+	return 'en'
+
+
+def _language_response(response):
+	"""Pages whose language follows the visitor: a shared cache must keep one copy per language."""
+	patch_vary_headers(response, ('Accept-Language', 'Cookie'))
+	return response
+
+
+def index(request):
+	is_pt_home = request.path.rstrip('/') == '/pt'
+	lang = visitor_language(request)
 
 	titles = {
 		'es': 'Confío: pedíselo y listo',
 		'en': 'Confío: just ask, and it’s done',
 		'ko': 'Confío: 말만 하면 끝',
+		'pt': 'Confío: peça e pronto',
 	}
 	og_description = {
 		'es': 'Escribile a Confío lo que necesitás: mandar plata a tu familia, comprar acciones de EE.UU., hacer una compra o responder tu WhatsApp. Vos aprobás cada paso. Confío en vos.',
 		'en': 'Tell Confío what you need: send money to your family, buy U.S. stocks, shop online or answer your WhatsApp. You approve every step.',
 		'ko': 'Confío에게 필요한 것을 말하세요. 가족에게 송금, 미국 주식 매수, 온라인 쇼핑, WhatsApp 답장까지. 모든 단계는 당신이 승인합니다.',
+		'pt': 'Escreva para o Confío o que você precisa: mandar dinheiro para sua família, comprar ações dos EUA, fazer uma compra ou responder seu WhatsApp. Você aprova cada passo. Confío em você.',
 	}
-	og_locale = {'es': 'es_LA', 'en': 'en_US', 'ko': 'ko_KR'}
+	og_locale = {'es': 'es_LA', 'en': 'en_US', 'ko': 'ko_KR', 'pt': 'pt_BR'}
 	og_image = "https://confio.lat/images/og_confio_2026_11.png"
 
 	main_js_url, main_css_url = _resolve_main_assets()
 
-	return render(request, 'index.html', {
-		'lang': lang,
+	return _language_response(render(request, 'index.html', {
+		'lang': 'pt-BR' if lang == 'pt' else lang,
 		'title': titles[lang],
+		'ogUrl': 'https://confio.lat/pt' if is_pt_home else 'https://confio.lat/',
+		# The home page in Spanish and in Portuguese point at each other for search engines.
+		# Elsewhere (receipts, payment links) the links stay inert: a link with no rel means nothing.
+		'hreflangRel': 'alternate' if request.path in ('/', '/pt', '/pt/') else '',
 		'ogDescription': og_description[lang],
 		'ogLocale': og_locale[lang],
 		'ogImage': og_image,
@@ -380,7 +411,7 @@ def index(request):
 		'email_off': '<!--email_off-->',
 		'email_off_end': '<!--/email_off-->',
 		'year': timezone.now().year,
-	})
+	}))
 
 
 def entity_page(request, entity_slug):
@@ -570,7 +601,7 @@ def terms_view(request):
 	if redirect_response:
 		return redirect_response
 	from users.legal.documents import TERMS
-	return render(request, 'terms.html', _legal_page_context(TERMS, _TERMS_GROUP_LABELS))
+	return _language_response(render(request, 'terms.html', _legal_page(request, TERMS, 'terms', _TERMS_GROUP_LABELS)))
 
 _PRIVACY_GROUP_LABELS = {
 	'personal_info': 'Información personal',
@@ -593,7 +624,51 @@ _TERMS_GROUP_LABELS = {
 }
 
 
-def _legal_page_context(document, group_labels):
+_MONTHS_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto',
+	'setembro', 'outubro', 'novembro', 'dezembro']
+
+# The legal pages' own words around the document, per language served.
+_LEGAL_PAGE_TEXT = {
+	'es': {
+		'terms': ('Términos de Servicio', 'Términos de Servicio de Confío.',
+			'Para preguntas sobre estos términos, contáctenos en:'),
+		'privacy': ('Política de Privacidad', 'Política de Privacidad de Confío.',
+			'Para preguntas sobre privacidad, contáctenos en:'),
+		'deletion': ('Eliminación de Datos', 'Información sobre la eliminación de datos en Confío.',
+			'Para solicitudes de eliminación, contáctenos en:'),
+		'version': 'Versión', 'updated': 'Última actualización', 'back': 'Volver a Confío', 'home': '/',
+	},
+	'pt': {
+		'terms': ('Termos de Serviço', 'Termos de Serviço do Confío.',
+			'Para dúvidas sobre estes termos, fale conosco em:'),
+		'privacy': ('Política de Privacidade', 'Política de Privacidade do Confío.',
+			'Para dúvidas sobre privacidade, fale conosco em:'),
+		'deletion': ('Exclusão de Dados', 'Informações sobre a exclusão de dados no Confío.',
+			'Para solicitações de exclusão, fale conosco em:'),
+		'version': 'Versão', 'updated': 'Última atualização', 'back': 'Voltar ao Confío', 'home': '/pt',
+	},
+}
+
+
+def _legal_page(request, document, doc_type, group_labels):
+	"""A legal page in Portuguese when the visitor's language is Portuguese and this
+	exact version is fully translated (with the notice that Spanish prevails);
+	otherwise the binding Spanish document, as before."""
+	from users.legal.translations import localized
+	document, served = localized(document, doc_type, visitor_language(request))
+	text = _LEGAL_PAGE_TEXT[served]
+	title, description, contact = text[doc_type]
+	context = _legal_page_context(document, group_labels if served == 'es' else {}, served)
+	context.update({
+		'html_lang': 'pt-BR' if served == 'pt' else 'es',
+		'page': {'title': title, 'description': description, 'contact': contact,
+			'version': text['version'], 'updated': text['updated'],
+			'back': text['back'], 'home': text['home']},
+	})
+	return context
+
+
+def _legal_page_context(document, group_labels, language='es'):
 	"""Shape a users/legal/documents.py document for the public legal templates."""
 	from datetime import date
 	sections = []
@@ -612,7 +687,8 @@ def _legal_page_context(document, group_labels):
 			entry['contact'] = content
 		elif isinstance(content, dict):
 			entry['groups'] = [
-				{'label': group_labels.get(key, key.replace('_', ' ').capitalize()),
+				# A Portuguese document's keys are already its translated headings.
+				{'label': key if language == 'pt' else group_labels.get(key, key.replace('_', ' ').capitalize()),
 					'items': [str(item) for item in items] if isinstance(items, list) else [str(items)]}
 				for key, items in content.items()
 			]
@@ -623,7 +699,7 @@ def _legal_page_context(document, group_labels):
 	return {
 		'sections': sections,
 		'version': document['version'],
-		'last_updated': f'{updated.day} de {_MONTHS_ES[updated.month - 1]} de {updated.year}',
+		'last_updated': f'{updated.day} de {(_MONTHS_PT if language == "pt" else _MONTHS_ES)[updated.month - 1]} de {updated.year}',
 	}
 
 
@@ -634,7 +710,7 @@ def privacy_view(request):
 	if redirect_response:
 		return redirect_response
 	from users.legal.documents import PRIVACY
-	return render(request, 'privacy.html', _legal_page_context(PRIVACY, _PRIVACY_GROUP_LABELS))
+	return _language_response(render(request, 'privacy.html', _legal_page(request, PRIVACY, 'privacy', _PRIVACY_GROUP_LABELS)))
 
 def deletion_view(request):
     """Data Deletion page, rendered from the same binding document the app reads
@@ -643,7 +719,7 @@ def deletion_view(request):
     if redirect_response:
         return redirect_response
     from users.legal.documents import DELETION
-    return render(request, 'deletion.html', _legal_page_context(DELETION, {}))
+    return _language_response(render(request, 'deletion.html', _legal_page(request, DELETION, 'deletion', {})))
 
 
 # Removed /health endpoint (not required for WS flow)

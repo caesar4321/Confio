@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { useQuery, gql } from '@apollo/client';
 import { Helmet } from 'react-helmet';
 import { QRCodeCanvas } from 'qrcode.react';
+import { useLanguage } from '../../contexts/LanguageContext';
 import '../Verification/Verification.css';
 
 const GET_INVOICE_PUBLIC = gql`
@@ -24,6 +25,7 @@ const GET_INVOICE_PUBLIC = gql`
 
 const PaymentRedirectionPage = () => {
     const { id } = useParams();
+    const { t } = useLanguage();
     const { loading, error, data } = useQuery(GET_INVOICE_PUBLIC, {
         variables: { id },
         skip: !id,
@@ -48,7 +50,7 @@ const PaymentRedirectionPage = () => {
         return (
             <div className="verification-container loading">
                 <div className="spinner"></div>
-                <p className="loading-text">Cargando pago...</p>
+                <p className="loading-text">{t('Cargando pago...')}</p>
             </div>
         );
     }
@@ -60,8 +62,8 @@ const PaymentRedirectionPage = () => {
                 <Helmet><title>Error | Confío</title></Helmet>
                 <div className="verification-card">
                     <div className="status-icon-circle error"><i className="fas fa-times"></i></div>
-                    <h1>No encontrado</h1>
-                    <p className="verification-message">El pago que buscas no existe o ha expirado.</p>
+                    <h1>{t('No encontrado')}</h1>
+                    <p className="verification-message">{t('El pago que buscas no existe o ha expirado.')}</p>
                 </div>
             </div>
         );
@@ -69,13 +71,13 @@ const PaymentRedirectionPage = () => {
 
     const { amount, currency, status, description, createdByUser, merchantDisplayName } = invoice;
     const isPaid = status === 'PAID';
-    const merchantName = merchantDisplayName || (createdByUser ? `${createdByUser.firstName} ${createdByUser.lastName}` : 'Comercio Confío');
+    const merchantName = merchantDisplayName || (createdByUser ? `${createdByUser.firstName} ${createdByUser.lastName}` : t('Comercio Confío'));
     const qrValue = `confio://pay/${invoice.internalId}`;
 
     return (
         <div className="verification-container">
             <Helmet>
-                <title>Pagar ${amount} | Confío</title>
+                <title>{`${t('Pagar')} $${amount} | Confío`}</title>
                 <meta name="theme-color" content="#10B981" />
             </Helmet>
 
@@ -87,13 +89,13 @@ const PaymentRedirectionPage = () => {
                 {isPaid ? (
                     <div className="status-section">
                         <div className="status-icon-circle success"><i className="fas fa-check"></i></div>
-                        <h2 className="status-title text-success">¡Pago Exitoso!</h2>
-                        <p className="verification-subtext">Este pago ya ha sido completado.</p>
+                        <h2 className="status-title text-success">{t('¡Pago Exitoso!')}</h2>
+                        <p className="verification-subtext">{t('Este pago ya ha sido completado.')}</p>
                     </div>
                 ) : (
                     <>
                         <div style={{ marginBottom: '24px' }}>
-                            <p style={{ fontSize: '14px', color: '#6B7280', marginBottom: '4px' }}>Estás pagando a</p>
+                            <p style={{ fontSize: '14px', color: '#6B7280', marginBottom: '4px' }}>{t('Estás pagando a')}</p>
                             <h2 style={{ fontSize: '20px', fontWeight: '700', margin: '0 0 8px 0' }}>{merchantName}</h2>
                             <div className="amount-display" style={{ fontSize: '36px' }}>
                                 {amount} <small>{currency}</small>
@@ -115,7 +117,7 @@ const PaymentRedirectionPage = () => {
                         }}>
                             <QRCodeCanvas value={qrValue} size={200} level={"H"} includeMargin={false} />
                             <p style={{ fontSize: '12px', color: '#6B7280', marginTop: '12px', marginBottom: 0 }}>
-                                Escanea con tu cámara o App Confío
+                                {t('Escanea con tu cámara o App Confío')}
                             </p>
                         </div>
                     </>
@@ -136,7 +138,7 @@ const PaymentRedirectionPage = () => {
                                 display: 'block'
                             }}
                         >
-                            Abrir App para Pagar
+                            {t('Abrir App para Pagar')}
                         </a>
                     </div>
                 )}
