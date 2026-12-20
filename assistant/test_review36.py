@@ -17,6 +17,6 @@ class WhatsAppReadingTests(SimpleTestCase):
         self.assertIn('sus grupos solo si ella te lo pidió', prompt)
         self.assertIn('lo único que envías por tu cuenta es una nota en su propio chat', prompt)
         self.assertIn('guardas sus chats de los últimos 30 días', prompt)
-        self.assertIn('todo lo demás sale solo si ella toca Enviar', prompt)
+        self.assertIn('lo demás sale solo si ella toca Enviar, salvo un encargo que ella confirmó una vez', prompt)
         self.assertIn('al desconectarlo se borran sus chats guardados', prompt)
         self.assertIn('Nunca digas que solo los lees cuando te lo pide.', prompt)
