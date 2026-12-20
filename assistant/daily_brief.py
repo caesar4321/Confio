@@ -84,6 +84,8 @@ INSTRUCTIONS = (
     'antes de su hora y que "ultimo_resumen" sobre lo mismo; nunca la contradigas ni la pongas en duda con lo que '
     'esas decían. Solo un movimiento de "lo_que_hizo" posterior a ella vale más. '
     'Nunca digas que el equipo de Confío hará algo o le escribirá. '
+    'Una respuesta con "ya_en_el_hilo" es un mensaje del equipo que ella todavía no contestó y que ya está en su hilo: '
+    'no lo repitas, no lo resumas ni hables de él; si solo hay eso para contar, contar: false. '
     'Nunca repitas lo que ya dijo "ultimo_resumen" si no hay nada nuevo. '
     '"inversiones" son sus acciones y Futuros abiertos de esta mañana. Cuéntalo en una o dos frases: cuánto '
     'subieron o bajaron sus acciones en 24 horas ("cambio_24h_usd" y "cambio_24h_pct") y cuánto lleva ganado o '
@@ -466,9 +468,16 @@ def _thread_words(user, now, local, sender_type, limit, chars, since=None, stamp
             # mark that a disconnect would erase it by).
             .exclude(metadata__has_any_keys=THIRD_PARTY_MARKS).order_by('-created_at')
             .values_list('body', 'created_at', 'metadata', 'sender_user_id')[:limit * 4])
+    # The team's message of the last day that she has not answered is already the newest thing in her thread: the
+    # brief retold one six minutes after it, as «según el equipo de Confío…» (2026-12-20). It stays in the
+    # bundle, marked, so older replies never outweigh it (Joseph, 2026-12-17); the model does not retell it.
+    last_user = (SupportMessage.objects.filter(conversation__user=user, sender_type='USER')
+                 .order_by('-created_at').values_list('created_at', flat=True).first()
+                 if sender_type == 'AGENT' else None)
     words = []
     for body, at, metadata, sender_user_id in rows:
         team = is_team(SimpleNamespace(sender_type=sender_type, metadata=metadata, sender_user_id=sender_user_id))
+        waiting = team and at >= now - timedelta(hours=24) and (last_user is None or at > last_user)
         # The team's message whole: cut at 240, Joseph's «your 110 BRL payment was bounced back» fell off its end.
         said = _no_long_numbers(service._shown(service._no_codes(service._shown(body, 1200)),
                                                max(chars, TEAM_CHARS) if team else chars))
@@ -482,6 +491,8 @@ def _thread_words(user, now, local, sender_type, limit, chars, since=None, stamp
             # would be returned (2026-12-17).
             if team:
                 word['del_equipo'] = True
+            if waiting:
+                word['ya_en_el_hilo'] = True
             words.append(word)
             if stamps is not None:
                 stamps.append(at)

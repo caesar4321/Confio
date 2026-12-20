@@ -199,6 +199,19 @@ WEB_QUERY_MAX_CHARS = 200
 # A public question never needs these; a query carrying them could leak account
 # data or make the hosted search fetch an address the model was steered to.
 _QUERY_DATE = re.compile(r'\b\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\b|\b\d{1,2}[-/.]\d{1,2}[-/.]\d{4}\b')
+# A year on its own ("2021 2022 2023"): a run of them read as a phone number
+# and refused a search for the real's last five years (review 2026-12-20).
+# Only a run made of years alone: "tel 2020 1234" or "7012 2021 2022" stay a phone.
+_DIGIT_RUN = re.compile(r'\+?\d(?:[ \t().-]*\d)*')
+_YEAR = re.compile(r'(?:19|20)\d{2}')
+
+
+def _without_year_runs(text):
+    def keep(match):
+        groups = re.findall(r'\d+', match.group(0))
+        years = not match.group(0).startswith('+') and all(_YEAR.fullmatch(g) for g in groups)
+        return ' ' if years else match.group(0)
+    return _DIGIT_RUN.sub(keep, text)
 _PRIVATE_IN_QUERY = re.compile(
     r'https?://|www\.|[\w.-]+\.(com|net|org|io|lat|app|me|co|xyz)\b|@|\b0x[0-9a-f]{6,}|\d{5,}'
     r'|\+?\d(?:[ \t().-]*\d){6,}', re.I)  # a phone written with spaces or dashes too
@@ -208,7 +221,7 @@ def clean_web_query(query):
     """One short public line, or None when it is empty or carries an address,
     an email, a wallet or a long number (an account, phone or amount)."""
     query = re.sub(r'\s+', ' ', str(query or '')).strip()[:WEB_QUERY_MAX_CHARS]
-    if not query or _PRIVATE_IN_QUERY.search(_QUERY_DATE.sub(' ', query)):
+    if not query or _PRIVATE_IN_QUERY.search(_without_year_runs(_QUERY_DATE.sub(' ', query))):
         return None
     return query
 

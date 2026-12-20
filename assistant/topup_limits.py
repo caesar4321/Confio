@@ -136,6 +136,12 @@ _GLUED = ('us$', '$us', 'u$s', 'usd', '$')
 # Where the peso sign is not the country's own, a bare "$" means dollars.
 _DOLLAR_SIGN_IS_FOREIGN = {'BOB', 'PEN', 'BRL', 'VES', 'PYG', 'GTQ'}
 _NO = {'no', 'ni', 'nunca', 'sin', 'tampoco'}
+# A local currency named right at the number ("1000 bolivianos", "1000reales",
+# "bs 500") decides its unit, over a dollar word further off: "¿cuántos USDT
+# son 1000 bolivianos?" asks about bolivianos (review 2026-12-20).
+_LOCAL_AT_NUMBER = {'peso', 'pesos', 'boliviano', 'bolivianos', 'bs', 'bob', 'real', 'reales', 'brl', 'r$',
+                    'sol', 'soles', 'pen', 's/', 'bolivar', 'bolivares', 'ves', 'cop', 'mxn', 'ars', 'clp',
+                    'guarani', 'guaranies', 'pyg', 'quetzal', 'quetzales', 'gtq', 'lucas', 'luca', 'palos'}
 _EDGE = '.,;:!?¡¿()"\''
 CARD_HOURS = 24
 
@@ -173,6 +179,12 @@ def _written(texts, amount, fiat=''):
             sign = next((mark for mark in _GLUED if token.startswith(mark) and token != mark), '')
             tail = next((mark for mark in _GLUED if not sign and token.endswith(mark) and token != mark), '')
             number = token[len(sign):] if sign else token[:-len(tail)] if tail else token
+            # "1000reales", "500bs": the local unit glued after the number.
+            digits = len(number) - len(number.lstrip('0123456789.,'))
+            local_glued = (not sign and not tail and 0 < digits < len(number)
+                           and number[digits:] in _LOCAL_AT_NUMBER)
+            if local_glued:
+                number = number[:digits]
             if not number or not number[0].isdigit() or not all(ch.isdigit() or ch in '.,' for ch in number):
                 continue
             try:
@@ -189,6 +201,15 @@ def _written(texts, amount, fiat=''):
             if set(before) & _NO:
                 continue
             seen += 1
+            after = words[index + 1] if index + 1 < len(words) else ''
+            before_word = words[index - 1] if index > 0 else ''
+            # A dollar mark at the number itself ("us$100", "$us 100", "100 dólares") still wins: "$us 100 bs 696"
+            # is 100 dollars, and «bs» belongs to the next number.
+            dollar_at = (bool(sign or tail) and ((sign or tail) != '$' or fiat in _DOLLAR_SIGN_IS_FOREIGN)
+                         or after in _DOLLARS or before_word in _DOLLARS
+                         or ('$' in (after, before_word) and fiat in _DOLLAR_SIGN_IS_FOREIGN))
+            if not dollar_at and (local_glued or after in _LOCAL_AT_NUMBER or before_word in _LOCAL_AT_NUMBER):
+                continue  # in local money, whatever dollar word is further off
             glued = sign or tail
             near = set(words[max(0, index - 2):index] + words[index + 1:index + 4])
             dollars += bool((glued and (glued != '$' or fiat in _DOLLAR_SIGN_IS_FOREIGN)) or near & _DOLLARS
