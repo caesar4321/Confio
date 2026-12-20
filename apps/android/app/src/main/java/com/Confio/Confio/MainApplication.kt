@@ -64,6 +64,9 @@ class MainApplication : Application(), ReactApplication {
     // SoLoader.loadLibrary. Without this, certain devices (observed: MIUI/Xiaomi)
     // crash with UnsatisfiedLinkError "libreact_featureflagsjni.so not found".
     SoLoader.init(base, ConfioMergedSoMapping)
+    // Before ContentProviders (FirebaseInitProvider) run: Firebase Auth and
+    // App Check talk to Google over in-process HttpURLConnection.
+    ConfioHttpUrlConnection.install(base)
   }
 
   override fun onCreate() {
