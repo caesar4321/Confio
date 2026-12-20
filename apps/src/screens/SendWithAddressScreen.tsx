@@ -1,3 +1,4 @@
+import FioScene from '../assistant/FioScene';
 import React, { useState, useEffect } from 'react';
 import { View, TouchableOpacity, StyleSheet, Platform, ScrollView, Image, ActivityIndicator } from 'react-native';
 import { Text, TextInput } from '../components/common/AppText';
@@ -398,9 +399,9 @@ export const SendWithAddressScreen = () => {
                 <Text style={styles.addressValidText}>Dirección válida</Text>
               </View>
             ) : wrongChainMessage ? (
-              <Text style={[styles.addressHelp, styles.addressWrongChain]}>
+              <><FioScene scene="alert" size={56} /><Text style={[styles.addressHelp, styles.addressWrongChain]}>
                 {wrongChainMessage}
-              </Text>
+              </Text></>
             ) : (
               <Text style={styles.addressHelp}>
                 {destination.length}/58 caracteres · solo A–Z y 2–7

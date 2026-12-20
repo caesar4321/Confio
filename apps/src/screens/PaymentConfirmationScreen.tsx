@@ -1,3 +1,4 @@
+import FioScene from '../assistant/FioScene';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -631,7 +632,8 @@ export const PaymentConfirmationScreen = () => {
 
           <View style={styles.headerCenter}>
             <View style={styles.merchantIcon}>
-              <Icon name="shopping-bag" size={32} color={colors.primary} />
+              {isProcessing ? <Icon name="shopping-bag" size={32} color={colors.primary} />
+                : <FioScene scene="wait" size={60} />}
             </View>
 
             <Text style={styles.amountText}>

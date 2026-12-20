@@ -1,0 +1,31 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fío · Confío</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#064d43;background:#faf8f0;font:16px system-ui}main{margin:4vw auto;width:min(94%,970px)}
+header,footer{display:flex;justify-content:space-between;align-items:center;padding:20px 0}header b{font-size:24px;letter-spacing:-1px}
+section{display:grid;grid-template-columns:4fr 5fr;gap:18px}article{background:#064d43;color:white;border-radius:32px;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 12px}
+#big{border-radius:100%;background:#d5ffea;padding:22px;margin:16px auto}.idle{background-image:url(src/assistant/fio/idle.png)}.thinking{background-image:url(src/assistant/fio/thinking.png)}.listening{background-image:url(src/assistant/fio/listening.png)}.talking{background-image:url(src/assistant/fio/talking.png)}.working{background-image:url(src/assistant/fio/working.png)}.happy{background-image:url(src/assistant/fio/happy.png)}.concerned{background-image:url(src/assistant/fio/concerned.png)}.review{background-image:url(src/assistant/fio/review.png)}.muted{background-image:url(src/assistant/fio/muted.png)}.face{background-size:auto 100%;background-repeat:no-repeat;aspect-ratio:1;width:204px;display:block;margin:auto}h1{font-size:44px;margin:0;letter-spacing:-2px}p{margin:8px auto;color:#aaf7d7}nav{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+button{cursor:pointer;border:2px solid transparent;border-radius:22px;color:inherit;background:white;padding:12px;font:inherit;font-weight:650}button:hover,button[aria-pressed=true]{background:#dcffec;border-color:#0e986e}small{display:block;font-weight:500;opacity:.78;margin:4px auto;font-size:12px}#big>.working:not([style]){animation:pose 450ms steps(4,end) infinite alternate}nav button:focus-visible{outline:3px solid #064d43}nav .face{margin:4px auto 10px;width:min(19vw,90px);height:auto}footer{font-size:13px;gap:20px}label{white-space:nowrap}
+@keyframes pose{0%{background-position:0% 0}90%,100%{background-position:100% 0}}@keyframes move{50%{transform:translateY(var(--y)) rotate(var(--a))}}@media(prefers-reduced-motion:reduce){html:not(.play) .face{animation:none!important}}@media(max-width:710px){section{grid-template-columns:1fr}article{padding:14px}#big{padding:12px;margin:8px}#big .face{width:126px;height:auto}nav button{padding:6px;font-size:14px}h1{font-size:28px}}
+</style><main><header><b>Confío · Fío</b><button id="lang">ES → PT-BR</button></header><section><article><h1>Fío</h1><div id="big"><span class="face working multi"></span></div><strong id="line" aria-live="polite"></strong><p id="state"></p><button id="replay">↻ 다시 재생</button></article><nav><button aria-pressed="false"><span class="face idle"></span>대기<small>idle</small></button><button aria-pressed="false"><span class="face thinking multi"></span>생각 중<small>thinking</small></button><button aria-pressed="false"><span class="face listening multi"></span>듣는 중<small>listening</small></button><button aria-pressed="false"><span class="face talking multi"></span>말하는 중<small>talking</small></button><button aria-pressed="false"><span class="face working multi"></span>처리 중<small>working</small></button><button aria-pressed="false"><span class="face happy multi"></span>완료<small>happy</small></button><button aria-pressed="false"><span class="face concerned"></span>문제 발생<small>concerned</small></button><button aria-pressed="false"><span class="face review"></span>승인 대기<small>review</small></button><button aria-pressed="false"><span class="face muted"></span>음소거<small>muted</small></button></nav></section>
+<footer>표정을 누르면 큰 화면에서 재생됩니다. 음소거는 정지 상태입니다.<label><input type="checkbox" id="reduce"> 동작 줄이기</label></footer></main>
+<script>
+const data=[["대기","Soy Fío. ¿Qué hacemos hoy?","Sou o Fío. O que vamos fazer hoje?"],["생각 중","Estoy pensando en tu respuesta…","Estou pensando na resposta…"],["듣는 중","Te escucho…","Estou ouvindo…"],["말하는 중","Te leo el mensaje.","Vou ler a mensagem."],["처리 중","Enviando por WhatsApp…","Enviando pelo WhatsApp…"],["완료","Mensaje enviado.","Mensagem enviada."],["문제 발생","No pude confirmar el envío.","Não consegui confirmar o envio."],["승인 대기","¿Envío esta respuesta?","Posso enviar esta resposta?"],["음소거","Tu micrófono está apagado.","Seu microfone está desligado."]],timing=[[4,1,760,1],[-9,1,760,-1],[7,2,550,-1],[-2,3,180,-1],[0,3,450,-1],[5,5,240,2],[-6,0,360,1],[0,-2,450,1],[0,0,0,0]],buttons=[...document.querySelectorAll('nav button')],el=id=>document.getElementById(id)
+let index=4,lang=1
+el('reduce').checked=matchMedia('(prefers-reduced-motion: reduce)').matches
+el('replay').onclick=()=>{el('reduce').checked=false;show(index)}
+function show(i){index=i;
+document.documentElement.classList.toggle('play',!el('reduce').checked)
+el('replay').hidden=i===8
+el('replay').textContent=el('reduce').checked?'▶ 동작 켜기':'↻ 다시 재생'
+buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===i)))
+const s=buttons[i].querySelector('.face').cloneNode(true);s.removeAttribute('style');s.setAttribute('width',204);s.setAttribute('height',204);el('big').replaceChildren(s)
+const [a,y,t,n]=timing[i];s.style.setProperty('--y',(-y*100/112)+'%');s.style.setProperty('--a',a+'deg')
+if(n&&!el('reduce').checked)s.style.animation='move '+2*t+'ms ease-in-out '+(n<0?'infinite':n)
+if(n&&s.classList.contains('multi')&&!el('reduce').checked)s.style.animation+=', pose '+t+'ms steps(4,end) '+(n<0?'infinite':2*n)+' alternate';const small=buttons[i].querySelector('.face')
+buttons.forEach(b=>b.querySelector('.face').style.animation='none')
+void small.offsetWidth
+small.style.animation=s.style.animation||'none'
+small.style.setProperty('--a',a+'deg');small.style.setProperty('--y',(-y*100/112)+'%')
+el('line').textContent=data[i][lang];el('state').textContent=data[i][0]}
+buttons.forEach((b,i)=>b.onclick=()=>show(i));el('reduce').onchange=()=>show(index);el('lang').onclick=()=>{lang=3-lang;el('lang').textContent=lang===1?'ES → PT-BR':'PT-BR → ES';show(index)};show(4)
+</script></html>

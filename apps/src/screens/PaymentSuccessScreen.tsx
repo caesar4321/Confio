@@ -1,3 +1,5 @@
+import { confirmedPose } from '../assistant/fioSignals';
+import FioScene from '../assistant/FioScene';
 import type { MainStackParamList } from '../types/navigation';
 import { transactionReceiptRoute, paymentSuccessDetailRoute } from '../utils/transactionRoutes';
 import React, { useState, useEffect } from 'react';
@@ -141,6 +143,7 @@ export const PaymentSuccessScreen = () => {
   // opened must stop asking what it was for.
   const settledStatus = useSettlementStatus('payment', transactionData.internalId, transactionData.status);
 
+  const settlementPose = confirmedPose(settledStatus);
   // The global "share to Comunidad" sheet, like every other movement. The
   // server decides eligibility (personal payer, not $CONFIO) and never names
   // a personal merchant.
@@ -153,6 +156,7 @@ export const PaymentSuccessScreen = () => {
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {settlementPose ? <View style={{alignItems: 'center'}}><FioScene scene={settlementPose} size={84} /></View> : null}
         <SuccessHero
           title="¡Pago realizado!"
           amount={`$${formatAmountString(transactionData.amount)} ${formatCurrency(transactionData.currency)}`}

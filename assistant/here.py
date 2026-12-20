@@ -3,7 +3,7 @@
 On builds whose Inicio is the conversation, an answer can leave a card whose
 button does the thing on the person's own phone: it opens WhatsApp with
 their invitation, shares their @usuario, changes that @usuario, turns a kind
-of notification on or off, names the pet or opens its picker, switches who
+of notification on or off, switches who
 may write to them or whether their investor profile is public, or registers
 who invited them. The assistant only proposes: nothing changes
 until the person taps, and the change itself is made by the app with the
@@ -46,7 +46,6 @@ PRIVACY = {
     'messages': 'recibir mensajes de personas nuevas (sus conversaciones siguen)',
     'investor_profile': 'que su perfil de inversor (lo que tiene invertido) sea público en Comunidad',
 }
-PET_NAME_MAX = 24
 # Forms the person fills in right in the conversation: key -> (the card's
 # title, what the model is told it is for, a Pago Móvil form: forms_for decides who gets those).
 FORMS = {
@@ -66,7 +65,7 @@ FORMS = {
                           'enviar por Pago Móvil a alguien que todavía no tiene guardado: escribe a quién y cuánto, '
                           'queda guardado en su Agenda y aparece el pago para revisar y aprobar', True),
 }
-TOOLS = {'act_here', 'propose_username', 'notification_settings', 'ask_details', 'customize_pet',
+TOOLS = {'act_here', 'propose_username', 'notification_settings', 'ask_details',
          'privacy_settings', 'propose_referrer'}
 _NOT_YET = ('Todavía no cambió nada: quedó un botón bajo tu respuesta y el cambio se hace cuando la persona lo toca. '
             'Dile que lo toque; no digas que ya está hecho.')
@@ -122,21 +121,6 @@ def specs(viewer, belt=None):
             'properties': {'setting': {'type': ['string', 'null'], 'enum': [*NOTIFICATIONS, None]},
                            'enabled': {'type': ['boolean', 'null']}},
             'required': ['setting', 'enabled'],
-            'additionalProperties': False,
-        },
-        'strict': True,
-    }, {
-        'type': 'function',
-        'name': 'customize_pet',
-        'description': ('Tu propio aspecto y nombre en esta app (la mascota de la persona). Con `name`: deja un '
-                        'botón que te pone ese nombre al tocarlo (úsalo solo cuando la persona pide ponerte un '
-                        f'nombre, con el que escribió, hasta {PET_NAME_MAX} caracteres). Sin `name`: deja un botón que abre aquí '
-                        'mismo el selector, donde elige el personaje (Confi, llama, capibara, gato, perro), el '
-                        'color, o crea uno propio desde una foto o una idea.'),
-        'parameters': {
-            'type': 'object',
-            'properties': {'name': {'type': ['string', 'null']}},
-            'required': ['name'],
             'additionalProperties': False,
         },
         'strict': True,
@@ -279,28 +263,6 @@ def notification_settings(belt, setting=None, enabled=None):
     return {**out, 'ok': True, 'boton': label, 'nota': _NOT_YET}
 
 
-PET_BUTTON_LABEL = 'Elegir mi mascota'
-
-
-def customize_pet(belt, name=None):
-    from . import service
-
-    profile = service.profile_for(belt.viewer.user)
-    current = profile.mascot_name or ''
-    if name is None or not str(name).strip():
-        _add(belt, {'type': 'do', 'target': 'customize_pet', 'label': PET_BUTTON_LABEL})
-        return {'ok': True, 'nombre_actual': current or None, 'boton': PET_BUTTON_LABEL,
-                'nota': 'Quedó un botón bajo tu respuesta que abre el selector aquí mismo. Dile que lo toque.'}
-    # As the app's own mutation cleans it (assistant.schema.UpdateAssistantProfile).
-    clean = ' '.join(str(name).split())
-    if len(clean) > PET_NAME_MAX:
-        return {'ok': False, 'motivo': f'El nombre puede tener hasta {PET_NAME_MAX} caracteres: pide uno más corto.'}
-    if clean == current:
-        return {'ok': False, 'motivo': f'Ya te llamas {current}.'}
-    _add(belt, {'type': 'do', 'target': f'set_pet_name:{clean}', 'label': f'Llamarte {clean}'})
-    return {'ok': True, 'boton': f'Llamarte {clean}', 'nota': _NOT_YET}
-
-
 def privacy_settings(belt, setting=None, enabled=None):
     from inbox import community, direct_messages
     from inbox.models import CommunityProfileSettings
@@ -409,6 +371,6 @@ def ask_details(belt, form):
 def call(belt, name, args):
     handler = {'act_here': act_here, 'propose_username': propose_username,
                'notification_settings': notification_settings, 'ask_details': ask_details,
-               'customize_pet': customize_pet, 'privacy_settings': privacy_settings,
+               'privacy_settings': privacy_settings,
                'propose_referrer': propose_referrer}[name]
     return handler(belt, **args)

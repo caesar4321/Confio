@@ -3316,7 +3316,7 @@ class GuideStepTests(TestCase):
         self.assertEqual(self._key(), 'opening')
         self.assertEqual(self._key(meta=self.CONVERSATION), 'meet')
         found = guide.STEPS['meet']
-        self.assertEqual([(c.label, c.kind) for c in found.chips], [('Elegir cómo te ves', 'pet'), ('Seguir así', 'skip')])
+        self.assertEqual([(c.label, c.kind) for c in found.chips], [('Empezar', 'skip')])
         # Someone with money already in the app meets it too.
         self.assertEqual(self._key(meta=self.CONVERSATION, funded=True), 'meet')
         # Shown today and left there: the next step is not held back, and tomorrow it asks again.
@@ -4206,7 +4206,7 @@ class HereTests(TestCase):
                          {'error': 'herramienta desconocida: act_here'})
         # A business has no invitations or @usuario of its own; its notifications and the pet are the person's.
         business = self._names(self._belt(account_type='business', business_id=1, is_business_owner=True))
-        self.assertEqual(here.TOOLS & business, {'notification_settings', 'customize_pet'})
+        self.assertEqual(here.TOOLS & business, {'notification_settings'})
         # While the team owns the thread nothing is proposed.
         waiting = self._belt()
         waiting.waiting_for_team = True
@@ -4296,21 +4296,10 @@ class HereTests(TestCase):
             self.assertNotIn('profile_name', here.forms_for(verified.viewer, verified))
             self.assertFalse(verified.call('ask_details', {'form': 'profile_name'}).get('ok'))
 
-    def test_the_pet_is_named_or_its_picker_opened_by_a_button(self):
-        from .models import AssistantProfile
-
-        belt = self._belt()
-        out = belt.call('customize_pet', {'name': None})
-        self.assertTrue(out['ok'])
-        self.assertFalse(belt.call('customize_pet', {'name': 'x' * 25})['ok'])
-        out = belt.call('customize_pet', {'name': '  Luna   Azul '})
-        self.assertIn('Todavía no cambió nada', out['nota'])
-        self.assertEqual(belt.result.actions, [
-            {'type': 'do', 'target': 'customize_pet', 'label': 'Elegir mi mascota'},
-            {'type': 'do', 'target': 'set_pet_name:Luna Azul', 'label': 'Llamarte Luna Azul'}])
-        self.assertEqual(AssistantProfile.objects.get(user=self.user).mascot_name, '')
-        AssistantProfile.objects.filter(user=self.user).update(mascot_name='Luna Azul')
-        self.assertIn('Ya te llamas', self._belt().call('customize_pet', {'name': 'Luna Azul'})['motivo'])
+    def test_fio_has_no_personalization_tool(self):
+        from . import here
+        self.assertNotIn('customize_pet', here.TOOLS)
+        self.assertNotIn('customize_pet', [tool['name'] for tool in here.specs(self._belt().viewer, self._belt())])
 
     def test_comunidad_switches_are_read_and_proposed_never_flipped(self):
         from django.utils import timezone

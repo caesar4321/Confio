@@ -338,23 +338,13 @@ const WORDS = {
   ],
 };
 
-it('meeting the assistant: choosing its look or keeping it both settle the step and bring the next one', async () => {
+it('shows only the continue action when a legacy server offers pet selection', async () => {
   mockGuide = MEET;
-  let tree = await mount();
-  expect(guide.guide?.chips.map((c) => c.kind)).toEqual(['pet', 'skip']);
-  mockGuide = WORDS;
-  await act(async () => { guide.press(MEET.chips[0] as any); });
-  expect(events()).toContain('meet:accepted:');   // no answer goes with it
-  expect(guide.guide?.step).toBe('opening_words');
-  await act(async () => tree.unmount());
-
-  mockRecord.mockClear();
-  mockGuide = MEET;
-  tree = await mount({ account: 'personal_1' });
+  const tree = await mount();
+  expect(guide.guide?.chips.map(c => c.kind)).toEqual(['skip']);
   mockGuide = WORDS;
   await act(async () => { guide.press(MEET.chips[1] as any); });
   expect(events()).toContain('meet:dismissed');
-  // Not left for the day: the question comes right after.
   expect(guide.guide?.step).toBe('opening_words');
   await act(async () => tree.unmount());
 });

@@ -41,11 +41,10 @@ describe('what the app accepts', () => {
     expect(resolveHere({ type: 'do', target: 'invite_whatsapp', label: '' })).toBeNull();
     expect(action('set_notifications:in_app=off')).toMatchObject({ arg: 'in_app=off' });
     // A name may carry spaces and a colon: everything after the first colon is the name.
-    expect(action('set_pet_name:Luna: la gata')).toMatchObject({ key: 'set_pet_name', arg: 'Luna: la gata' });
     expect(action('set_investor_profile:hidden')).toMatchObject({ arg: 'hidden' });
     expect(action('top_up:BOB=1500.50')).toMatchObject({ key: 'top_up', arg: 'BOB=1500.50' });
-    expect(Object.keys(HERE_CARDS).sort()).toEqual(['customize_pet', 'invite_whatsapp', 'set_investor_profile',
-      'set_messages', 'set_notifications', 'set_pet_name', 'set_referrer', 'set_username', 'share_username', 'top_up']);
+    expect(Object.keys(HERE_CARDS).sort()).toEqual(['invite_whatsapp', 'set_investor_profile',
+      'set_messages', 'set_notifications', 'set_referrer', 'set_username', 'share_username', 'top_up']);
   });
 });
 
@@ -91,16 +90,9 @@ describe('what the tap does', () => {
     expect(phoneAlerts.request).not.toHaveBeenCalled();
   });
 
-  it('the pet: its picker opens over the chat, and a name is saved and the conversation reads it again', async () => {
-    const openPetPicker = jest.fn();
-    const onPetChanged = jest.fn();
-    expect(await runHere(action('customize_pet'), { ...context, openPetPicker })).toBeNull();
-    expect(openPetPicker).toHaveBeenCalledTimes(1);
-    expect(mutate).not.toHaveBeenCalled();
-    mutate.mockResolvedValue({ data: { updateAssistantProfile: { success: true } } });
-    expect(await runHere(action('set_pet_name:Luna'), { ...context, onPetChanged })).toEqual({ done: 'Listo: ahora me llamo Luna' });
-    expect(mutate).toHaveBeenCalledWith({ mutation: 'updatePet', variables: { mascotName: 'Luna' } });
-    expect(onPetChanged).toHaveBeenCalledTimes(1);
+  it('ignores legacy customization actions', () => {
+    expect(action('customize_pet')).toBeFalsy();
+    expect(action('set_pet_name:Luna')).toBeFalsy();
   });
 
   it('a top-up opens Recargar with the amount and the currency it was written in, and creates nothing', async () => {

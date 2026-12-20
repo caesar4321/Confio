@@ -17,7 +17,8 @@ jest.mock('react-native-reanimated', () => {
   };
 });
 
-import AssistantMascot from '../AssistantMascot';
+import { AccessibilityInfo } from 'react-native';
+import AssistantMascot, { callMood } from '../AssistantMascot';
 
 const repsFor = async (props: React.ComponentProps<typeof AssistantMascot>) => {
   mockRepeat.mockClear();
@@ -31,16 +32,26 @@ const repsFor = async (props: React.ComponentProps<typeof AssistantMascot>) => {
 // An endless idle bob redrew the whole window every frame (240 fps, ~85%
 // CPU on Julian's phone) wherever the bubble showed. Calm moods must end.
 describe('AssistantMascot animation budget', () => {
-  it.each(['idle', 'happy'] as const)('%s never repeats forever (built-in and pet photo)', async (mood) => {
-    for (const props of [{ kind: 'DOG' as const }, { kind: 'CUSTOM' as const, imageUrl: 'https://x/pet.jpg' }]) {
-      const reps = await repsFor({ ...props, mood });
-      expect(reps.length).toBeGreaterThan(0);
-      expect(reps.every((r) => r > 0)).toBe(true);
-    }
+  beforeEach(() => { jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false); });
+  afterEach(() => { jest.restoreAllMocks(); });
+  it.each(['idle', 'happy', 'review', 'concerned'] as const)('%s comes to rest', async mood => {
+    const reps = await repsFor({ mood });
+    expect(reps.length).toBeGreaterThan(0);
+    expect(reps.every(r => r > 0)).toBe(true);
+  });
+  it('respects reduced motion and static message history', async () => {
+    expect(await repsFor({ mood: 'thinking', animated: false })).toEqual([]);
+    jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+    expect(await repsFor({ mood: 'working' })).toEqual([]);
+  });
+  it('follows the call, including microphone mute', () => {
+    expect(callMood('listening', true)).toBe('muted');
+    expect(callMood('speaking', true)).toBe('talking');
+    expect(callMood('connecting', false)).toBe('working');
   });
 
   it.each(['talking', 'listening', 'thinking'] as const)('%s keeps moving while it lasts', async (mood) => {
-    const reps = await repsFor({ kind: 'CUSTOM', imageUrl: 'https://x/pet.jpg', mood });
+    const reps = await repsFor({ mood });
     expect(reps).toContain(-1);
   });
 });

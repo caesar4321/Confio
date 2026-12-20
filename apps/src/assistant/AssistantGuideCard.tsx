@@ -158,14 +158,6 @@ export default function AssistantGuideCard() {
       refetch().catch(() => undefined);
     }
   }), [ready, onGuideRoute, refetch]);
-  // Only for the person's own pet and its color.
-  const { data: threadData } = useQuery(GET_ASSISTANT_THREAD, {
-    variables: { limit: 1, contextKey },
-    skip: !ready,
-    fetchPolicy: 'cache-first',
-    errorPolicy: 'ignore',
-  });
-  const profile = threadData?.assistantThread?.profile;
   const [recordEvent] = useMutation(RECORD_ASSISTANT_GUIDE_EVENT, { errorPolicy: 'ignore' });
   const [ask] = useMutation(ASK_ASSISTANT_IN_GUIDE);
   const apollo = useApolloClient();
@@ -568,7 +560,7 @@ export default function AssistantGuideCard() {
     : insets.bottom + GAP + (onTab ? TAB_BAR_HEIGHT + PAGAR_CLEARANCE : 0);
   const pet = (size: number, hidden = false) => (
     <View style={hidden ? styles.hidden : undefined}>
-      <AssistantMascot kind={profile?.mascot} imageUrl={profile?.customPetUrl} color={profile?.mascotColor}
+      <AssistantMascot
         size={size} mood={talking ? 'talking' : 'idle'} />
     </View>
   );
@@ -658,7 +650,6 @@ export default function AssistantGuideCard() {
       {opening ? (
         <GuideOpening
           guide={opening}
-          profile={profile}
           collapse={collapse}
           leaving={leaving}
           chips={chips}

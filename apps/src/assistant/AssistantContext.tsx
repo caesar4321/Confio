@@ -9,7 +9,6 @@ export type BoxChannel = 'ia' | 'julian' | 'confio' | 'mensajes';
 
 type OpenOptions = {
   prompt?: string;
-  picker?: boolean;
   // Show the server's one-time question ("¿Para qué te gustaría usar Confío?").
   probe?: boolean;
   plus?: boolean;
@@ -34,7 +33,6 @@ type AssistantState = {
   close: () => void;
   // One-shot requests the sheet consumes when it opens.
   consumePrompt: () => string | undefined;
-  consumePicker: () => boolean;
   consumeProbe: () => boolean;
   consumePlus: () => boolean;
   consumeCall: () => boolean;
@@ -154,11 +152,6 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
     consume('prompt');
     return value;
   }, [request, consume]);
-  const consumePicker = useCallback(() => {
-    const value = !!request.picker;
-    consume('picker');
-    return value;
-  }, [request, consume]);
   const consumeProbe = useCallback(() => {
     const value = !!request.probe;
     consume('probe');
@@ -197,12 +190,12 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo(
     () => ({
-      isOpen, route, open, close, consumePrompt, consumePicker, consumeProbe, consumePlus, consumeCall, consumeChannel,
+      isOpen, route, open, close, consumePrompt, consumeProbe, consumePlus, consumeCall, consumeChannel,
       consumeDmFolder, consumeVoiceNote, consumeVoiceNoteData, available, setAvailable, aiEnabled, setAiEnabled, plan, setPlan, inCall, setInCall,
       bubbleAnchor, setBubbleAnchor, micBusy, setMicBusy, openSeq, navNote, showNavNote, boxShown, setBoxShown,
       guideShown, setGuideShown, homeActive, setHomeActive, homeSeq, menuOpen, setMenuOpen,
     }),
-    [isOpen, route, open, close, consumePrompt, consumePicker, consumeProbe, consumePlus, consumeCall, consumeChannel,
+    [isOpen, route, open, close, consumePrompt, consumeProbe, consumePlus, consumeCall, consumeChannel,
       consumeDmFolder, consumeVoiceNote, consumeVoiceNoteData, available,
       aiEnabled, plan, inCall, bubbleAnchor, micBusy, openSeq, navNote, showNavNote, boxShown, guideShown,
       homeActive, setHomeActive, homeSeq, menuOpen],

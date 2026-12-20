@@ -12,13 +12,12 @@ import { navigationRef } from '../navigation/RootNavigation';
 const EMERALD = '#047857';
 
 const PERKS: { icon: string; title: string; body: string }[] = [
-  { icon: 'phone-call', title: 'Habla con Confio Assistant', body: 'Conversación por voz en tiempo real, como una llamada.' },
+  { icon: 'phone-call', title: 'Habla con Fío', body: 'Conversación por voz en tiempo real, como una llamada.' },
   { icon: 'bar-chart-2', title: 'Más análisis', body: 'Análisis de tus movimientos y muchos más mensajes al día.' },
 ];
 
 type Props = {
   plan: AssistantPlan | null;
-  profile: { mascot?: string; mascotColor?: string; customPetUrl?: string | null } | null;
   onPlan: (plan: AssistantPlan) => void;
   onClose: () => void;
   // Close the whole Confio Assistant box (before navigating elsewhere).
@@ -36,7 +35,7 @@ function formatDate(iso?: string | null) {
   }
 }
 
-export default function AssistantPlusPanel({ plan, profile, onClose, onLeave }: Props) {
+export default function AssistantPlusPanel({ plan, onClose, onLeave }: Props) {
   const openLegal = (docType: 'terms' | 'privacy') => {
     onLeave();
     setTimeout(() => (navigationRef as any).navigate('Main', { screen: 'LegalDocument', params: { docType } }), 250);
@@ -45,7 +44,7 @@ export default function AssistantPlusPanel({ plan, profile, onClose, onLeave }: 
   return (
     <ScrollView contentContainerStyle={styles.content}>
       <View style={styles.hero}>
-        <AssistantMascot kind={profile?.mascot} imageUrl={profile?.customPetUrl} color={profile?.mascotColor} size={84} mood="happy" />
+        <AssistantMascot size={84} mood="happy" />
         <Text style={styles.title}>Confio Assistant+</Text>
         {plan?.isPlus ? (
           <Text style={styles.subtitle}>

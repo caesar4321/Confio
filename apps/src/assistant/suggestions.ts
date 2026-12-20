@@ -68,7 +68,7 @@ const HINTS: Record<string, ScreenHint[]> = {
     { hint: '¿Comparo este mes con el anterior?', prompt: 'Compara este mes con el anterior' },
   ],
   Profile: [
-    { hint: 'Personaliza a tu asistente: descríbelo o usa una foto de tu mascota.', prompt: '' },
+    { hint: '¿Cómo comparto mi @usuario?', prompt: '¿Cómo comparto mi @usuario?' },
   ],
   Financieras: [
     { hint: '¿Cómo cambio dólares por efectivo?', prompt: '¿Cómo cambio mis dólares por efectivo?' },

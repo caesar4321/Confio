@@ -1,3 +1,5 @@
+jest.mock('../FioScene', () => 'FioScene');
+jest.mock('../AssistantMascot', () => 'AssistantMascot');
 // The payment card in the conversation and the sheet where it is approved.
 import React from 'react';
 import { Text as RNText } from 'react-native';

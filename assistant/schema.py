@@ -317,7 +317,7 @@ def message_payload(message):
     if message.sender_type == 'USER':
         role, name = 'user', 'Tú'
     elif message.sender_type == 'AGENT' and metadata.get('ai'):
-        role, name = 'assistant', 'Confio Assistant'
+        role, name = 'assistant', 'Fío'
     elif message.sender_type == 'AGENT':
         role = 'team'
         staff = message.sender_user
@@ -341,16 +341,11 @@ def message_payload(message):
 
 
 def profile_payload(profile):
-    left, period = pets.creations_left(profile.user)
+    # Keep legacy fields readable without exposing a previously selected photo.
     return AssistantProfileType(
-        custom_pet_id=str(profile.custom_pet_id) if profile.custom_pet_id else None,
-        custom_pet_url=pets.pet_url(profile.custom_pet) if profile.mascot == Mascot.CUSTOM else None,
-        pet_creations_left=left,
-        pet_creations_period=period,
-
-        mascot=profile.mascot,
-        mascot_name=profile.mascot_name,
-        mascot_color=profile.mascot_color,
+        custom_pet_id=None, custom_pet_url=None,
+        pet_creations_left=0, pet_creations_period='week',
+        mascot='DOG', mascot_name='Fío', mascot_color='#E99949',
         bubble_hidden=profile.bubble_hidden,
         bubble_side=profile.bubble_side,
         bubble_height=profile.bubble_height,
@@ -479,6 +474,25 @@ RULE_PROPOSAL_TTL_DAYS = 7
 
 
 class Query(graphene.ObjectType):
+    fio_activity = graphene.String(searching=graphene.Boolean(), last_id=graphene.ID())
+
+    @login_required
+    def resolve_fio_activity(self, info, searching=False, last_id=None):
+        from . import fio_activity
+        user, account, business, _ = get_context_models(info)
+        if business or not account or account.account_type != 'personal' or not conf.get('CONFIO_ASSISTANT_ENABLED'):
+            return None
+        if searching:
+            return 'search' if fio_activity.has_search(user.pk) else None
+        if last_id:
+            conversation = get_or_create_support_conversation(user, account, business)
+            latest = conversation.messages.order_by('-pk').first()
+            if latest and str(latest.pk) == str(last_id):
+                cue = fio_activity.notice_pose(latest)
+                if cue:
+                    return cue
+        return 'negotiate' if fio_activity.negotiating(user) else None
+
     # Own field (isolated from the thread query): only builds that open the
     # proposal chip ask for it.
     assistant_rule_proposal = graphene.Field(
@@ -786,19 +800,8 @@ class UpdateAssistantProfile(graphene.Mutation):
                bubble_side=None, bubble_height=None, wake_word_enabled=None):
         profile = service.profile_for(info.context.user)
         fields = []
-        if mascot is not None:
-            if mascot not in Mascot.values or mascot == Mascot.CUSTOM:
-                raise GraphQLError('Personaje no válido')
-            profile.mascot = mascot
-            fields.append('mascot')
-        if mascot_name is not None:
-            profile.mascot_name = ' '.join(mascot_name.split())[:24]
-            fields.append('mascot_name')
-        if mascot_color is not None:
-            if mascot_color and not HEX_COLOR.match(mascot_color):
-                raise GraphQLError('Color no válido')
-            profile.mascot_color = mascot_color
-            fields.append('mascot_color')
+        if any(x is not None for x in (mascot, mascot_name, mascot_color)):
+            raise GraphQLError('Fío es el asistente de Confío. Su nombre y aspecto son fijos.')
         if bubble_hidden is not None:
             profile.bubble_hidden = bool(bubble_hidden)
             fields.append('bubble_hidden')
@@ -968,12 +971,7 @@ class CreateAssistantPet(graphene.Mutation):
     @classmethod
     @login_required
     def mutate(cls, root, info, idea=None, photo_base64=None, photo_mime_type=None):
-        user = info.context.user
-        try:
-            pet = pets.create_pet(user, idea=idea or '', photo_base64=photo_base64, photo_mime=photo_mime_type)
-        except pets.PetError as exc:
-            return cls(success=False, error=str(exc), creations_left=pets.creations_left(user)[0])
-        return cls(success=True, pet=pet_payload(pet), creations_left=pets.creations_left(user)[0])
+        return cls(success=False, error='Fío es el asistente de Confío.', creations_left=0)
 
 
 class UseAssistantPet(graphene.Mutation):
@@ -989,11 +987,7 @@ class UseAssistantPet(graphene.Mutation):
     @classmethod
     @login_required
     def mutate(cls, root, info, pet_id=None):
-        try:
-            profile = pets.use_pet(info.context.user, int(pet_id) if pet_id else None)
-        except (pets.PetError, ValueError) as exc:
-            return cls(success=False, error=str(exc))
-        return cls(success=True, profile=profile_payload(profile))
+        return cls(success=False, error='Fío es el asistente de Confío.')
 
 
 class DeleteAssistantPet(graphene.Mutation):

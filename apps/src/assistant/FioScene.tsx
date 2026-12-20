@@ -1,0 +1,63 @@
+import React, { useEffect, useState } from 'react';
+import { AccessibilityInfo, AppState, Image, View, useWindowDimensions } from 'react-native';
+import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+
+// 4 columns × 3 rows. Only short, bounded runs, even on long-lived tabs.
+const clips = {
+  welcome: [require('./fio/body/welcome.png'), 520, 3],
+  brief: [require('./fio/body/brief.png'), 1300, 2],
+  listen: [require('./fio/body/listen.png'), 1040, 6],
+  search: [require('./fio/body/search.png'), 930, 4],
+  negotiate: [require('./fio/body/negotiate.png'), 1250, 4],
+  deal: [require('./fio/body/deal.png'), 840, 3],
+  wait: [require('./fio/body/wait.png'), 1750, 2],
+  paid: [require('./fio/body/paid.png'), 760, 2],
+  alert: [require('./fio/body/alert.png'), 1100, 2],
+  failed: [require('./fio/body/failed.png'), 1600, 1],
+  sleep: [require('./fio/body/sleep.png'), 2400, 2],
+} as const;
+export type Scene = keyof typeof clips;
+
+export default function FioScene({ scene, size = 72, active = true }: {
+  scene: Scene; size?: number; active?: boolean;
+}) {
+  const [source, duration, cycles] = clips[scene];
+  const [motion, setMotion] = useState(false);
+  const [front, setFront] = useState(AppState.currentState !== 'background');
+  const { width } = useWindowDimensions();
+  const position = useSharedValue(0);
+  const entry = useSharedValue(0);
+  useEffect(() => {
+    let pending = true;
+    const app = AppState.addEventListener('change', s => setFront(s === 'active'));
+    const pref = AccessibilityInfo.addEventListener('reduceMotionChanged', reduced => {
+      pending = false;
+      setMotion(!reduced);
+    });
+    AccessibilityInfo.isReduceMotionEnabled().then(r => { if (pending) setMotion(!r); }).catch(() => {});
+    return () => { pending = false; app.remove(); pref.remove(); };
+  }, []);
+  useEffect(() => {
+    position.value = 0;
+    entry.value = 0;
+    if (!motion || !active || !front) return;
+    if (scene === 'welcome') {
+      entry.value = -width;
+      entry.value = withTiming(0, {duration: 840, easing: Easing.out(Easing.quad)});
+    }
+    position.value = withRepeat(withTiming(12, {duration, easing: Easing.linear}), cycles);
+    return () => { cancelAnimation(position); cancelAnimation(entry); };
+  }, [active, motion, front, scene, duration, cycles, width, position, entry]);
+  const slide = useAnimatedStyle(() => ({transform: [{translateX: entry.value}]}));
+  const frame = useAnimatedStyle(() => {
+    const n = Math.floor(position.value) % 12;
+    return {transform: [{translateX: -(n % 4) * size}, {translateY: -Math.floor(n / 4) * size}]};
+  });
+  return <Animated.View testID={'fio-' + scene} pointerEvents="none"
+    style={[{width: size, height: size, direction: 'ltr', overflow: 'hidden'}, slide]}>
+    <Animated.View style={[{width: size * 4, height: size * 3}, frame]}>
+      <Image key={scene} accessible={false} fadeDuration={0} source={source} resizeMode="stretch"
+        style={{width: size * 4, height: size * 3}} />
+    </Animated.View>
+  </Animated.View>;
+}

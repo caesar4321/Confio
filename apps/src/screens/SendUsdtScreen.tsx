@@ -1,3 +1,4 @@
+import FioScene from '../assistant/FioScene';
 // Enviar por BNB Smart Chain — THE address-send screen for every BSC token
 // (route param `token`), in the SendWithAddress house grammar (compact
 // instrument header, balance card, amount + currency badge, quick amounts,
@@ -442,9 +443,9 @@ export const SendUsdtScreen = () => {
                 <Text style={styles.addressValidText}>Dirección válida</Text>
               </View>
             ) : wrongChainMessage ? (
-              <Text style={[styles.addressHelp, styles.addressWrongChain]}>
+              <><FioScene scene="alert" size={56} /><Text style={[styles.addressHelp, styles.addressWrongChain]}>
                 {wrongChainMessage}
-              </Text>
+              </Text></>
             ) : (
               <Text style={styles.addressHelp}>
                 {destination.length}/42 caracteres · empieza con 0x

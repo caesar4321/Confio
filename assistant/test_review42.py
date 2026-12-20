@@ -163,12 +163,11 @@ class PetButtonPromiseTests(SimpleTestCase):
             _keep_button_promise(belt, result)
         return result
 
-    def test_the_promised_selector_is_made(self):
+    def test_obsolete_selector_cannot_be_revived(self):
         said = ('Y claro, puedes cambiarme el nombre (y hasta el personaje o el color si quieres). Toca el botón de '
                 'abajo para elegir cómo quieres llamarme.')
         result = self.run_guard(said)
-        self.assertEqual(result.actions, [{'type': 'do', 'target': 'customize_pet', 'label': 'Elegir mi mascota'}])
-        self.assertEqual(result.tools[-1]['name'], 'customize_pet:auto')
+        self.assertEqual(result.actions, [])
         self.assertEqual(result.reply, said)
 
     def test_left_alone(self):

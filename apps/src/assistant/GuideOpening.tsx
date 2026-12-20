@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '../components/common/AppText';
 import { colors } from '../config/theme';
 import AssistantMascot from './AssistantMascot';
-import type { AssistantGuide, AssistantGuideChip, AssistantProfile } from './api';
+import type { AssistantGuide, AssistantGuideChip } from './api';
 
 const PET_SIZE = 120;
 const TALK_MS = 2500;
@@ -17,7 +17,6 @@ const APPEAR_MS = 260;
 
 type Props = {
   guide: AssistantGuide;
-  profile?: AssistantProfile | null;
   // 0 full screen, 1 the pet has landed where the speech bubble's pet sits.
   collapse: Animated.Value;
   landing: { x: number; y: number; size: number };
@@ -26,7 +25,7 @@ type Props = {
   onChip: (chip: AssistantGuideChip) => void;
 };
 
-export default function GuideOpening({ guide, profile, collapse, landing, leaving, chips, onChip }: Props) {
+export default function GuideOpening({ guide, collapse, landing, leaving, chips, onChip }: Props) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const appear = useRef(new Animated.Value(0)).current;
@@ -101,7 +100,7 @@ export default function GuideOpening({ guide, profile, collapse, landing, leavin
           ],
         }]}
       >
-        <AssistantMascot kind={profile?.mascot} imageUrl={profile?.customPetUrl} color={profile?.mascotColor}
+        <AssistantMascot
           size={PET_SIZE} mood={talking ? 'talking' : 'idle'} />
       </Animated.View>
     </View>

@@ -1,3 +1,4 @@
+import FioScene from '../assistant/FioScene';
 import React, { useState, useEffect } from 'react';
 import { View, TouchableOpacity, StyleSheet, Platform, ScrollView, Image, Modal, ActivityIndicator, Alert } from 'react-native';
 import { Text, TextInput } from '../components/common/AppText';
@@ -639,6 +640,7 @@ export const SendToFriendScreen = () => {
 
           {resolution?.kind === 'CLAIMED' && resolution.user ? (
             <View style={styles.claimedCard}>
+              <FioScene scene="wait" size={68} />
               <Text style={styles.claimedText}>
                 {routeFriend.name} abrió tu link como {resolution.user.displayName} (@{resolution.user.username}).
                 ¿Es esta persona?
@@ -687,6 +689,7 @@ export const SendToFriendScreen = () => {
             style={{ backgroundColor: config.color }}
           />
 
+          {showError && <FioScene scene="failed" size={56} />}
           {showError && (
             <InlineBanner
               message={errorMessage}

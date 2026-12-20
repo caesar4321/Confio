@@ -121,8 +121,7 @@ PORTUGUESE = {
     '¿Cómo me pueden pagar desde otro país?': 'Como podem me pagar de outro país?',
     '¿Comparo este mes con el anterior?': 'Comparo este mês com o anterior?',
     'Compara este mes con el anterior': 'Compare este mês com o anterior',
-    'Personaliza a tu asistente: descríbelo o usa una foto de tu mascota.':
-        'Personalize seu assistente: descreva-o ou use uma foto do seu pet.',
+    '¿Cómo comparto mi @usuario?': 'Como compartilho meu @usuário?',
     '¿Cómo cambio dólares por efectivo?': 'Como troco dólares por dinheiro em espécie?',
     '¿Cómo cambio mis dólares por efectivo?': 'Como troco meus dólares por dinheiro em espécie?',
     '¿A cuánto está el dólar hoy?': 'Quanto está o dólar hoje?',
@@ -241,8 +240,7 @@ SCREEN_HINTS = {
              _s('send.withdraw', '¿Cómo retiro a mi cuenta bancaria?')],
     'Receive': [_s('receive.abroad', '¿Cómo te pagan desde otro país?', '¿Cómo me pueden pagar desde otro país?')],
     'AccountDetail': [_s('account.compare', '¿Comparo este mes con el anterior?', 'Compara este mes con el anterior')],
-    'Profile': [_s('profile.pet', 'Personaliza a tu asistente: descríbelo o usa una foto de tu mascota.', '',
-                   kind='picker')],
+    'Profile': [_s('profile.share', '¿Cómo comparto mi @usuario?', '¿Cómo comparto mi @usuario?')],
     'Financieras': [_s('cash.exchange', '¿Cómo cambio dólares por efectivo?', '¿Cómo cambio mis dólares por efectivo?')],
 }
 

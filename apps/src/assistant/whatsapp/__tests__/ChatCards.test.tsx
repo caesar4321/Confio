@@ -1,3 +1,4 @@
+jest.mock('../../AssistantMascot', () => 'AssistantMascot');
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 

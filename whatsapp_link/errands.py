@@ -1122,6 +1122,9 @@ def step(errand_id, phone, nudge=False):
             # (founder 12-11: a "lo consulto y les aviso" read as an odd reply). What she decides goes next.
             body = ''
             target['state'] = state
+            if state == OFFER and not case and summary and not nudge:
+                from assistant.fio_activity import explicit_discount
+                target['fio_discount'] = explicit_discount(lines)
         if body and left > 0:
             try:
                 service._claim(link.user, 'send', conf.get('WHATSAPP_LINK_SENDS_PER_DAY'))
@@ -1332,7 +1335,9 @@ def _tell(errand_id):
     lines += ['', words['choose'] if any(t.get('summary') for t in targets) else words['none']]
     try:
         posted = chat._post(errand.link.user, '\n'.join(lines), f'whatsapp-errand:{errand.pk}',
-                            extra={'web_numbers': [t['phone'] for t in targets if t.get('phone')]})
+                            extra={'web_numbers': [t['phone'] for t in targets if t.get('phone')],
+                                   'fio_discount': any(t.get('state') == OFFER and t.get('fio_discount') is True
+                                                       for t in targets)})
     except Exception as exc:  # noqa: BLE001 - by type: a summary quotes businesses
         logger.warning('WhatsApp errand %s summary not posted: %s', errand.pk, type(exc).__name__)
         return

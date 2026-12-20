@@ -1,3 +1,4 @@
+import FioScene from './FioScene';
 // The floating entry to Confio Assistant and the message box, on every screen.
 // It indicates (unread badge, live call), suggests (one hint per screen,
 // sparingly) and opens the chat. Drag it to either edge if it covers
@@ -6,7 +7,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
-  Image,
   Keyboard,
   NativeModules,
   PanResponder,
@@ -23,7 +23,8 @@ import { GET_DIRECT_UNREAD_SUMMARY, GET_MESSAGE_INBOX_UNREAD_COUNT } from '../ap
 import { useAccount } from '../contexts/AccountContext';
 import { useAuth } from '../contexts/AuthContext';
 import { GET_ASSISTANT_THREAD, UPDATE_ASSISTANT_PROFILE, GET_ASSISTANT_SUGGESTIONS, type AssistantSuggestion } from './api';
-import AssistantMascot from './AssistantMascot';
+import { useCall } from './callStore';
+import AssistantMascot, { callMood } from './AssistantMascot';
 import { useAssistant } from './AssistantContext';
 import { DOCK_ROUTES, HIDDEN_ROUTES, TAB_ROUTES, hintFor, type ScreenHint } from './suggestions';
 import { MAX_VOICE_NOTE_MS, cancelVoiceNote, isVoiceNoteAvailable, startVoiceNote, stopVoiceNote } from './voiceNote';
@@ -45,8 +46,6 @@ const MAX_HINTS_PER_SESSION = 4;
 type Hint = ScreenHint & { kind: 'screen' | 'unread' | 'note' | 'probe' };
 // What the chat said when it moved the app ("Abrí Recargar: …").
 const NOTE_VISIBLE_MS = 10_000;
-// Longest the bubble waits for a custom pet photo before appearing anyway.
-const PHOTO_WAIT_MS = 2500;
 const NOTE_MAX_CHARS = 180;
 
 export default function AssistantBubble() {
@@ -62,6 +61,7 @@ export default function AssistantBubble() {
   const [side, setSide] = useState<'left' | 'right'>('right');
   const [heightFraction, setHeightFraction] = useState(0);
   const [dragging, setDragging] = useState(false);
+  const call = useCall();
   const [talking, setTalking] = useState(false);
   const seenHints = useRef(new Set<string>());
   const lastHintAt = useRef(0);
@@ -90,7 +90,7 @@ export default function AssistantBubble() {
     errorPolicy: 'ignore',
     skip: !enabled,
   });
-  // Profile only (mascot, color, position). Fails quietly on servers without Confio Assistant.
+  // Profile only (position). Fails quietly on servers without Confio Assistant.
   const { data: threadData, loading: threadLoading } = useQuery(GET_ASSISTANT_THREAD, {
     variables: { limit: 1, contextKey },
     fetchPolicy: 'cache-and-network',
@@ -108,34 +108,10 @@ export default function AssistantBubble() {
   serverHintsRef.current = suggestionData?.assistantSuggestions?.hints ?? null;
   const [saveProfile] = useMutation(UPDATE_ASSISTANT_PROFILE);
   const profile = threadData?.assistantThread?.profile;
-  // Appear only once we know what to show and where: before the profile
-  // arrives the bubble would be the generic icon at the default spot, then
-  // jump to the user's pet and saved position. A custom pet's photo is
-  // fetched first (at most PHOTO_WAIT_MS) so it never shows an empty circle.
   const settled = !!threadData || !threadLoading;
-  const petUrl = profile?.mascot === 'CUSTOM' ? profile?.customPetUrl : null;
-  const [photoReady, setPhotoReady] = useState(false);
-  useEffect(() => {
-    if (!petUrl || photoReady) {
-      return undefined;
-    }
-    let done = false;
-    const finish = () => {
-      if (!done) {
-        done = true;
-        setPhotoReady(true);
-      }
-    };
-    const timer = setTimeout(finish, PHOTO_WAIT_MS);
-    Image.prefetch(petUrl).then(finish, finish);
-    return () => {
-      done = true;
-      clearTimeout(timer);
-    };
-  }, [petUrl, photoReady]);
   // The saved side/height land one render after the profile (an effect).
   const [positionApplied, setPositionApplied] = useState(false);
-  const ready = settled && (!profile || positionApplied) && (!petUrl || photoReady);
+  const ready = settled && (!profile || positionApplied);
   // The support chat exists (server knows it) / is answered by Confio Assistant.
   const chatAvailable = !!threadData?.assistantThread;
   const iaAvailable = !!threadData?.assistantThread?.enabled;
@@ -378,11 +354,11 @@ export default function AssistantBubble() {
           prompt: '',
         };
       } else if (iaAvailable) {
-        const fromServer = serverHintsRef.current?.find((h) => !seenHints.current.has(h.text));
+        const fromServer = serverHintsRef.current?.find((h) => h.kind !== 'picker' && !seenHints.current.has(h.text));
         if (fromServer) {
           next = fromServer.kind === 'probe'
             ? { kind: 'probe', hint: fromServer.text, prompt: '' }
-            : { kind: 'screen', hint: fromServer.text, prompt: fromServer.kind === 'picker' ? '' : fromServer.prompt };
+            : { kind: 'screen', hint: fromServer.text, prompt: fromServer.prompt };
         } else {
           const screenHint = hintFor(route, seenHints.current);
           next = screenHint ? { ...screenHint, kind: 'screen' } : null;
@@ -431,7 +407,7 @@ export default function AssistantBubble() {
     } else if (current.prompt) {
       open({ prompt: current.prompt });
     } else {
-      open({ picker: true });
+      open();
     }
   };
 
@@ -479,17 +455,16 @@ export default function AssistantBubble() {
           delayLongPress={HOLD_TO_TALK_MS}
           style={[styles.button, inCall && styles.buttonInCall, talking && styles.buttonTalking]}
           accessibilityRole="button"
-          accessibilityLabel={unread > 0 ? `Confio Assistant y mensajes, ${unread} sin leer` : 'Confio Assistant y mensajes'}
+          accessibilityLabel={unread > 0 ? `Fío y mensajes, ${unread} sin leer` : 'Fío y mensajes'}
           accessibilityHint="Mantén presionado para hablar. Arrastra para moverlo."
         >
-          {iaAvailable ? (
-            <AssistantMascot
-              kind={profile?.mascot}
-              imageUrl={profile?.customPetUrl}
-              color={profile?.mascotColor}
-              size={50}
-              mood={talking ? 'listening' : inCall ? 'talking' : hint ? 'happy' : 'idle'}
-            />
+          {iaAvailable && (talking || inCall || !route || ![
+            'PaymentConfirmation', 'PaymentSuccess', 'TransactionSuccess', 'LocalTransferStatus',
+            'SendToFriend', 'SendWithAddress', 'SendUsdt',
+          ].includes(route)) ? (
+            talking ? <FioScene scene="listen" size={50} />
+              : !inCall && !hint && docked ? <FioScene scene="sleep" size={50} />
+              : <AssistantMascot size={50} mood={inCall ? callMood(call.state, call.muted) : hint ? 'happy' : 'idle'} />
           ) : (
             <Icon name="message-circle" size={28} color="#047857" />
           )}

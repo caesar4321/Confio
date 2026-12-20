@@ -2877,6 +2877,9 @@ class Toolbelt:
             return {'ok': False, '_denied': True, 'motivo': 'Tres búsquedas en tus chats por mensaje.'}
         from whatsapp_link import assistant_tool as whatsapp_tool
         answer = whatsapp_tool.history_call(self.viewer, chat_name=chat, words=words, days=days)
+        if answer.get('ok') or answer.get('mensajes'):
+            from .fio_activity import search_seen
+            search_seen(self.viewer.user.pk)
         if answer.get('mensajes'):
             self.saw_whatsapp = True
             # The reply may quote them: it is tagged to go with that link (assistant.service).
@@ -3950,12 +3953,6 @@ _SHARE_WORDS = (
 )
 
 
-# The selector button of customize_pet: a new name, character or color for the assistant itself.
-_PET_PROMISE = re.compile(r'(?i)\b(?:llamarme|que\s+me\s+llame|cambiarme\s+(?:el\s+)?nombre|'
-                          r'ponerme\s+(?:otro\s+|un\s+)?nombre|mi\s+nombre|mi\s+personaje|mi\s+mascota|'
-                          r'tu\s+mascota)\b')
-
-
 def _keep_button_promise(belt, result):
     """A reply that promises a share button the turn never made ("toca el botón
     de abajo para abrir WhatsApp", Pedro 2026-11-28): code makes the one button
@@ -3977,18 +3974,11 @@ def _keep_button_promise(belt, result):
         return
     said = ' '.join(promised)
     keys = [key for key, says in _SHARE_WORDS if says(said)]
-    pet = not keys and _PET_PROMISE.search(said) and not re.search(r'(?i)\busuario\b', said)
-    if len(keys) != 1 and not pet:
+    if len(keys) != 1:
         return
     try:
         offered = {spec.get('name') for spec in here.specs(belt.viewer, belt)}
     except Exception:  # noqa: BLE001 - no button, never a failed turn
-        return
-    if pet:
-        # "Toca el botón de abajo para elegir cómo quieres llamarme" with no button (Guillermo, 2026-12-12).
-        if 'customize_pet' in offered:
-            result.actions.append({'type': 'do', 'target': 'customize_pet', 'label': here.PET_BUTTON_LABEL})
-            result.tools.append({'name': 'customize_pet:auto', 'ok': True, 'args': {'name': None}})
         return
     if 'act_here' not in offered:
         return

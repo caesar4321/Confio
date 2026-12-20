@@ -7,7 +7,6 @@
 import type { ApolloClient } from '@apollo/client';
 import { UPDATE_USERNAME } from '../apollo/queries';
 import { SET_COMMUNITY_PORTFOLIO_HIDDEN_WITH_ERROR, SET_DIRECT_MESSAGES_ENABLED, SET_REFERRER } from '../apollo/mutations';
-import { UPDATE_ASSISTANT_PROFILE } from './api';
 import { UPDATE_NOTIFICATION_PREFERENCES } from '../graphql/mutations/notifications';
 import { GET_NOTIFICATION_PREFERENCES } from '../graphql/queries/notifications';
 import { shareOwnUsername, shareReferralOnWhatsApp } from '../services/referralShare';
@@ -15,16 +14,13 @@ import { shareOwnUsername, shareReferralOnWhatsApp } from '../services/referralS
 export type HereAction = { key: string; arg?: string; label: string };
 
 // `changes`: tapping it changes something of the person's (the card then
-// says so); the others open WhatsApp, the share sheet or the pet's picker
+// says so); the others open WhatsApp, the share sheet
 // and change nothing by themselves.
 export const HERE_CARDS: Record<string, { icon: string; hint: string; changes?: boolean }> = {
   invite_whatsapp: { icon: 'whatsapp', hint: 'Tu enlace y tu código, listos' },
   share_username: { icon: 'share-2', hint: 'Para que te envíen dinero' },
   set_username: { icon: 'at-sign', hint: 'También cambia tu código', changes: true },
   set_notifications: { icon: 'bell', hint: 'Se cambia al tocar', changes: true },
-  // Opens the pet's picker over the chat: character, color, name, or one of their own.
-  customize_pet: { icon: 'smile', hint: 'Personaje, color y nombre' },
-  set_pet_name: { icon: 'edit-3', hint: 'Se cambia al tocar', changes: true },
   set_messages: { icon: 'message-circle', hint: 'Se cambia al tocar', changes: true },
   set_investor_profile: { icon: 'eye', hint: 'Se cambia al tocar', changes: true },
   set_referrer: { icon: 'user-plus', hint: 'Se registra una sola vez', changes: true },
@@ -32,7 +28,6 @@ export const HERE_CARDS: Record<string, { icon: string; hint: string; changes?: 
   top_up: { icon: 'arrow-down-circle', hint: 'Con el monto ya escrito' },
 };
 const TOP_UP = /^([A-Z]{3})=(\d{1,9}(?:\.\d{1,2})?)$/;
-export const PET_NAME_MAX = 24;
 
 const NOTIFICATION_VARIABLES: Record<string, string> = {
   all: 'pushEnabled',
@@ -43,7 +38,7 @@ const NOTIFICATION_VARIABLES: Record<string, string> = {
   in_app: 'inAppEnabled',
 };
 // Keys that take no argument, and the ones whose argument is one of a few words.
-const BARE = new Set(['invite_whatsapp', 'share_username', 'customize_pet']);
+const BARE = new Set(['invite_whatsapp', 'share_username']);
 const WORDS: Record<string, string[]> = {
   set_messages: ['on', 'off'],
   set_investor_profile: ['public', 'hidden'],
@@ -75,9 +70,6 @@ export function resolveHere(a: { type: string; target?: string | null; label?: s
   if (key === 'set_referrer' && !(arg && USERNAME.test(arg))) {
     return null;
   }
-  if (key === 'set_pet_name' && !(arg && arg.trim() === arg && arg.length <= PET_NAME_MAX)) {
-    return null;
-  }
   if (WORDS[key] && !(arg && WORDS[key].includes(arg))) {
     return null;
   }
@@ -95,10 +87,6 @@ export type HereContext = {
   client: Pick<ApolloClient<unknown>, 'mutate'>;
   /** After a change to the profile, so the rest of the app shows it. */
   refreshProfile?: () => Promise<void>;
-  /** Opens the pet's picker over the conversation. */
-  openPetPicker?: () => void;
-  /** The pet changed: the conversation reads it again. */
-  onPetChanged?: () => void;
   /** The phone's own permission for alerts: a switch turned on in Confío
    * shows nothing while the phone blocks them. */
   phoneAlerts?: { enabled: () => Promise<boolean>; request: () => Promise<boolean> };
@@ -116,10 +104,6 @@ export async function runHere(action: HereAction, context: HereContext): Promise
   if (action.key === 'share_username') {
     return (await shareOwnUsername(context.username)) ? null : { error: 'Primero crea tu @usuario.' };
   }
-  if (action.key === 'customize_pet') {
-    context.openPetPicker?.();
-    return null;
-  }
   if (action.key === 'top_up') {
     const [, currency, amount] = TOP_UP.exec(action.arg || '') || [];
     // The screen fills it in only if it is in this currency (TopUpScreen).
@@ -127,14 +111,6 @@ export async function runHere(action: HereAction, context: HereContext): Promise
     return null;
   }
   try {
-    if (action.key === 'set_pet_name') {
-      const { data } = await context.client.mutate({ mutation: UPDATE_ASSISTANT_PROFILE, variables: { mascotName: action.arg } });
-      if (!(data as any)?.updateAssistantProfile?.success) {
-        return { error: 'No se pudo cambiar. Inténtalo de nuevo.' };
-      }
-      context.onPetChanged?.();
-      return { done: `Listo: ahora me llamo ${action.arg}` };
-    }
     if (action.key === 'set_messages') {
       const on = action.arg === 'on';
       const { data } = await context.client.mutate({ mutation: SET_DIRECT_MESSAGES_ENABLED, variables: { enabled: on } });

@@ -1,3 +1,5 @@
+import { confirmedPose } from '../assistant/fioSignals';
+import FioScene from '../assistant/FioScene';
 import { transactionReceiptRoute } from '../utils/transactionRoutes';
 import React, { useState, useEffect, useRef } from 'react';
 import { View, StyleSheet, Platform, ScrollView, TouchableOpacity, Alert, Linking, Share, Modal, Vibration } from 'react-native';
@@ -389,9 +391,11 @@ export const TransactionSuccessScreen = () => {
       ? transactionData.merchant
       : transactionData.sender;
 
+  const settlementPose = confirmedPose(settledStatus);
   return (
     <>
       <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {settlementPose ? <View style={{alignItems: 'center'}}><FioScene scene={settlementPose} size={84} /></View> : null}
         {/* ViewShot captures hero + receipt card for the screenshot share */}
         <ViewShot ref={viewShotRef} options={{ format: 'jpg', quality: 0.9 }}>
           <View style={{ backgroundColor: colors.background }}>

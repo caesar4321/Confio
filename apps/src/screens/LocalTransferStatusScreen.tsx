@@ -1,3 +1,4 @@
+import FioScene from '../assistant/FioScene';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -222,7 +223,8 @@ function JourneyDetail({ journeyId }: { journeyId: string }) {
                 accentBackground={colors.primaryLight} titleColor={colors.dark} />
               {journey.stage === 'needs_review' || journey.stage === 'failed' || journey.stage === 'refunded' ? (
                 <View style={styles.warningCard}>
-                  <Icon name="alert-triangle" size={18} color={colors.warning.icon} />
+                  {journey.stage === 'refunded' ? <Icon name="alert-triangle" size={18} color={colors.warning.icon} />
+                    : <FioScene scene={journey.stage === 'needs_review' ? 'alert' : 'failed'} size={56} />}
                   <View style={{ flex: 1 }}>
                     <Text style={styles.warningTitle}>
                       {journey.stage === 'refunded' ? 'Fondos devueltos' : journey.stage === 'failed' ? 'La transferencia no se completó' : 'Estamos revisando la transferencia'}

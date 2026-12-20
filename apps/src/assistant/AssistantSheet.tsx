@@ -1,3 +1,6 @@
+import { chatPose, cueLabel } from './fioSignals';
+import { gql } from '@apollo/client';
+import FioScene from './FioScene';
 // The Confio Assistant chat: typed text or voice notes in, answers plus screen
 // actions out. The same thread the team answers in after a handoff.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -51,10 +54,9 @@ import {
   type AssistantAction,
   type AssistantMessage,
   type AssistantProbe,
-  type AssistantProfile,
   type AssistantSuggestion,
 } from './api';
-import AssistantMascot, { type MascotMood } from './AssistantMascot';
+import AssistantMascot, { callMood, type MascotMood } from './AssistantMascot';
 import { useAssistant, type BoxChannel } from './AssistantContext';
 import { TAP_ONLY_KEYS, cardFor, openDestination, resolveNavigate } from './destinations';
 import { WhatsAppConsentChip, WhatsAppDraftCard, WhatsAppLinkChip, WhatsAppNoticeCard, WhatsAppReplyChips, noticeAction } from './whatsapp/ChatCards';
@@ -62,7 +64,6 @@ import { MailDraftCard, MailNoticeCard, MailReplyChip, parseMailNotice } from '.
 import { requestGuideWalk } from './guidePointer';
 import ConnectionsHost from './connections/ConnectionsHost';
 import ConnectionsPrompt from './connections/ConnectionsPrompt';
-import MascotPicker from './MascotPicker';
 import { HERE_CARDS, resolveHere, runHere, type HereAction } from './hereActions';
 import { resolveTrade } from './stockTrade';
 import { resolveTopUp, TopUpForm } from './TopUpForm';
@@ -227,8 +228,8 @@ function ActionChips({ actions, messageId, onPress, roomy }: {
 // Things finished right here: the card is the button. It does it on this
 // phone (WhatsApp, the share sheet) or changes it through the app's own
 // mutation, and then says so; nothing happens before the tap.
-function HereCard({ action, onPet, onReread, onLeave, roomy }: {
-  action: HereAction; onPet?: () => void; onReread?: () => void; onLeave?: () => void; roomy?: boolean;
+function HereCard({ action, onLeave, roomy }: {
+  action: HereAction; onLeave?: () => void; roomy?: boolean;
 }) {
   const client = useApolloClient();
   const { userProfile, refreshProfile } = useAuth() as any;
@@ -244,8 +245,6 @@ function HereCard({ action, onPet, onReread, onLeave, roomy }: {
       username: userProfile?.username,
       client,
       refreshProfile: () => refreshProfile('personal'),
-      openPetPicker: onPet,
-      onPetChanged: onReread,
       phoneAlerts: {
         enabled: () => messagingService.areNotificationsEnabled(),
         request: () => messagingService.requestPermissions(),
@@ -282,20 +281,16 @@ function HereCard({ action, onPet, onReread, onLeave, roomy }: {
           {state.done || state.error || card.hint}
         </Text>
       </View>
-      {state.working ? <ActivityIndicator size="small" color="#FFFFFF" style={styles.hereCardBusy} />
+      {state.working ? <AssistantMascot size={28} mood="working" />
         : settled ? null
         : <Icon name={card.changes ? 'chevron-right' : 'arrow-up-right'} size={20} color={plain ? '#6B7280' : '#FFFFFF'} />}
     </Pressable>
   );
 }
 
-function HereCards({ actions, messageId, onPet, onReread, onLeave, roomy }: {
+function HereCards({ actions, messageId, onLeave, roomy }: {
   actions: AssistantAction[];
   messageId?: string;
-  /** Opens the pet's picker (the conversation owns it). */
-  onPet?: () => void;
-  /** Something the conversation itself shows changed: read the thread again. */
-  onReread?: () => void;
   /** A card that opens a screen: closes the floating box first. */
   onLeave?: () => void;
   roomy?: boolean;
@@ -307,14 +302,13 @@ function HereCards({ actions, messageId, onPet, onReread, onLeave, roomy }: {
   return (
     <View style={styles.actionCards}>
       {known.map((a) => (
-        <HereCard key={`${messageId ?? ''}:${a.key}:${a.arg ?? ''}`} action={a} onPet={onPet} onReread={onReread}
+        <HereCard key={`${messageId ?? ''}:${a.key}:${a.arg ?? ''}`} action={a}
           onLeave={onLeave} roomy={roomy} />
       ))}
     </View>
   );
 }
 
-type PetFace = { mascot?: string; customPetUrl?: string | null; mascotColor?: string } | null;
 
 // Three dots that hop while Confio Assistant thinks.
 function TypingDots() {
@@ -345,18 +339,13 @@ function TypingDots() {
   );
 }
 
-function Bubble({ message, onAction, onWalk, pet, onAvatar, roomy, onPrepared, onPet }: {
+function Bubble({ message, onAction, onWalk, roomy, onPrepared }: {
   message: AssistantMessage;
   onAction: (target: OpenTarget) => void;
   onWalk: () => void;
-  pet: PetFace;
   roomy?: boolean;
-  /** The conversation home: the assistant's face opens its settings. */
-  onAvatar?: () => void;
   /** A form in this message prepared a payment: the thread has a new line. */
   onPrepared?: () => void;
-  /** Opens the pet's picker, for a card that offers it. */
-  onPet?: () => void;
 }) {
   const mine = message.role === 'user';
   const team = message.role === 'team';
@@ -440,7 +429,7 @@ function Bubble({ message, onAction, onWalk, pet, onAvatar, roomy, onPrepared, o
         ) : (
           <HereForm key={`${message.id}:${form!.key}`} formKey={form!.key} label={form!.label} onPrepared={onPrepared ?? noop} />
         )))}
-      <HereCards actions={message.actions} messageId={message.id} onPet={onPet} onReread={onPrepared}
+      <HereCards actions={message.actions} messageId={message.id}
         onLeave={onWalk} roomy={roomy} />
       <ActionChips actions={message.actions} messageId={message.id} onPress={onAction} roomy={roomy} />
       <WalkChips actions={message.actions} onClose={onWalk} roomy={roomy} />
@@ -468,14 +457,9 @@ function Bubble({ message, onAction, onWalk, pet, onAvatar, roomy, onPrepared, o
     // beside its words and the cards are not squeezed into the bubble's column.
     <View>
     <View style={[styles.messageRow, mine && styles.messageRowMine]}>
-      {ai && onAvatar ? (
-        <Pressable onPress={onAvatar} style={styles.msgAvatar} hitSlop={8} accessibilityRole="button"
-          accessibilityLabel="Personaliza a tu asistente">
-          <AssistantMascot kind={pet?.mascot} imageUrl={pet?.customPetUrl} color={pet?.mascotColor} size={26} animated={false} />
-        </Pressable>
-      ) : ai ? (
+      {ai ? (
         <View style={styles.msgAvatar}>
-          <AssistantMascot kind={pet?.mascot} imageUrl={pet?.customPetUrl} color={pet?.mascotColor} size={26} animated={false} />
+          <AssistantMascot size={26} animated={false} />
         </View>
       ) : null}
     <View style={[styles.row, mine ? styles.rowMine : styles.rowTheirs]}>
@@ -567,6 +551,13 @@ function AttachedPhoto({ uri, onRemove }: { uri: string; onRemove: () => void })
 
 /** The conversation home (docs/designs/ai-assistant-first-redesign.md 7.3):
  * the same chat, drawn inline as Inicio instead of in the floating box. */
+// Kept separate so an older server can still serve every conversation.
+const FIO_ACTIVITY = gql`
+  query FioActivity($searching: Boolean!, $lastId: ID) {
+    fioActivity(searching: $searching, lastId: $lastId)
+  }
+`;
+
 export type AssistantHomeProps = {
   /** Inicio is focused and nothing covers the conversation. */
   active: boolean;
@@ -590,7 +581,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const insets = useSafeAreaInsets();
   const embedded = !!home;
   const {
-    isOpen: boxOpen, close: closeBox, consumePrompt, consumePicker, consumePlus, consumeCall, consumeChannel, consumeDmFolder, consumeVoiceNote,
+    isOpen: boxOpen, close: closeBox, consumePrompt, consumePlus, consumeCall, consumeChannel, consumeDmFolder, consumeVoiceNote,
     consumeVoiceNoteData, openSeq: boxSeq, route, plan,
     setPlan, available,
     aiEnabled, bubbleAnchor, showNavNote, consumeProbe, setBoxShown, homeActive, homeSeq, open: openBox, setMicBusy,
@@ -649,8 +640,6 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   // One photo, picked and waiting to go with the next message.
   const [photo, setPhoto] = useState<PickedPhoto | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [profile, setProfile] = useState<AssistantProfile | null>(null);
   const autoStopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const client = useApolloClient();
@@ -770,14 +759,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     if (!returningRef.current) {
       setMode(thread.mode === 'HUMAN' ? 'HUMAN' : 'AI');
     }
-    setProfile(thread.profile);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
 
   useEffect(() => {
     if (!isOpen) {
       setError(null);
-      setPickerOpen(false);
       setShowPlus(false);
       setChannelReady(false);
       // Unconditional: also cancels a recorder still starting and its
@@ -793,9 +780,6 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     setDmFolder(consumeDmFolder() ?? 'inbox');
     setChannel(requested ?? 'ia');
     setChannelReady(true);
-    if (consumePicker()) {
-      setPickerOpen(true);
-    }
     // No in-app purchases: the panel is only for people who already have
     // Assistant+ (status, voice minutes, managing it in their store).
     if (consumePlus() && plan?.isPlus) {
@@ -1040,7 +1024,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         }
       } catch (e) {
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
-        setError('Sin conexión con Confio Assistant. Inténtalo de nuevo.');
+        setError('Sin conexión con Fío. Revisa tu conexión y el historial antes de volver a intentarlo.');
         giveBack();
       } finally {
         setThinking(false);
@@ -1399,7 +1383,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const lift = progress.interpolate({ inputRange: [0, 1], outputRange: [below ? -28 : 28, 0] });
   const grow = progress.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] });
 
-  const mood: MascotMood = recordingMs !== null ? 'listening' : thinking ? 'thinking' : speaking ? 'talking' : 'idle';
+  const mood: MascotMood = callLive ? callMood(call.state, call.muted) : recordingMs !== null ? 'listening' : thinking ? 'thinking' : speaking ? 'talking' : error ? 'concerned' : 'idle';
   const reversed = useMemo(() => [...messages].reverse(), [messages]);
   // The newest message offers WhatsApp replies or holds a reply's card (whatsapp_link/chat.py): that is the one
   // thing to do now. The default chips and cards would push it up and compete with it.
@@ -1451,6 +1435,20 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   // AI mode only: in a handed-off thread a chip would send a canned prompt to the team.
   // While a first step is being said its chips are the only ones offered.
   const guideStep = embedded && !thinking ? homeGuide.guide : null;
+  const fioActive = isOpen && appActive && channel === 'ia' && personalViewer && !smartContext
+    && mode === 'AI' && aiEnabled && !showPlus && !callLive && !threadError;
+  const { data: cueData, error: cueError } = useQuery(FIO_ACTIVITY, {
+    variables: { searching: thinking, lastId: thinking ? null : lastMessageId || null },
+    skip: !fioActive || (!thinking && !lastMessageId),
+    fetchPolicy: 'no-cache', errorPolicy: 'none',
+    pollInterval: !fioActive ? 0 : thinking ? 1600 : 30000,
+    context: { queryDeduplication: false },
+  });
+  const scene = chatPose({
+    listening: recordingMs !== null, speaking, thinking, error: !!error,
+    composing: kbUp && !!draft.trim(), meeting: guideStep?.step === 'meet',
+    signal: fioActive && !cueError ? cueData?.fioActivity : null,
+  });
   // Inicio polls for as long as it is on screen, and Apollo reports every
   // poll as loading: there, only a load with no answer yet counts, or an
   // empty thread would lose its greeting and chips every few seconds.
@@ -1462,7 +1460,6 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   // On Inicio the chips are a way forward, not a footnote: a full touch target each.
   const starterStyle = embedded ? [styles.starter, styles.homeStarter] : styles.starter;
   const starterTextStyle = embedded ? [styles.starterText, styles.homeStarterText] : styles.starterText;
-  const petName = profile?.mascotName?.trim();
 
 
   const guideChipsEl = guideStep?.chips.length ? (
@@ -1475,9 +1472,6 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               // "¿Qué es Confío?": sent as the person's own question; the step stays.
               void send({ body: chip.label });
               return;
-            }
-            if (chip.kind === 'pet') {
-              setPickerOpen(true);
             }
             homeGuide.press(chip);
           }}
@@ -1500,7 +1494,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   ) : guideStep ? (
     <View style={styles.messageRow}>
       <View style={styles.msgAvatar}>
-        <AssistantMascot kind={profile?.mascot} imageUrl={profile?.customPetUrl} color={profile?.mascotColor}
+        <AssistantMascot
           size={26} animated={false} />
       </View>
       <View style={[styles.row, styles.rowTheirs]}>
@@ -1513,8 +1507,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   ) : embedded && homeGuide.pending && !thinking ? (
     <View style={styles.messageRow}>
       <View style={styles.msgAvatar}>
-        <AssistantMascot kind={profile?.mascot} imageUrl={profile?.customPetUrl} color={profile?.mascotColor}
-          size={26} mood="thinking" />
+        <AssistantMascot
+          size={26} mood="thinking" animated={false} />
       </View>
       <View style={[styles.bubble, styles.bubbleTheirs, styles.typing]}>
         <TypingDots />
@@ -1522,10 +1516,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     </View>
   ) : null;
 
-  const openPicker = useCallback(() => setPickerOpen(true), []);
   // One settings button, on the assistant's newest message: one on every
   // message would be a button a screen reader meets again and again.
-  const newestAssistantId = reversed.find((m) => m.role === 'assistant')?.id;
 
   const humanBannerEl = aiEnabled && mode === 'HUMAN' ? (
             <View style={styles.humanBanner}>
@@ -1535,7 +1527,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 accessibilityState={{ busy: returning, disabled: returning || thinking }}>
                 {returning
                   ? <ActivityIndicator size="small" color={EMERALD} />
-                  : <Text style={styles.humanBannerLink}>Volver a Confio Assistant</Text>}
+                  : <Text style={styles.humanBannerLink}>Volver a Fío</Text>}
               </Pressable>
             </View>
           ) : null;
@@ -1546,9 +1538,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               inverted
               keyExtractor={(m) => m.id}
               renderItem={({ item }) => (
-                <Bubble message={item} onAction={runAction} onWalk={close} pet={aiEnabled ? profile : null} roomy={embedded}
-                  onAvatar={embedded && aiEnabled && item.id === newestAssistantId ? openPicker : undefined}
-                  onPrepared={() => { void refetch(); }} onPet={aiEnabled ? openPicker : undefined} />
+                <Bubble message={item} onAction={runAction} onWalk={close} roomy={embedded}
+                  onPrepared={() => { void refetch(); }} />
               )}
               contentContainerStyle={styles.list}
               onEndReached={loadOlder}
@@ -1566,11 +1557,6 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                         as an empty thread, over this person's own chips. */}
                     {embedded ? <Text style={styles.homeAskInThread}>{HOME_ASK}</Text> : null}
                     <ConnectionsPrompt where={embedded ? 'home' : 'box'} starters />
-                    {profile?.mascot !== 'CUSTOM' && !embedded ? (
-                    <Pressable style={[starterStyle, styles.starterPet]} accessibilityRole="button" onPress={() => setPickerOpen(true)}>
-                      <Text style={[styles.starterPetText, embedded && styles.homeStarterText]}>✨ Personaliza a tu asistente</Text>
-                    </Pressable>
-                  ) : null}
                   {probe ? (
                     <View style={styles.probe}>
                       <Text style={styles.probeQuestion}>{probe.question}</Text>
@@ -1593,8 +1579,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 ) : thinking ? (
                   <View style={styles.messageRow}>
                     <View style={styles.msgAvatar}>
-                      <AssistantMascot kind={profile?.mascot} imageUrl={profile?.customPetUrl} color={profile?.mascotColor}
-                        size={26} mood="thinking" />
+                      <AssistantMascot
+                        size={26} mood="thinking" animated={!embedded && isOpen && appActive} />
                     </View>
                     <View style={[styles.bubble, styles.bubbleTheirs, styles.typing]}>
                       <TypingDots />
@@ -1620,9 +1606,14 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     const ready = typed || !!photo;
     const empty = !firstLoad && !messages.length && !thinking;
     // Whether people or the assistant answer is known once the thread is.
-    const answeredByAi = data?.assistantThread ? !!data.assistantThread.enabled : aiEnabled;
+    const answeredByAi = mode === 'AI' && (data?.assistantThread ? !!data.assistantThread.enabled : aiEnabled);
+    const fioMood = homeGuide.pending && mood === 'idle' ? 'thinking' : mood;
+    const fioStatus = fioMood === 'listening' ? 'Te escucho'
+      : fioMood === 'talking' ? 'Hablando'
+      : fioMood === 'thinking' ? 'Pensando…'
+      : fioMood === 'concerned' ? 'Revisa el mensaje' : 'Asistente de IA';
     // Photos are for the assistant: the team cannot open them (they are not kept).
-    const canAttach = answeredByAi && mode === 'AI';
+    const canAttach = answeredByAi;
     return (
       <View style={styles.home}>
         {smartContext ? (
@@ -1632,7 +1623,6 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         ) : showPlus && plan?.isPlus ? (
           <AssistantPlusPanel
             plan={plan}
-            profile={profile}
             onPlan={(next) => {
               setPlan(next);
               setShowPlus(false);
@@ -1641,10 +1631,18 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             onLeave={() => setShowPlus(false)}
           />
         ) : callLive ? (
-          <VoiceCallPanel profile={profile} />
+          <VoiceCallPanel />
         ) : (
           <>
             {humanBannerEl}
+            {answeredByAi && !empty && !firstLoad ? (
+              <View style={styles.fioHeader} testID="fio-chat-header">
+                {scene ? <FioScene scene={scene} size={scene === 'welcome' ? 86 : 56} active={isOpen && appActive} />
+                  : <AssistantMascot size={36} mood={fioMood} animated={isOpen && appActive} />}
+                <Text style={styles.fioName} accessibilityRole="header">Fío</Text>
+                <Text style={styles.fioStatus} numberOfLines={1} accessibilityLiveRegion="polite">{(scene && cueLabel[scene]) || fioStatus}</Text>
+              </View>
+            ) : null}
             {firstLoad ? (
               <View style={styles.homeCenter}>
                 <ActivityIndicator color={EMERALD} />
@@ -1666,11 +1664,11 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 showsVerticalScrollIndicator={false}
               >
                 {answeredByAi ? (
-                  <Pressable onPress={() => setPickerOpen(true)} style={styles.homeMascot} accessibilityRole="button"
-                    accessibilityLabel="Personaliza a tu asistente">
-                    <AssistantMascot kind={profile?.mascot} imageUrl={profile?.customPetUrl} color={profile?.mascotColor}
-                      size={56} mood={mood} />
-                  </Pressable>
+                  <View style={styles.homeMascot}>
+                    {scene ? <FioScene scene={scene} size={112} active={isOpen && appActive} />
+                      : <AssistantMascot size={76} mood={fioMood} animated={isOpen && appActive} />}
+                    {guideStep || !homeGuide.settled || homeGuide.pending ? <Text style={styles.fioName}>Fío</Text> : null}
+                  </View>
                 ) : null}
                 {!homeGuide.settled ? null : guideStep ? (
                   // The step already greets by name and asks its own question.
@@ -1682,7 +1680,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                   <View style={styles.homePending}><TypingDots /></View>
                 ) : (
                   <>
-                    <Text style={styles.homeHello}>{home?.name ? `Hola, ${home.name}.` : 'Hola.'}</Text>
+                    <Text style={styles.homeHello}>{home?.name ? `Hola, ${home.name}.` : 'Hola.'}{answeredByAi ? ' Soy Fío.' : ''}</Text>
                     <Text style={styles.homeAsk}>{answeredByAi ? HOME_ASK : HOME_ASK_TEAM}</Text>
                   </>
                 )}
@@ -1749,7 +1747,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 <>
                   {answeredByAi && plan?.voiceCallsEnabled && mode === 'AI' ? (
                     <Pressable onPress={beginCall} style={styles.homeIcon} accessibilityRole="button"
-                      accessibilityLabel="Llamar a Confio Assistant">
+                      accessibilityLabel="Llamar a Fío">
                       <Icon name="phone" size={20} color={EMERALD} />
                     </Pressable>
                   ) : null}
@@ -1801,18 +1799,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             {kbUp ? <View style={styles.homeKeyboardGap} /> : (
               <Text style={[styles.disclaimer, styles.homeDisclaimer]}>
                 {answeredByAi
-                  ? 'Confio Assistant puede equivocarse. Revisa lo importante.'
+                  ? 'Fío puede equivocarse. Revisa lo importante.'
                   : 'Te responde una persona del equipo de Confío.'}
               </Text>
             )}
           </>
         )}
-        <MascotPicker
-          visible={pickerOpen}
-          profile={profile}
-          onClose={() => setPickerOpen(false)}
-          onSaved={(next) => setProfile(next)}
-        />
         <ConnectionsHost where="home" />
       </View>
     );
@@ -1840,27 +1832,26 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               <Pressable
                 key={id}
                 onPress={() => (id === 'ia' && homeActive ? close() : setChannel(id))}
-                onLongPress={id === 'ia' && aiEnabled && !smartContext ? () => setPickerOpen(true) : undefined}
                 style={styles.head}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: channel === id }}
-                accessibilityLabel={id === 'ia' ? (aiEnabled ? 'Confio Assistant' : 'Soporte') : id === 'mensajes' ? 'Mensajes' : id === 'julian' ? 'Julian Moon' : 'Confío News'}
+                accessibilityLabel={id === 'ia' ? (aiEnabled && mode === 'AI' ? 'Fío' : 'Soporte') : id === 'mensajes' ? 'Mensajes' : id === 'julian' ? 'Julian Moon' : 'Confío News'}
               >
                 <View style={[styles.headCircle, channel === id && styles.headCircleActive]}>
-                  {id === 'ia' && !aiEnabled ? (
+                  {id === 'ia' && (!aiEnabled || mode === 'HUMAN') ? (
                     <ChannelAvatar channel={{ id: 'soporte' } as any} large />
                   ) : id === 'mensajes' ? (
                     <Icon name="message-circle" size={22} color={EMERALD_DARK} />
                   ) : id === 'ia' ? (
-                    <AssistantMascot kind={profile?.mascot} imageUrl={profile?.customPetUrl} color={profile?.mascotColor}
-                      size={36} mood={channel === 'ia' ? mood : 'idle'} animated={channel === 'ia'} />
+                    scene && channel === 'ia' ? <FioScene scene={scene} size={40} active={fioActive} />
+                      : <AssistantMascot size={36} mood={channel === 'ia' ? mood : 'idle'} animated={channel === 'ia'} />
                   ) : (
                     <ChannelAvatar channel={{ id } as any} large />
                   )}
                   {id !== 'ia' && (id === 'mensajes' ? dmUnread : unreadByChannel[id]) > 0 && channel !== id ? <View style={styles.headDot} /> : null}
                 </View>
                 <Text style={[styles.headLabel, channel === id && styles.headLabelActive]} numberOfLines={1}>
-                  {id === 'ia' ? (aiEnabled ? petName || 'Confio Assistant' : 'Soporte') : id === 'mensajes' ? 'Mensajes' : id === 'julian' ? 'Julian' : 'News'}
+                  {id === 'ia' ? (aiEnabled && mode === 'AI' ? 'Fío' : 'Soporte') : id === 'mensajes' ? 'Mensajes' : id === 'julian' ? 'Julian' : 'News'}
                 </Text>
               </Pressable>
             ))}
@@ -1893,7 +1884,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         <View style={styles.header}>
           <View style={styles.headerText}>
             <Text style={styles.title}>
-              {!aiEnabled ? 'Soporte' : petName ? `${petName} · Confio Assistant` : 'Confio Assistant'}
+              {!aiEnabled || mode === 'HUMAN' ? 'Soporte' : 'Fío · Confío'}
             </Text>
             <Text style={styles.subtitle}>
               {!aiEnabled
@@ -1902,16 +1893,11 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 ? 'En llamada'
                 : mode === 'HUMAN'
                   ? 'Te atiende el equipo de Confío'
-                  : thinking
+                  : scene && cueLabel[scene] ? cueLabel[scene] : recordingMs !== null ? 'Te escucho' : speaking ? 'Hablando' : error ? 'Revisa el mensaje' : thinking
                     ? 'Pensando…'
                     : 'Tu asistente · Disponible 24/7'}
             </Text>
           </View>
-          {aiEnabled ? (
-            <Pressable onPress={() => setPickerOpen(true)} style={styles.petChip} accessibilityLabel="Personaliza a tu asistente">
-              <Text style={styles.petChipText}>✨ Tu asistente</Text>
-            </Pressable>
-          ) : null}
           {aiEnabled && plan?.isPlus ? (
             <Pressable
               onPress={() => setShowPlus((v) => !v)}
@@ -1922,7 +1908,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             </Pressable>
           ) : null}
           {aiEnabled && plan?.voiceCallsEnabled && !callLive && mode === 'AI' ? (
-            <Pressable onPress={beginCall} style={styles.iconButton} accessibilityLabel="Llamar a Confio Assistant">
+            <Pressable onPress={beginCall} style={styles.iconButton} accessibilityLabel="Llamar a Fío">
               <Icon name="phone" size={20} color={EMERALD} />
             </Pressable>
           ) : null}
@@ -1950,7 +1936,6 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         {showPlus && plan?.isPlus ? (
           <AssistantPlusPanel
             plan={plan}
-            profile={profile}
             onPlan={(next) => {
               setPlan(next);
               setShowPlus(false);
@@ -1959,7 +1944,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             onLeave={close}
           />
         ) : callLive ? (
-          <VoiceCallPanel profile={profile} />
+          <VoiceCallPanel />
         ) : (
           <>
           {humanBannerEl}
@@ -2028,8 +2013,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             </>
           )}
           <Text style={styles.disclaimer}>
-            {aiEnabled
-            ? 'Confio Assistant puede equivocarse. Revisa lo importante.'
+            {aiEnabled && mode === 'AI'
+            ? 'Fío puede equivocarse. Revisa lo importante.'
             : 'Te responde una persona del equipo de Confío.'}
           </Text>
           </>
@@ -2053,7 +2038,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       >
         <Pressable onPress={close} style={styles.anchorButton} accessibilityLabel="Cerrar mensajes">
           {aiEnabled ? (
-            <AssistantMascot kind={profile?.mascot} imageUrl={profile?.customPetUrl} color={profile?.mascotColor}
+            <AssistantMascot
               size={50} mood={mood} />
           ) : (
             <Icon name="message-circle" size={28} color={EMERALD} />
@@ -2065,12 +2050,6 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       </Animated.View>
       )}
 
-      <MascotPicker
-        visible={pickerOpen}
-        profile={profile}
-        onClose={() => setPickerOpen(false)}
-        onSaved={(next) => setProfile(next)}
-      />
       <ConnectionsHost where="box" />
     </Modal>
   );
@@ -2212,29 +2191,6 @@ const styles = StyleSheet.create({
   msgAvatar: { width: 28, height: 28, marginBottom: 6, alignItems: 'center', justifyContent: 'center' },
   dots: { flexDirection: 'row', gap: 5, paddingVertical: 4 },
   dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#10B981' },
-  petButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  petEdit: {
-    position: 'absolute',
-    right: -2,
-    bottom: -2,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: EMERALD,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-  },
-  petChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
-  },
-  petChipText: { fontSize: 12, fontWeight: '700', color: EMERALD },
   // Cuenta inteligente probe: a quiet mint strip under the header, never
   // violet (violet reads as an AI unlock, design review 11).
   smartStrip: {
@@ -2254,8 +2210,6 @@ const styles = StyleSheet.create({
   smartStripText: { flex: 1 },
   smartStripTitle: { fontSize: 14, fontWeight: '700', color: '#065F46' },
   smartStripSub: { fontSize: 12, color: '#047857', marginTop: 1 },
-  starterPet: { borderColor: '#A7F3D0', backgroundColor: '#ECFDF5' },
-  starterPetText: { fontSize: 13, color: EMERALD, fontWeight: '600' },
   bubbleTeam: { backgroundColor: '#EEF2FF', borderBottomLeftRadius: 6 },
   bubbleText: { fontSize: 15, lineHeight: 21, color: '#111827' },
   bubbleTextMine: { color: '#FFFFFF' },
@@ -2393,6 +2347,12 @@ const styles = StyleSheet.create({
   recText: { fontSize: 15, color: '#991B1B' },
   disclaimer: { fontSize: 11, color: '#9CA3AF', textAlign: 'center', paddingHorizontal: 24, paddingTop: 8 },
   // ── The conversation as Inicio ──
+  fioHeader: {
+    flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, paddingVertical: 5,
+    backgroundColor: '#F3FCF8', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#D3EDE3',
+  },
+  fioName: { color: EMERALD_DARK, fontWeight: '700', fontSize: 17 },
+  fioStatus: { flexShrink: 1, color: '#42645B', fontSize: 13 },
   home: { flex: 1, backgroundColor: '#FFFFFF' },
   homeCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 24 },
   homeEmptyScroll: { flex: 1 },

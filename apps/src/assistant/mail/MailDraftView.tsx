@@ -1,3 +1,4 @@
+import AssistantMascot from '../AssistantMascot';
 // Edit, then a separate confirmation of exactly what will be sent.
 import React, { useState } from 'react';
 import { Linking, View } from 'react-native';
@@ -99,7 +100,10 @@ export default function MailDraftView({ initial, onBack, onSent, onSending, onNo
   if (confirmed) {
     return (
       <View>
-        <Text style={styles.heading}>Confirma el envío</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <AssistantMascot size={40} mood={busy ? 'working' : closed ? 'idle' : 'review'} />
+          <Text style={styles.heading}>Confirma el envío</Text>
+        </View>
         <Text style={styles.label}>De</Text>
         <Text style={styles.value} selectable>{confirmed.sender}</Text>
         <Text style={styles.label}>Para</Text>

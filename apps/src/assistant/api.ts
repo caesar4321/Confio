@@ -13,7 +13,7 @@ const MESSAGE_FIELDS = `
 `;
 
 const PROFILE_FIELDS =
-  'mascot mascotName mascotColor bubbleHidden bubbleSide bubbleHeight wakeWordEnabled customPetId customPetUrl petCreationsLeft petCreationsPeriod';
+  'bubbleHidden bubbleSide bubbleHeight wakeWordEnabled';
 
 const PLAN_FIELDS = `
   isPlus
@@ -239,17 +239,11 @@ export const RETURN_TO_ASSISTANT = gql`
 
 export const UPDATE_ASSISTANT_PROFILE = gql`
   mutation UpdateAssistantProfile(
-    $mascot: String
-    $mascotName: String
-    $mascotColor: String
     $bubbleSide: String
     $bubbleHeight: Float
     $wakeWordEnabled: Boolean
   ) {
     updateAssistantProfile(
-      mascot: $mascot
-      mascotName: $mascotName
-      mascotColor: $mascotColor
       bubbleSide: $bubbleSide
       bubbleHeight: $bubbleHeight
       wakeWordEnabled: $wakeWordEnabled
@@ -282,55 +276,11 @@ export type AssistantMessage = {
 };
 
 export type AssistantProfile = {
-  mascot: string;
-  mascotName: string;
-  mascotColor: string;
   bubbleHidden: boolean;
   bubbleSide: 'left' | 'right' | string;
   bubbleHeight: number;
   wakeWordEnabled: boolean;
-  customPetId?: string | null;
-  customPetUrl?: string | null;
-  petCreationsLeft: number;
-  petCreationsPeriod: 'week' | 'day' | string;
 };
-
-export type AssistantPet = { id: string; imageUrl?: string | null; idea: string; source: string };
-
-const PET_FIELDS = 'id imageUrl idea source';
-
-export const GET_ASSISTANT_PETS = gql`
-  query GetAssistantPets {
-    assistantPets { ${PET_FIELDS} }
-  }
-`;
-
-export const CREATE_ASSISTANT_PET = gql`
-  mutation CreateAssistantPet($idea: String, $photoBase64: String, $photoMimeType: String) {
-    createAssistantPet(idea: $idea, photoBase64: $photoBase64, photoMimeType: $photoMimeType) {
-      success
-      error
-      creationsLeft
-      pet { ${PET_FIELDS} }
-    }
-  }
-`;
-
-export const USE_ASSISTANT_PET = gql`
-  mutation UseAssistantPet($petId: ID) {
-    useAssistantPet(petId: $petId) {
-      success
-      error
-      profile { ${PROFILE_FIELDS} }
-    }
-  }
-`;
-
-export const DELETE_ASSISTANT_PET = gql`
-  mutation DeleteAssistantPet($petId: ID!) {
-    deleteAssistantPet(petId: $petId) { success }
-  }
-`;
 
 // Ranked by the person's situation on the server. Its own query: an older
 // server without it must not break anything (the app keeps its built-in list).

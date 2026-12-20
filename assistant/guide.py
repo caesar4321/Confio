@@ -57,10 +57,9 @@ LATER = 'Ahora no'
 # (Brazil, 2026-11-28). Keyed by the Spanish text; a text not here stays Spanish.
 # The walks' screen sentences stay Spanish: they name the app's own (Spanish) buttons.
 PORTUGUESE = {
-    'Soy tu asistente en Confío. Si quieres, puedes ponerme un nombre y elegir cómo me veo.':
-        'Sou seu assistente no Confío. Se quiser, você pode me dar um nome e escolher como eu apareço.',
-    'Elegir cómo te ves': 'Escolher sua aparência',
-    'Seguir así': 'Continuar assim',
+    'Soy Fío, tu asistente de IA en Confío. ¿Qué hacemos hoy?':
+        'Sou o Fío, seu assistente de IA no Confío. O que vamos fazer hoje?',
+    'Empezar': 'Começar',
     '¿Para qué te gustaría usar Confío? Cuéntamelo con tus palabras.':
         'Para que você gostaria de usar o Confío? Me conta com suas palavras.',
     '¿Qué es Confío?': 'O que é o Confío?',
@@ -193,10 +192,9 @@ MEET_MAX_SHOWS = 3
 
 STEPS = {
     'meet': Step(
-        'meet', 'Soy tu asistente en Confío. Si quieres, puedes ponerme un nombre y elegir cómo me veo.',
-        brief='Salúdala por su nombre, di que eres su asistente en Confío y que puede ponerte un nombre y elegir '
-              'cómo te ves.',
-        chips=(Chip('Elegir cómo te ves', 'pet'), Chip('Seguir así', 'skip'))),
+        'meet', 'Soy Fío, tu asistente de IA en Confío. ¿Qué hacemos hoy?',
+        brief='Salúdala por su nombre y preséntate como Fío, su asistente de IA en Confío.',
+        chips=(Chip('Empezar', 'skip'),)),
     'opening_words': Step(
         'opening', '¿Para qué te gustaría usar Confío? Cuéntamelo con tus palabras.',
         brief='Pregúntale para qué le gustaría usar Confío y pídele que te lo cuente con sus palabras.',

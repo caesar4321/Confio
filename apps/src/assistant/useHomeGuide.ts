@@ -34,9 +34,9 @@ const SHOWN_AFTER_MS = 800;
 // The funnel's `detail` on "shown": tells these from the old card's.
 const SURFACE = 'conversation';
 // Chips of a kind this build does not know are not drawn.
-// pet: opens the pet's picker; skip: no, and the next step now; ask: the
+// skip: no, and the next step now; ask: the
 // chip's words go as the person's own question (the conversation sends it).
-const CHIP_KINDS = new Set(['navigate', 'probe', 'dismiss', 'pet', 'skip', 'ask']);
+const CHIP_KINDS = new Set(['navigate', 'probe', 'dismiss', 'skip', 'ask']);
 
 // A stuck network must never leave the waiting dots on screen for good.
 function withinLimit<T>(work: Promise<T>): Promise<T | null> {
@@ -185,7 +185,7 @@ export function useHomeGuide(enabled: boolean, contextKey: string): HomeGuide {
       record(step.step, 'shown', undefined, SURFACE);
     }
     setGuide(null);
-    if (chip.kind === 'probe' || chip.kind === 'pet') {
+    if (chip.kind === 'probe') {
       // Not "left" yet: only once the server has moved on to the next step.
       setPending(true);
       void nextStep(flow.current, record(step.step, 'accepted', chip.answer));

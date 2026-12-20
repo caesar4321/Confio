@@ -1,3 +1,4 @@
+jest.mock('../FioScene', () => 'FioScene');
 // The conversation as Inicio: the same chat as the floating box, drawn inline
 // (docs/designs/ai-assistant-first-redesign.md 7.3-7.5).
 import React from 'react';
@@ -104,7 +105,6 @@ jest.mock('../api', () => ({
   GET_ASSISTANT_SUGGESTIONS: 'suggestions', GET_ASSISTANT_THREAD: 'thread', RETURN_TO_ASSISTANT: 'return',
 }));
 jest.mock('../AssistantMascot', () => 'AssistantMascot');
-jest.mock('../MascotPicker', () => 'MascotPicker');
 jest.mock('../connections/ConnectionsHost', () => 'ConnectionsHost');
 jest.mock('../connections/ConnectionsPrompt', () => 'ConnectionsPrompt');
 jest.mock('../../services/systemPicker', () => ({ pickFromLibrary: (...args: unknown[]) => mockPick(...args) }));
@@ -245,12 +245,12 @@ describe('an empty thread', () => {
   it('greets by name, offers the chips, and is never drawn in the floating box', async () => {
     const tree = await mount();
     const all = texts(tree);
-    expect(all).toContain('Hola, Ana.');
+    expect(all).toContain('Hola, Ana. Soy Fío.');
     expect(all).toContain('¿Qué quieres que haga por ti hoy?');
     expect(all).toContain('Pagar un QR');
     // The box's "customise" chip is not here: the assistant's face is that door.
     expect(all).not.toContain('✨ Personaliza a tu asistente');
-    expect(buttons(tree)).toContain('Personaliza a tu asistente');
+    expect(buttons(tree)).not.toContain('Personaliza a tu asistente');
     // It scrolls: the opening question with its chips is taller than a small phone.
     expect(tree.root.findAllByType(ScrollView).some((s) => s.props.keyboardShouldPersistTaps === 'handled')).toBe(true);
     expect(tree.root.findAllByType(Modal)).toHaveLength(0);
@@ -276,13 +276,13 @@ describe('an empty thread', () => {
     mockGuideSettled = false;
     const tree = await mount();
     const all = texts(tree);
-    expect(all).not.toContain('Hola, Ana.');
+    expect(all).not.toContain('Hola, Ana. Soy Fío.');
     expect(all).not.toContain('Pagar un QR');
     // The assistant's face and the composer are there meanwhile.
-    expect(buttons(tree)).toEqual(expect.arrayContaining(['Personaliza a tu asistente', 'Pagar con QR']));
+    expect(buttons(tree)).toEqual(expect.arrayContaining(['Pagar con QR']));
     mockGuideSettled = true;
     await act(async () => { tree.update(<AssistantSheet home={home()} />); });
-    expect(texts(tree)).toEqual(expect.arrayContaining(['Hola, Ana.', 'Pagar un QR']));
+    expect(texts(tree)).toEqual(expect.arrayContaining(['Hola, Ana. Soy Fío.', 'Pagar un QR']));
     await act(async () => tree.unmount());
   });
 
@@ -303,7 +303,7 @@ describe('an empty thread', () => {
     mockThread = null;
     mockThreadLoading = true;
     let tree = await mount();
-    expect(texts(tree)).not.toContain('Hola, Ana.');
+    expect(texts(tree)).not.toContain('Hola, Ana. Soy Fío.');
     // Pagar is there even before the conversation is.
     expect(button(tree, 'Pagar con QR')).toBeTruthy();
     await act(async () => tree.unmount());
@@ -312,7 +312,7 @@ describe('an empty thread', () => {
     mockThreadError = new Error('network');
     tree = await mount();
     expect(texts(tree)).toEqual(expect.arrayContaining(['No pudimos cargar tu conversación.', 'Reintentar']));
-    expect(texts(tree)).not.toContain('Hola, Ana.');
+    expect(texts(tree)).not.toContain('Hola, Ana. Soy Fío.');
     await act(async () => tree.unmount());
   });
 });
@@ -363,6 +363,20 @@ describe('the primary button', () => {
 });
 
 describe('a thread with history', () => {
+  it('keeps Fío visible across replies and removes the AI header for human support', async () => {
+    const history = [message('1', 'assistant', 'Listo.')];
+    let tree = await mountThenLoad(thread(history));
+    expect(texts(tree)).toEqual(expect.arrayContaining(['Fío', 'Asistente de IA']));
+    await type(tree, 'hola');
+    await act(async () => { button(tree, 'Enviar').props.onPress(); });
+    expect(texts(tree).filter(t => t === 'Fío')).toHaveLength(1);
+    await act(async () => tree.unmount());
+    tree = await mountThenLoad(thread(history, { mode: 'HUMAN' }));
+    expect(texts(tree)).not.toContain('Fío');
+    expect(texts(tree)).not.toContain('Asistente de IA');
+    await act(async () => tree.unmount());
+  });
+
   it('at the start of each visit the open question leads the chips, as on an empty thread', async () => {
     const tree = await mountThenLoad(thread([message('1', 'assistant', 'Listo.')]));
     const all = texts(tree);
@@ -401,7 +415,7 @@ describe('a thread with history', () => {
       message('2', 'assistant', 'Desde Recibir.', [{ type: 'navigate', target: 'receive', label: 'Abrir Recibir' }]),
     ]));
     expect(texts(tree)).toEqual(expect.arrayContaining(['¿Cómo recargo?', 'Desde Recibir.', 'Abrir Recibir']));
-    expect(texts(tree)).not.toContain('Hola, Ana.');
+    expect(texts(tree)).not.toContain('Hola, Ana. Soy Fío.');
     jest.useFakeTimers();
     try {
       await pressText(tree, 'Abrir Recibir');
@@ -579,16 +593,14 @@ describe('a thread with history', () => {
     }
   });
 
-  it('"Mensajes" opens Julian\'s channel in the box, and the assistant\'s face its settings', async () => {
+  it('"Mensajes" opens Julian\'s channel in the box, without exposing the old selector', async () => {
     const tree = await mountThenLoad(thread([
       message('2', 'assistant', 'Mira tus mensajes.', [{ type: 'navigate', target: 'messages', label: 'Mensajes' }]),
     ]));
     await pressText(tree, 'Mensajes');
     expect(mockOpenBox).toHaveBeenCalledWith({ channel: 'julian' });
     expect(mockOpenDestination).not.toHaveBeenCalled();
-    expect(tree.root.findByType('MascotPicker' as any).props.visible).toBe(false);
-    await act(async () => { button(tree, 'Personaliza a tu asistente').props.onPress(); });
-    expect(tree.root.findByType('MascotPicker' as any).props.visible).toBe(true);
+    expect(buttons(tree)).not.toContain('Personaliza a tu asistente');
     await act(async () => tree.unmount());
   });
 
@@ -620,7 +632,7 @@ describe('the first steps, said in the conversation', () => {
     const tree = await mount();
     const all = texts(tree);
     expect(all).toEqual(expect.arrayContaining(['Ya puedes recargar. ¿Empezamos?', 'Sí, ir a Recargar', 'Ahora no']));
-    expect(all).not.toContain('Hola, Ana.');
+    expect(all).not.toContain('Hola, Ana. Soy Fío.');
     expect(all).not.toContain('Pagar un QR');
     await pressText(tree, 'Sí, ir a Recargar');
     expect(mockGuidePress).toHaveBeenCalledWith(TOP_UP.chips[0]);
@@ -677,11 +689,11 @@ describe('the first steps, said in the conversation', () => {
 describe('polling and the microphone', () => {
   it('a poll never takes the greeting and chips of an empty thread away', async () => {
     const tree = await mount();
-    expect(texts(tree)).toContain('Hola, Ana.');
+    expect(texts(tree)).toContain('Hola, Ana. Soy Fío.');
     // Apollo reports every poll as loading.
     mockThreadLoading = true;
     await act(async () => { tree.update(<AssistantSheet home={home()} />); });
-    expect(texts(tree)).toEqual(expect.arrayContaining(['Hola, Ana.', 'Pagar un QR']));
+    expect(texts(tree)).toEqual(expect.arrayContaining(['Hola, Ana. Soy Fío.', 'Pagar un QR']));
     await act(async () => tree.unmount());
   });
 

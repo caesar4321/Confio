@@ -1,3 +1,5 @@
+import FioScene from './FioScene';
+import AssistantMascot from './AssistantMascot';
 // A prepared payment in the conversation, and the sheet where the person
 // reviews it (docs/designs/ai-assistant-first-redesign.md, "Option C").
 //
@@ -156,7 +158,7 @@ export function PaymentIntentCard({ messageId, onLeaveBox }: {
   const state = intent ? intentState(intent) : null;
   const [sheet, setSheet] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<{ text: string; verify?: boolean } | null>(null);
+  const [note, setNote] = useState<{ text: string; verify?: boolean; uncertain?: boolean } | null>(null);
   // Set and read synchronously: two taps must never start two approvals.
   const approving = useRef(false);
   const alive = useRef(true);
@@ -226,7 +228,8 @@ export function PaymentIntentCard({ messageId, onLeaveBox }: {
       const refusal = e instanceof PaymentIntentError ? e : null;
       if (alive.current) {
         setNote({
-          text: refusal?.message || 'No pudimos confirmar el pago. Intenta de nuevo.',
+          text: refusal?.message || 'No pudimos confirmar el pago. Revisa tus movimientos antes de intentarlo otra vez.',
+          uncertain: refusal?.unsettled ?? true,
           verify: refusal?.code === 'verification',
         });
       }
@@ -266,7 +269,13 @@ export function PaymentIntentCard({ messageId, onLeaveBox }: {
   return (
     <View style={styles.card} accessible={false}>
       <View style={styles.cardTop}>
-        <Text style={styles.cardKind}>Pago preparado</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {stage || state.key === 'paying' || state.key === 'cancelled'
+            ? <AssistantMascot size={32} animated={!!stage} mood={stage || state.key === 'paying' ? 'working' : 'idle'} />
+            : <FioScene size={48} scene={state.key === 'paid' ? 'paid' : state.key === 'review' || note?.uncertain ? 'alert'
+              : state.key === 'open' || state.key === 'unsigned' ? 'wait' : 'failed'} />}
+          <Text style={styles.cardKind}>{state.key === 'paid' ? 'Pago realizado' : 'Pago preparado'}</Text>
+        </View>
         {state.key === 'open' && left && !stage ? <Text style={styles.cardLeft}>Vale {left}</Text> : null}
       </View>
       <Text style={styles.cardPayee} numberOfLines={2}>{intent.payeeName}</Text>

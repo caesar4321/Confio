@@ -1,3 +1,4 @@
+import AssistantMascot from '../AssistantMascot';
 // WhatsApp in the Confío IA conversation: the replies the assistant offers under a message that arrived, and the
 // card a reply waits on until the person taps Enviar. The server wrote both (whatsapp_link/chat.py); a reply
 // leaves only from the card, with the hash of exactly what it showed.
@@ -335,6 +336,9 @@ export function WhatsAppDraftCard({ draftId }: { draftId: string }) {
       <View style={styles.head}>
         <WhatsAppLogo width={18} height={18} />
         <Text style={styles.heading}>{view.heading}</Text>
+        <AssistantMascot size={28} animated={sending || draft.status === 'sending'}
+          mood={sending || draft.status === 'sending' ? 'working' : draft.status === 'sent' ? 'happy'
+            : message || !canSend ? 'concerned' : 'review'} />
       </View>
       <View style={styles.bubble}>
         <Text style={styles.body} selectable>{draft.body}</Text>
