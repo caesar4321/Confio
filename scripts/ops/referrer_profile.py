@@ -1,5 +1,6 @@
-# Read-only: who invites people to Confío (everyone except the founder's
-# creator account), to design the referral card's hook.
+# Read-only: who invites people to Confío (everyone except the accounts Confío
+# drives itself: founder, UGC creators, official accounts), to design the
+# referral card's hook.
 # Run: ssh confio-prod 'cd /opt/confio && CONFIO_ENV=mainnet
 # ./myvenv/bin/python manage.py shell' < scripts/ops/referrer_profile.py
 from collections import Counter
@@ -12,16 +13,22 @@ from django.utils import timezone
 from achievements.models import UserReferral
 from security.identity_status import verified_user_ids
 from users.models import User
+from users.funnel import tracked_referral_accounts
 from users.models_unified import UnifiedTransactionTable as U
 
-FOUNDER = 'JulianMoonLuna'
 now = timezone.now()
 
 live = UserReferral.objects.filter(deleted_at__isnull=True, referrer_user__isnull=False)
-others = live.exclude(referrer_user__username__iexact=FOUNDER)
+# A tracked account's referrals from while it was tracked are Confío's own;
+# from after its partnership they are peer ones.
+tracked = tracked_referral_accounts()
+own = [pk for pk, referrer_id, at in live.filter(referrer_user_id__in=list(tracked.by_user))
+       .values_list('pk', 'referrer_user_id', 'created_at')
+       if tracked.cohort_for(user_id=referrer_id, at=at)]
+others = live.exclude(pk__in=own)
 referrer_ids = list(others.order_by().values_list('referrer_user_id', flat=True).distinct())
 referrers = User.objects.filter(pk__in=referrer_ids)
-print(f'NON-FOUNDER REFERRERS: {len(referrer_ids)} | their live referrals: {others.count()}')
+print(f'PEER REFERRERS: {len(referrer_ids)} | their live referrals: {others.count()}')
 
 
 def pct(n, d):
@@ -99,7 +106,7 @@ try:
 except Exception as exc:  # noqa: BLE001
     print('Business accounts: n/a', type(exc).__name__)
 
-print('\nTOP 10 non-founder referrers: country | friends | friends verified | referrer verified | 90d activity')
+print('\nTOP 10 peer referrers: country | friends | friends verified | referrer verified | 90d activity')
 top = others.order_by().values('referrer_user_id').annotate(n=Count('id')).order_by('-n')[:10]
 for row in top:
     uid = row['referrer_user_id']

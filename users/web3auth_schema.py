@@ -488,6 +488,17 @@ def _inspect_stale_bsc_reenrollment(account):
         return {'eligible': False, 'reason': 'inspection_failed'}
 
 
+def normalize_username_on_sign_in(user, seed):
+    """A returning user whose username breaks the rules gets a compliant one,
+    except an active tracked referral account (its invite links carry it)."""
+    from users.models_analytics import TrackedReferralAccount
+
+    is_valid, _ = validate_username(user.username or '')
+    if not is_valid and not TrackedReferralAccount.locks_username(user.id):
+        user.username = generate_compliant_username(seed, exclude_user_id=user.id)
+        user.save(update_fields=['username'])
+
+
 class Web3AuthUserType(DjangoObjectType):
     algorand_address = graphene.String()
     bsc_address = graphene.String()
@@ -708,10 +719,7 @@ class Web3AuthLoginMutation(graphene.Mutation):
             from users.residence import set_country_from_request
             set_country_from_request(user, getattr(info.context, 'META', None))
             if not created:
-                is_valid, _ = validate_username(user.username or '')
-                if not is_valid:
-                    user.username = generate_compliant_username(email or firebase_uid, exclude_user_id=user.id)
-                    user.save(update_fields=['username'])
+                normalize_username_on_sign_in(user, email or firebase_uid)
             
             # Update user info and last_login
             if not created:

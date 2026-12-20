@@ -375,10 +375,10 @@ class UserReferral(SoftDeleteModel):
         blank=True,
         db_index=True,
         help_text=(
-            "Canonical referral cohort for F5 queries. Values map to the "
-            "three-cohort taxonomy: 'creator_julianmoonluna' (T1), 'user_driven' "
-            "(T3), 'send_invite' (T4), 'organic' (T5), or '' if unclassified. "
-            "Populated from attribution_data on save."
+            "Canonical referral cohort for F5 queries: 'creator_julianmoonluna' "
+            "(T1), a tracked account's 'ugc_…'/'official_…' (users.TrackedReferralAccount), "
+            "'paid_ads', 'user_driven' (T3), 'send_invite' (T4), 'organic' (T5), or '' "
+            "if unclassified. Populated from attribution_data on save."
         ),
     )
     reward_status = models.CharField(
@@ -446,42 +446,66 @@ class UserReferral(SoftDeleteModel):
         help_text="Estado on-chain específico para el referidor",
     )
 
-    def _derive_cohort(self) -> str:
-        """Map attribution_data onto the canonical three-cohort taxonomy for F5.
+    def _derive_cohort(self, accounts=None) -> str:
+        """_derive_cohort_by_rules, except that a referral matched by name
+        (no known referrer) to a tracked account keeps that label once the
+        name no longer leads there (the user renamed after the partnership,
+        or was deleted): it was made while the account was tracked."""
+        try:
+            from users.funnel import keep_name_matched_label, referral_attribution, tracked_referral_accounts
 
-        Values: 'creator_julianmoonluna' (T1), 'user_driven' (T3),
-        'send_invite' (T4), 'organic' (T5), or '' if unclassified.
+            accounts = tracked_referral_accounts() if accounts is None else accounts
+        except Exception:
+            return ''
+        derived = self._derive_cohort_by_rules(accounts)
+        _, referral_code = referral_attribution(self.referrer_identifier, self.attribution_data)
+        return keep_name_matched_label(derived, self.cohort, self.referrer_user_id, referral_code, accounts,
+                                       at=self.created_at)
+
+    def _derive_cohort_by_rules(self, accounts=None) -> str:
+        """Map attribution_data onto the canonical referral cohorts for F5.
+
+        Values: 'paid_ads', a tracked account's cohort ('creator_julianmoonluna'
+        (T1), 'ugc_…', 'official_…'; users.TrackedReferralAccount, matched by
+        referrer user, as of when this referral was made), 'user_driven' (T3),
+        'send_invite' (T4), 'organic' (T5), or '' if unclassified or the
+        tracked list can't be read (save() then keeps the stored cohort).
         Kept in sync with users.funnel.derive_rollup_cohort.
         """
         try:
-            from users.funnel import derive_rollup_cohort, CREATOR_REFERRAL_CODE
+            from users.funnel import derive_rollup_cohort, referral_attribution, tracked_referral_accounts
+
+            accounts = tracked_referral_accounts() if accounts is None else accounts
         except Exception:
             return ''
-        data = self.attribution_data or {}
+        # The referrer's identifier first, else the code in attribution_data
+        # (top level, then 'properties'): the funnel uses the same rule.
+        data, referral_code = referral_attribution(self.referrer_identifier, self.attribution_data)
         source_type = str(data.get('source_type') or '').lower()
-        # attribution_data may carry referral_code at top level or under 'properties'
-        referral_code = (
-            str(data.get('referral_code') or '').strip().upper()
-            or str((data.get('properties') or {}).get('referral_code') or '').strip().upper()
-        )
+        properties = {**data, 'referral_code': referral_code} if referral_code else data
         if not source_type:
             if derive_rollup_cohort(
                 event_name='referral_attached',
                 source_type='referral_link',
-                properties={**data, 'referral_code': referral_code} if referral_code else data,
+                properties=properties,
+                at=self.created_at,
+                accounts=accounts,
             ) == 'paid_ads':
                 return 'paid_ads'
-            # Infer from referrer_identifier if attribution_data is sparse
-            ident = (self.referrer_identifier or '').strip().upper()
-            if ident == CREATOR_REFERRAL_CODE:
-                return 'creator_julianmoonluna'
-            if ident:
+            # Infer from the referrer if attribution_data is sparse
+            cohort = accounts.cohort_for(referral_code, self.referrer_user_id, self.created_at)
+            if cohort:
+                return cohort
+            if referral_code:
                 return 'user_driven'
             return 'organic'
         return derive_rollup_cohort(
             event_name='referral_attached',
             source_type=source_type,
-            properties={**data, 'referral_code': referral_code} if referral_code else data,
+            properties=properties,
+            at=self.created_at,
+            accounts=accounts,
+            referrer_user_id=self.referrer_user_id,
         )
 
     def save(self, *args, **kwargs):
@@ -509,13 +533,17 @@ class UserReferral(SoftDeleteModel):
         try:
             if self.status == 'inactive' or not self.referred_user_id:
                 return
-            from users.funnel import emit_referral_signup_step
+            from users.funnel import emit_referral_signup_step, normalize_referral_code, referral_attribution
 
-            identifier = (self.referrer_identifier or '').lstrip('@').strip().upper()
+            # The referral's code by the shared rule (identifier, else the data's code).
+            attribution, identifier = referral_attribution(self.referrer_identifier, self.attribution_data)
+            # The identifier as stored when it carries the code, so the milestone's
+            # dedupe key matches the one the backfill builds.
+            milestone_identifier = (self.referrer_identifier if normalize_referral_code(self.referrer_identifier)
+                                    else identifier)
             if not identifier:
                 return
 
-            attribution = self.attribution_data or {}
             from users.funnel import REFERRAL_EVENT_ATTRIBUTION_KEYS as click_keys
             click_properties = {
                 key: str(value)[:255]
@@ -533,7 +561,7 @@ class UserReferral(SoftDeleteModel):
             emit_referral_signup_step(
                 'referral_attached',
                 user=self.referred_user,
-                referrer_identifier=identifier,
+                referrer_identifier=milestone_identifier,
                 source_type='referral_link',
                 channel='server',
                 session_id=session_id,
@@ -549,7 +577,7 @@ class UserReferral(SoftDeleteModel):
                 emit_referral_signup_step(
                     'signup_completed',
                     user=self.referred_user,
-                    referrer_identifier=identifier,
+                    referrer_identifier=milestone_identifier,
                     source_type='referral_link',
                     channel='server',
                     session_id=session_id,

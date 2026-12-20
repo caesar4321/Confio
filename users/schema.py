@@ -2905,9 +2905,25 @@ class UpdateUsername(graphene.Mutation):
 			return UpdateUsername(success=False, error="Authentication required", user=None)
 
 		# Validate input
+		raw_username = username
 		username = username.strip()
 		if not username:
 			return UpdateUsername(success=False, error="Username is required", user=None)
+		if user.username in (username, raw_username) or (user.username or '').strip() == username:
+			# Unchanged (the profile screen sends it with every save): nothing to
+			# check, even a legacy name today's rules or a lock would refuse.
+			return UpdateUsername(success=True, error=None, user=user)
+
+		# Before the format checks: a locked name can't change at all.
+		# A tracked referral account (founder, UGC creator, official account) keeps
+		# its name: its shared invite links carry it (users.TrackedReferralAccount).
+		# Any change, even of case only, as on every other rename path.
+		from .models_analytics import TrackedReferralAccount
+		lock = TrackedReferralAccount.username_lock_reason(user.id)
+		if lock:
+			error = ("Tu nombre de usuario no se puede cambiar por ahora: tus enlaces de invitación lo usan." if lock == 'tracked'
+			         else "No pudimos cambiar tu nombre de usuario ahora. Inténtalo de nuevo en un momento.")
+			return UpdateUsername(success=False, error=error, user=None)
 
 		# Server-side validation for username format and length
 		from .validators import validate_username

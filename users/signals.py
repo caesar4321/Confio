@@ -912,3 +912,23 @@ def sync_payroll_run_status(run_id: int):
 
 
 # Achievement system signals have been moved to achievements/signals.py
+
+
+@receiver(post_save, sender='users.TrackedReferralAccount', dispatch_uid='tracked_referral_cache_save')
+@receiver(post_delete, sender='users.TrackedReferralAccount', dispatch_uid='tracked_referral_cache_delete')
+def clear_tracked_referral_cache_on_change(sender, **kwargs):
+    """Saving a tracked referral account re-reads the list in this process
+    (other processes within users.funnel's cache TTL): now, and again once
+    the change commits (a read in between would cache the old list). On a
+    rollback there is no second clear: a read inside the failed transaction
+    after the save may cache the uncommitted row for up to the cache TTL.
+    Likewise a read in another thread that began before the commit and ends
+    after the second clear caches the old list for up to the TTL; the admin's
+    relabel waits longer than that, and the dashboard and rollup clear the
+    cache before reading."""
+    from django.db import transaction
+
+    from users.funnel import clear_tracked_referral_cache
+
+    clear_tracked_referral_cache()
+    transaction.on_commit(clear_tracked_referral_cache)

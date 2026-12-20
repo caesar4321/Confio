@@ -6,7 +6,7 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.core.cache import cache
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -170,6 +170,22 @@ class DashboardPagesTests(TestCase):
             return [i['title'] for i in sections.needs_attention(sections.Window.current(), self.staff())
                     if i['title'].startswith('Funnel rollup missing')]
 
+    def test_a_complete_day_is_not_scanned_again_until_refresh(self):
+        from datetime import timedelta, timezone as dt_timezone
+        from django.utils import timezone
+        from users.models_analytics import FunnelEvent
+
+        target = (timezone.now() - timedelta(days=1, hours=4, minutes=30)).astimezone(dt_timezone.utc).date()
+        self.assertEqual(self._rollup_titles(), [])  # complete: remembered
+        noon = timezone.datetime.combine(target, timezone.datetime.min.time(), dt_timezone.utc) + timedelta(hours=12)
+        event = FunnelEvent.objects.create(event_name='x', source_type='referral_link')
+        FunnelEvent.objects.filter(pk=event.pk).update(created_at=noon)  # a backfill, later
+        self.assertEqual(self._rollup_titles(), [])
+        with chain_reads():
+            titles = [i['title'] for i in sections.needs_attention(sections.Window.current(), self.staff(),
+                                                                    refresh=True)]
+        self.assertIn(f'Funnel rollup missing for {target}', titles)
+
     def test_empty_day_is_not_a_missing_rollup(self):
         from datetime import timedelta
         from django.utils import timezone
@@ -192,6 +208,27 @@ class DashboardPagesTests(TestCase):
             created_at=timezone.datetime.combine(target, timezone.datetime.min.time(), dt_timezone.utc)
             + timedelta(hours=12))
         self.assertEqual(self._rollup_titles(), [f'Funnel rollup missing for {target}'])
+
+    def test_day_whose_referral_funnel_alone_failed_is_flagged(self):
+        from datetime import timedelta, timezone as dt_timezone
+        from django.utils import timezone
+        from users.models_analytics import FunnelDailyRollup, FunnelEvent
+
+        now = timezone.now()
+        target = (now - timedelta(days=1, hours=4, minutes=30)).astimezone(dt_timezone.utc).date()
+        noon = timezone.datetime.combine(target, timezone.datetime.min.time(), dt_timezone.utc) + timedelta(hours=12)
+        for source_type in ('referral_link', 'send_invite'):
+            event = FunnelEvent.objects.create(event_name='x', source_type=source_type)
+            FunnelEvent.objects.filter(pk=event.pk).update(created_at=noon)
+        FunnelDailyRollup.objects.create(date=target, event_name='x', source_type='send_invite', count=1, unique_users=0)
+        self.assertEqual(self._rollup_titles(), [f'Funnel rollup missing for {target}'])
+        with chain_reads():
+            detail = [i['detail'] for i in sections.needs_attention(sections.Window.current(), self.staff())
+                      if i['title'].startswith('Funnel rollup missing')][0]
+        self.assertIn('referral_link', detail)
+        self.assertNotIn('send_invite', detail)
+        FunnelDailyRollup.objects.create(date=target, event_name='x', source_type='referral_link', count=1, unique_users=0)
+        self.assertEqual(self._rollup_titles(), [])
 
     def test_fresh_sponsored_batch_is_not_unresolved(self):
         from datetime import timedelta
@@ -1113,3 +1150,2726 @@ class SmartAccountSectionTests(TestCase):
         self.assertIn('Factory price is zero but the invitation gate is off', titles('', zero))
         self.assertNotIn('Factory price is zero but the invitation gate is off', titles('', paid))
         self.assertIn('Invitation launch time unreadable', titles('not a date', zero))
+
+
+class ReferralCohortTests(TestCase):
+    """Referral links Confío drives itself (users.TrackedReferralAccount: the
+    founder, UGC creators, official accounts) are their own cohorts, never
+    counted as user-driven referrals."""
+
+    def setUp(self):
+        from users.funnel import clear_tracked_referral_cache
+
+        cache.clear()
+        clear_tracked_referral_cache()
+        self.addCleanup(clear_tracked_referral_cache)
+        # Tasks close the DB connection when done, which would end the test's transaction.
+        patcher = mock.patch('users.tasks.connection.close')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def user(self, name):
+        return get_user_model().objects.create(username=name, firebase_uid=f'cohort-{name}')
+
+    def track(self, username='maria.ugc', kind='ugc_creator', **extra):
+        from users.funnel import clear_tracked_referral_cache
+        from users.models_analytics import TrackedReferralAccount
+
+        user = get_user_model().objects.filter(username=username).first() or self.user(username)
+        account = TrackedReferralAccount.objects.create(user=user, kind=kind, **extra)
+        clear_tracked_referral_cache()
+        return account
+
+    def track_seeded(self):
+        self.track('julianmoonluna', 'creator', cohort='creator_julianmoonluna')
+        self.track('confio4world', 'official')
+        self.track('confio4brasil', 'official')
+
+    def cohort(self, code, at=None, **props):
+        from users.funnel import derive_rollup_cohort
+
+        return derive_rollup_cohort('referral_link_clicked', 'referral_link', {'referral_code': code, **props}, at=at)
+
+    def click(self, code=None, at=None, **extra):
+        from users.models_analytics import FunnelEvent
+
+        event = FunnelEvent.objects.create(
+            event_name=extra.pop('event_name', 'referral_link_clicked'), source_type='referral_link',
+            properties=extra.pop('properties', None) or ({'referral_code': code} if code else {}), **extra)
+        if at is not None:
+            FunnelEvent.objects.filter(pk=event.pk).update(created_at=at)
+        return event
+
+    def referral(self, code, name):
+        from achievements.models import UserReferral
+
+        return UserReferral.objects.create(referred_user=self.user(name), referrer_identifier=code)
+
+    # --- classification
+
+    def test_tracked_accounts_have_their_own_cohorts(self):
+        self.track_seeded()
+        self.assertEqual(self.cohort('julianmoonluna'), 'creator_julianmoonluna')
+        self.assertEqual(self.cohort('confio4world'), 'official_confio4world')
+        self.assertEqual(self.cohort('@CONFIO4BRASIL'), 'official_confio4brasil')
+        self.assertEqual(self.cohort('SOMEFRIEND'), 'user_driven')
+        self.assertEqual(self.cohort('CONFIO4WORLD', utm_source='tiktok_ads'), 'paid_ads')
+
+    def test_new_ugc_creator_is_tracked_without_code_change(self):
+        from achievements.models import UserReferral
+
+        self.assertEqual(self.cohort('MARIA.UGC'), 'user_driven')
+        account = self.track('Maria.UGC')
+        self.assertEqual(account.cohort, 'ugc_mariaugc')
+        self.assertEqual(self.cohort('MARIA.UGC'), 'ugc_mariaugc')
+        self.assertEqual(UserReferral(referrer_identifier='@maria.ugc')._derive_cohort(), 'ugc_mariaugc')
+
+    def test_tracked_accounts_cannot_rename_and_referrals_match_by_user(self):
+        from achievements.models import UserReferral
+        from users.funnel import clear_tracked_referral_cache
+        from users.schema import UpdateUsername
+
+        account = self.track('maria.ugc')
+        info = mock.Mock()
+        info.context.user = account.user
+        result = UpdateUsername.mutate(None, info, 'maria_new')  # a valid name: only the lock refuses it
+        self.assertFalse(result.success)
+        self.assertIn('enlaces de invitación', result.error)
+        self.assertEqual(get_user_model().objects.get(pk=account.user_id).username, 'maria.ugc')
+
+        # Renamed some other way (staff): referrals still follow the user.
+        referral = UserReferral.objects.create(referred_user=self.user('friend'), referrer_user=account.user,
+                                               referrer_identifier='maria.ugc')
+        get_user_model().objects.filter(pk=account.user_id).update(username='maria.new')
+        clear_tracked_referral_cache()
+        self.assertEqual(self.cohort('MARIA.NEW'), 'ugc_mariaugc')
+        self.assertEqual(referral._derive_cohort(), 'ugc_mariaugc')
+
+    def test_deactivation_ends_tracking_from_then_on_only(self):
+        from datetime import timedelta
+        from achievements.models import UserReferral
+        from users.funnel import clear_tracked_referral_cache
+
+        account = self.track()
+        before = self.referral('maria.ugc', 'early-friend')
+        self.assertEqual(before.cohort, 'ugc_mariaugc')
+        account.is_active = False
+        account.save()
+        clear_tracked_referral_cache()
+        self.assertIsNotNone(account.deactivated_at)
+        earlier = account.deactivated_at - timedelta(days=3)
+        self.assertEqual(self.cohort('MARIA.UGC', at=earlier), 'ugc_mariaugc')
+        self.assertEqual(self.cohort('MARIA.UGC'), 'user_driven')
+        before.save()  # an unrelated later save keeps the label it earned
+        self.assertEqual(UserReferral.objects.get(pk=before.pk).cohort, 'ugc_mariaugc')
+        self.assertEqual(self.referral('maria.ugc', 'late-friend').cohort, 'user_driven')
+        account.is_active = True
+        account.save()
+        self.assertIsNone(account.deactivated_at)
+
+    def test_paid_channel_column_wins_over_a_tracked_code(self):
+        from users.funnel import classify_funnel_events
+
+        self.track_seeded()
+        rows = [{'event_name': 'referral_link_clicked', 'source_type': 'referral_link', 'channel': 'tiktok_ads',
+                 'properties': {'referral_code': 'CONFIO4WORLD'}, 'user_id': None, 'created_at': timezone.now()}]
+        self.assertEqual(classify_funnel_events(rows), ['paid_ads'])
+
+    def test_long_usernames_get_unique_32_char_cohorts(self):
+        first = self.track('a' * 40)
+        second = self.track('a' * 41)
+        self.assertEqual(len(first.cohort), 32)
+        self.assertLessEqual(len(second.cohort), 32)
+        self.assertNotEqual(first.cohort, second.cohort)
+
+    def test_unreadable_list_keeps_stored_cohorts_and_fails_batch_writers(self):
+        from django.db import ProgrammingError, connection, transaction
+        from achievements.models import UserReferral
+        from users.models_analytics import TrackedReferralAccount
+        from users.tasks import rebuild_funnel_rollup_day
+
+        self.track()
+        referral = self.referral('maria.ugc', 'ugc-friend')
+
+        def broken(*args, **kwargs):
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT * FROM no_such_table_for_this_test')
+
+        from users.funnel import clear_tracked_referral_cache
+        clear_tracked_referral_cache()
+        with transaction.atomic():
+            with mock.patch.object(TrackedReferralAccount.objects, 'values_list', side_effect=broken):
+                referral.save()  # can't classify now: keeps the label it has
+                self.assertEqual(UserReferral.objects.get(pk=referral.pk).cohort, 'ugc_mariaugc')
+                self.click('MARIA.UGC')
+                with self.assertRaises(ProgrammingError):
+                    rebuild_funnel_rollup_day(timezone.now().date())
+            self.user('still-writable')  # the outer transaction is still usable
+
+    # --- admin
+
+    def admin_form(self, data, instance=None, superuser=True):
+        from django.contrib import admin as django_admin
+        from users.admin_analytics import TrackedReferralAccountAdmin
+        from users.models_analytics import TrackedReferralAccount
+
+        model_admin = TrackedReferralAccountAdmin(TrackedReferralAccount, django_admin.site)
+        request = RequestFactory().get('/')
+        request.user = get_user_model()(is_superuser=superuser, is_staff=True)
+        form_class = model_admin.get_form(request, instance)
+        return form_class(data, instance=instance)
+
+    def test_admin_form_adds_by_user_and_rejects_duplicates(self):
+        user = self.user('Maria.UGC')
+        form = self.admin_form({'user': user.pk, 'kind': 'ugc_creator', 'is_active': True, 'note': ''})
+        self.assertTrue(form.is_valid(), form.errors)
+        account = form.save()
+        self.assertEqual(account.cohort, 'ugc_mariaugc')
+        self.assertNotIn('cohort', form.fields)
+
+        duplicate = self.admin_form({'user': user.pk, 'kind': 'official', 'is_active': True, 'note': ''})
+        self.assertFalse(duplicate.is_valid())
+        self.assertIn('user', duplicate.errors)
+
+        edit = self.admin_form({'is_active': False, 'note': 'ended', 'deactivated_at': ''}, instance=account)
+        self.assertTrue(edit.is_valid(), edit.errors)
+        self.assertEqual(set(edit.fields), {'is_active', 'deactivated_at', 'inactive_periods', 'note', 'opened_version'})  # superuser
+        future = self.admin_form({'is_active': False, 'note': '',
+                                  'deactivated_at_0': '2999-01-01', 'deactivated_at_1': '00:00:00'},
+                                 instance=account)
+        self.assertFalse(future.is_valid())
+
+        nameless = self.user('inversor_ab12')
+        self.assertFalse(self.admin_form({'user': nameless.pk, 'kind': 'ugc_creator',
+                                          'is_active': True, 'note': ''}).is_valid())
+        # "Active" is read-only on add: an account is always added active.
+        other = self.user('other.ugc')
+        added = self.admin_form({'user': other.pk, 'kind': 'ugc_creator', 'is_active': False, 'note': ''})
+        self.assertTrue(added.is_valid(), added.errors)
+        self.assertTrue(added.save().is_active)
+
+    def test_admin_relabels_on_add_and_reactivation_only_after_commit(self):
+        from django.contrib import admin as django_admin
+        from users.admin_analytics import TrackedReferralAccountAdmin
+        from users.models_analytics import TrackedReferralAccount
+
+        model_admin = TrackedReferralAccountAdmin(TrackedReferralAccount, django_admin.site)
+        self.assertFalse(model_admin.has_delete_permission(None))
+        account = self.track()
+
+        def save(change, changed, active):
+            account.is_active = active
+            form = mock.Mock(changed_data=changed)
+            with mock.patch('users.tasks.relabel_tracked_referral_history.apply_async') as apply_async, \
+                    mock.patch.object(model_admin, 'message_user'):
+                with self.captureOnCommitCallbacks(execute=False) as callbacks:
+                    model_admin.save_model(mock.Mock(), account, form, change)
+                apply_async.assert_not_called()
+                for callback in callbacks:
+                    callback()
+            return apply_async
+
+        added = save(False, ['user', 'kind'], True)
+        added.assert_called_once()
+        self.assertEqual(added.call_args.kwargs['args'], [[account.pk]])
+        from users.funnel import TRACKED_RELABEL_DELAY_SECONDS
+        self.assertEqual(added.call_args.kwargs['countdown'], TRACKED_RELABEL_DELAY_SECONDS)
+        save(True, ['is_active'], False).assert_called_once()  # catches other processes' stale saves
+        save(True, ['is_active'], True).assert_called_once()   # reactivating counts the gap
+        save(True, ['note'], True).assert_not_called()
+
+    def test_relabel_task_runs_on_the_analytics_queue_and_admin_is_on_the_confio_site(self):
+        from django.conf import settings
+        from users.models_analytics import TrackedReferralAccount
+
+        self.assertEqual(settings.CELERY_TASK_ROUTES['users.relabel_tracked_referral_history'],
+                         {'queue': 'analytics'})
+        self.assertIn(TrackedReferralAccount, confio_admin_site._registry)
+
+    def test_assistant_does_not_offer_a_new_name_to_a_tracked_account(self):
+        from assistant.here import propose_username
+
+        account = self.track('maria_ugc')
+        belt = mock.Mock()
+        belt.viewer.user = account.user
+        with mock.patch('assistant.here._add') as add:
+            result = propose_username(belt, 'maria_nueva')
+        self.assertFalse(result['ok'])
+        self.assertIn('enlaces de invitación', result['motivo'])
+        add.assert_not_called()
+
+    # --- dashboard
+
+    def test_funnel_rows_split_tracked_accounts(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup
+
+        self.track_seeded()
+        self.track()
+        clicks = {'JULIANMOONLUNA': 1, 'CONFIO4WORLD': 2, 'CONFIO4BRASIL': 3, 'MARIA.UGC': 5, 'SOMEFRIEND': 4}
+        for code, n in clicks.items():
+            for _ in range(n):
+                self.click(code)
+        self.click()  # no referral code: 'unknown', still a user/other referral
+        self.click('CONFIO4WORLD', channel='tiktok_ads')  # the Worker's ?source=tiktok_ads
+        w = sections.Window.current()
+        FunnelDailyRollup.objects.create(date=w.today_arg - timedelta(days=1), event_name='referral_link_clicked',
+                                         source_type='referral_link', cohort='official_confio4world',
+                                         count=10, unique_users=0)
+
+        context = sections.funnels(w)
+        rows = {row['label']: row['link_clicks'] for row in context['referral_cohort_breakdown']}
+        self.assertEqual(rows, {
+            'Paid ads': 1,
+            'Creator @julianmoonluna': 1,
+            'UGC creator @maria.ugc': 5,
+            'Official @confio4brasil': 3,
+            'Official @confio4world': 12,
+            'User-driven / other referrals': 5,
+        })
+        self.assertEqual(context['referral_funnel_stats']['link_clicked_total'], 27)
+        self.assertEqual(context['referral_trend_brand_labels'], ['Creator', 'UGC creator', 'Official'])
+        today, yesterday = context['referral_daily_trend'][0], context['referral_daily_trend'][1]
+        self.assertEqual([g['clicks'] for g in today['brand']], [1, 5, 5])
+        self.assertEqual((today['user_clicks'], today['paid_clicks']), (5, 1))
+        self.assertEqual(([g['clicks'] for g in yesterday['brand']], yesterday['user_clicks']), ([0, 0, 10], 0))
+
+        from django.template.loader import render_to_string
+        html = render_to_string('admin/dash/_referral_funnel.html', context)
+        self.assertIn('UGC creator @maria.ugc', html)
+        self.assertIn('UGC creator Clicks', html)
+        self.assertIn('Official Deposits', html)
+
+    def test_raw_first_deposit_goes_to_the_referrers_cohort(self):
+        self.track()
+        ugc = self.referral('maria.ugc', 'ugc-friend')
+        peer = self.referral('somefriend', 'peer-friend')
+        self.click(event_name='first_deposit', user=ugc.referred_user)
+        self.click(event_name='first_deposit', user=peer.referred_user)
+
+        rows = {row['label']: row['first_deposits']
+                for row in sections.funnels(sections.Window.current())['referral_cohort_breakdown']}
+        self.assertEqual(rows['UGC creator @maria.ugc'], 1)
+        self.assertEqual(rows['User-driven / other referrals'], 1)
+
+    def test_deactivated_account_keeps_its_history_row(self):
+        from datetime import timedelta
+        from users.funnel import clear_tracked_referral_cache
+        from users.tasks import rollup_funnel_events
+
+        account = self.track()
+        self.track('ended.ugc')
+        three_days_ago = timezone.now() - timedelta(days=3)
+        for _ in range(7):
+            self.click('MARIA.UGC', at=three_days_ago)
+        rollup_funnel_events(three_days_ago.date().isoformat())
+        account.is_active = False
+        account.save()
+        clear_tracked_referral_cache()
+        self.click('MARIA.UGC')
+        rows = {row['label']: row['link_clicks']
+                for row in sections.funnels(sections.Window.current())['referral_cohort_breakdown']}
+        self.assertEqual(rows['UGC creator @maria.ugc (inactive)'], 7)
+        self.assertEqual(rows['User-driven / other referrals'], 1)
+
+        from users.models_analytics import TrackedReferralAccount
+        TrackedReferralAccount.objects.filter(user__username='ended.ugc').update(
+            is_active=False, deactivated_at=timezone.now())
+        rows = {row['label'] for row in sections.funnels(sections.Window.current())['referral_cohort_breakdown']}
+        self.assertNotIn('UGC creator @ended.ugc (inactive)', rows)  # nothing in 90 days
+
+    # --- relabel
+
+    def test_relabel_rebuilds_whole_days_and_only_retags_referrals(self):
+        from datetime import timedelta
+        from achievements.models import ReferralRewardEvent, UserReferral
+        from users.models_analytics import FunnelDailyRollup
+        from users.tasks import relabel_tracked_referral_history, rollup_funnel_events
+
+        # Midday, so the 90-day cutoff and its day are fixed whatever the clock says.
+        now = timezone.now().replace(hour=12, minute=0, second=0, microsecond=0)
+        clock = mock.patch('django.utils.timezone.now', return_value=now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        two_days_ago = now - timedelta(days=2)
+        self.click('MARIA.UGC', at=two_days_ago)
+        # An hour after the 90-day cutoff, on the cutoff's own day: that day's
+        # earlier raw rows are already pruned.
+        boundary = now - timedelta(days=90) + timedelta(hours=1)
+        self.click('MARIA.UGC', at=boundary)
+        for at in (boundary, two_days_ago):
+            rollup_funnel_events(at.date().isoformat())
+        FunnelDailyRollup.objects.create(
+            date=boundary.date(), event_name='signup_completed', source_type='referral_link',
+            cohort='user_driven', count=40, unique_users=0)  # the pruned part of that day
+        referral = self.referral('maria.ugc', 'ugc-friend')
+        self.assertEqual(referral.cohort, 'user_driven')
+        reward_events = ReferralRewardEvent.objects.count()
+
+        account = self.track()
+        with mock.patch.object(UserReferral, 'save', side_effect=AssertionError('no save()')):
+            result = relabel_tracked_referral_history([account.pk])
+
+        self.assertEqual((result['referrals_relabeled'], result['days_rebuilt']), (1, 1))
+        referral.refresh_from_db()
+        self.assertEqual(referral.cohort, 'ugc_mariaugc')
+        self.assertEqual(ReferralRewardEvent.objects.count(), reward_events)
+        by_day = dict(FunnelDailyRollup.objects.filter(event_name='referral_link_clicked')
+                      .values_list('date', 'cohort'))
+        self.assertEqual(by_day[two_days_ago.date()], 'ugc_mariaugc')
+        self.assertEqual(by_day[boundary.date()], 'user_driven')
+        self.assertTrue(FunnelDailyRollup.objects.filter(count=40).exists())
+
+    def test_relabel_all_days_rebuilds_every_whole_day(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup
+        from users.tasks import relabel_tracked_referral_history
+
+        self.track_seeded()
+        day = timezone.now() - timedelta(days=4)
+        self.click('JULIANMOONLUNA', at=day, channel='tiktok_ads')  # filed as creator by the old rule
+        FunnelDailyRollup.objects.create(date=day.date(), event_name='referral_link_clicked',
+                                         source_type='referral_link', cohort='creator_julianmoonluna',
+                                         count=1, unique_users=0)
+        self.assertEqual(relabel_tracked_referral_history(None, all_days=True)['days_rebuilt'], 1)
+        self.assertEqual(list(FunnelDailyRollup.objects.values_list('cohort', flat=True)), ['paid_ads'])
+
+    def test_raw_rows_on_a_rolled_up_day_are_not_counted_twice(self):
+        from datetime import datetime, time, timedelta, timezone as dt_timezone
+        from users.tasks import rollup_funnel_events
+
+        self.track_seeded()
+        w = sections.Window.current()
+        yesterday = datetime.combine(w.today_arg - timedelta(days=1), time(12), tzinfo=dt_timezone.utc)
+        self.click('CONFIO4WORLD', at=yesterday)
+        rollup_funnel_events(yesterday.date().isoformat())
+        self.click('CONFIO4WORLD', at=yesterday)  # arrived after the rollup: raw only, day already rolled
+        rows = {row['label']: row['link_clicks'] for row in sections.funnels(w)['referral_cohort_breakdown']}
+        self.assertEqual(rows['Official @confio4world'], 1)
+
+    def test_utc_day_ahead_of_argentina_folds_into_today(self):
+        import dataclasses
+        from datetime import timedelta
+
+        self.track_seeded()
+        w = sections.Window.current()
+        # 01:00 UTC on the next UTC day is still "today" in Argentina.
+        late = timezone.now().replace(hour=1, minute=0, second=0, microsecond=0)
+        w = dataclasses.replace(w, today_arg=late.date() - timedelta(days=1))
+        self.click('CONFIO4WORLD', at=late)
+        context = sections.funnels(w)
+        self.assertEqual(context['referral_daily_trend'][0]['date'], w.today_arg)
+        self.assertEqual(context['referral_daily_trend'][0]['brand'][-1]['clicks'], 1)
+
+    def test_paid_referral_deposit_stays_paid_even_for_a_tracked_code(self):
+        from achievements.models import UserReferral
+
+        self.track_seeded()
+        referral = UserReferral.objects.create(
+            referred_user=self.user('ad-friend'), referrer_identifier='confio4world',
+            attribution_data={'utm_source': 'tiktok_ads'})
+        self.click(event_name='first_deposit', user=referral.referred_user)
+        rows = {row['label']: row['first_deposits']
+                for row in sections.funnels(sections.Window.current())['referral_cohort_breakdown']}
+        self.assertEqual((rows['Paid ads'], rows['Official @confio4world']), (1, 0))
+
+    def test_cohort_collision_retries_with_the_next_name(self):
+        from django.db import IntegrityError, models
+        from users.models_analytics import TrackedReferralAccount
+
+        first = self.track('maria.ugc')
+        user = self.user('mariaugc')
+        real_save = models.Model.save
+        calls = []
+
+        def racing_save(instance, *args, **kwargs):
+            if isinstance(instance, TrackedReferralAccount) and not calls:
+                calls.append(instance.cohort)
+                raise IntegrityError('duplicate cohort (a concurrent add)')
+            return real_save(instance, *args, **kwargs)
+
+        with mock.patch.object(models.Model, 'save', racing_save):
+            second = TrackedReferralAccount.objects.create(user=user, kind='ugc_creator')
+        self.assertEqual(first.cohort, 'ugc_mariaugc')
+        self.assertEqual(calls, ['ugc_mariaugc_2'])
+        self.assertEqual(second.cohort, 'ugc_mariaugc_3')
+
+    def test_migration_seed_keeps_labels_and_moves_only_user_driven(self):
+        import importlib
+        from achievements.models import UserReferral
+        from users.models_analytics import TrackedReferralAccount
+
+        seed = importlib.import_module('users.migrations.0069_tracked_referral_account').seed
+        for name in ('julianmoonluna', 'confio4world'):
+            self.user(name)
+        peer = UserReferral.objects.create(referred_user=self.user('f1'), referrer_identifier='@confio4world')
+        paid = UserReferral.objects.create(referred_user=self.user('f2'), referrer_identifier='confio4world',
+                                           attribution_data={'utm_medium': 'paid'})
+        UserReferral.objects.filter(pk=peer.pk).update(cohort='user_driven')
+        UserReferral.objects.filter(pk=paid.pk).update(cohort='paid_ads')
+        seed(self._migration_apps(), None)
+        self.assertEqual(dict(TrackedReferralAccount.objects.values_list('user__username', 'cohort')),
+                         {'julianmoonluna': 'creator_julianmoonluna', 'confio4world': 'official_confio4world'})
+        self.assertEqual(UserReferral.objects.get(pk=peer.pk).cohort, 'official_confio4world')
+        self.assertEqual(UserReferral.objects.get(pk=paid.pk).cohort, 'paid_ads')
+
+    def test_deactivation_and_reactivation_through_the_relabel(self):
+        from datetime import timedelta
+        from achievements.models import UserReferral
+        from users.funnel import clear_tracked_referral_cache
+        from users.models_analytics import FunnelDailyRollup
+        from users.tasks import relabel_tracked_referral_history
+
+        now = timezone.now().replace(hour=12, minute=0, second=0, microsecond=0)
+        current = [now]
+        clock = mock.patch('django.utils.timezone.now', side_effect=lambda: current[0])
+        clock.start()
+        self.addCleanup(clock.stop)
+        account = self.track()
+        days = {n: now - timedelta(days=n) for n in (10, 6, 3)}
+        referrals = {}
+        for n, at in days.items():
+            self.click('MARIA.UGC', at=at)
+            referrals[n] = self.referral('maria.ugc', f'friend-{n}')
+            UserReferral.objects.filter(pk=referrals[n].pk).update(created_at=at, referrer_user=account.user,
+                                                                   cohort='ugc_mariaugc')
+        from users.tasks import rollup_funnel_events
+        for at in days.values():
+            rollup_funnel_events(at.date().isoformat())  # the nightly run has done these days
+
+        def labels():
+            relabel_tracked_referral_history([account.pk])
+            clicks = dict(FunnelDailyRollup.objects.filter(event_name='referral_link_clicked')
+                          .values_list('date', 'cohort'))
+            stored = dict(UserReferral.objects.filter(pk__in=[r.pk for r in referrals.values()])
+                          .values_list('pk', 'cohort'))
+            return ([clicks[days[n].date()] for n in (10, 6, 3)],
+                    [stored[referrals[n].pk] for n in (10, 6, 3)])
+
+        # Ended 8 days ago (back-dated): the two later days become user referrals.
+        account.is_active = False
+        account.deactivated_at = now - timedelta(days=8)
+        account.save()
+        clear_tracked_referral_cache()
+        ended = ['ugc_mariaugc', 'user_driven', 'user_driven']
+        self.assertEqual(labels(), (ended, ended))
+
+        # Back 4 days ago (clock moved): the gap stays user referrals, day 3 is theirs again.
+        current[0] = now - timedelta(days=4)
+        account.is_active = True
+        account.save()
+        current[0] = now
+        self.assertEqual(len(account.inactive_periods), 1)
+        clear_tracked_referral_cache()
+        back = ['ugc_mariaugc', 'user_driven', 'ugc_mariaugc']
+        self.assertEqual(labels(), (back, back))
+
+    def test_known_untracked_referrer_is_never_matched_by_name(self):
+        from achievements.models import UserReferral
+
+        self.track('maria')
+        old_maria = self.user('maria_before')  # was named "maria" when she referred
+        referral = UserReferral.objects.create(referred_user=self.user('her-friend'), referrer_user=old_maria,
+                                               referrer_identifier='maria')
+        self.assertEqual(referral.cohort, 'user_driven')
+
+    def test_deleted_tracked_users_name_is_not_theirs_any_more(self):
+        from users.funnel import clear_tracked_referral_cache
+
+        account = self.track('maria')
+        get_user_model().all_objects.filter(pk=account.user_id).update(deleted_at=timezone.now())
+        clear_tracked_referral_cache()
+        self.assertEqual(self.cohort('MARIA'), 'user_driven')
+
+    def test_unclassified_referrals_get_a_cohort_on_the_nightly_run(self):
+        from achievements.models import UserReferral
+        from users.tasks import rollup_funnel_events
+
+        self.track()
+        referral = self.referral('maria.ugc', 'friend')
+        UserReferral.objects.filter(pk=referral.pk).update(cohort='')
+        rollup_funnel_events()
+        self.assertEqual(UserReferral.objects.get(pk=referral.pk).cohort, 'ugc_mariaugc')
+
+    def test_referral_with_source_type_but_no_code_uses_the_identifier(self):
+        from achievements.models import UserReferral
+
+        self.track()
+        tracked = UserReferral.objects.create(referred_user=self.user('f1'), referrer_identifier='maria.ugc',
+                                              attribution_data={'source_type': 'referral_link'})
+        peer = UserReferral.objects.create(referred_user=self.user('f2'), referrer_identifier='somefriend',
+                                           referrer_user=self.user('somefriend'),
+                                           attribution_data={'source_type': 'referral_link'})
+        self.assertEqual((tracked.cohort, peer.cohort), ('ugc_mariaugc', 'user_driven'))
+
+    def test_attach_and_signup_rows_follow_the_known_referrer_not_the_name(self):
+        from achievements.models import UserReferral
+        from users.funnel import classify_funnel_events
+
+        self.track('maria')
+        old_maria = self.user('maria_before')  # was "maria" when she referred
+        friend = self.user('her-friend')
+        UserReferral.objects.create(referred_user=friend, referrer_user=old_maria, referrer_identifier='maria')
+        rows = [{'event_name': name, 'source_type': 'referral_link', 'channel': '', 'user_id': friend.pk,
+                 'properties': {'referral_code': 'MARIA'}, 'created_at': timezone.now()}
+                for name in ('referral_attached', 'signup_completed')]
+        click = {**rows[0], 'event_name': 'referral_link_clicked', 'user_id': None}
+        self.assertEqual(classify_funnel_events([*rows, click]), ['user_driven', 'user_driven', 'ugc_maria'])
+
+    def test_clearing_the_end_date_keeps_the_stored_one(self):
+        from datetime import timedelta
+
+        account = self.track()
+        ended = timezone.now() - timedelta(days=5)
+        account.is_active = False
+        account.deactivated_at = ended
+        account.save()
+        account.deactivated_at = None  # cleared in the form, still inactive
+        account.save()
+        account.refresh_from_db()
+        self.assertEqual(account.deactivated_at, ended)
+        account.is_active = True
+        account.deactivated_at = None  # reactivated with the date cleared
+        account.save()
+        account.refresh_from_db()
+        self.assertEqual(account.inactive_periods[0][0], ended.isoformat())
+
+    def test_relabel_skips_days_the_nightly_rollup_has_not_done(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup
+        from users.tasks import relabel_tracked_referral_history
+
+        now = timezone.now().replace(hour=12, minute=0, second=0, microsecond=0)
+        clock = mock.patch('django.utils.timezone.now', return_value=now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        account = self.track()
+        self.click('MARIA.UGC', at=now - timedelta(days=1))
+        self.assertEqual(relabel_tracked_referral_history([account.pk])['days_rebuilt'], 0)
+        self.assertFalse(FunnelDailyRollup.objects.exists())
+
+    def test_relabel_moves_rows_filed_under_a_cohort_that_no_longer_matches(self):
+        from achievements.models import UserReferral
+        from users.tasks import relabel_tracked_referral_history
+
+        account = self.track('maria')
+        referral = UserReferral.objects.create(referred_user=self.user('f'), referrer_identifier='maria',
+                                               referrer_user=self.user('someone_else'))
+        UserReferral.objects.filter(pk=referral.pk).update(cohort='ugc_maria')  # an earlier rule's label
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup
+
+        now = self._relabel_clock()
+        day = now - timedelta(days=4)
+        self.click(event_name='first_deposit', user=referral.referred_user, at=day)
+        FunnelDailyRollup.objects.create(date=day.date(), event_name='first_deposit', source_type='referral_link',
+                                         cohort='ugc_maria', count=1, unique_users=1)
+        self.assertEqual(relabel_tracked_referral_history([account.pk])['days_rebuilt'], 1)
+        self.assertEqual(UserReferral.objects.get(pk=referral.pk).cohort, 'user_driven')
+        self.assertEqual(FunnelDailyRollup.objects.get(event_name='first_deposit').cohort, 'user_driven')
+
+    def test_relabel_all_days_runs_without_tracked_accounts(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup
+        from users.tasks import relabel_tracked_referral_history
+
+        day = timezone.now() - timedelta(days=4)
+        self.click('SOMEFRIEND', at=day, channel='tiktok_ads')
+        FunnelDailyRollup.objects.create(date=day.date(), event_name='referral_link_clicked',
+                                         source_type='referral_link', cohort='user_driven',
+                                         count=1, unique_users=0)
+        self.assertEqual(relabel_tracked_referral_history(None, all_days=True)['days_rebuilt'], 1)
+        self.assertEqual(list(FunnelDailyRollup.objects.values_list('cohort', flat=True)), ['paid_ads'])
+
+    def test_unlisted_cohort_counts_with_user_driven(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup
+
+        w = sections.Window.current()
+        FunnelDailyRollup.objects.create(date=w.today_arg - timedelta(days=2), event_name='referral_link_clicked',
+                                         source_type='referral_link', cohort='ugc_removed', count=3,
+                                         unique_users=0)
+        context = sections.funnels(w)
+        rows = {row['label']: row['link_clicks'] for row in context['referral_cohort_breakdown']}
+        self.assertEqual(rows['User-driven / other referrals'], 3)
+
+    def test_username_locks_in_admin_and_bulk_command_while_active(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from django.test import RequestFactory
+        from users.admin import UserAdmin
+
+        account = self.track('maria_ugc')
+        admin = UserAdmin(get_user_model(), confio_admin_site)
+        request = RequestFactory().get('/')
+        self.assertIn('username', admin.get_readonly_fields(request, account.user))
+        get_user_model().objects.filter(pk=account.user_id).update(username='bad name!')
+        with mock.patch('users.management.commands.normalize_usernames.generate_compliant_username',
+                        return_value='renamed'):
+            call_command('normalize_usernames', stdout=StringIO())
+        self.assertEqual(get_user_model().objects.get(pk=account.user_id).username, 'bad name!')
+
+        account.is_active = False
+        account.save()  # partnership over: they may rename again
+        request = RequestFactory().get('/')  # the lock is read once per request
+        self.assertNotIn('username', admin.get_readonly_fields(request, account.user))
+
+    def test_admin_rejects_deleted_and_case_duplicate_users(self):
+        from django.core.exceptions import ValidationError
+        from users.models_analytics import TrackedReferralAccount
+
+        deleted = self.user('gone.ugc')
+        get_user_model().all_objects.filter(pk=deleted.pk).update(deleted_at=timezone.now())
+        form = self.admin_form({'user': deleted.pk, 'kind': 'ugc_creator', 'is_active': True, 'note': ''})
+        self.assertIn('This user is deleted', str(form.errors.get('user')))  # the admin can't pick one
+        with self.assertRaisesMessage(ValidationError, 'This user is deleted.'):  # nor can anything else
+            TrackedReferralAccount(user=get_user_model().all_objects.get(pk=deleted.pk)).full_clean()
+        lower = self.user('maria.dup')
+        self.user('Maria.Dup')
+        form = self.admin_form({'user': lower.pk, 'kind': 'ugc_creator', 'is_active': True, 'note': ''})
+        self.assertIn('could not be told apart', str(form.errors.get('user')))
+
+    def test_relabel_command_checks_ids(self):
+        from io import StringIO
+        from django.core.management import CommandError, call_command
+
+        account = self.track()
+        with self.assertRaises(CommandError):
+            call_command('relabel_tracked_referrals', '--account-id', str(account.pk + 999), stdout=StringIO())
+        out = StringIO()
+        call_command('relabel_tracked_referrals', '--account-id', str(account.pk), '--all-days', stdout=out)
+        self.assertIn("'accounts': 1", out.getvalue())
+
+    def test_nightly_rollup_surfaces_an_unreadable_list(self):
+        from django.db import ProgrammingError, connection
+        from users.funnel import clear_tracked_referral_cache
+        from users.models_analytics import TrackedReferralAccount
+        from users.tasks import rollup_funnel_events
+
+        def broken(*args, **kwargs):
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT * FROM no_such_table_for_this_test')
+
+        now = self._relabel_clock()  # a fixed noon: the run's "yesterday" is the click's day
+        self.click('SOMEFRIEND', at=now - __import__('datetime').timedelta(days=1))
+        clear_tracked_referral_cache()
+        with mock.patch.object(TrackedReferralAccount.objects, 'values_list', side_effect=broken):
+            with self.assertRaises(ProgrammingError):
+                rollup_funnel_events()
+
+    def test_share_taps_go_by_the_signed_in_sharer(self):
+        from achievements.models import UserReferral
+        from users.funnel import classify_funnel_events
+
+        self.track_seeded()
+        founder = get_user_model().objects.get(username='julianmoonluna')
+        peer = self.user('peerx')
+        UserReferral.objects.create(referred_user=peer, referrer_user=founder, referrer_identifier='julianmoonluna')
+        brand = get_user_model().objects.get(username='confio4world')
+        UserReferral.objects.create(referred_user=brand, referrer_user=peer, referrer_identifier='peerx')
+        taps = [{'event_name': 'referral_whatsapp_share_tapped', 'source_type': 'referral_link', 'channel': '',
+                 'user_id': user.pk, 'properties': {'referral_code': code}, 'created_at': timezone.now()}
+                for user, code in ((peer, 'PEERX'), (brand, 'CONFIO4WORLD'))]
+        self.assertEqual(classify_funnel_events(taps), ['user_driven', 'official_confio4world'])
+
+    def test_inactive_without_an_end_date_is_not_tracked(self):
+        from users.funnel import clear_tracked_referral_cache
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        account.is_active = False
+        account.save(update_fields=['is_active'])  # a partial save still writes the end date
+        self.assertIsNotNone(TrackedReferralAccount.objects.get(pk=account.pk).deactivated_at)
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(deactivated_at=None)  # a raw update
+        clear_tracked_referral_cache()
+        with self.assertLogs('users.funnel', 'ERROR'):
+            self.assertEqual(self.cohort('MARIA.UGC', at=timezone.now() - __import__('datetime').timedelta(days=30)),
+                             'user_driven')
+
+    def test_admin_reactivation_keeps_the_gap_and_warns_about_old_names(self):
+        from datetime import timedelta
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from users.admin_analytics import TrackedReferralAccountAdmin
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        ended = timezone.now() - timedelta(days=3)
+        account.is_active = False
+        account.deactivated_at = ended
+        account.save()
+        form = self.admin_form({'is_active': True, 'note': '', 'deactivated_at_0': '', 'deactivated_at_1': ''},
+                               instance=account)
+        self.assertTrue(form.is_valid(), form.errors)
+        model_admin = TrackedReferralAccountAdmin(TrackedReferralAccount, confio_admin_site)
+        request = RequestFactory().post('/')
+        request.user = get_user_model()(is_superuser=False, is_staff=True)
+        request.session = {}
+        request._messages = FallbackStorage(request)
+        with mock.patch('users.tasks.relabel_tracked_referral_history.apply_async'):
+            model_admin.save_model(request, form.save(commit=False), form, True)
+        account.refresh_from_db()
+        self.assertEqual((account.is_active, account.inactive_periods[0][0]), (True, ended.isoformat()))
+        self.assertTrue(any('older name' in str(m) for m in request._messages))
+
+    def test_inactive_periods_are_validated(self):
+        from django.core.exceptions import ValidationError
+
+        account = self.track()
+        for bad in ([['not a date', 'x']], [['2026-01-02T00:00:00+00:00', '2026-01-01T00:00:00+00:00']],
+                    [['2026-01-01T00:00:00', '2026-01-02T00:00:00']]):
+            account.inactive_periods = bad
+            with self.assertRaises(ValidationError):
+                account.clean()
+
+    def test_numeric_referral_code_does_not_stop_the_rollup(self):
+        from datetime import timedelta
+        from users.tasks import rebuild_funnel_rollup_day
+
+        self.track()
+        day = timezone.now() - timedelta(days=2)
+        self.click(at=day, properties={'referral_code': 12345})
+        self.assertGreater(rebuild_funnel_rollup_day(day.date()), 0)
+
+    def test_admin_can_still_deactivate_when_the_user_was_deleted(self):
+        account = self.track()
+        get_user_model().all_objects.filter(pk=account.user_id).update(deleted_at=timezone.now())
+        account.refresh_from_db()
+        form = self.admin_form({'is_active': False, 'note': 'account closed', 'deactivated_at_0': '',
+                                'deactivated_at_1': '', 'inactive_periods': '[]'}, instance=account)
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_dateless_inactive_row_stays_untracked_through_edits(self):
+        from datetime import timedelta
+        from users.funnel import clear_tracked_referral_cache
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(is_active=False)
+        account.refresh_from_db()
+        account.note = 'edited'
+        account.save()
+        self.assertIsNone(TrackedReferralAccount.objects.get(pk=account.pk).deactivated_at)
+        clear_tracked_referral_cache()
+        month_ago = timezone.now() - timedelta(days=30)
+        self.assertEqual(self.cohort('MARIA.UGC', at=month_ago), 'user_driven')
+        account.is_active = True  # back on: the dateless span stays untracked
+        account.save()
+        clear_tracked_referral_cache()
+        self.assertEqual(self.cohort('MARIA.UGC', at=month_ago), 'user_driven')
+        self.assertEqual(self.cohort('MARIA.UGC'), 'ugc_mariaugc')
+
+    def test_share_taps_cannot_borrow_a_tracked_code(self):
+        from users.funnel import classify_funnel_events
+
+        self.track_seeded()
+        peer = self.user('peer')
+        founder = get_user_model().objects.get(username='julianmoonluna')
+        taps = [{'event_name': 'referral_whatsapp_share_tapped', 'source_type': 'referral_link', 'channel': '',
+                 'user_id': user_id, 'properties': {'referral_code': code}, 'created_at': timezone.now()}
+                for user_id, code in ((peer.pk, 'JULIANMOONLUNA'), (founder.pk, 'OLDNAME'), (None, 'CONFIO4WORLD'))]
+        self.assertEqual(classify_funnel_events(taps),
+                         ['user_driven', 'creator_julianmoonluna', 'unknown'])  # an anonymous share isn't real
+
+    def test_referral_relabel_leaves_other_funnels_alone(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup
+        from users.tasks import rebuild_funnel_rollup_day
+
+        day = (timezone.now() - timedelta(days=3)).date()
+        FunnelDailyRollup.objects.create(date=day, event_name='wallet_created', source_type='organic',
+                                         cohort='organic', count=9, unique_users=0)
+        self.click('SOMEFRIEND', at=timezone.now() - timedelta(days=3))
+        rebuild_funnel_rollup_day(day, source_type='referral_link')
+        self.assertEqual(FunnelDailyRollup.objects.get(event_name='wallet_created').count, 9)
+        self.assertTrue(FunnelDailyRollup.objects.filter(source_type='referral_link').exists())
+
+    def test_username_lock_fails_closed(self):
+        from django.db import DatabaseError
+        from users.models_analytics import TrackedReferralAccount
+
+        user = self.user('someone')
+        with mock.patch.object(TrackedReferralAccount.objects, 'filter', side_effect=DatabaseError('down')):
+            with self.assertLogs('users.models_analytics', 'ERROR'):
+                self.assertTrue(TrackedReferralAccount.locks_username(user.pk))
+
+    def test_superuser_can_clear_inactive_periods(self):
+        account = self.track()
+        form = self.admin_form({'is_active': True, 'note': '', 'deactivated_at_0': '', 'deactivated_at_1': '',
+                                'inactive_periods': ''}, instance=account)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        account.refresh_from_db()
+        self.assertEqual(account.inactive_periods, [])
+
+    def test_relabel_action_queues_the_selected_accounts(self):
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from users.admin_analytics import TrackedReferralAccountAdmin
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        model_admin = TrackedReferralAccountAdmin(TrackedReferralAccount, confio_admin_site)
+        request = RequestFactory().post('/')
+        request.user = get_user_model()(is_superuser=True, is_staff=True)
+        request.session = {}
+        request._messages = FallbackStorage(request)
+        with mock.patch('users.tasks.relabel_tracked_referral_history.apply_async') as queued, \
+                self.captureOnCommitCallbacks(execute=True):
+            model_admin.relabel_history(request, TrackedReferralAccount.objects.filter(pk=account.pk))
+        self.assertEqual(queued.call_args.kwargs['args'], [[account.pk]])
+
+    def test_dashboard_without_tracked_accounts_renders(self):
+        from django.template.loader import render_to_string
+
+        self.click('SOMEFRIEND')
+        context = sections.funnels(sections.Window.current())
+        self.assertEqual(context['referral_trend_brand_labels'], [])
+        html = render_to_string('admin/dash/_referral_funnel.html', context)
+        self.assertIn('User-driven / other referrals', html)
+
+    def test_dashboard_says_so_when_the_list_is_unreadable(self):
+        from django.template.loader import render_to_string
+
+        with mock.patch('users.funnel.tracked_referral_accounts', side_effect=RuntimeError('down')):
+            context = sections.funnels(sections.Window.current())
+        self.assertIn('could not be read', render_to_string('admin/dash/_referral_funnel.html', context))
+
+    def test_paid_channel_column_wins_over_a_property_channel(self):
+        from users.funnel import classify_funnel_events
+
+        self.track_seeded()
+        row = {'event_name': 'referral_link_clicked', 'source_type': 'referral_link', 'channel': 'tiktok_ads',
+               'user_id': None, 'properties': {'referral_code': 'CONFIO4WORLD', 'click_channel': 'other'},
+               'created_at': timezone.now()}
+        self.assertEqual(classify_funnel_events([row]), ['paid_ads'])
+
+    def test_sign_in_keeps_a_tracked_accounts_name(self):
+        from users.web3auth_schema import normalize_username_on_sign_in
+
+        account = self.track('maria_ugc')
+        get_user_model().objects.filter(pk=account.user_id).update(username='bad name!')
+        user = get_user_model().objects.get(pk=account.user_id)
+        normalize_username_on_sign_in(user, 'seed@example.com')
+        self.assertEqual(get_user_model().objects.get(pk=user.pk).username, 'bad name!')
+        other = self.user('other')
+        get_user_model().objects.filter(pk=other.pk).update(username='bad name 2!')
+        other.refresh_from_db()
+        normalize_username_on_sign_in(other, 'seed2@example.com')
+        self.assertNotEqual(get_user_model().objects.get(pk=other.pk).username, 'bad name 2!')
+
+    def test_anonymous_send_invite_share_keeps_its_source(self):
+        from users.funnel import classify_funnel_events
+
+        self.track_seeded()
+        rows = [{'event_name': 'whatsapp_share_tapped', 'source_type': 'send_invite', 'channel': '',
+                 'user_id': None, 'properties': {}, 'created_at': timezone.now()},
+                {'event_name': 'referral_link_clicked', 'source_type': 'referral_link', 'channel': '',
+                 'user_id': None, 'properties': {'referral_code': 'CONFIO4WORLD'}, 'created_at': timezone.now()}]
+        self.assertEqual(classify_funnel_events(rows), ['send_invite', 'official_confio4world'])
+
+    def test_active_row_with_a_leftover_end_date_is_tracked(self):
+        from datetime import timedelta
+        from users.funnel import clear_tracked_referral_cache
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(
+            deactivated_at=timezone.now() - timedelta(days=5))  # ticked back on by a raw update
+        clear_tracked_referral_cache()
+        with self.assertLogs('users.funnel', 'ERROR'):
+            self.assertEqual(self.cohort('MARIA.UGC'), 'ugc_mariaugc')
+        self.assertTrue(TrackedReferralAccount.locks_username(account.user_id))
+
+        account.refresh_from_db()
+        account.save()  # an end date on a row that never went inactive: nothing ended
+        account.refresh_from_db()
+        self.assertEqual((account.deactivated_at, account.inactive_periods), (None, []))
+
+    def test_rollup_retries_the_day_it_resolved(self):
+        from datetime import timedelta, timezone as dt_timezone
+        from django.db import DatabaseError, OperationalError
+        from users.tasks import rollup_funnel_events
+
+        self.assertEqual((rollup_funnel_events.max_retries, rollup_funnel_events.default_retry_delay), (3, 300))
+        day = self._relabel_clock() - timedelta(days=1)  # a fixed noon: no straddling midnight
+        self.click('SOMEFRIEND', at=day)
+        with mock.patch('users.tasks.rebuild_funnel_rollup_day', side_effect=OperationalError('blip')), \
+                mock.patch.object(rollup_funnel_events, 'retry', side_effect=DatabaseError('retrying')) as retry:
+            with self.assertRaises(DatabaseError):
+                rollup_funnel_events.apply(throw=True)  # the nightly run: no date given
+        retry.assert_called_once()
+        self.assertEqual(retry.call_args.kwargs['kwargs'], {'target_date_str': day.astimezone(dt_timezone.utc).date().isoformat(), 'nightly': True})
+        self.assertEqual(retry.call_args.kwargs['countdown'], 300)
+
+    def test_unreadable_list_still_shows_totals(self):
+        self.click('CONFIO4WORLD')
+        with mock.patch('users.funnel.tracked_referral_accounts', side_effect=RuntimeError('down')):
+            context = sections.funnels(sections.Window.current())
+        self.assertEqual(context['referral_funnel_stats']['link_clicked_total'], 1)
+        self.assertNotIn('referral_cohort_breakdown', context)
+        self.assertIn('invite_funnel_raw_url', context)
+
+    def test_unknown_kind_gets_a_trend_column(self):
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(kind='partner')
+        self.click('MARIA.UGC')
+        context = sections.funnels(sections.Window.current())
+        self.assertEqual(context['referral_trend_brand_labels'], ['partner'])
+        self.assertEqual(context['referral_daily_trend'][0]['brand'][0]['clicks'], 1)
+
+    def test_update_username_fails_closed(self):
+        from django.db import DatabaseError
+        from users.models_analytics import TrackedReferralAccount
+        from users.schema import UpdateUsername
+
+        user = self.user('plainuser')
+        info = mock.Mock()
+        info.context.user = user
+        with mock.patch.object(TrackedReferralAccount.objects, 'filter', side_effect=DatabaseError('down')), \
+                self.assertLogs('users.models_analytics', 'ERROR'):
+            result = UpdateUsername.mutate(None, info, 'plainuser2')
+        self.assertFalse(result.success)
+        self.assertIn('Inténtalo de nuevo', result.error)  # not a false 'your links use it'
+
+    def test_dashboard_raw_days_follow_the_known_referrer_like_the_rollup(self):
+        from achievements.models import UserReferral
+
+        self.track('maria')
+        friend = self.user('her-friend')
+        UserReferral.objects.create(referred_user=friend, referrer_user=self.user('maria_before'),
+                                    referrer_identifier='maria')
+        self.click(event_name='referral_attached', user=friend, properties={'referral_code': 'MARIA'})
+        rows = {row['label']: row['referral_attached']
+                for row in sections.funnels(sections.Window.current())['referral_cohort_breakdown']}
+        self.assertEqual((rows['UGC creator @maria'], rows['User-driven / other referrals']), (0, 1))
+
+    def test_unreadable_list_hides_the_split_tables(self):
+        from django.template.loader import render_to_string
+
+        self.click('SOMEFRIEND')
+        with mock.patch('users.funnel.tracked_referral_accounts', side_effect=RuntimeError('down')):
+            html = render_to_string('admin/dash/_referral_funnel.html',
+                                    sections.funnels(sections.Window.current()))
+        self.assertNotIn('Referral Cohort Split (90d)', html)
+        self.assertNotIn('Referral Daily Trend', html)
+
+    def test_note_edit_on_an_active_row_with_a_leftover_date(self):
+        from datetime import timedelta
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        left = timezone.now() - timedelta(days=5)
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(deactivated_at=left)
+        account.refresh_from_db()
+        local = timezone.localtime(left)
+        # As the admin renders it: to the second.
+        form = self.admin_form({'is_active': True, 'note': 'just a note',
+                                'deactivated_at_0': local.date().isoformat(),
+                                'deactivated_at_1': local.strftime('%H:%M:%S')}, instance=account, superuser=False)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        account.refresh_from_db()
+        self.assertEqual((account.note, account.deactivated_at, account.inactive_periods), ('just a note', None, []))
+
+    def test_non_superuser_can_end_a_row_with_bad_stored_periods(self):
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(inactive_periods=[['bad', 'x']])
+        account.refresh_from_db()
+        form = self.admin_form({'is_active': False, 'note': 'ended', 'deactivated_at_0': '',
+                                'deactivated_at_1': ''}, instance=account, superuser=False)
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_deposit_lands_with_its_attach_row(self):
+        from achievements.models import UserReferral
+        from users.funnel import classify_funnel_events
+
+        self.track()
+        rows = []
+        for name, data in (('payee', {'source_type': 'send_invite'}),
+                           ('adpayee', {'source_type': 'send_invite', 'utm_medium': 'paid'})):
+            referral = UserReferral.objects.create(referred_user=self.user(name), referrer_identifier='maria.ugc',
+                                                   attribution_data=data)
+            for event in ('referral_attached', 'first_deposit'):
+                rows.append({'event_name': event, 'source_type': 'referral_link', 'channel': '',
+                             'user_id': referral.referred_user_id, 'created_at': timezone.now(),
+                             'properties': {'referral_code': 'MARIA.UGC', **data}})
+        self.assertEqual(classify_funnel_events(rows), ['ugc_mariaugc', 'ugc_mariaugc', 'paid_ads', 'paid_ads'])
+
+    def test_share_taps_cannot_be_moved_into_paid_ads(self):
+        from users.funnel import classify_funnel_events
+
+        self.track_seeded()
+        founder = get_user_model().objects.get(username='julianmoonluna')
+        tap = {'event_name': 'referral_whatsapp_share_tapped', 'source_type': 'referral_link',
+               'channel': 'tiktok_ads', 'user_id': founder.pk, 'created_at': timezone.now(),
+               'properties': {'referral_code': 'JULIANMOONLUNA', 'utm_medium': 'paid'}}
+        self.assertEqual(classify_funnel_events([tap]), ['creator_julianmoonluna'])
+
+    def test_new_active_row_with_a_date_ends_nothing(self):
+        from datetime import timedelta
+        from users.models_analytics import TrackedReferralAccount
+
+        account = TrackedReferralAccount.objects.create(
+            user=self.user('fresh.ugc'), kind='ugc_creator', deactivated_at=timezone.now() - timedelta(days=3))
+        self.assertEqual((account.deactivated_at, account.inactive_periods), (None, []))
+
+    def test_leftover_future_date_blocks_no_unrelated_edit(self):
+        from datetime import timedelta
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        future = timezone.now() + timedelta(days=3)
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(is_active=False, deactivated_at=future)
+        account.refresh_from_db()
+        local = timezone.localtime(future)
+        posted = {'deactivated_at_0': local.date().isoformat(), 'deactivated_at_1': local.strftime('%H:%M:%S')}
+        note_only = self.admin_form({'is_active': False, 'note': 'note', **posted}, instance=account, superuser=False)
+        self.assertTrue(note_only.is_valid(), note_only.errors)
+        note_only.save()
+        account.refresh_from_db()
+        self.assertEqual(account.deactivated_at, future)  # kept to the microsecond
+
+        back_on = self.admin_form({'is_active': True, 'note': 'note', 'deactivated_at_0': '',
+                                   'deactivated_at_1': ''}, instance=account)
+        self.assertTrue(back_on.is_valid(), back_on.errors)
+        back_on.save()
+        account.refresh_from_db()
+        # Never tracked while inactive with a future date: that span stays so (no backwards period).
+        self.assertEqual(len(account.inactive_periods), 1)
+        self.assertEqual(account.inactive_periods[0][0], '2000-01-01T00:00:00+00:00')
+
+    def test_inactive_referral_puts_all_the_users_rows_in_unknown(self):
+        from achievements.models import UserReferral
+        from users.funnel import classify_funnel_events
+
+        self.track()
+        referral = self.referral('maria.ugc', 'withdrawn')
+        UserReferral.objects.filter(pk=referral.pk).update(status='inactive')
+        rows = [{'event_name': event, 'source_type': 'referral_link', 'channel': '', 'created_at': timezone.now(),
+                 'user_id': referral.referred_user_id, 'properties': {'referral_code': 'MARIA.UGC'}}
+                for event in ('referral_attached', 'first_deposit')]
+        self.assertEqual(classify_funnel_events(rows), ['unknown', 'unknown'])
+
+    def test_deleted_earlier_referral_does_not_split_the_users_rows(self):
+        from achievements.models import UserReferral
+        from users.funnel import classify_funnel_events
+
+        self.track()
+        friend = self.user('two-referrals')
+        # Live duplicates can't exist (uniq_live_referral_per_referee): an earlier, deleted one is ignored.
+        old = UserReferral.objects.create(referred_user=friend, referrer_identifier='peer',
+                                          referrer_user=self.user('peer'))
+        UserReferral.all_objects.filter(pk=old.pk).update(deleted_at=timezone.now())
+        UserReferral.objects.create(referred_user=friend, referrer_identifier='maria.ugc')
+        rows = [{'event_name': event, 'source_type': 'referral_link', 'channel': '', 'created_at': timezone.now(),
+                 'user_id': friend.pk, 'properties': {'referral_code': 'PEER'}}
+                for event in ('referral_attached', 'signup_completed', 'first_deposit')]
+        self.assertEqual(classify_funnel_events(rows), ['ugc_mariaugc'] * 3)
+
+    def test_builtin_cohort_name_is_counted_once(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup, TrackedReferralAccount
+
+        for name, builtin in (('maria.ugc', 'user_driven'), ('ana.ugc', 'paid_ads')):
+            account = self.track(name)
+            TrackedReferralAccount.objects.filter(pk=account.pk).update(cohort=builtin)
+        w = sections.Window.current()
+        FunnelDailyRollup.objects.create(date=w.today_arg - timedelta(days=2), event_name='referral_link_clicked',
+                                         source_type='referral_link', cohort='user_driven', count=4,
+                                         unique_users=0)
+        FunnelDailyRollup.objects.create(date=w.today_arg - timedelta(days=2), event_name='referral_link_clicked',
+                                         source_type='referral_link', cohort='paid_ads', count=3, unique_users=0)
+        context = sections.funnels(w)
+        rows = context['referral_cohort_breakdown']
+        self.assertEqual(sum(row['link_clicks'] for row in rows), context['referral_funnel_stats']['link_clicked_total'])
+
+    def test_migration_unseed_folds_tracked_cohorts_back(self):
+        import importlib
+        from datetime import timedelta
+        from achievements.models import UserReferral
+        from users.models_analytics import FunnelDailyRollup
+
+        unseed = importlib.import_module('users.migrations.0069_tracked_referral_account').unseed
+        day = (timezone.now() - timedelta(days=3)).date()
+        for cohort, count in (('official_confio4world', 2), ('ugc_maria', 3), ('user_driven', 5),
+                              ('creator_julianmoonluna', 7), ('creator_other', 1)):
+            FunnelDailyRollup.objects.create(date=day, event_name='referral_link_clicked',
+                                             source_type='referral_link', cohort=cohort, count=count, unique_users=0)
+        referral = self.referral('somebody', 'f')
+        UserReferral.objects.filter(pk=referral.pk).update(cohort='ugc_maria')
+        unseed(self._migration_apps(), None)
+        self.assertEqual(dict(FunnelDailyRollup.objects.values_list('cohort', 'count')),
+                         {'user_driven': 11, 'creator_julianmoonluna': 7})
+        self.assertEqual(UserReferral.objects.get(pk=referral.pk).cohort, 'user_driven')
+
+    def test_dashboard_raw_days_match_the_rollup(self):
+        from datetime import datetime, time, timedelta, timezone as dt_timezone
+        from achievements.models import UserReferral
+        from users.models_analytics import FunnelDailyRollup
+        from users.tasks import rollup_funnel_events
+
+        self.track_seeded()
+        w = sections.Window.current()
+        day = datetime.combine(w.today_arg - timedelta(days=1), time(12), tzinfo=dt_timezone.utc)
+        founder = get_user_model().objects.get(username='julianmoonluna')
+        friend = self.user('dep-friend')
+        UserReferral.objects.create(referred_user=friend, referrer_user=founder, referrer_identifier='julianmoonluna')
+        self.click(event_name='first_deposit', user=friend, at=day)
+        self.click(event_name='referral_whatsapp_share_tapped', user=founder, at=day,
+                   properties={'referral_code': 'JULIANMOONLUNA'})
+        self.click('CONFIO4WORLD', at=day)
+        self.click(at=day, properties={'referral_code': 'CONFIO4WORLD', 'utm_source': 'tiktok_ads'})
+        self.click(at=day, properties={'referral_code': 'CONFIO4WORLD', 'click_channel': 'tiktok_ads'})
+        self.click(at=day, properties={'referral_code': 'CONFIO4WORLD', 'channel': False,
+                                       'click_channel': 'tiktok_ads'})
+
+        def split():
+            return {row['label']: (row['share_taps'], row['link_clicks'], row['first_deposits'])
+                    for row in sections.funnels(w)['referral_cohort_breakdown']}
+
+        raw = split()
+        rollup_funnel_events(day.date().isoformat())
+        self.assertTrue(FunnelDailyRollup.objects.filter(date=day.date()).exists())
+        self.assertEqual(split(), raw)
+        self.assertEqual(raw['Creator @julianmoonluna'], (1, 0, 1))
+        self.assertEqual(raw['Paid ads'][1], 3)
+
+    def test_new_account_never_takes_a_label_from_history(self):
+        from achievements.models import UserReferral
+
+        referral = self.referral('someone', 'old-friend')
+        UserReferral.objects.filter(pk=referral.pk).update(cohort='ugc_mariaugc')  # a removed account's past
+        self.assertEqual(self.track('maria.ugc').cohort, 'ugc_mariaugc_2')
+
+    def test_relabel_rebuilds_a_day_with_only_a_referred_users_rows(self):
+        from datetime import timedelta
+        from achievements.models import UserReferral
+        from users.models_analytics import FunnelDailyRollup
+        from users.tasks import relabel_tracked_referral_history
+
+        now = timezone.now().replace(hour=12, minute=0, second=0, microsecond=0)
+        clock = mock.patch('django.utils.timezone.now', return_value=now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        account = self.track()
+        day = now - timedelta(days=5)
+        friend = self.user('deposit-only')
+        UserReferral.objects.create(referred_user=friend, referrer_user=account.user, referrer_identifier='maria.ugc')
+        self.click(event_name='first_deposit', user=friend, at=day)
+        FunnelDailyRollup.objects.create(date=day.date(), event_name='first_deposit', source_type='referral_link',
+                                         cohort='user_driven', count=1, unique_users=0)
+        self.assertEqual(relabel_tracked_referral_history([account.pk])['days_rebuilt'], 1)
+        self.assertEqual(FunnelDailyRollup.objects.get(event_name='first_deposit').cohort, 'ugc_mariaugc')
+
+    def test_migration_seed_matches_prod_cased_usernames(self):
+        import importlib
+        from users.models_analytics import TrackedReferralAccount
+
+        seed = importlib.import_module('users.migrations.0069_tracked_referral_account').seed
+        for name in ('JulianMoonLuna', 'Confio4World', 'CONFIO4BRASIL'):
+            self.user(name)
+        seed(self._migration_apps(), None)
+        self.assertEqual(set(TrackedReferralAccount.objects.values_list('cohort', flat=True)),
+                         {'creator_julianmoonluna', 'official_confio4world', 'official_confio4brasil'})
+
+    def test_user_admin_change_page_shows_a_locked_name_read_only(self):
+        from django.urls import reverse
+
+        account = self.track('maria_ugc')
+        staff = get_user_model().objects.create(username='staff_admin', firebase_uid='cohort-staff',
+                                                is_staff=True, is_superuser=True)
+        self.client.force_login(staff)
+        # The site also wants a 2FA-verified session; that isn't what this tests.
+        with mock.patch.object(confio_admin_site, 'has_permission', return_value=True):
+            page = self.client.get(reverse('confio_admin:users_user_change', args=[account.user_id]))
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'name="username"')
+
+    def _migration_apps(self):
+        # The models as the migration sees them (no live save() or signals).
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+
+        return MigrationExecutor(connection).loader.project_state(('users', '0069_tracked_referral_account')).apps
+
+    def _relabel_clock(self):
+        now = timezone.now().replace(hour=12, minute=0, second=0, microsecond=0)
+        clock = mock.patch('django.utils.timezone.now', return_value=now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        return now
+
+    def test_relabel_skips_a_row_with_a_builtin_label(self):
+        from users.models_analytics import TrackedReferralAccount
+        from users.tasks import relabel_tracked_referral_history
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(cohort='user_driven')
+        self.referral('peer-one', 'peer-friend')
+        result = relabel_tracked_referral_history([account.pk])
+        self.assertEqual((result['accounts'], result['referrals_relabeled']), (0, 0))
+
+    def test_relabel_rebuilds_a_day_with_only_the_accounts_own_share_taps(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup
+        from users.tasks import relabel_tracked_referral_history
+
+        now = self._relabel_clock()
+        account = self.track()
+        day = now - timedelta(days=4)
+        self.click(event_name='referral_whatsapp_share_tapped', user=account.user, at=day)
+        FunnelDailyRollup.objects.create(date=day.date(), event_name='referral_whatsapp_share_tapped',
+                                         source_type='referral_link', cohort='user_driven', count=1, unique_users=1)
+        self.assertEqual(relabel_tracked_referral_history([account.pk])['days_rebuilt'], 1)
+        self.assertEqual(FunnelDailyRollup.objects.get(event_name='referral_whatsapp_share_tapped').cohort,
+                         'ugc_mariaugc')
+
+    def test_relabel_finds_a_referral_known_only_by_its_attribution_code(self):
+        from achievements.models import UserReferral
+        from users.tasks import relabel_tracked_referral_history
+
+        referral = self.referral('nobody', 'attr-friend')
+        UserReferral.objects.filter(pk=referral.pk).update(
+            referrer_identifier='', referrer_user=None, cohort='user_driven',
+            attribution_data={'properties': {'referral_code': '@Maria.UGC'}})
+        account = self.track()
+        relabel_tracked_referral_history([account.pk])
+        self.assertEqual(UserReferral.objects.get(pk=referral.pk).cohort, 'ugc_mariaugc')
+
+    def test_uppercase_paid_channel_column_is_paid(self):
+        from users.funnel import classify_funnel_events
+
+        self.track()
+        row = {'event_name': 'referral_link_clicked', 'source_type': 'referral_link', 'channel': 'TikTok_Ads',
+               'created_at': timezone.now(), 'user_id': None,
+               'properties': {'referral_code': 'MARIA.UGC', 'click_channel': 'other'}}
+        self.assertEqual(classify_funnel_events([row]), ['paid_ads'])
+
+    def test_daily_trend_shows_tracked_accounts_share_taps(self):
+        account = self.track()
+        self.click(event_name='referral_whatsapp_share_tapped', user=account.user,
+                   properties={'referral_code': 'MARIA.UGC'})
+        context = sections.funnels(sections.Window.current())
+        labels = context['referral_trend_brand_labels']
+        today = context['referral_daily_trend'][0]
+        self.assertEqual(today['brand'][labels.index('UGC creator')]['shares'], 1)
+        self.assertEqual(today['user_shares'], 0)
+
+    @override_settings(APP_CHECK_ENFORCE=False)
+    def test_sign_in_keeps_a_locked_name(self):
+        from types import SimpleNamespace
+        from users import web3auth_schema
+        from users.web3auth_schema import Web3AuthLoginMutation
+
+        account = self.track('maria.ugc')  # not a compliant name: sign-in would rewrite it
+        get_user_model().objects.filter(pk=account.user_id).update(firebase_uid='signin-maria')
+        real = web3auth_schema.normalize_username_on_sign_in
+
+        def normalize_then_stop(user, seed):
+            real(user, seed)
+            raise RuntimeError('test stop after normalisation')
+
+        claims = {'uid': 'signin-maria', 'email': 'maria@example.com', 'firebase': {'sign_in_provider': 'google.com'}}
+        request = SimpleNamespace(META={}, headers={})
+        with mock.patch('firebase_admin.auth.verify_id_token', return_value=claims), \
+                mock.patch('security.login_restrictions.login_is_restricted', return_value=False), \
+                mock.patch.object(web3auth_schema, 'normalize_username_on_sign_in',
+                                  side_effect=normalize_then_stop) as normalize:
+            try:
+                Web3AuthLoginMutation.mutate(None, SimpleNamespace(context=request), firebase_id_token='token')
+            except RuntimeError:
+                pass
+        normalize.assert_called_once()
+        self.assertEqual(get_user_model().objects.get(pk=account.user_id).username, 'maria.ugc')
+
+    def test_superuser_malformed_periods_are_form_errors(self):
+        from datetime import timedelta
+
+        account = self.track()
+        account.is_active = False
+        account.deactivated_at = timezone.now() - timedelta(days=2)
+        account.save()
+        local = timezone.localtime(account.deactivated_at)
+        for bad in ('{"a": 1}', '"text"', '[1, 2]', '[["x", "y"]]'):
+            form = self.admin_form({'is_active': False, 'note': '', 'inactive_periods': bad,
+                                    'deactivated_at_0': local.date().isoformat(),
+                                    'deactivated_at_1': local.strftime('%H:%M:%S')}, instance=account)
+            self.assertFalse(form.is_valid(), bad)
+
+    def _attach_row(self, user_id, code=''):
+        return {'event_name': 'referral_attached', 'source_type': 'referral_link', 'channel': '',
+                'created_at': timezone.now(), 'user_id': user_id,
+                'properties': {'referral_code': code} if code else {}}
+
+    def test_code_only_in_nested_properties_files_rows_and_referral_alike(self):
+        from achievements.models import UserReferral
+        from users.funnel import classify_funnel_events
+        from users.tasks import relabel_tracked_referral_history
+
+        referral = self.referral('placeholder', 'nested-friend')
+        UserReferral.objects.filter(pk=referral.pk).update(
+            referrer_identifier='', cohort='user_driven', attribution_data={'properties': {'referral_code': 'maria.ugc'}})
+        account = self.track()
+        relabel_tracked_referral_history([account.pk])
+        self.assertEqual(UserReferral.objects.get(pk=referral.pk).cohort, 'ugc_mariaugc')
+        self.assertEqual(classify_funnel_events([self._attach_row(referral.referred_user_id)]), ['ugc_mariaugc'])
+
+    def test_relabel_finds_an_identifier_with_spaces(self):
+        from achievements.models import UserReferral
+        from users.tasks import relabel_tracked_referral_history
+
+        referral = self.referral('placeholder', 'spaced-friend')
+        UserReferral.objects.filter(pk=referral.pk).update(referrer_identifier=' @Maria.UGC ', cohort='user_driven')
+        account = self.track()
+        relabel_tracked_referral_history([account.pk])
+        self.assertEqual(UserReferral.objects.get(pk=referral.pk).cohort, 'ugc_mariaugc')
+
+    def test_non_dict_attribution_data_breaks_nothing(self):
+        from achievements.models import UserReferral
+        from users.tasks import relabel_tracked_referral_history
+
+        account = self.track()
+        referral = self.referral('maria.ugc', 'legacy-friend')
+        UserReferral.objects.filter(pk=referral.pk).update(attribution_data=['legacy'], cohort='')
+        self.click(event_name='referral_attached', user=referral.referred_user, properties={'referral_code': 'MARIA.UGC'})
+        context = sections.funnels(sections.Window.current())
+        row = next(r for r in context['referral_cohort_breakdown'] if r['label'] == 'UGC creator @maria.ugc')
+        self.assertEqual(row['referral_attached'], 1)
+        relabel_tracked_referral_history([account.pk])
+        self.assertEqual(UserReferral.objects.get(pk=referral.pk).cohort, 'ugc_mariaugc')
+
+    def test_relabel_rebuilds_days_even_if_one_referral_cannot_be_derived(self):
+        from achievements.models import UserReferral
+        from users.tasks import relabel_tracked_referral_history
+
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup
+
+        now = self._relabel_clock()
+        account = self.track()
+        self.referral('maria.ugc', 'broken-friend')
+        day = now - timedelta(days=4)
+        self.click('MARIA.UGC', at=day)
+        FunnelDailyRollup.objects.create(date=day.date(), event_name='referral_link_clicked',
+                                         source_type='referral_link', cohort='user_driven', count=1, unique_users=0)
+        with mock.patch.object(UserReferral, '_derive_cohort', side_effect=RuntimeError('bad row')), \
+                mock.patch.object(UserReferral, '_derive_cohort_by_rules', side_effect=RuntimeError('bad row')), \
+                self.assertLogs('users.tasks', 'ERROR'):
+            result = relabel_tracked_referral_history([account.pk], all_days=True)
+        self.assertEqual(result['referrals_relabeled'], 0)
+        self.assertEqual(result['days_rebuilt'], 1)
+        self.assertEqual(FunnelDailyRollup.objects.get().cohort, 'ugc_mariaugc')
+
+    def test_unticking_with_a_leftover_date_ends_now(self):
+        from datetime import timedelta
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        stale = timezone.now() - timedelta(days=60)
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(deactivated_at=stale)
+        account.refresh_from_db()
+        local = timezone.localtime(stale)
+        form = self.admin_form({'is_active': False, 'note': 'ended', 'deactivated_at_0': local.date().isoformat(),
+                                'deactivated_at_1': local.strftime('%H:%M:%S')}, instance=account, superuser=False)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        account.refresh_from_db()
+        self.assertGreater(account.deactivated_at, timezone.now() - timedelta(minutes=1))
+
+    def test_row_with_no_label_is_ignored(self):
+        from users.funnel import tracked_referral_accounts
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(cohort='')
+        from users.funnel import clear_tracked_referral_cache
+        clear_tracked_referral_cache()
+        with self.assertLogs('users.funnel', 'ERROR'):
+            self.assertEqual(tracked_referral_accounts().cohort_for('MARIA.UGC'), '')
+        labels = [r['label'] for r in sections.funnels(sections.Window.current())['referral_cohort_breakdown']]
+        self.assertFalse(any('maria.ugc' in label for label in labels))
+
+    def test_unreadable_periods_are_named_on_the_dashboard(self):
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(inactive_periods=[['nope', 'nope']])
+        from users.funnel import clear_tracked_referral_cache
+        clear_tracked_referral_cache()
+        with self.assertLogs('users.funnel', 'ERROR'):
+            labels = [r['label'] for r in sections.funnels(sections.Window.current())['referral_cohort_breakdown']]
+        self.assertIn('UGC creator @maria.ugc (untracked: unreadable inactive periods)', labels)
+
+    def test_locked_account_cannot_change_case_either(self):
+        from users.schema import UpdateUsername
+
+        account = self.track('maria_ugc')
+        info = mock.Mock()
+        info.context.user = account.user
+        result = UpdateUsername.mutate(None, info, 'Maria_UGC')
+        self.assertFalse(result.success)
+        self.assertIn('enlaces de invitación', result.error)
+
+    def test_prune_still_runs_when_the_rollup_fails(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup, FunnelEvent
+        from users.tasks import rollup_funnel_events
+
+        old = self.click('OLD', at=timezone.now() - timedelta(days=120))
+        FunnelDailyRollup.objects.create(date=(timezone.now() - timedelta(days=120)).date(),
+                                         event_name='referral_link_clicked', source_type='referral_link',
+                                         cohort='user_driven', count=1, unique_users=0)  # rolled up long ago
+        day = timezone.now() - timedelta(days=2)
+        self.click('SOMEFRIEND', at=day)
+        with mock.patch('users.tasks.rebuild_funnel_rollup_day', side_effect=RuntimeError('broken')):
+            with self.assertRaises(RuntimeError):
+                rollup_funnel_events.apply(args=[day.date().isoformat()], throw=True)
+        self.assertFalse(FunnelEvent.objects.filter(pk=old.pk).exists())
+
+    def test_username_lock_fails_closed_on_a_real_query_error(self):
+        from django.db import connection, transaction
+        from users.models_analytics import TrackedReferralAccount
+
+        user = self.user('someone-else')
+
+        def failing(execute, sql, params, many, context):
+            if 'users_trackedreferralaccount' in sql:
+                return execute('SELECT 1/0', (), many, context)  # a real error in Postgres
+            return execute(sql, params, many, context)
+
+        with transaction.atomic():
+            with connection.execute_wrapper(failing), self.assertLogs('users.models_analytics', 'ERROR'):
+                self.assertTrue(TrackedReferralAccount.locks_username(user.pk))
+            # The caller's transaction is still usable.
+            self.assertTrue(get_user_model().objects.filter(pk=user.pk).exists())
+
+    def test_deleted_only_referral_puts_all_the_users_rows_in_unknown(self):
+        from achievements.models import UserReferral
+        from users.funnel import classify_funnel_events
+
+        self.track()
+        referral = self.referral('maria.ugc', 'deleted-ref')
+        UserReferral.all_objects.filter(pk=referral.pk).update(deleted_at=timezone.now())
+        rows = [{**self._attach_row(referral.referred_user_id, 'MARIA.UGC'), 'event_name': event}
+                for event in ('referral_attached', 'signup_completed', 'first_deposit')]
+        self.assertEqual(classify_funnel_events(rows), ['unknown'] * 3)
+
+    def test_inactive_row_with_a_future_date_is_not_tracked(self):
+        from datetime import timedelta
+        from users.funnel import clear_tracked_referral_cache, tracked_referral_accounts
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(
+            is_active=False, deactivated_at=timezone.now() + timedelta(days=30))
+        clear_tracked_referral_cache()
+        with self.assertLogs('users.funnel', 'ERROR'):
+            accounts = tracked_referral_accounts()
+        self.assertEqual(accounts.cohort_for('MARIA.UGC'), '')
+        self.assertEqual(accounts.cohort_for('MARIA.UGC', at=timezone.now() - timedelta(days=5)), '')
+
+    def test_editing_a_row_with_no_label_keeps_it_unlabelled(self):
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(cohort='')
+        account.refresh_from_db()
+        form = self.admin_form({'is_active': True, 'note': 'note', 'deactivated_at_0': '', 'deactivated_at_1': ''},
+                               instance=account, superuser=False)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        account.refresh_from_db()
+        self.assertEqual(account.cohort, '')
+
+    def test_relabel_action_skips_ignored_rows_and_says_so(self):
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from django.test import RequestFactory
+        from users.admin_analytics import TrackedReferralAccountAdmin
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(cohort='paid_ads')
+        request = RequestFactory().post('/')
+        request.user = get_user_model().objects.create(username='staff_two', firebase_uid='cohort-staff2',
+                                                       is_staff=True, is_superuser=True)
+        request.session = {}
+        request._messages = FallbackStorage(request)
+        admin = TrackedReferralAccountAdmin(TrackedReferralAccount, confio_admin_site)
+        with mock.patch.object(admin, '_enqueue_relabel') as enqueue:
+            admin.relabel_history(request, TrackedReferralAccount.objects.filter(pk=account.pk))
+        enqueue.assert_not_called()
+        self.assertIn('Not re-labeled', [str(m) for m in request._messages][0])
+        self.assertIn(' carries an empty', [str(m) for m in request._messages][0])  # one account
+
+    def test_codes_with_extra_at_signs_and_spaces_match(self):
+        from achievements.models import UserReferral
+        from users.funnel import _code
+        from users.tasks import relabel_tracked_referral_history
+
+        self.assertEqual(_code(' @ maria.ugc '), 'MARIA.UGC')
+        referral = self.referral('placeholder', 'odd-friend')
+        UserReferral.objects.filter(pk=referral.pk).update(referrer_identifier='@@ maria.ugc', cohort='user_driven')
+        account = self.track()
+        relabel_tracked_referral_history([account.pk])
+        self.assertEqual(UserReferral.objects.get(pk=referral.pk).cohort, 'ugc_mariaugc')
+
+    def test_reactivating_over_unreadable_periods_is_refused_not_a_crash(self):
+        from datetime import timedelta
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(
+            is_active=False, deactivated_at=timezone.now() - timedelta(days=3), inactive_periods=5)
+        account.refresh_from_db()
+        form = self.admin_form({'is_active': True, 'note': '', 'deactivated_at_0': '', 'deactivated_at_1': ''},
+                               instance=account, superuser=False)
+        self.assertFalse(form.is_valid())
+        self.assertIn('superuser must correct them', str(form.errors))
+        account.is_active = True  # a code path without the form: no crash, left untracked
+        with self.assertLogs('users.models_analytics', 'ERROR'):
+            account.save()
+        account.refresh_from_db()
+        self.assertEqual(account.inactive_periods, 5)
+
+    def test_relabel_command_names_ignored_accounts(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(cohort='')
+        err = StringIO()
+        call_command('relabel_tracked_referrals', '--account-id', str(account.pk), stdout=StringIO(), stderr=err)
+        self.assertIn('Skipping account', err.getvalue())
+
+    def test_reactivating_a_future_dated_row_keeps_that_span_untracked(self):
+        from datetime import timedelta
+        from users.funnel import clear_tracked_referral_cache, tracked_referral_accounts
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(
+            is_active=False, deactivated_at=timezone.now() + timedelta(days=30))
+        account.refresh_from_db()
+        form = self.admin_form({'is_active': True, 'note': '', 'deactivated_at_0': '', 'deactivated_at_1': ''},
+                               instance=account, superuser=False)
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        clear_tracked_referral_cache()
+        accounts = tracked_referral_accounts()
+        self.assertEqual(accounts.cohort_for('MARIA.UGC', at=timezone.now() - timedelta(days=10)), '')
+        self.assertEqual(accounts.cohort_for('MARIA.UGC', at=timezone.now() + timedelta(seconds=5)), 'ugc_mariaugc')
+
+    def test_relabel_finds_a_day_of_legacy_clicks_with_odd_codes(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup
+        from users.tasks import relabel_tracked_referral_history
+
+        now = self._relabel_clock()
+        day = now - timedelta(days=4)
+        self.click(' @@maria.ugc ', at=day)
+        FunnelDailyRollup.objects.create(date=day.date(), event_name='referral_link_clicked',
+                                         source_type='referral_link', cohort='user_driven', count=1, unique_users=0)
+        account = self.track()
+        self.assertEqual(relabel_tracked_referral_history([account.pk])['days_rebuilt'], 1)
+        self.assertEqual(list(FunnelDailyRollup.objects.values_list('cohort', flat=True)), ['ugc_mariaugc'])
+
+    def test_non_dict_event_properties_do_not_stop_the_rollup(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup, FunnelEvent
+        from users.tasks import rollup_funnel_events
+
+        day = timezone.now() - timedelta(days=2)
+        odd = self.click(at=day, event_name='whatsapp_share_tapped', channel='whatsapp')
+        FunnelEvent.objects.filter(pk=odd.pk).update(properties=['legacy'], source_type='send_invite')
+        self.click('SOMEFRIEND', at=day)
+        rollup_funnel_events(day.date().isoformat())
+        self.assertEqual(FunnelDailyRollup.objects.filter(date=day.date()).count(), 2)
+
+    def test_deposit_of_a_deleted_referred_user_lands_with_its_attach(self):
+        from users.funnel import classify_funnel_events
+
+        self.track()
+        rows = [{**self._attach_row(None, 'MARIA.UGC'), 'event_name': event}
+                for event in ('referral_attached', 'signup_completed', 'first_deposit')]
+        self.assertEqual(classify_funnel_events(rows), ['ugc_mariaugc'] * 3)
+
+    def test_row_created_inactive_outside_the_admin_is_never_tracked(self):
+        from datetime import timedelta
+        from users.funnel import clear_tracked_referral_cache, tracked_referral_accounts
+        from users.models_analytics import TrackedReferralAccount
+
+        TrackedReferralAccount.objects.create(user=self.user('ana.ugc'), kind='ugc_creator', is_active=False)
+        clear_tracked_referral_cache()
+        accounts = tracked_referral_accounts()
+        self.assertEqual(accounts.cohort_for('ANA.UGC', at=timezone.now() - timedelta(days=30)), '')
+
+    def test_editing_an_ignored_row_warns_instead_of_queueing(self):
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from django.test import RequestFactory
+        from users.admin_analytics import TrackedReferralAccountAdmin
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(cohort='paid_ads')
+        account.refresh_from_db()
+        request = RequestFactory().post('/')
+        request.user = get_user_model().objects.create(username='staff_three', firebase_uid='cohort-staff3',
+                                                       is_staff=True, is_superuser=False)
+        request.session = {}
+        request._messages = FallbackStorage(request)
+        admin = TrackedReferralAccountAdmin(TrackedReferralAccount, confio_admin_site)
+        form = mock.Mock(changed_data=['is_active'])
+        account.is_active = False
+        with mock.patch.object(admin, '_enqueue_relabel') as enqueue:
+            admin.save_model(request, account, form, change=True)
+        enqueue.assert_not_called()
+        self.assertTrue(any('Not re-labeled' in str(m) for m in request._messages))
+
+    def test_add_form_has_active_read_only(self):
+        from django.test import RequestFactory
+        from users.admin_analytics import TrackedReferralAccountAdmin
+        from users.models_analytics import TrackedReferralAccount
+
+        request = RequestFactory().get('/')
+        request.user = mock.Mock(is_superuser=True)
+        admin = TrackedReferralAccountAdmin(TrackedReferralAccount, confio_admin_site)
+        self.assertIn('is_active', admin.get_readonly_fields(request, None))
+
+    def test_saving_an_account_refreshes_the_cached_list_without_a_manual_clear(self):
+        from users.funnel import tracked_referral_accounts
+        from users.models_analytics import TrackedReferralAccount
+
+        self.assertEqual(tracked_referral_accounts().cohort_for('ANA_UGC'), '')  # warm the cache
+        import users.funnel as funnel
+        with self.captureOnCommitCallbacks(execute=True):
+            TrackedReferralAccount.objects.create(user=self.user('ana_ugc'), kind='ugc_creator')
+            # Another read before the commit cached the old list: the clear on commit drops it.
+            funnel._tracked_cache.update(at=__import__('time').monotonic(), accounts=funnel.TrackedAccounts())
+        self.assertEqual(tracked_referral_accounts().cohort_for('ANA_UGC'), 'ugc_ana_ugc')
+
+    def test_deposit_attribution_carries_the_code_without_attribution_data(self):
+        from achievements.models import UserReferral
+        from ramps.signals import _first_deposit_referral_attribution
+
+        referral = self.referral('@Maria.UGC', 'no-data-friend')
+        UserReferral.objects.filter(pk=referral.pk).update(attribution_data={})
+        properties, _ = _first_deposit_referral_attribution(referral.referred_user_id)
+        self.assertEqual(properties, {'referral_code': 'MARIA.UGC'})
+
+    def test_relabel_rebuilds_days_of_a_referral_deleted_since(self):
+        from datetime import timedelta
+        from achievements.models import UserReferral
+        from users.models_analytics import FunnelDailyRollup
+        from users.tasks import relabel_tracked_referral_history
+
+        now = self._relabel_clock()
+        account = self.track()
+        friend = self.user('gone-ref')
+        referral = UserReferral.objects.create(referred_user=friend, referrer_user=account.user,
+                                               referrer_identifier='maria.ugc')
+        day = now - timedelta(days=4)
+        self.click(event_name='first_deposit', user=friend, at=day)
+        FunnelDailyRollup.objects.create(date=day.date(), event_name='first_deposit', source_type='referral_link',
+                                         cohort='ugc_mariaugc', count=1, unique_users=1)
+        UserReferral.all_objects.filter(pk=referral.pk).update(deleted_at=now)
+        self.assertEqual(relabel_tracked_referral_history([account.pk])['days_rebuilt'], 1)
+        self.assertEqual(FunnelDailyRollup.objects.get(event_name='first_deposit').cohort, 'unknown')
+
+    def test_relabel_rebuilds_the_other_days_when_one_fails(self):
+        from datetime import timedelta
+        from django.db import DatabaseError, OperationalError
+        from users import tasks
+        from users.tasks import relabel_tracked_referral_history
+
+        now = self._relabel_clock()
+        account = self.track()
+        days = [now - timedelta(days=n) for n in (3, 4, 5)]
+        from users.models_analytics import FunnelDailyRollup
+        for day in days:
+            self.click('MARIA.UGC', at=day)
+            FunnelDailyRollup.objects.create(date=day.date(), event_name='referral_link_clicked',
+                                             source_type='referral_link', cohort='user_driven', count=1, unique_users=0)
+        real = tasks.rebuild_funnel_rollup_day
+        done = []
+
+        def flaky(day, source_type=None):
+            if day == days[1].date():
+                raise OperationalError('lock wait')
+            done.append(day)
+            return real(day, source_type=source_type)
+
+        with mock.patch('users.tasks.rebuild_funnel_rollup_day', side_effect=flaky), \
+                mock.patch.object(relabel_tracked_referral_history, 'retry',
+                                  side_effect=DatabaseError('retrying')) as retry, \
+                self.assertLogs('users.tasks', 'ERROR'):
+            with self.assertRaises(DatabaseError):
+                relabel_tracked_referral_history.apply(args=[[account.pk]], throw=True)
+        self.assertEqual(sorted(done), sorted([days[0].date(), days[2].date()]))
+        self.assertEqual(retry.call_args.kwargs['kwargs'], {'account_ids': [account.pk], 'all_days': False})
+
+    def test_admin_says_when_the_relabel_could_not_be_queued(self):
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from django.test import RequestFactory
+        from users.admin_analytics import TrackedReferralAccountAdmin
+        from users.models_analytics import TrackedReferralAccount
+        from users.tasks import relabel_tracked_referral_history
+
+        account = self.track()
+        request = RequestFactory().post('/')
+        request.user = get_user_model().objects.create(username='staff_four', firebase_uid='cohort-staff4',
+                                                       is_staff=True, is_superuser=True)
+        request.session = {}
+        request._messages = FallbackStorage(request)
+        admin = TrackedReferralAccountAdmin(TrackedReferralAccount, confio_admin_site)
+        with self.assertLogs('users.admin_analytics', 'ERROR'), \
+                mock.patch.object(relabel_tracked_referral_history, 'apply_async', side_effect=OSError('broker down')), \
+                self.captureOnCommitCallbacks(execute=True):
+            admin.relabel_history(request, TrackedReferralAccount.objects.filter(pk=account.pk))
+        texts = [str(m) for m in request._messages]
+        self.assertTrue(any('Could not queue' in t for t in texts))
+        self.assertTrue(any(f'--account-id {account.pk}' in t for t in texts))  # runnable as written
+        self.assertFalse(any('Asked for' in t for t in texts))
+
+    def test_attach_event_uses_the_attribution_code_without_an_identifier(self):
+        from achievements.models import UserReferral
+
+        friend = self.user('attr-only')
+        with mock.patch('users.funnel.emit_referral_signup_step') as emit:
+            UserReferral.objects.create(referred_user=friend, referrer_identifier='',
+                                        attribution_data={'referral_code': '@Maria.UGC'})
+        self.assertTrue(emit.called)
+        self.assertEqual(emit.call_args_list[0].kwargs['referrer_identifier'], 'MARIA.UGC')
+
+    def test_relabel_retries_a_database_error_outside_the_day_loop(self):
+        from django.db import DatabaseError, OperationalError
+        from users.tasks import relabel_tracked_referral_history
+
+        account = self.track()
+        with mock.patch('users.funnel.tracked_referral_accounts', side_effect=OperationalError('blip')), \
+                mock.patch.object(relabel_tracked_referral_history, 'retry',
+                                  side_effect=DatabaseError('retrying')) as retry, \
+                self.assertLogs('users.tasks', 'ERROR'):
+            with self.assertRaises(DatabaseError):
+                relabel_tracked_referral_history.apply(args=[[account.pk]], throw=True)
+        self.assertEqual(retry.call_args.kwargs['kwargs'], {'account_ids': [account.pk], 'all_days': False})
+
+    def test_signup_step_dedupe_key_keeps_its_earlier_spelling(self):
+        from users.funnel import emit_referral_signup_step
+
+        with mock.patch('users.funnel.emit_once') as emit:
+            emit_referral_signup_step('referral_attached', user=self.user('dedupe-u'), referrer_identifier=' @foo')
+        self.assertEqual(emit.call_args.kwargs['dedupe_key'], 'referral_attached:referral_link:@FOO')
+        self.assertEqual(emit.call_args.kwargs['properties']['referral_code'], 'FOO')
+
+    def test_relabel_retries_a_database_error_in_the_unclassified_step_after_the_days(self):
+        from datetime import timedelta
+        from django.db import DatabaseError, OperationalError
+        from users.models_analytics import FunnelDailyRollup
+        from users.tasks import relabel_tracked_referral_history
+
+        now = self._relabel_clock()
+        account = self.track()
+        day = now - timedelta(days=4)
+        self.click('MARIA.UGC', at=day)
+        FunnelDailyRollup.objects.create(date=day.date(), event_name='referral_link_clicked',
+                                         source_type='referral_link', cohort='user_driven', count=1, unique_users=0)
+        with mock.patch('users.tasks.relabel_unclassified_referrals', side_effect=OperationalError('lock timeout')), \
+                mock.patch.object(relabel_tracked_referral_history, 'retry',
+                                  side_effect=DatabaseError('retrying')) as retry, \
+                self.assertLogs('users.tasks', 'ERROR'):
+            with self.assertRaises(DatabaseError):
+                relabel_tracked_referral_history.apply(args=[[account.pk]], throw=True)
+        retry.assert_called_once()
+        self.assertEqual(FunnelDailyRollup.objects.get().cohort, 'ugc_mariaugc')  # the days still went
+
+    def test_backfill_uses_the_shared_code_rule(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from achievements.models import UserReferral
+        from users.models_analytics import FunnelEvent
+
+        friend = self.user('backfill-friend')
+        with mock.patch.object(UserReferral, '_emit_funnel_events'):
+            UserReferral.objects.create(referred_user=friend, referrer_identifier='',
+                                        attribution_data={'properties': {'referral_code': 'maria.ugc'}})
+        call_command('backfill_funnel_signup_steps', '--include-historical-referrals', stdout=StringIO())
+        codes = set(FunnelEvent.objects.filter(user=friend, event_name='referral_attached')
+                    .values_list('properties__referral_code', flat=True))
+        self.assertEqual(codes, {'MARIA.UGC'})
+
+    def test_user_admin_says_why_the_name_is_locked(self):
+        from django.urls import reverse
+
+        account = self.track('maria_ugc')
+        staff = get_user_model().objects.create(username='staff_admin2', firebase_uid='cohort-staff5',
+                                                is_staff=True, is_superuser=True)
+        self.client.force_login(staff)
+        with mock.patch.object(confio_admin_site, 'has_permission', return_value=True):
+            page = self.client.get(reverse('confio_admin:users_user_change', args=[account.user_id]))
+        self.assertContains(page, 'Username locked')
+
+    def test_user_admin_ignores_a_posted_username_while_locked(self):
+        from django.urls import reverse
+        from users.funnel import clear_tracked_referral_cache
+        from users.models_analytics import TrackedReferralAccount
+
+        user = self.user('maria_ugc')
+        staff = get_user_model().objects.create(username='staff_admin3', firebase_uid='cohort-staff6',
+                                                is_staff=True, is_superuser=True)
+        self.client.force_login(staff)
+        url = reverse('confio_admin:users_user_change', args=[user.pk])
+        with mock.patch.object(confio_admin_site, 'has_permission', return_value=True):
+            form = self.client.get(url).context['adminform'].form  # opened before the lock
+            self.assertIn('username', form.fields)
+            data = {}
+            for name, field in form.fields.items():
+                value = form.initial.get(name, field.initial)
+                if value is None:
+                    continue
+                if hasattr(field.widget, 'decompress'):
+                    for i, part in enumerate(field.widget.decompress(value)):
+                        if part is not None:
+                            data[f'{name}_{i}'] = part
+                elif isinstance(value, (list, tuple)):
+                    data[name] = [getattr(v, 'pk', v) for v in value]
+                elif isinstance(value, bool):
+                    if value:
+                        data[name] = 'on'
+                else:
+                    data[name] = getattr(value, 'pk', value)
+            TrackedReferralAccount.objects.create(user=user, kind='ugc_creator')
+            clear_tracked_referral_cache()
+            data['username'] = 'maria_renamed'
+            response = self.client.post(url, data, follow=True)
+        self.assertEqual(response.redirect_chain[0][1], 302)
+        self.assertContains(response, 'The username was not changed')
+        user.refresh_from_db()
+        self.assertEqual(user.username, 'maria_ugc')
+
+    def test_retry_carries_keyword_arguments(self):
+        from django.db import DatabaseError, OperationalError
+        from users.tasks import rollup_funnel_events
+
+        from datetime import timedelta
+
+        now = self._relabel_clock()
+        day = (now - timedelta(days=3)).date()
+        self.click('SOMEFRIEND', at=now - timedelta(days=3))
+        with mock.patch('users.tasks.rebuild_funnel_rollup_day', side_effect=OperationalError('blip')), \
+                mock.patch.object(rollup_funnel_events, 'retry', side_effect=DatabaseError('retrying')) as retry, \
+                self.assertLogs('users.tasks', 'ERROR'):
+            with self.assertRaises(DatabaseError):
+                rollup_funnel_events.apply(kwargs={'target_date_str': day.isoformat()}, throw=True)
+        self.assertEqual(retry.call_args.kwargs['args'], [])
+        self.assertEqual(retry.call_args.kwargs['kwargs'], {'target_date_str': day.isoformat(), 'nightly': False})
+
+    def test_label_falls_back_to_the_user_id_for_a_name_without_letters(self):
+        account = self.track('maria_ugc')
+        account.delete()
+        user = account.user
+        get_user_model().objects.filter(pk=user.pk).update(username='ñ.ñ')
+        user.refresh_from_db()
+        from users.models_analytics import TrackedReferralAccount
+        added = TrackedReferralAccount.objects.create(user=user)
+        self.assertEqual(added.cohort, f'ugc_u{user.pk}')
+
+    def test_an_end_date_seconds_ahead_is_an_ordinary_end_date(self):
+        from datetime import timedelta
+        from users.funnel import tracked_referral_accounts, clear_tracked_referral_cache
+        from users.models_analytics import TrackedReferralAccount
+
+        now = self._relabel_clock()
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(is_active=False, deactivated_at=now + timedelta(seconds=30))
+        clear_tracked_referral_cache()
+        accounts = tracked_referral_accounts()
+        self.assertEqual(accounts.cohort_for('', user_id=account.user_id, at=now - timedelta(days=3)), account.cohort)
+
+    def test_reactivating_an_end_date_seconds_ahead_keeps_the_history(self):
+        from datetime import timedelta
+        from users.funnel import clear_tracked_referral_cache, tracked_referral_accounts
+        from users.models_analytics import TrackedReferralAccount
+
+        now = self._relabel_clock()
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(is_active=False, deactivated_at=now + timedelta(seconds=30))
+        account.refresh_from_db()
+        account.is_active = True
+        account.save()
+        self.assertEqual(account.inactive_periods, [])  # nothing ended yet: no zero-length period
+        clear_tracked_referral_cache()
+        self.assertEqual(tracked_referral_accounts().cohort_for('', user_id=account.user_id, at=now - timedelta(days=3)),
+                         account.cohort)
+
+    def test_a_retried_nightly_run_still_prunes_an_empty_day(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup, FunnelEvent
+        from users.tasks import rollup_funnel_events
+
+        now = self._relabel_clock()
+        self.click('SOMEFRIEND', at=now - timedelta(days=95))
+        FunnelDailyRollup.objects.create(date=(now - timedelta(days=95)).date(), event_name='referral_link_clicked',
+                                         source_type='referral_link', cohort='user_driven', count=1, unique_users=0)
+        day = (now - timedelta(days=1)).date().isoformat()
+        result = rollup_funnel_events.apply(kwargs={'target_date_str': day, 'nightly': True}, throw=True).get()
+        self.assertNotIn('skipped', result)
+        self.assertFalse(FunnelEvent.objects.exists())
+
+    def test_model_and_backfill_milestones_share_a_dedupe_key(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from achievements.models import UserReferral
+        from users.models_analytics import FunnelEvent
+
+        friend = self.user('dedupe-friend')
+        with self.captureOnCommitCallbacks(execute=True):  # emit_once writes after commit
+            UserReferral.objects.create(referred_user=friend, referrer_identifier=' @foo')
+        self.assertEqual(FunnelEvent.objects.filter(user=friend, event_name='referral_attached').count(), 1)
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command('backfill_funnel_signup_steps', '--include-historical-referrals', stdout=StringIO())
+        self.assertEqual(FunnelEvent.objects.filter(user=friend, event_name='referral_attached').count(), 1)
+
+    def test_relabel_does_not_retry_a_bug_but_still_rebuilds_the_other_days(self):
+        from datetime import timedelta
+        from users.tasks import relabel_tracked_referral_history
+        from users.models_analytics import FunnelDailyRollup
+
+        now = self._relabel_clock()
+        account = self.track()
+        for days_ago in (4, 5):
+            day = now - timedelta(days=days_ago)
+            self.click('MARIA.UGC', at=day)
+            FunnelDailyRollup.objects.create(date=day.date(), event_name='referral_link_clicked',
+                                             source_type='referral_link', cohort='user_driven', count=1, unique_users=0)
+        import users.tasks as tasks
+        real = tasks.rebuild_funnel_rollup_day
+        bad_day = (now - timedelta(days=5)).date()
+
+        def rebuild(day, **kwargs):
+            if day == bad_day:
+                raise TypeError('odd row')
+            return real(day, **kwargs)
+
+        with mock.patch('users.tasks.rebuild_funnel_rollup_day', side_effect=rebuild), \
+                mock.patch.object(relabel_tracked_referral_history, 'retry') as retry, \
+                self.assertLogs('users.tasks', 'ERROR'):
+            with self.assertRaises(TypeError):
+                relabel_tracked_referral_history.apply(args=[[account.pk]], throw=True)
+        retry.assert_not_called()
+        self.assertEqual(FunnelDailyRollup.objects.get(date=(now - timedelta(days=4)).date()).cohort, 'ugc_mariaugc')
+
+    def test_dashboard_totals_survive_a_real_sql_error_in_the_list(self):
+        from users.funnel import TrackedAccounts
+        from users.models_analytics import TrackedReferralAccount
+
+        self.track()
+        bad = TrackedReferralAccount.objects.extra(where=['no_such_column_for_this_test = 1'])
+        with mock.patch('users.funnel.tracked_referral_accounts', return_value=TrackedAccounts()), \
+                mock.patch.object(TrackedReferralAccount.objects, 'select_related',
+                                  side_effect=lambda *a: bad.select_related(*a)), \
+                self.assertLogs('config.admin_dashboard_sections', 'ERROR'):
+            context = sections.funnels(sections.Window.current())
+        self.assertIn('referral_funnel_error', context)
+        # The failed read rolled back to its savepoint: the transaction still works.
+        self.assertEqual(TrackedReferralAccount.objects.count(), 1)
+
+    def test_user_admin_no_false_warning_for_a_deleted_tracked_user(self):
+        from django.http import HttpResponseRedirect
+        from django.contrib import messages as django_messages
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from django.test import RequestFactory
+        from users.admin import UserAdmin
+
+        account = self.track('maria_ugc')
+        get_user_model().all_objects.filter(pk=account.user_id).update(deleted_at=timezone.now())
+        admin = UserAdmin(get_user_model(), confio_admin_site)
+        request = RequestFactory().post('/', {'username': 'maria_ugc'})
+        request.user = get_user_model()(is_superuser=True, is_staff=True)
+        request.session = {}
+        request._messages = FallbackStorage(request)
+        with mock.patch('django.contrib.admin.ModelAdmin.change_view', return_value=HttpResponseRedirect('/')):
+            admin.change_view(request, str(account.user_id))
+        self.assertFalse([m for m in django_messages.get_messages(request) if 'not changed' in str(m)])
+        request = RequestFactory().post('/', {'username': 'maria_renamed'})
+        request.user = get_user_model()(is_superuser=True, is_staff=True)
+        request.session = {}
+        request._messages = FallbackStorage(request)
+        with mock.patch('django.contrib.admin.ModelAdmin.change_view', return_value=HttpResponseRedirect('/')):
+            admin.change_view(request, str(account.user_id))
+        self.assertTrue([m for m in django_messages.get_messages(request) if 'not changed' in str(m)])
+
+    def _admin_page_data(self, url):
+        """GET the change page and return what it would post back."""
+        form = self.client.get(url).context['adminform'].form
+        data = {}
+        for name, field in form.fields.items():
+            value = form.initial.get(name, field.initial)
+            if value is None:
+                continue
+            if hasattr(field.widget, 'decompress'):
+                for i, part in enumerate(field.widget.decompress(value)):
+                    if part is not None:
+                        data[f'{name}_{i}'] = part.isoformat() if hasattr(part, 'isoformat') else part
+            elif isinstance(value, bool):
+                if value:
+                    data[name] = 'on'
+            elif name == 'inactive_periods':
+                data[name] = __import__('json').dumps(value)
+                data[f'initial-{name}'] = data[name]
+            else:
+                data[name] = getattr(value, 'pk', value)
+        return data
+
+    def test_a_stale_admin_page_is_refused_rather_than_undoing_someone_elses_change(self):
+        from django.urls import reverse
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        staff = get_user_model().objects.create(username='staff_admin4', firebase_uid='cohort-staff7',
+                                                is_staff=True, is_superuser=True)
+        self.client.force_login(staff)
+        url = reverse('confio_admin:users_trackedreferralaccount_change', args=[account.pk])
+        with mock.patch.object(confio_admin_site, 'has_permission', return_value=True), \
+                mock.patch('users.tasks.relabel_tracked_referral_history.apply_async'):
+            data_a = self._admin_page_data(url)  # A opens it: active
+            self.assertTrue(data_a.get('opened_version'))
+            fresh = TrackedReferralAccount.objects.get(pk=account.pk)
+            fresh.is_active = False
+            fresh.save()  # B unticks
+            data_a['note'] = 'A edits the note'
+            response = self.client.post(url, data_a)
+            self.assertContains(response, 'This account changed after you opened it')
+            saved = TrackedReferralAccount.objects.get(pk=account.pk)
+            self.assertEqual((saved.is_active, saved.note), (False, ''))
+            # Reloaded, the same edit goes through.
+            data_a = self._admin_page_data(url)
+            data_a['note'] = 'A edits the note'
+            self.assertEqual(self.client.post(url, data_a).status_code, 302)
+        saved = TrackedReferralAccount.objects.get(pk=account.pk)
+        self.assertEqual((saved.is_active, saved.note), (False, 'A edits the note'))
+
+    def test_a_name_matched_referral_keeps_its_label_after_the_rename(self):
+        from achievements.models import UserReferral
+
+        account = self.track('maria_ugc')
+        friend = self.user('renamed-friend')
+        referral = UserReferral.objects.create(referred_user=friend, referrer_identifier='maria_ugc')
+        self.assertEqual(referral.cohort, account.cohort)
+        account.is_active = False
+        account.save()
+        get_user_model().objects.filter(pk=account.user_id).update(username='maria_new')
+        from users.funnel import clear_tracked_referral_cache
+        clear_tracked_referral_cache()
+        referral.save()
+        referral.refresh_from_db()
+        self.assertEqual(referral.cohort, account.cohort)
+
+    def test_user_admin_page_opened_while_locked_saves_after_the_lock_lifts(self):
+        from django.contrib import messages as django_messages
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from django.http import HttpResponseRedirect
+        from django.test import RequestFactory
+        from users.admin import UserAdmin
+
+        account = self.track('maria_ugc')
+        account.is_active = False
+        account.save()
+        admin = UserAdmin(get_user_model(), confio_admin_site)
+        request = RequestFactory().post('/', {'email': ''})  # the page had no username input
+        request.user = get_user_model()(is_superuser=True, is_staff=True)
+        request.session = {}
+        request._messages = FallbackStorage(request)
+        self.assertIn('username', admin.get_readonly_fields(request, account.user))  # the stored name is kept
+        with mock.patch('django.contrib.admin.ModelAdmin.change_view', return_value=HttpResponseRedirect('/')):
+            response = admin.change_view(request, str(account.user_id))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual([str(m) for m in django_messages.get_messages(request)], [])
+
+    def test_backfill_filter_uses_the_shared_code_rule(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from achievements.models import UserReferral
+        from users.models_analytics import FunnelEvent
+
+        friend, other = self.user('filter-friend'), self.user('filter-other')
+        with mock.patch.object(UserReferral, '_emit_funnel_events'):
+            UserReferral.objects.create(referred_user=friend, referrer_identifier='',
+                                        attribution_data={'referral_code': 'maria.ugc'})
+            UserReferral.objects.create(referred_user=other, referrer_identifier='someone')
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command('backfill_funnel_signup_steps', '--include-historical-referrals',
+                         '--referrer-identifier', '@Maria.UGC', stdout=StringIO())
+        self.assertEqual(set(FunnelEvent.objects.filter(event_name='referral_attached')
+                             .values_list('user_id', flat=True)), {friend.pk})
+
+    def test_a_programming_error_is_not_retried(self):
+        from django.db import ProgrammingError
+        from users.tasks import relabel_tracked_referral_history
+
+        account = self.track()
+        with mock.patch('users.funnel.tracked_referral_accounts', side_effect=ProgrammingError('no table')), \
+                mock.patch.object(relabel_tracked_referral_history, 'retry') as retry:
+            with self.assertRaises(ProgrammingError):
+                relabel_tracked_referral_history.apply(args=[[account.pk]], throw=True)
+        retry.assert_not_called()
+
+    def test_funnel_keeps_a_renamed_accounts_name_matched_deposit_in_its_row(self):
+        from achievements.models import UserReferral
+        from users.funnel import classify_funnel_events, clear_tracked_referral_cache
+
+        account = self.track('maria_ugc')
+        friend = self.user('renamed-depositor')
+        UserReferral.objects.create(referred_user=friend, referrer_identifier='maria_ugc')
+        account.is_active = False
+        account.save()
+        get_user_model().objects.filter(pk=account.user_id).update(username='maria_new')
+        clear_tracked_referral_cache()
+        rows = [{'event_name': 'first_deposit', 'source_type': 'referral_link', 'user_id': friend.pk,
+                 'properties': {'referral_code': 'MARIA_UGC'}, 'created_at': timezone.now()}]
+        self.assertEqual(classify_funnel_events(rows), [account.cohort])
+
+    def test_trend_shows_old_paid_share_taps(self):
+        from users.models_analytics import FunnelDailyRollup
+
+        w = sections.Window.current()
+        FunnelDailyRollup.objects.create(date=w.today_arg - __import__('datetime').timedelta(days=5),
+                                         event_name='referral_whatsapp_share_tapped', source_type='referral_link',
+                                         cohort='paid_ads', count=3, unique_users=0)
+        context = sections.funnels(w)
+        self.assertEqual(sum(row['paid_shares'] for row in context['referral_daily_trend']), 3)
+
+    def test_a_partial_save_moves_the_version_the_admin_checks(self):
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        before = TrackedReferralAccount.objects.get(pk=account.pk).updated_at
+        account.is_active = False
+        account.save(update_fields=['is_active'])
+        self.assertGreater(TrackedReferralAccount.objects.get(pk=account.pk).updated_at, before)
+
+    def test_profile_save_with_an_unchanged_legacy_name_succeeds_while_tracked(self):
+        from users.schema import UpdateUsername
+
+        account = self.track('maria.ugc')  # a legacy name today's rules refuse
+        info = mock.Mock()
+        info.context.user = account.user
+        result = UpdateUsername.mutate(None, info, 'maria.ugc')
+        self.assertTrue(result.success, result.error)
+
+    def test_all_days_relabel_brings_every_referral_to_the_current_rule(self):
+        from achievements.models import UserReferral
+        from users.tasks import relabel_tracked_referral_history
+
+        friend = self.user('old-rule-friend')
+        referral = UserReferral.objects.create(referred_user=friend, referrer_identifier='',
+                                               attribution_data={'referral_code': 'somefriend'})
+        UserReferral.objects.filter(pk=referral.pk).update(cohort='organic')  # the old rule's label
+        relabel_tracked_referral_history([], all_days=True)
+        referral.refresh_from_db()
+        self.assertEqual(referral.cohort, 'user_driven')
+
+    def test_user_admin_says_nothing_about_the_name_when_the_save_failed(self):
+        from django.contrib import messages as django_messages
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from django.http import HttpResponse
+        from django.test import RequestFactory
+        from users.admin import UserAdmin
+
+        account = self.track('maria_ugc')
+        admin = UserAdmin(get_user_model(), confio_admin_site)
+        request = RequestFactory().post('/', {'username': 'maria_renamed'})
+        request.user = get_user_model()(is_superuser=True, is_staff=True)
+        request.session = {}
+        request._messages = FallbackStorage(request)
+        with mock.patch('django.contrib.admin.ModelAdmin.change_view', return_value=HttpResponse(status=200)):
+            admin.change_view(request, str(account.user_id))  # the form came back with errors
+        self.assertFalse([m for m in django_messages.get_messages(request) if 'not changed' in str(m)])
+
+    def test_a_label_filed_after_the_partnership_is_not_kept_after_a_rename(self):
+        from datetime import timedelta
+        from achievements.models import UserReferral
+        from users.funnel import clear_tracked_referral_cache
+        from users.models_analytics import TrackedReferralAccount
+
+        now = self._relabel_clock()
+        account = self.track('maria_ugc')
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(is_active=False, deactivated_at=now - timedelta(days=2))
+        clear_tracked_referral_cache()
+        friend = self.user('late-friend')
+        referral = UserReferral.objects.create(referred_user=friend, referrer_identifier='maria_ugc')
+        UserReferral.objects.filter(pk=referral.pk).update(cohort=account.cohort)  # filed with a stale list
+        get_user_model().objects.filter(pk=account.user_id).update(username='maria_new')
+        clear_tracked_referral_cache()
+        referral.refresh_from_db()
+        referral.save()
+        referral.refresh_from_db()
+        self.assertEqual(referral.cohort, 'user_driven')
+
+    def test_other_funnels_still_roll_up_when_the_list_is_unreadable(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup, FunnelEvent
+        from users.tasks import rebuild_funnel_rollup_day
+
+        now = self._relabel_clock()
+        day = now - timedelta(days=2)
+        self.click('SOMEFRIEND', at=day)
+        other = FunnelEvent.objects.create(event_name='invite_sent', source_type='send_invite')
+        FunnelEvent.objects.filter(pk=other.pk).update(created_at=day)
+        with mock.patch('users.funnel.tracked_referral_accounts', side_effect=RuntimeError('unreadable')):
+            with self.assertRaises(RuntimeError):
+                rebuild_funnel_rollup_day(day.date())
+        self.assertEqual(set(FunnelDailyRollup.objects.values_list('source_type', flat=True)), {'send_invite'})
+
+    def test_prune_keeps_raw_days_that_were_never_rolled_up(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup, FunnelEvent
+        from users.tasks import _prune_rolled_up_raw_events
+
+        now = self._relabel_clock()
+        self.click('A', at=now - timedelta(days=100))
+        FunnelDailyRollup.objects.create(date=(now - timedelta(days=100)).date(), event_name='referral_link_clicked',
+                                         source_type='referral_link', cohort='user_driven', count=1, unique_users=0)
+        never = self.click('B', at=now - timedelta(days=95))
+        self.click('C', at=now - timedelta(days=93))
+        FunnelDailyRollup.objects.create(date=(now - timedelta(days=93)).date(), event_name='referral_link_clicked',
+                                         source_type='referral_link', cohort='user_driven', count=1, unique_users=0)
+        with self.assertLogs('users.tasks', 'ERROR'):
+            _prune_rolled_up_raw_events(now - timedelta(days=90))
+        self.assertEqual(set(FunnelEvent.objects.values_list('pk', flat=True)), {never.pk})
+
+    def _old_rollup(self, day, source_type='referral_link'):
+        from users.models_analytics import FunnelDailyRollup
+
+        FunnelDailyRollup.objects.create(date=day, event_name='x', source_type=source_type,
+                                         cohort='user_driven', count=1, unique_users=0)
+
+    def test_prune_does_not_wait_on_a_day_only_robots_used(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelEvent
+        from users.tasks import _prune_rolled_up_raw_events
+
+        now = self._relabel_clock()
+        robot = self.user('play-robot')
+        get_user_model().objects.filter(pk=robot.pk).update(is_platform_test_account=True)
+        robot_row = self.click('A', at=now - timedelta(days=95))
+        FunnelEvent.objects.filter(pk=robot_row.pk).update(user=robot)
+        self.click('B', at=now - timedelta(days=93))
+        self._old_rollup((now - timedelta(days=93)).date())
+        _prune_rolled_up_raw_events(now - timedelta(days=90))
+        self.assertFalse(FunnelEvent.objects.exists())
+
+    def test_prune_keeps_the_referral_rows_of_a_day_only_other_funnels_rolled_up(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelEvent
+        from users.tasks import _prune_rolled_up_raw_events
+
+        now = self._relabel_clock()
+        day = now - timedelta(days=95)
+        referral_row = self.click('A', at=day)
+        other = FunnelEvent.objects.create(event_name='invite_sent', source_type='send_invite')
+        FunnelEvent.objects.filter(pk=other.pk).update(created_at=day)
+        self._old_rollup(day.date(), 'send_invite')
+        with self.assertLogs('users.tasks', 'ERROR'):
+            _prune_rolled_up_raw_events(now - timedelta(days=90))
+        self.assertEqual(list(FunnelEvent.objects.values_list('pk', flat=True)), [referral_row.pk])
+
+    def test_prune_keeps_nothing_past_twice_the_retention(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelEvent
+        from users.tasks import _prune_rolled_up_raw_events
+
+        now = self._relabel_clock()
+        self.click('A', at=now - timedelta(days=200))
+        _prune_rolled_up_raw_events(now - timedelta(days=90))
+        self.assertFalse(FunnelEvent.objects.exists())
+
+    def test_relabel_raises_a_non_transient_unclassified_error_after_the_days(self):
+        from django.db import ProgrammingError
+        from users.tasks import relabel_tracked_referral_history
+
+        account = self.track()
+        with mock.patch('users.tasks.relabel_unclassified_referrals', side_effect=ProgrammingError('bug')), \
+                mock.patch.object(relabel_tracked_referral_history, 'retry') as retry, \
+                self.assertLogs('users.tasks', 'ERROR'):
+            with self.assertRaises(ProgrammingError):
+                relabel_tracked_referral_history.apply(args=[[account.pk]], throw=True)
+        retry.assert_not_called()
+
+    def test_an_empty_partial_save_saves_nothing(self):
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        before = TrackedReferralAccount.objects.get(pk=account.pk).updated_at
+        account.note = 'not written'
+        account.save(update_fields=[])
+        stored = TrackedReferralAccount.objects.get(pk=account.pk)
+        self.assertEqual((stored.updated_at, stored.note), (before, ''))
+
+    def test_all_days_relabel_reaches_soft_deleted_referrals(self):
+        from achievements.models import UserReferral
+        from users.tasks import relabel_tracked_referral_history
+
+        friend = self.user('gone-friend')
+        referral = UserReferral.objects.create(referred_user=friend, referrer_identifier='',
+                                               attribution_data={'referral_code': 'somefriend'})
+        UserReferral.all_objects.filter(pk=referral.pk).update(cohort='organic', deleted_at=timezone.now())
+        relabel_tracked_referral_history([], all_days=True)
+        self.assertEqual(UserReferral.all_objects.get(pk=referral.pk).cohort, 'user_driven')
+
+    def test_an_end_date_a_little_ahead_of_the_server_is_taken_as_now(self):
+        from datetime import timedelta
+        from django.core.exceptions import ValidationError
+
+        account = self.track()
+        now = timezone.now()
+        account.is_active = False
+        account.deactivated_at = now + timedelta(seconds=30)  # the browser's "Now", its clock a little ahead
+        account.full_clean()
+        self.assertLessEqual(account.deactivated_at, timezone.now())
+        account.deactivated_at = now + timedelta(minutes=10)
+        with self.assertRaises(ValidationError):
+            account.full_clean()
+
+    def test_relabel_raises_a_real_bug_rather_than_retrying_for_a_transient_day(self):
+        from datetime import timedelta
+        from django.db import OperationalError
+        from users.tasks import relabel_tracked_referral_history
+
+        now = self._relabel_clock()
+        account = self.track()
+        for days in (2, 3):
+            self.click(account.referral_code, at=now - timedelta(days=days))
+            self._old_rollup((now - timedelta(days=days)).date())
+        calls = iter([OperationalError('lock timeout'), KeyError('bug')])
+
+        def rebuild(day, source_type=None):
+            raise next(calls)
+
+        with mock.patch('users.tasks.rebuild_funnel_rollup_day', side_effect=rebuild), \
+                mock.patch.object(relabel_tracked_referral_history, 'retry') as retry, \
+                self.assertLogs('users.tasks', 'ERROR'):
+            with self.assertRaises(KeyError):
+                relabel_tracked_referral_history.apply(args=[[account.pk]], throw=True)
+        retry.assert_not_called()
+
+    def test_an_empty_partial_save_leaves_a_reactivation_for_the_real_save(self):
+        from datetime import timedelta
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(
+            is_active=False, deactivated_at=timezone.now() - timedelta(days=2))
+        account.refresh_from_db()
+        account.is_active = True
+        account.save(update_fields=[])
+        account.save()
+        account.refresh_from_db()
+        self.assertEqual(len(account.inactive_periods), 1)
+
+    def test_a_stale_copys_unrelated_partial_save_keeps_the_deactivation(self):
+        from datetime import timedelta
+        from users.models_analytics import TrackedReferralAccount
+
+        account = self.track()
+        stale = TrackedReferralAccount.objects.get(pk=account.pk)
+        ended = timezone.now() - timedelta(hours=1)
+        TrackedReferralAccount.objects.filter(pk=account.pk).update(is_active=False, deactivated_at=ended)
+        stale.note = 'x'
+        stale.save(update_fields=['note'])
+        stored = TrackedReferralAccount.objects.get(pk=account.pk)
+        self.assertEqual((stored.is_active, stored.deactivated_at, stored.inactive_periods, stored.note),
+                         (False, ended, [], 'x'))
+
+    def test_profile_save_with_a_stored_name_padded_by_spaces_succeeds_while_tracked(self):
+        from users.schema import UpdateUsername
+
+        account = self.track('maria_ugc')
+        get_user_model().objects.filter(pk=account.user_id).update(username=' maria_ugc ')
+        user = get_user_model().objects.get(pk=account.user_id)
+        info = mock.Mock()
+        info.context.user = user
+        self.assertTrue(UpdateUsername.mutate(None, info, 'maria_ugc').success)
+
+    def test_tracking_refuses_a_name_another_user_has_with_spaces_or_another_case(self):
+        from django.core.exceptions import ValidationError
+        from users.models_analytics import TrackedReferralAccount
+
+        maria = self.user('maria_ugc')
+        other = self.user('other-maria')
+        get_user_model().objects.filter(pk=other.pk).update(username='MARIA_UGC ')
+        with self.assertRaises(ValidationError):
+            TrackedReferralAccount(user=maria).full_clean()
+
+    def test_backfill_reroll_skips_the_partly_pruned_day(self):
+        from datetime import timedelta
+        from users.management.commands.backfill_funnel_signup_steps import dates_safe_to_reroll
+
+        now = self._relabel_clock()
+        cutoff_day = (now - timedelta(days=90)).date()
+        self.assertEqual(dates_safe_to_reroll({cutoff_day - timedelta(days=1), cutoff_day,
+                                               cutoff_day + timedelta(days=1)}, now),
+                         [cutoff_day + timedelta(days=1)])
+        today = now.date()
+        self.assertEqual(dates_safe_to_reroll({today, today - timedelta(days=1)}, now), [])  # not rolled yet
+        self._old_rollup(today - timedelta(days=1))
+        self.assertEqual(dates_safe_to_reroll({today, today - timedelta(days=1)}, now), [today - timedelta(days=1)])
+
+    def test_backfill_command_rerolls_only_safe_days(self):
+        from datetime import timedelta
+        from io import StringIO
+        from django.core.management import call_command
+        from achievements.models import UserReferral
+
+        now = self._relabel_clock()
+        dates = {'cutoff': now - timedelta(days=90) + timedelta(hours=1), 'safe': now - timedelta(days=5),
+                 'today': now - timedelta(hours=1)}
+        for key, moment in dates.items():
+            friend = self.user(f'reroll-{key}')
+            with mock.patch.object(UserReferral, '_emit_funnel_events'):
+                referral = UserReferral.objects.create(referred_user=friend, referrer_identifier='someone')
+            UserReferral.objects.filter(pk=referral.pk).update(created_at=moment)
+        out = StringIO()
+        with mock.patch('users.tasks.rollup_funnel_events') as rollup, self.captureOnCommitCallbacks(execute=True):
+            call_command('backfill_funnel_signup_steps', '--include-historical-referrals', '--reroll', stdout=out)
+        self.assertEqual([c.args[0] for c in rollup.call_args_list], [str(dates['safe'].date())])
+        self.assertIn('Not re-rolling', out.getvalue())
+
+    def test_relabel_command_runs_again_after_a_transient_error(self):
+        import io
+
+        from django.core.management import call_command
+        from django.db import OperationalError
+
+        results = [OperationalError('blip'), {'ok': True}]
+
+        def run(*args):
+            outcome = results.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        with mock.patch('users.management.commands.relabel_tracked_referrals.relabel_tracked_referral_history.run',
+                        side_effect=run):
+            call_command('relabel_tracked_referrals', '--all-days', stdout=io.StringIO(), stderr=io.StringIO())
+        self.assertEqual(results, [])
+
+    def test_user_admin_says_why_the_name_is_read_only_when_a_save_fails(self):
+        from django.contrib import messages as django_messages
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from django.http import HttpResponse
+        from django.test import RequestFactory
+        from users.admin import UserAdmin
+
+        account = self.track('maria_ugc')
+        admin = UserAdmin(get_user_model(), confio_admin_site)
+        request = RequestFactory().post('/', {'email': 'not-an-email'})
+        request.user = get_user_model()(is_superuser=True, is_staff=True)
+        request.session = {}
+        request._messages = FallbackStorage(request)
+        with mock.patch('django.contrib.admin.ModelAdmin.change_view', return_value=HttpResponse(status=200)):
+            admin.change_view(request, str(account.user_id))
+        self.assertTrue(any('Username locked' in str(m) for m in django_messages.get_messages(request)))
+
+    def test_paid_ads_row_shows_no_share_to_click_rate(self):
+        from django.template.loader import render_to_string
+
+        html = render_to_string('admin/dash/_referral_funnel.html', {'referral_funnel_stats': {'share_taps': 1},
+                                                                      'referral_cohort_breakdown': [
+            {'label': 'Paid ads', 'share_taps': 3, 'link_clicks': 5, 'signup_completed': 0, 'referral_attached': 0,
+             'first_deposits': 0, 'share_to_click_pct': None, 'click_to_signup_pct': 0, 'attach_to_deposit_pct': 0}]})
+        self.assertIn('color:#6b7280;">–</td>', html)
+
+    def test_re_running_a_kept_old_day_keeps_the_other_funnels_totals(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup, FunnelEvent
+        from users.tasks import rollup_funnel_events
+
+        now = self._relabel_clock()
+        day = now - timedelta(days=100)
+        self.click('SOMEFRIEND', at=day)
+        FunnelDailyRollup.objects.create(date=day.date(), event_name='invite_sent', source_type='send_invite',
+                                         cohort='', count=7, unique_users=0)  # its raw rows already pruned
+        rollup_funnel_events.apply(args=[day.date().isoformat()], throw=True)
+        self.assertEqual(sorted(FunnelDailyRollup.objects.filter(date=day.date())
+                                .values_list('source_type', 'count')), [('referral_link', 1), ('send_invite', 7)])
+        self.assertEqual(FunnelEvent.objects.filter(source_type='referral_link').count(), 0)  # now rolled: pruned
+
+    def test_a_locked_name_is_refused_before_its_format_is_checked(self):
+        from users.schema import UpdateUsername
+
+        account = self.track('maria_ugc')
+        info = mock.Mock()
+        info.context.user = account.user
+        result = UpdateUsername.mutate(None, info, 'x')  # too short too
+        self.assertIn('enlaces de invitación', result.error)
+
+    def test_a_kept_old_day_still_rolls_up_its_other_funnels_when_one_fails(self):
+        from datetime import timedelta
+        from users.models_analytics import FunnelDailyRollup, FunnelEvent
+        from users.tasks import rollup_funnel_events
+
+        now = self._relabel_clock()
+        day = now - timedelta(days=100)
+        self.click('SOMEFRIEND', at=day)
+        other = FunnelEvent.objects.create(event_name='invite_sent', source_type='send_invite')
+        FunnelEvent.objects.filter(pk=other.pk).update(created_at=day)
+        with mock.patch('users.funnel.tracked_referral_accounts', side_effect=RuntimeError('unreadable')), \
+                self.assertLogs('users.tasks', 'ERROR'):
+            with self.assertRaises(RuntimeError):
+                rollup_funnel_events.apply(args=[day.date().isoformat()], throw=True)
+        self.assertEqual(list(FunnelDailyRollup.objects.filter(date=day.date()).values_list('source_type', flat=True)),
+                         ['send_invite'])
+
+    def test_username_lock_fails_closed_inside_a_broken_transaction(self):
+        from django.db.transaction import TransactionManagementError
+        from users.models_analytics import TrackedReferralAccount
+
+        with mock.patch('django.db.transaction.Atomic.__enter__', side_effect=TransactionManagementError('broken')), \
+                self.assertLogs('users.models_analytics', 'ERROR'):
+            self.assertEqual(TrackedReferralAccount.username_lock_reason(1), 'unreadable')
+        # A real one: a failed statement, swallowed, inside the caller's atomic block.
+        from django.db import DatabaseError, connection, transaction
+        with transaction.atomic():
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT * FROM no_such_table_here')
+            except DatabaseError:
+                pass
+            with self.assertLogs('users.models_analytics', 'ERROR'):
+                self.assertEqual(TrackedReferralAccount.username_lock_reason(1), 'unreadable')
+            transaction.set_rollback(True)
+
+    def test_username_lock_fails_closed_on_a_dropped_connection(self):
+        from django.db import InterfaceError
+        from users.models_analytics import TrackedReferralAccount
+
+        with mock.patch('django.db.models.query.QuerySet.exists', side_effect=InterfaceError('closed')), \
+                self.assertLogs('users.models_analytics', 'ERROR'):
+            self.assertEqual(TrackedReferralAccount.username_lock_reason(1), 'unreadable')
+
+    def test_the_admin_form_validates_outside_a_transaction(self):
+        from django.db import connection
+
+        maria = self.user('maria_ugc')
+        with mock.patch.object(connection, 'in_atomic_block', False):  # as a script would run it
+            form = self.admin_form({'user': maria.pk, 'kind': 'ugc_creator', 'is_active': True, 'note': ''})
+            self.assertTrue(form.is_valid(), form.errors)
+
+    def test_all_days_drops_a_founder_label_an_earlier_rule_gave(self):
+        from achievements.models import UserReferral
+        from users.tasks import relabel_tracked_referral_history
+
+        founder = self.track('julianmoonluna')
+        friend = self.user('old-rule-referred')
+        referral = UserReferral.objects.create(referred_user=friend, referrer_identifier='SOMEONE',
+                                               attribution_data={'referral_code': 'JULIANMOONLUNA',
+                                                                 'source_type': 'referral_link'})
+        UserReferral.objects.filter(pk=referral.pk).update(cohort=founder.cohort)  # the old rule: attribution first
+        relabel_tracked_referral_history([], all_days=True)
+        referral.refresh_from_db()
+        self.assertEqual(referral.cohort, 'user_driven')
+
+    def test_assistant_tells_a_tracked_account_before_checking_the_format(self):
+        from assistant import here
+
+        account = self.track('maria_ugc')
+        belt = mock.Mock()
+        belt.viewer.user = account.user
+        result = here.propose_username(belt, 'ab')  # too short too
+        self.assertIn('enlaces de invitación', result['motivo'])
+
+    def test_admin_says_a_picked_user_is_deleted(self):
+        deleted = self.user('gone.pick')
+        get_user_model().all_objects.filter(pk=deleted.pk).update(deleted_at=timezone.now())
+        form = self.admin_form({'user': deleted.pk, 'kind': 'ugc_creator', 'is_active': True, 'note': ''})
+        self.assertIn('This user is deleted', str(form.errors.get('user')))
+
+    def test_assistant_tells_a_tracked_account_a_case_change_is_locked_too(self):
+        from assistant import here
+
+        account = self.track('maria_ugc')
+        belt = mock.Mock()
+        belt.viewer.user = account.user
+        self.assertIn('enlaces de invitación', here.propose_username(belt, 'Maria_UGC')['motivo'])
+        self.assertIn('ya es @maria_ugc', here.propose_username(belt, '@maria_ugc')['motivo'])
+
+    def test_relabel_updates_a_soft_deleted_referrals_label(self):
+        from achievements.models import UserReferral
+        from users.tasks import relabel_tracked_referral_history
+
+        account = self.track()
+        referral = self.referral('maria.ugc', 'deleted-tracked-friend')
+        UserReferral.all_objects.filter(pk=referral.pk).update(cohort='user_driven', deleted_at=timezone.now())
+        relabel_tracked_referral_history([account.pk])
+        self.assertEqual(UserReferral.all_objects.get(pk=referral.pk).cohort, account.cohort)
+
+    def test_a_raw_row_days_ahead_is_not_counted_today(self):
+        from datetime import timedelta
+
+        self.track_seeded()
+        w = sections.Window.current()
+        self.click('CONFIO4WORLD', at=timezone.now() + timedelta(days=3))  # a bad backfill or clock
+        rows = {row['label']: row['link_clicks'] for row in sections.funnels(w)['referral_cohort_breakdown']}
+        self.assertEqual(rows.get('Official @confio4world', 0), 0)
+
+    def test_assistant_checks_an_empty_name_for_a_user_without_one(self):
+        from assistant import here
+
+        nameless = self.user('nameless-tmp')
+        get_user_model().all_objects.filter(pk=nameless.pk).update(username='')
+        nameless.refresh_from_db()
+        belt = mock.Mock()
+        belt.viewer.user = nameless
+        self.assertNotIn('ya es', here.propose_username(belt, '@')['motivo'])
+
+    def test_unclassified_relabel_reaches_soft_deleted_referrals(self):
+        from achievements.models import UserReferral
+        from users.tasks import relabel_unclassified_referrals
+
+        friend = self.user('unclassified-gone')
+        referral = UserReferral.objects.create(referred_user=friend, referrer_identifier='somefriend')
+        UserReferral.all_objects.filter(pk=referral.pk).update(cohort='', deleted_at=timezone.now())
+        relabel_unclassified_referrals()
+        self.assertEqual(UserReferral.all_objects.get(pk=referral.pk).cohort, 'user_driven')
+
+    def test_user_admin_refuses_a_look_alike_of_a_tracked_name(self):
+        from users.admin import UserAdmin
+
+        self.track('maria_ugc')
+        other = self.user('plain-other')
+        request = RequestFactory().get('/')
+        request.user = get_user_model()(is_superuser=True, is_staff=True)
+        form_class = UserAdmin(get_user_model(), confio_admin_site).get_form(request, other, fields=['username'])
+        for name in ('Maria_UGC', '@maria_ugc'):
+            form = form_class({'username': name}, instance=other)
+            self.assertIn('tracked referral account @maria_ugc', str(form.errors.get('username')), name)
+        self.assertTrue(form_class({'username': 'maria_ugc2'}, instance=other).is_valid())
+
+    def test_relabel_keeps_a_label_a_concurrent_save_derived(self):
+        from achievements.models import UserReferral
+        from users.tasks import _write_cohorts
+
+        friend = self.user('concurrent-friend')
+        referral = UserReferral.objects.create(referred_user=friend, referrer_identifier='somefriend')
+        stale = UserReferral.all_objects.get(pk=referral.pk)  # what the relabel read
+        UserReferral.all_objects.filter(pk=referral.pk).update(
+            attribution_data={'utm_source': 'facebook', 'utm_medium': 'paid'}, cohort='paid_ads')  # saved meanwhile
+        self.assertEqual(_write_cohorts([(stale, 'user_driven')]), 0)
+        self.assertEqual(UserReferral.all_objects.get(pk=referral.pk).cohort, 'paid_ads')
+        fresh = UserReferral.all_objects.get(pk=referral.pk)
+        self.assertEqual(_write_cohorts([(fresh, 'organic')]), 1)  # unchanged since read: written
+
+    def test_cannot_track_a_name_with_a_leading_at(self):
+        from django.core.exceptions import ValidationError
+        from users.models_analytics import TrackedReferralAccount
+
+        legacy = self.user('legacy-at-name')
+        get_user_model().all_objects.filter(pk=legacy.pk).update(username='@legacyname')
+        legacy.refresh_from_db()
+        with self.assertRaises(ValidationError) as caught:
+            TrackedReferralAccount(user=legacy, kind='ugc_creator').full_clean()
+        self.assertIn('leading @', str(caught.exception))

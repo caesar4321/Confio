@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand
 from django.contrib.auth import get_user_model
 from users.validators import validate_username
+from users.models_analytics import TrackedReferralAccount
 from users.utils_username import generate_compliant_username
 
 
@@ -14,6 +15,10 @@ class Command(BaseCommand):
             username = user.username or ""
             is_valid, _ = validate_username(username)
             if is_valid:
+                continue
+            if TrackedReferralAccount.locks_username(user.id):
+                self.stdout.write(f"Skipping user {user.id}: '{username}' is locked (an active tracked referral "
+                                  "account, or the list could not be read)")
                 continue
             new_username = generate_compliant_username(username or user.email or user.firebase_uid, exclude_user_id=user.id)
             self.stdout.write(f"Updating user {user.id}: '{username}' -> '{new_username}'")

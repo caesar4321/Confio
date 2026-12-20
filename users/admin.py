@@ -1,6 +1,7 @@
 import hashlib
 import json
 
+from django import forms
 from django.contrib import admin
 from django.db.models import OuterRef, Subquery
 from django.utils.html import format_html
@@ -17,8 +18,28 @@ from .models_analytics import DailyMetrics, CountryMetrics
 # Import analytics admin classes (they auto-register via decorators)
 from .admin_analytics import DailyMetricsAdmin, CountryMetricsAdmin
 
+class UserAdminForm(forms.ModelForm):
+    def clean_username(self):
+        username = self.cleaned_data.get('username')
+        if username and (self.instance.pk is None or username != self.instance.username):
+            from .funnel import code_iregex, normalize_referral_code
+            from .models_analytics import TrackedReferralAccount
+
+            # A tracked account's links are matched by name (case, spaces and
+            # leading '@'s don't count): another user may not take a look-alike.
+            code = normalize_referral_code(username)
+            clash = (TrackedReferralAccount.objects.filter(user__username__iregex=code_iregex(code))
+                     .exclude(user_id=self.instance.pk).first() if code else None)
+            if clash is not None:
+                raise forms.ValidationError(
+                    f'The funnel would read this name as tracked referral account @{clash.username}\'s '
+                    'code (case, spaces and a leading @ don\'t count). Pick another.')
+        return username
+
+
 @admin.register(User)
 class UserAdmin(admin.ModelAdmin):
+    form = UserAdminForm
     list_display = ('username', 'email', 'firebase_uid', 'phone_display', 'verification_status_display', 'backup_provider', 'cloudkit_display', 'accounts_count', 'icp_summary', 'rating_summary', 'is_staff', 'onboarded_at', 'created_at')
     list_filter = ('onboarded_at', 'backup_provider', 'cloudkit_backup_state', 'is_staff', 'is_superuser', 'country', 'phone_country', 'confio_rating_star_count', 'confio_rating_action', 'created_at')
     search_fields = ('username', 'email', 'firebase_uid', 'first_name', 'last_name', 'phone_number', 'phone_key', 'confio_icp_other_text', 'confio_rating_feedback_text')
@@ -33,6 +54,47 @@ class UserAdmin(admin.ModelAdmin):
         'last_app_version', 'last_app_platform',
     )
     actions = ('soft_delete_selected', 'block_direct_receive', 'unblock_direct_receive', 'exempt_direct_receive')
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        # An active tracked referral account keeps its name: its shared links carry it.
+        if obj is not None and (self._username_lock(request, obj.pk)
+                                or (request.method == 'POST' and 'username' not in request.POST)):
+            # (A page opened while locked posts no username: keep the stored one.)
+            fields = (*fields, 'username')
+        return fields
+
+    @staticmethod
+    def _username_lock(request, user_id):
+        """The lock reason, read once per request (Django asks for the
+        read-only fields several times per page)."""
+        from .models_analytics import TrackedReferralAccount
+
+        cache = request.__dict__.setdefault('_username_locks', {})
+        if user_id not in cache:
+            cache[user_id] = TrackedReferralAccount.username_lock_reason(user_id)
+        return cache[user_id]
+
+    def change_view(self, request, object_id, form_url='', extra_context=None):
+        refused_name, lock = False, None
+        if str(object_id).isdigit():
+            lock = self._username_lock(request, int(object_id))
+            if request.method == 'POST':
+                # The page was opened before the lock: the posted name is not saved.
+                refused_name = bool(lock and 'username' in request.POST and (request.POST.get('username') or '').strip() != (
+                    User.all_objects.filter(pk=int(object_id)).values_list('username', flat=True).first() or '').strip())
+        response = super().change_view(request, object_id, form_url, extra_context)
+        if response.status_code == 302:
+            if refused_name:  # saved: say what wasn't
+                messages.warning(request, 'The username was not changed: it is locked (active tracked '
+                                          'referral account, or the list could not be read).')
+        elif lock == 'tracked':  # the page is shown (again, after a failed save): say why it's read-only
+            messages.info(request, 'Username locked: this is an active tracked referral account (see '
+                                   'Tracked referral accounts); its shared links carry the name.')
+        elif lock == 'unreadable':
+            messages.warning(request, 'Username locked: the tracked referral account list could not be '
+                                      'read. Reload to try again.')
+        return response
 
     @admin.action(description='Block direct receiving (paid by QR only)')
     def block_direct_receive(self, request, queryset):

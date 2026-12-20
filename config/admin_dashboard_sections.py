@@ -7,11 +7,13 @@ The chain reads (vault/contract RPC) sit behind short admin-side caches,
 because the main cost of the old single page was sequential BSC RPC calls,
 not SQL.
 """
+import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import TruncDate
 from django.urls import NoReverseMatch, reverse
@@ -29,6 +31,8 @@ from security.models import DeviceFingerprint, IdentityVerification
 from users.analytics import ARG_TZ, get_argentina_day_bounds, get_real_users_queryset
 from users.models import Business, User
 from users.models_analytics import CountryMetrics, DailyMetrics, FunnelDailyRollup, FunnelEvent
+
+logger = logging.getLogger(__name__)
 
 # A pending row whose Didit session is waiting on a human. Every other
 # pending row is a session the person opened and has not finished.
@@ -248,157 +252,20 @@ def os_stats(w):
 
 def funnels(w):
     """Referral-link funnel and its cohorts."""
-    today_arg = w.today_arg
+    from collections import defaultdict
+
+    from users.funnel import (
+        BUILTIN_COHORTS, TrackedAccounts, classify_funnel_events, clear_tracked_referral_cache,
+        tracked_referral_accounts,
+    )
+    from users.models_analytics import TrackedReferralAccount
+
     context = {}
-    # Invite/referral funnel metrics
-    today = today_arg
+    today = w.today_arg
     funnel_last_90_date = today - timedelta(days=89)
     funnel_last_7_date = today - timedelta(days=6)
-    funnel_last_90_start, _ = get_argentina_day_bounds(funnel_last_90_date)
-    creator_referral_code = 'JULIANMOONLUNA'
-    creator_cohort = 'creator_julianmoonluna'
-    paid_ads_cohort = 'paid_ads'
-    other_referral_cohorts = ['user_driven', 'unknown']
-
-    def _pct(numerator, denominator):
-        return (numerator / denominator * 100) if denominator else 0
-
-    def _date_rows(start_date, end_date):
-        days = (end_date - start_date).days + 1
-        return [start_date + timedelta(days=offset) for offset in range(days)]
-
-    def _cohort_filter(queryset, cohort):
-        if cohort is None:
-            return queryset
-        if isinstance(cohort, (list, tuple, set)):
-            return queryset.filter(cohort__in=list(cohort))
-        return queryset.filter(cohort=cohort)
-
-    def _raw_cohort_filter(queryset, cohort):
-        if cohort is None:
-            return queryset
-        paid_event_filter = (
-            Q(properties__utm_medium__iexact='paid')
-            | Q(properties__utm_medium__iexact='cpc')
-            | Q(properties__utm_medium__iexact='ppc')
-            | Q(properties__utm_medium__iexact='paid_social')
-            | Q(properties__utm_source__iexact='tiktok_ads')
-            | Q(properties__utm_source__iexact='instagram_ads')
-            | Q(properties__utm_source__iexact='facebook_ads')
-            | Q(properties__utm_source__iexact='meta_ads')
-            | Q(channel__in=['tiktok_ads', 'instagram_ads', 'facebook_ads', 'meta_ads'])
-            | Q(
-                event_name='first_deposit',
-                user__referrals_as_referred__attribution_data__utm_medium__iexact='paid',
-            )
-            | Q(
-                event_name='first_deposit',
-                user__referrals_as_referred__attribution_data__utm_source__in=[
-                    'tiktok_ads',
-                    'instagram_ads',
-                    'facebook_ads',
-                    'meta_ads',
-                ],
-            )
-        )
-        paid_event_pks = queryset.filter(paid_event_filter).values('pk')
-        if cohort == creator_cohort:
-            creator_event_filter = (
-                Q(properties__referral_code__iexact=creator_referral_code)
-                | Q(
-                    event_name='first_deposit',
-                    user__referrals_as_referred__referrer_identifier__iexact=creator_referral_code,
-                )
-            )
-            return queryset.filter(creator_event_filter).exclude(pk__in=paid_event_pks)
-        if cohort == paid_ads_cohort:
-            return queryset.filter(paid_event_filter)
-        if cohort == other_referral_cohorts:
-            return queryset.exclude(
-                Q(properties__referral_code__iexact=creator_referral_code)
-                | Q(
-                    event_name='first_deposit',
-                    user__referrals_as_referred__referrer_identifier__iexact=creator_referral_code,
-                )
-            ).exclude(pk__in=paid_event_pks)
-            return queryset
-
-    def _rollup_event_counts(source_type, event_names, start_date, cohort=None):
-        rollup_base = FunnelDailyRollup.objects.filter(
-            source_type=source_type,
-            event_name__in=event_names,
-            date__gte=start_date,
-            date__lt=today,
-        )
-        rolled_dates = set(rollup_base.values_list('date', flat=True).distinct())
-        rollups = rollup_base
-        rollups = _cohort_filter(rollups, cohort)
-        counts = {
-            row['event_name']: row['count'] or 0
-            for row in rollups.values('event_name').annotate(count=Sum('count'))
-        }
-        # Celery rolls up yesterday asynchronously. Include raw rows for
-        # dates that do not have rollups yet, plus today's raw rows.
-        raw_dates = [
-            day for day in _date_rows(start_date, today)
-            if day == today or day not in rolled_dates
-        ]
-        raw_unrolled = FunnelEvent.objects.annotate(
-            day=TruncDate('created_at', tzinfo=ARG_TZ)
-        ).filter(
-            source_type=source_type,
-            event_name__in=event_names,
-            day__in=raw_dates,
-            created_at__gte=funnel_last_90_start,
-        )
-        raw_unrolled = _raw_cohort_filter(raw_unrolled, cohort)
-        for row in raw_unrolled.values('event_name').annotate(count=Count('id')):
-            counts[row['event_name']] = counts.get(row['event_name'], 0) + (row['count'] or 0)
-        return counts
-
-    def _rollup_trend_rows(source_type, event_names, start_date, cohort=None):
-        rows = {
-            day: {'date': day, **{event_name: 0 for event_name in event_names}}
-            for day in _date_rows(start_date, today)
-        }
-        rollup_base = FunnelDailyRollup.objects.filter(
-            source_type=source_type,
-            event_name__in=event_names,
-            date__gte=start_date,
-            date__lt=today,
-        )
-        rolled_dates = set(rollup_base.values_list('date', flat=True).distinct())
-        rollups = rollup_base
-        rollups = _cohort_filter(rollups, cohort)
-        for row in rollups.values('date', 'event_name').annotate(count=Sum('count')):
-            rows[row['date']][row['event_name']] = row['count'] or 0
-        raw_dates = [
-            day for day in _date_rows(start_date, today)
-            if day == today or day not in rolled_dates
-        ]
-        raw_unrolled = FunnelEvent.objects.annotate(
-            day=TruncDate('created_at', tzinfo=ARG_TZ)
-        ).filter(
-            source_type=source_type,
-            event_name__in=event_names,
-            day__in=raw_dates,
-            created_at__gte=funnel_last_90_start,
-        )
-        raw_unrolled = _raw_cohort_filter(raw_unrolled, cohort)
-        for row in (
-            raw_unrolled
-            .values('day', 'event_name')
-            .annotate(count=Count('id'))
-        ):
-            day = row['day']
-            if day in rows:
-                rows[day][row['event_name']] = rows[day].get(row['event_name'], 0) + (row['count'] or 0)
-        return [rows[day] for day in sorted(rows.keys(), reverse=True)]
-
-    referral_90d = FunnelEvent.objects.filter(
-        source_type='referral_link',
-        created_at__gte=funnel_last_90_start,
-    )
+    # UTC calendar days throughout, as the nightly rollup files them.
+    funnel_last_90_start = datetime.combine(funnel_last_90_date, datetime.min.time(), tzinfo=dt_timezone.utc)
     referral_event_names = [
         'referral_whatsapp_share_tapped',
         'referral_link_clicked',
@@ -406,32 +273,123 @@ def funnels(w):
         'referral_attached',
         'first_deposit',
     ]
-    referral_90d_counts = _rollup_event_counts(
-        source_type='referral_link',
-        event_names=referral_event_names,
-        start_date=funnel_last_90_date,
+
+    # Accounts Confío drives itself (founder, UGC creators, official accounts),
+    # each its own cohort (users.TrackedReferralAccount). A deactivated one
+    # keeps its row for what came before; its later events are user referrals.
+    clear_tracked_referral_cache(reset_reports=False)  # this page reads the list fresh
+    kind_order = [k for k, _ in TrackedReferralAccount.KIND_CHOICES]
+    kind_labels = {
+        TrackedReferralAccount.KIND_CREATOR: 'Creator',
+        TrackedReferralAccount.KIND_UGC: 'UGC creator',
+        TrackedReferralAccount.KIND_OFFICIAL: 'Official',
+    }
+    list_unreadable = False
+    try:
+        accounts = tracked_referral_accounts()
+        with transaction.atomic():  # a failed read must not abort an enclosing transaction
+            tracked_rows = list(TrackedReferralAccount.objects.select_related('user')
+                          .exclude(cohort__in=BUILTIN_COHORTS).exclude(cohort=''))
+        tracked_accounts = sorted(
+            tracked_rows,
+            key=lambda a: (kind_order.index(a.kind) if a.kind in kind_order else len(kind_order), a.username),
+        )
+        # Kinds outside the choices (a raw write) get a column of their own.
+        kind_order += sorted({a.kind for a in tracked_accounts} - set(kind_order))
+    except Exception:
+        # Totals and the rest of the section still show; the per-account split doesn't.
+        logger.exception('referral funnel: tracked referral accounts unreadable')
+        list_unreadable = True
+        accounts, tracked_accounts = TrackedAccounts(), []
+    paid_ads_cohorts = {'paid_ads'}
+    other_referral_cohorts = {'user_driven', 'unknown'}
+
+    def _pct(numerator, denominator):
+        return (numerator / denominator * 100) if denominator else 0
+
+    days_90 = [funnel_last_90_date + timedelta(days=offset) for offset in range(90)]
+
+    # day -> event -> cohort -> count. Rolled-up days come from the rollups
+    # (one read, so a rollup committing mid-page can't count a day twice);
+    # today and days not rolled up yet come from the raw rows, labelled by
+    # the classifier the nightly rollup uses, on the rollup's UTC days.
+    counts = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
+    rolled_dates = set()
+    for row in (
+        FunnelDailyRollup.objects.filter(
+            source_type='referral_link',
+            event_name__in=referral_event_names,
+            date__gte=funnel_last_90_date,
+            date__lt=today,
+        ).values('date', 'event_name', 'cohort').annotate(total=Sum('count'))
+    ):
+        rolled_dates.add(row['date'])
+        counts[row['date']][row['event_name']][row['cohort']] += row['total'] or 0
+    raw_dates = [day for day in days_90 if day == today or day not in rolled_dates]
+    # Raw rows are kept 90 days, so this is bounded (prod 2026-12: ~1.4k
+    # referral-link rows in the whole window, so even 90 un-rolled days is
+    # small). The whole properties value, as the rollup reads it: JSON
+    # values (not their text) go to the one classifier.
+    raw_rows = list(
+        FunnelEvent.objects.annotate(day=TruncDate('created_at', tzinfo=dt_timezone.utc))
+        .filter(
+            source_type='referral_link',
+            event_name__in=referral_event_names,
+            # A created_at bound lets the (source_type, event_name, created_at) index do the work.
+            created_at__gte=datetime.combine(min(raw_dates), datetime.min.time(), tzinfo=dt_timezone.utc),
+        )
+        .filter(Q(day__in=raw_dates) | Q(day=today + timedelta(days=1)))  # never a bad future row
+        .exclude(user__is_platform_test_account=True)
+        .values('day', 'event_name', 'source_type', 'channel', 'user_id', 'created_at', 'properties')
     )
-    referral_7d_counts = _rollup_event_counts(
+    for row, cohort in zip(raw_rows, classify_funnel_events(raw_rows, accounts)):
+        # A UTC day already past Argentina's today is still today here.
+        counts[min(row['day'], today)][row['event_name']][cohort] += 1
+
+    # A cohort with no row of its own (a tracked account removed outside the
+    # admin, or not seeded on this database) still counts somewhere: with the
+    # user-driven / other referrals, so the rows add up to the totals.
+    own_row_cohorts = paid_ads_cohorts | {a.cohort for a in tracked_accounts}
+    other_referral_cohorts -= own_row_cohorts  # a cohort is counted in one row only
+    other_referral_cohorts |= {
+        cohort for by_event in counts.values() for by_cohort in by_event.values()
+        for cohort in by_cohort if cohort not in own_row_cohorts
+    }
+
+    def _sum(event_name, cohorts=None, start=funnel_last_90_date, day=None):
+        days = [day] if day is not None else [d for d in days_90 if d >= start]
+        return sum(
+            n
+            for d in days if d in counts
+            for c, n in counts[d].get(event_name, {}).items()
+            if cohorts is None or c in cohorts
+        )
+
+    def _event_counts(cohorts=None, start=funnel_last_90_date, day=None):
+        return {e: _sum(e, cohorts, start, day) for e in referral_event_names}
+
+    referral_90d = FunnelEvent.objects.filter(
         source_type='referral_link',
-        event_names=referral_event_names,
-        start_date=funnel_last_7_date,
-    )
-    referral_share_tapped_total = referral_90d_counts.get('referral_whatsapp_share_tapped', 0)
-    referral_link_clicked_total = referral_90d_counts.get('referral_link_clicked', 0)
-    referral_signup_completed_total = referral_90d_counts.get('signup_completed', 0)
-    referral_attached_total = referral_90d_counts.get('referral_attached', 0)
-    referral_first_deposit_total = referral_90d_counts.get('first_deposit', 0)
+        created_at__gte=funnel_last_90_start,
+    ).exclude(user__is_platform_test_account=True)
+    referral_90d_counts = _event_counts()
+    referral_7d_counts = _event_counts(start=funnel_last_7_date)
+    referral_share_tapped_total = referral_90d_counts['referral_whatsapp_share_tapped']
+    referral_link_clicked_total = referral_90d_counts['referral_link_clicked']
+    referral_signup_completed_total = referral_90d_counts['signup_completed']
+    referral_attached_total = referral_90d_counts['referral_attached']
+    referral_first_deposit_total = referral_90d_counts['first_deposit']
     context['referral_funnel_stats'] = {
         'share_tapped_total': referral_share_tapped_total,
-        'share_tapped_7d': referral_7d_counts.get('referral_whatsapp_share_tapped', 0),
+        'share_tapped_7d': referral_7d_counts['referral_whatsapp_share_tapped'],
         'link_clicked_total': referral_link_clicked_total,
-        'link_clicked_7d': referral_7d_counts.get('referral_link_clicked', 0),
+        'link_clicked_7d': referral_7d_counts['referral_link_clicked'],
         'signup_completed_total': referral_signup_completed_total,
-        'signup_completed_7d': referral_7d_counts.get('signup_completed', 0),
+        'signup_completed_7d': referral_7d_counts['signup_completed'],
         'referral_attached_total': referral_attached_total,
-        'referral_attached_7d': referral_7d_counts.get('referral_attached', 0),
+        'referral_attached_7d': referral_7d_counts['referral_attached'],
         'first_deposit_total': referral_first_deposit_total,
-        'first_deposit_7d': referral_7d_counts.get('first_deposit', 0),
+        'first_deposit_7d': referral_7d_counts['first_deposit'],
         'share_to_click_pct': _pct(referral_link_clicked_total, referral_share_tapped_total),
         'click_to_signup_pct': _pct(referral_signup_completed_total, referral_link_clicked_total),
         'signup_to_attach_pct': _pct(referral_attached_total, referral_signup_completed_total),
@@ -452,46 +410,14 @@ def funnels(w):
     referral_conversion_90d = referral_90d.filter(
         event_name='first_deposit',
     )
-    creator_event_filter = Q(properties__referral_code__iexact=creator_referral_code)
-    creator_deposit_filter = Q(user__referrals_as_referred__referrer_identifier__iexact=creator_referral_code)
-    paid_event_filter = (
-        Q(properties__utm_medium__iexact='paid')
-        | Q(properties__utm_medium__iexact='cpc')
-        | Q(properties__utm_medium__iexact='ppc')
-        | Q(properties__utm_medium__iexact='paid_social')
-        | Q(properties__utm_source__iexact='tiktok_ads')
-        | Q(properties__utm_source__iexact='instagram_ads')
-        | Q(properties__utm_source__iexact='facebook_ads')
-        | Q(properties__utm_source__iexact='meta_ads')
-        | Q(channel__in=['tiktok_ads', 'instagram_ads', 'facebook_ads', 'meta_ads'])
-    )
-    paid_deposit_filter = (
-        Q(user__referrals_as_referred__attribution_data__utm_medium__iexact='paid')
-        | Q(user__referrals_as_referred__attribution_data__utm_medium__iexact='cpc')
-        | Q(user__referrals_as_referred__attribution_data__utm_medium__iexact='ppc')
-        | Q(user__referrals_as_referred__attribution_data__utm_medium__iexact='paid_social')
-        | Q(user__referrals_as_referred__attribution_data__utm_source__in=[
-            'tiktok_ads',
-            'instagram_ads',
-            'facebook_ads',
-            'meta_ads',
-        ])
-    )
 
-    def _referral_cohort_row(label, cohort, acquisition_filter, deposit_filter):
-        cohort_counts = _rollup_event_counts(
-            source_type='referral_link',
-            event_names=referral_event_names,
-            start_date=funnel_last_90_date,
-            cohort=cohort,
-        )
-        cohort_shares = cohort_counts.get('referral_whatsapp_share_tapped', 0)
-        cohort_clicks = cohort_counts.get('referral_link_clicked', 0)
-        cohort_signups = cohort_counts.get('signup_completed', 0)
-        cohort_attached = cohort_counts.get('referral_attached', 0)
-        cohort_deposits = cohort_counts.get('first_deposit', 0)
-        if not cohort_deposits:
-            cohort_deposits = referral_conversion_90d.filter(deposit_filter).distinct().count()
+    def _referral_cohort_row(label, cohorts, shares_count=True):
+        cohort_counts = _event_counts(cohorts)
+        cohort_shares = cohort_counts['referral_whatsapp_share_tapped']
+        cohort_clicks = cohort_counts['referral_link_clicked']
+        cohort_signups = cohort_counts['signup_completed']
+        cohort_attached = cohort_counts['referral_attached']
+        cohort_deposits = cohort_counts['first_deposit']
         return {
             'label': label,
             'share_taps': cohort_shares,
@@ -499,82 +425,68 @@ def funnels(w):
             'signup_completed': cohort_signups,
             'referral_attached': cohort_attached,
             'first_deposits': cohort_deposits,
-            'share_to_click_pct': _pct(cohort_clicks, cohort_shares),
+            # None: no current share taps to compare with (paid ads: only
+            # old rollups hold paid share taps).
+            'share_to_click_pct': _pct(cohort_clicks, cohort_shares) if shares_count else None,
             'click_to_signup_pct': _pct(cohort_signups, cohort_clicks),
             'signup_to_attach_pct': _pct(cohort_attached, cohort_signups),
             'attach_to_deposit_pct': _pct(cohort_deposits, cohort_attached),
         }
 
+    # Paid links of these accounts are in the Paid ads row: these are the rest.
+    account_rows = []
+    shown_accounts = []
+    for account in tracked_accounts:
+        row = _referral_cohort_row(
+            f'{kind_labels.get(account.kind, account.kind)} @{account.username}'
+            + ('' if account.is_active else ' (inactive)')
+            + (' (untracked: unreadable inactive periods)' if account.cohort in accounts.unreadable else ''),
+            {account.cohort},
+        )
+        counted = any(row[key] for key in (
+            'share_taps', 'link_clicks', 'signup_completed', 'referral_attached', 'first_deposits'))
+        if account.is_active or counted:  # an ended partnership with nothing in 90 days drops off
+            account_rows.append(row)
+            shown_accounts.append(account)
     context['referral_cohort_breakdown'] = [
-        _referral_cohort_row(
-            'Paid ads',
-            paid_ads_cohort,
-            paid_event_filter,
-            paid_deposit_filter,
-        ),
-        _referral_cohort_row(
-            f'Creator @{creator_referral_code} organic',
-            creator_cohort,
-            creator_event_filter & ~paid_event_filter,
-            creator_deposit_filter & ~paid_deposit_filter,
-        ),
-        _referral_cohort_row(
-            'User-driven / other referrals',
-            other_referral_cohorts,
-            ~creator_event_filter & ~paid_event_filter,
-            ~creator_deposit_filter & ~paid_deposit_filter,
-        ),
+        _referral_cohort_row('Paid ads', paid_ads_cohorts, shares_count=False),
+        *account_rows,
+        _referral_cohort_row('User-driven / other referrals', other_referral_cohorts),
     ]
-    paid_ads_trend = _rollup_trend_rows(
-        source_type='referral_link',
-        event_names=referral_event_names,
-        start_date=funnel_last_90_date,
-        cohort=paid_ads_cohort,
-    )
-    creator_trend = _rollup_trend_rows(
-        source_type='referral_link',
-        event_names=referral_event_names,
-        start_date=funnel_last_90_date,
-        cohort=creator_cohort,
-    )
-    other_trend = _rollup_trend_rows(
-        source_type='referral_link',
-        event_names=referral_event_names,
-        start_date=funnel_last_90_date,
-        cohort=other_referral_cohorts,
-    )
+
+    trend_kinds = [k for k in kind_order if any(a.kind == k for a in shown_accounts)]
+    kind_cohorts = [{a.cohort for a in shown_accounts if a.kind == kind} for kind in trend_kinds]
+    context['referral_trend_brand_labels'] = [kind_labels.get(k, k) for k in trend_kinds]
     context['referral_daily_trend'] = []
-    for paid_row, creator_row, other_row in zip(paid_ads_trend, creator_trend, other_trend):
-        paid_clicks = paid_row['referral_link_clicked']
-        paid_signups = paid_row['signup_completed']
-        paid_attached = paid_row['referral_attached']
-        paid_deposits = paid_row['first_deposit']
-        user_shares = other_row['referral_whatsapp_share_tapped']
-        user_clicks = other_row['referral_link_clicked']
-        user_signups = other_row['signup_completed']
-        user_attached = other_row['referral_attached']
-        user_deposits = other_row['first_deposit']
+    for day in sorted(days_90, reverse=True):
+        paid = _event_counts(paid_ads_cohorts, day=day)
+        user = _event_counts(other_referral_cohorts, day=day)
+        brand = [_event_counts(cohorts, day=day) for cohorts in kind_cohorts]
         context['referral_daily_trend'].append({
-            'date': creator_row['date'],
-            'paid_clicks': paid_clicks,
-            'paid_signups': paid_signups,
-            'paid_attached': paid_attached,
-            'paid_deposits': paid_deposits,
-            'paid_click_to_signup_pct': _pct(paid_signups, paid_clicks),
-            'paid_attach_to_deposit_pct': _pct(paid_deposits, paid_attached),
-            'creator_clicks': creator_row['referral_link_clicked'],
-            'creator_signups': creator_row['signup_completed'],
-            'creator_attached': creator_row['referral_attached'],
-            'creator_deposits': creator_row['first_deposit'],
-            'user_shares': user_shares,
-            'user_clicks': user_clicks,
-            'user_signups': user_signups,
-            'user_attached': user_attached,
-            'user_deposits': user_deposits,
-            'user_share_to_click_pct': _pct(user_clicks, user_shares),
-            'user_click_to_signup_pct': _pct(user_signups, user_clicks),
-            'user_signup_to_attach_pct': _pct(user_attached, user_signups),
-            'user_attach_to_deposit_pct': _pct(user_deposits, user_attached),
+            'date': day,
+            # Old rollups (the partly pruned oldest day) can still hold share taps under paid ads.
+            'paid_shares': paid['referral_whatsapp_share_tapped'],
+            'paid_clicks': paid['referral_link_clicked'],
+            'paid_signups': paid['signup_completed'],
+            'paid_attached': paid['referral_attached'],
+            'paid_deposits': paid['first_deposit'],
+            'brand': [
+                {
+                    'shares': row['referral_whatsapp_share_tapped'],
+                    'clicks': row['referral_link_clicked'],
+                    'signups': row['signup_completed'],
+                    'attached': row['referral_attached'],
+                    'deposits': row['first_deposit'],
+                }
+                for row in brand
+            ],
+            'user_shares': user['referral_whatsapp_share_tapped'],
+            'user_clicks': user['referral_link_clicked'],
+            'user_signups': user['signup_completed'],
+            'user_attached': user['referral_attached'],
+            'user_deposits': user['first_deposit'],
+            'user_click_to_signup_pct': _pct(user['signup_completed'], user['referral_link_clicked']),
+            'user_attach_to_deposit_pct': _pct(user['first_deposit'], user['referral_attached']),
         })
     context['referral_acquisition_breakdown'] = list(
         referral_acquisition_90d
@@ -590,6 +502,11 @@ def funnels(w):
     )
     context['invite_funnel_raw_url'] = reverse('confio_admin:users_funnelevent_changelist')
     context['invite_funnel_rollup_url'] = reverse('confio_admin:users_funneldailyrollup_changelist')
+    if list_unreadable:
+        for key in ('referral_cohort_breakdown', 'referral_daily_trend', 'referral_trend_brand_labels'):
+            context.pop(key, None)
+        context['referral_funnel_error'] = ('The tracked referral accounts list could not be read: totals only, '
+                                            'no split by account.')
     return context
 
 
@@ -1480,10 +1397,29 @@ def needs_attention(w, request, *, refresh=False):
     # users.rollup_funnel_events runs 03:30 UTC and rolls up the UTC day
     # before; check the day its latest run (plus an hour) should have built,
     # with the task's own event filter, so an empty day is never "missing".
+    # Per funnel: a day whose referral funnel failed still rolls up the others.
     rollup_date = (w.now - timedelta(days=1, hours=4, minutes=30)).astimezone(dt_timezone.utc).date()
-    if not FunnelDailyRollup.objects.filter(date=rollup_date).exists() and FunnelEvent.objects.filter(
-            created_at__date=rollup_date).exclude(user__is_platform_test_account=True).exists():
-        items.append(_item(WARNING, f'Funnel rollup missing for {rollup_date}', 'Funnels fall back to raw events.',
+    rollup_start = datetime.combine(rollup_date, datetime.min.time(), tzinfo=dt_timezone.utc)
+    rolled_funnels = set(FunnelDailyRollup.objects.filter(date=rollup_date)
+                         .order_by().values_list('source_type', flat=True).distinct())
+    # Only the funnels not rolled up are looked for (usually none). The scan
+    # reads the whole day, so a day found complete isn't scanned again for
+    # half an hour (its rows are all in the past; only a backfill adds more).
+    complete_key = f'admin_dash:funnel_rollup_complete:{rollup_date}'
+    missing_funnels = []
+    if refresh or not cache.get(complete_key):
+        missing_funnels = sorted(set(
+            FunnelEvent.objects.filter(created_at__gte=rollup_start,  # the created_at index, UTC bounds
+                                       created_at__lt=rollup_start + timedelta(days=1))
+            .exclude(source_type__in=rolled_funnels)
+            .exclude(user__is_platform_test_account=True)
+            .order_by().values_list('source_type', flat=True).distinct()), key=str)
+        if not missing_funnels:
+            cache.set(complete_key, True, 30 * 60)
+    if missing_funnels:
+        names = ', '.join(source or '(none)' for source in missing_funnels)
+        items.append(_item(WARNING, f'Funnel rollup missing for {rollup_date}',
+                           f'Not rolled up: {names}. Those funnels fall back to raw events.',
                            _url('users_funneldailyrollup_changelist')))
 
     items.sort(key=lambda item: item['level'] != CRITICAL)

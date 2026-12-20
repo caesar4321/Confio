@@ -737,13 +737,14 @@ ConfioAdminSite.DASH_PAGES = [
         'admin/dash/_share_cards.html',
         'admin/dash/_referral_program.html',
     ], {'intro': 'Signups becoming funded, returning members. Cohorts are rolling 7-day windows; referral funnels use '
-                 'Argentina calendar days.',
+                 'UTC calendar days (as the nightly rollup files them) up to Argentina\'s today.',
         'tools': (
             ('User analytics', 'user_analytics', ''),
             ('Daily metrics', 'users_dailymetrics_changelist', ''),
             ('Country metrics', 'users_countrymetrics_changelist', ''),
             ('Raw funnel events', 'users_funnelevent_changelist', ''),
             ('Daily rollups', 'users_funneldailyrollup_changelist', ''),
+            ('Tracked referral accounts', 'users_trackedreferralaccount_changelist', ''),
             ('ICP + ratings', 'icp_rating_analytics', ''),
         )}),
     ('ia', 'Confío IA', [
@@ -1099,12 +1100,13 @@ confio_admin_site.register(CusdPlusHoldingSnapshot, CusdPlusHoldingSnapshotAdmin
 confio_admin_site.register(UnifiedUSDCTransactionTable, UnifiedUSDCTransactionAdmin)
 
 # Analytics models
-from users.models_analytics import DailyMetrics, CountryMetrics, FunnelEvent, FunnelDailyRollup, UserActivityDay
-from users.admin_analytics import DailyMetricsAdmin, CountryMetricsAdmin, FunnelEventAdmin, FunnelDailyRollupAdmin, UserActivityDayAdmin
+from users.models_analytics import DailyMetrics, CountryMetrics, FunnelEvent, FunnelDailyRollup, UserActivityDay, TrackedReferralAccount
+from users.admin_analytics import DailyMetricsAdmin, CountryMetricsAdmin, FunnelEventAdmin, FunnelDailyRollupAdmin, UserActivityDayAdmin, TrackedReferralAccountAdmin
 confio_admin_site.register(DailyMetrics, DailyMetricsAdmin)
 confio_admin_site.register(CountryMetrics, CountryMetricsAdmin)
 confio_admin_site.register(FunnelEvent, FunnelEventAdmin)
 confio_admin_site.register(FunnelDailyRollup, FunnelDailyRollupAdmin)
+confio_admin_site.register(TrackedReferralAccount, TrackedReferralAccountAdmin)
 confio_admin_site.register(UserActivityDay, UserActivityDayAdmin)
 from users.models_rail_waitlist import LocalRailWaitlistEntry
 from users.admin_analytics import LocalRailWaitlistEntryAdmin

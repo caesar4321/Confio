@@ -524,19 +524,20 @@ def _first_deposit_referral_attribution(user_id: int | None) -> tuple[dict, str]
         .order_by('-created_at')
         .first()
     )
-    if not referral or not referral.attribution_data:
+    if not referral:
         return {}, ''
 
-    attribution = referral.attribution_data or {}
-    from users.funnel import REFERRAL_EVENT_ATTRIBUTION_KEYS as allowed_keys
+    from users.funnel import REFERRAL_EVENT_ATTRIBUTION_KEYS as allowed_keys, referral_attribution
+    # The referral's code (its referrer's identifier, else the data's), even
+    # with no attribution data: the deposit row then files with its attach row.
+    attribution, code = referral_attribution(referral.referrer_identifier, referral.attribution_data)
     properties = {
         key: str(value)[:255]
         for key, value in attribution.items()
         if key in allowed_keys and value not in (None, '')
     }
-    identifier = (referral.referrer_identifier or '').lstrip('@').strip().upper()
-    if identifier:
-        properties['referral_code'] = identifier[:255]
+    if code:
+        properties['referral_code'] = code[:255]
     session_id = str(attribution.get('session_id') or '')[:64]
     return properties, session_id
 

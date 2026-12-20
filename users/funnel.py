@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from datetime import datetime, timedelta, timezone as dt_timezone
 from typing import Any, Optional
 
 from django.db import transaction
@@ -37,7 +38,207 @@ from security.geo import country_of
 logger = logging.getLogger(__name__)
 
 
+# Referral codes Confío itself drives (the founder, UGC creators, official
+# brand accounts) live in users.TrackedReferralAccount, managed in the admin.
+# Each has its own funnel cohort so the brand's own acquisition never counts
+# as user-driven (peer) referrals.
+_TRACKED_CACHE_SECONDS = 60
+# A relabel waits until every process's cached list has expired.
+TRACKED_RELABEL_DELAY_SECONDS = _TRACKED_CACHE_SECONDS + 60
+_tracked_cache: dict = {'at': 0.0, 'accounts': None}
+# Kept for one release: processes still running the previous code import it.
+# TODO: remove with the first release after the tracked-referral-accounts deploy (2026-12).
 CREATOR_REFERRAL_CODE = 'JULIANMOONLUNA'
+# Hosts' clocks may differ by a little: an end date this close ahead is an
+# ordinary end date, not a raw-written future one.
+CLOCK_SKEW = timedelta(minutes=5)
+
+# 'Never tracked' spans start here (before any referral or event).
+START_OF_TIME = datetime(2000, 1, 1, tzinfo=dt_timezone.utc)
+
+
+def _code(value) -> str:
+    return str(value or '').strip().lstrip('@').strip().upper()
+
+
+# The shared rule, for other apps: surrounding spaces and leading '@'s don't count.
+normalize_referral_code = _code
+
+
+def code_iregex(code: str) -> str:
+    """A Postgres iregex matching what _code reads as this code: surrounding
+    spaces and leading '@'s don't count (ASCII, as usernames are: validators
+    allow [A-Za-z0-9_]); code_iregex('') matches a value with no code.
+    [[:space:]\\x1c-\\x1f] is what str.strip() drops in ASCII. Outside
+    ASCII (ñ, a non-breaking space) case and spaces follow the database's
+    collation, not Python's."""
+    space = r'[[:space:]\x1c-\x1f]*'
+    return '^' + space + '@*' + space + re.escape(code) + space + '$'
+
+
+def referral_attribution(referrer_identifier, attribution_data):
+    """(data, code) of a UserReferral: its attribution_data as a dict ({}
+    for a legacy non-dict value) and its referral code: the referrer's
+    identifier first, else the data's code (top level, then 'properties').
+    The one rule for UserReferral._derive_cohort and the funnel."""
+    data = attribution_data if isinstance(attribution_data, dict) else {}
+    nested = data.get('properties') if isinstance(data.get('properties'), dict) else {}
+    code = _code(referrer_identifier) or _code(data.get('referral_code')) or _code(nested.get('referral_code'))
+    return data, code
+
+
+def parse_period_moment(value) -> datetime:
+    """An aware datetime from an ISO timestamp ('Z' accepted)."""
+    moment = datetime.fromisoformat(str(value).strip().replace('Z', '+00:00'))
+    if moment.tzinfo is None:
+        raise ValueError('no timezone')
+    return moment
+
+
+_reported_rows = set()
+
+# Labels the rules give themselves: never a tracked account's.
+BUILTIN_COHORTS = frozenset({'paid_ads', 'user_driven', 'unknown', 'organic', 'send_invite'})
+
+
+def _report_once(key, message, *args):
+    """Log a broken tracked row once per process (the list is re-read every minute)."""
+    if key not in _reported_rows:
+        _reported_rows.add(key)
+        logger.error(message, *args)
+
+
+class TrackedAccounts:
+    """Tracked referral accounts (users.TrackedReferralAccount) as read once:
+    by user id, and by referral code (the user's current username).
+
+    Accepted limit: a click carries only a code, so clicks on links a
+    former holder of the same name shared count for the tracked account
+    (their signups, matched by user, stay user-driven), like the rename case."""
+
+    def __init__(self, rows=()):
+        # rows: (user_id, username, user_deleted_at, cohort, is_active, deactivated_at, inactive_periods)
+        from django.utils.timezone import now as timezone_now
+
+        self.by_user = {}
+        self.by_code = {}
+        self.by_cohort = {}
+        self.unreadable = set()  # cohorts of rows not tracked because their periods can't be read
+        for user_id, username, user_deleted_at, cohort, is_active, deactivated_at, periods in rows:
+            if not cohort or cohort in BUILTIN_COHORTS:
+                # A raw write gave it a built-in (or no) label: it would count twice.
+                _report_once(('builtin', user_id), 'tracked referral account of user %s labelled %r is ignored',
+                             user_id, cohort)
+                continue
+            try:
+                inactive = [(parse_period_moment(start), parse_period_moment(end)) for start, end in (periods or [])]
+            except (TypeError, ValueError):
+                # A bad value written outside the admin: this account isn't
+                # tracked (rather than stopping every funnel's rollup).
+                _report_once(('periods', cohort), 'tracked referral account %s has unreadable inactive_periods', cohort)
+                inactive = [(START_OF_TIME, None)]
+                self.unreadable.add(cohort)
+            if deactivated_at is not None and is_active:
+                # Ticked on by a raw update that left the date: active is what the row says.
+                _report_once(('stale-date', cohort), 'tracked referral account %s is active with an end date', cohort)
+            elif deactivated_at is not None and deactivated_at > timezone_now() + CLOCK_SKEW:
+                # Inactive with a future end date (a raw write; the admin refuses
+                # one): inactive is what the row says, so not tracked at all.
+                _report_once(('future-date', cohort), 'tracked referral account %s is inactive with a future end date', cohort)
+                inactive.append((START_OF_TIME, None))
+            elif deactivated_at is not None:
+                inactive.append((deactivated_at, None))
+            elif not is_active:
+                # Unticked without an end date (a queryset update): not
+                # tracked at all rather than tracked forever.
+                _report_once(('dateless', cohort), 'tracked referral account %s is inactive with no end date', cohort)
+                inactive = [(START_OF_TIME, None)]
+            self.by_user[user_id] = (cohort, inactive)
+            self.by_cohort[cohort] = inactive
+            # A deleted user's name can be taken again (in another case): its
+            # clicks are not the account's.
+            if user_deleted_at is None and _code(username):
+                self.by_code[_code(username)] = (cohort, inactive)
+
+    def cohorts(self) -> set:
+        return {cohort for cohort, _ in self.by_user.values()}
+
+    def tracked_at(self, cohort: str, at) -> bool:
+        """Whether this cohort's account was tracked at that moment."""
+        inactive = self.by_cohort.get(cohort)
+        if inactive is None or at is None:
+            return False
+        return not any(start <= at and (end is None or at < end) for start, end in inactive)
+
+    def code_reaches(self, code: str, cohort: str) -> bool:
+        """Whether a referral with this code (and no known referrer) can still
+        be matched to this cohort's account by name."""
+        entry = self.by_code.get(_code(code))
+        return bool(entry) and entry[0] == cohort
+
+    def cohort_for(self, code: str = '', user_id=None, at=None) -> str:
+        """The account's cohort for a referrer at a moment (default now): by
+        user when the referrer is known (a known referrer that isn't tracked
+        is never matched by name), else by code; '' if not tracked or
+        inactive at that moment."""
+        from django.utils import timezone
+
+        entry = self.by_user.get(user_id) if user_id else self.by_code.get(_code(code))
+        if not entry:
+            return ''
+        cohort, inactive = entry
+        at = at or timezone.now()
+        if any(start <= at and (end is None or at < end) for start, end in inactive):
+            return ''
+        return cohort
+
+
+def keep_name_matched_label(derived: str, stored: str, referrer_user_id, code: str,
+                            accounts: 'TrackedAccounts', at=None) -> str:
+    """A referral matched by name (no known referrer) to a tracked account
+    keeps that label once the name no longer leads there (the user renamed
+    after the partnership, or was deleted), if the account was tracked when
+    the referral was made (at). Paid ads still win. Used by UserReferral and
+    the funnel alike."""
+    if (derived and derived != stored and derived != 'paid_ads' and not referrer_user_id
+            and stored in accounts.cohorts() and not accounts.code_reaches(code, stored)
+            and accounts.tracked_at(stored, at)):
+        return stored
+    return derived
+
+
+def tracked_referral_accounts() -> TrackedAccounts:
+    """Every tracked account (founder, UGC creators, official accounts).
+    Cached per process for a minute; saving an account clears this
+    process's copy. Raises if the list can't be read: nothing may file an
+    event under a partial list (UserReferral leaves its cohort as it was).
+    """
+    import time
+
+    now = time.monotonic()
+    cached = _tracked_cache['accounts']
+    if cached is not None and now - _tracked_cache['at'] < _TRACKED_CACHE_SECONDS:
+        return cached
+    from users.models_analytics import TrackedReferralAccount
+
+    # A savepoint: a failed read must not abort the caller's transaction
+    # (UserReferral.save runs inside the referral mutation's atomic block).
+    with transaction.atomic():
+        accounts = TrackedAccounts(
+            TrackedReferralAccount.objects.values_list(
+                'user_id', 'user__username', 'user__deleted_at', 'cohort', 'is_active', 'deactivated_at',
+                'inactive_periods')
+        )
+    _tracked_cache.update(at=now, accounts=accounts)
+    return accounts
+
+
+def clear_tracked_referral_cache(*args, reset_reports=True, **kwargs) -> None:
+    """Drop this process's copy of the list (reset_reports: also report
+    broken rows again, after the list was edited)."""
+    _tracked_cache.update(at=0.0, accounts=None)
+    if reset_reports:
+        _reported_rows.clear()
 
 # Where a referral/invite click came from. The Worker takes it from the link's
 # utm_source or source (anyone can type anything there) or the Referer; only
@@ -177,7 +378,10 @@ def checked_ids(data: dict, checks) -> dict:
 
 def referral_code(value: Any) -> str:
     """An invite link's code as register_referrer reads it (no '@', no chat
-    *bold*/~strike~ marks around it) if it looks like a code, else ''."""
+    *bold*/~strike~ marks around it) if it looks like a code, else ''.
+
+    Not the matching rule: referrals and funnel rows are matched to accounts
+    with normalize_referral_code / referral_attribution."""
     from urllib.parse import unquote
     code = unquote(str(value or '')).strip().strip('*~ ').lstrip('@').strip('*~ ')
     return code if REFERRAL_CODE_SHAPE.fullmatch(code) else ''
@@ -309,7 +513,7 @@ def clean_click_attribution(meta: dict) -> dict:
 
 def is_paid_referral_properties(properties: Optional[dict] = None) -> bool:
     """Return True when referral metadata represents paid acquisition."""
-    props = properties or {}
+    props = properties if isinstance(properties, dict) else {}  # a legacy non-dict value counts as empty
     utm_medium = str(props.get('utm_medium') or '').strip().lower()
     utm_source = str(props.get('utm_source') or '').strip().lower()
     channel = str(props.get('channel') or props.get('click_channel') or '').strip().lower()
@@ -323,10 +527,23 @@ def is_paid_referral_properties(properties: Optional[dict] = None) -> bool:
     return False
 
 
-def derive_rollup_cohort(event_name: str, source_type: str, properties: Optional[dict] = None) -> str:
-    """Return the durable low-cardinality cohort for funnel rollups."""
+def derive_rollup_cohort(
+    event_name: str,
+    source_type: str,
+    properties: Optional[dict] = None,
+    at=None,
+    accounts: Optional[TrackedAccounts] = None,
+    referrer_user_id=None,
+) -> str:
+    """Return the durable low-cardinality cohort for funnel rollups.
+
+    at: when the event (or referral) happened, default now, for tracked
+    accounts that were deactivated; accounts: a tracked_referral_accounts()
+    result to reuse; referrer_user_id: the referrer when known (a tracked
+    account matches by user even after a rename).
+    """
     source = (source_type or '').lower()
-    props = properties or {}
+    props = properties if isinstance(properties, dict) else {}  # a legacy non-dict value counts as empty
 
     if source == 'send_invite':
         return 'send_invite'
@@ -334,9 +551,12 @@ def derive_rollup_cohort(event_name: str, source_type: str, properties: Optional
     if source == 'referral_link':
         if is_paid_referral_properties(props):
             return 'paid_ads'
-        referral_code = str(props.get('referral_code') or '').strip().upper()
-        if referral_code == CREATOR_REFERRAL_CODE:
-            return 'creator_julianmoonluna'
+        referral_code = _code(props.get('referral_code'))
+        if referral_code or referrer_user_id:
+            accounts = tracked_referral_accounts() if accounts is None else accounts
+            cohort = accounts.cohort_for(referral_code, referrer_user_id, at)
+            if cohort:
+                return cohort
         if referral_code:
             return 'user_driven'
         return 'unknown'
@@ -345,6 +565,118 @@ def derive_rollup_cohort(event_name: str, source_type: str, properties: Optional
         return source[:32]
 
     return 'unknown'
+
+
+# Referral-link events about the referred user (their user_id is the referred
+# user), and the sharer's own events (their user_id is the signed-in sharer:
+# they match by that user, so a code typed into the event can't move them).
+REFERRED_USER_EVENTS = frozenset({'referral_attached', 'signup_completed', 'first_deposit'})
+SHARER_EVENTS = frozenset({'referral_whatsapp_share_tapped', 'whatsapp_share_tapped', 'invite_share_dismissed'})
+
+
+def classify_funnel_events(rows, accounts: Optional[TrackedAccounts] = None) -> list:
+    """The cohort of each raw FunnelEvent row (dicts with event_name,
+    source_type, channel, properties, user_id, created_at), in order: the one
+    rule both the nightly rollup and the dashboard's not-yet-rolled-up days use.
+
+    The row's channel column counts like a 'channel' property (the link
+    Worker stores ?source=tiktok_ads there, not in properties), so paid
+    links stay paid. A referred user's attach, signup and first_deposit rows
+    all take one cohort, from their live UserReferral as of when it was made
+    (paid ads first, then a tracked account, matched by the referrer user
+    when known, so a name someone else held then is not the tracked
+    account's): the three always land in the same row. A
+    sharer's own rows (share taps) go by the signed-in sharer alone. Every
+    other row (clicks) goes by its own code and channel.
+    """
+    from achievements.models import UserReferral
+
+    if accounts is None:
+        # Only referral rows need the list: other funnels roll up without it.
+        if not any(row.get('source_type') == 'referral_link' for row in rows):
+            return [derive_rollup_cohort(row.get('event_name') or '', row.get('source_type') or '',
+                                         row.get('properties') or {}, accounts=TrackedAccounts())
+                    for row in rows]
+        accounts = tracked_referral_accounts()
+    tracked_cohorts = accounts.cohorts()
+    referred_user_ids = {
+        row.get('user_id') for row in rows
+        if row.get('source_type') == 'referral_link'
+        and row.get('event_name') in REFERRED_USER_EVENTS
+        and row.get('user_id')
+    }
+    # One cohort per referred user, from their live referral (paid, then
+    # tracked, then the first one), for all their rows: attach, signup and
+    # deposit always land in the same row.
+    referred_cohorts = {}
+    withdrawn = set()  # only inactive or deleted referrals: their rows count as unknown
+    if referred_user_ids:
+        for referral in UserReferral.all_objects.filter(
+            referred_user_id__in=referred_user_ids,
+        ).order_by('created_at').values(
+            'referred_user_id', 'referrer_user_id', 'referrer_identifier', 'attribution_data', 'created_at',
+            'status', 'deleted_at', 'cohort',
+        ):
+            user_id = referral['referred_user_id']
+            if referral['status'] == 'inactive' or referral['deleted_at'] is not None:
+                withdrawn.add(user_id)
+                continue
+            data, code = referral_attribution(referral['referrer_identifier'], referral.get('attribution_data'))
+            cohort = derive_rollup_cohort(
+                event_name='first_deposit',
+                # In the referral-link funnel, as its attach row is (paid first).
+                source_type='referral_link',
+                properties={**data, 'referral_code': code},
+                at=referral['created_at'],
+                accounts=accounts,
+                referrer_user_id=referral['referrer_user_id'],
+            )
+            cohort = keep_name_matched_label(cohort, referral['cohort'], referral['referrer_user_id'], code, accounts,
+                                             at=referral['created_at'])
+            # Prefer paid, then tracked-account attribution if inconsistent historical rows exist.
+            if (
+                user_id not in referred_cohorts
+                or cohort == 'paid_ads'
+                or (cohort in tracked_cohorts and referred_cohorts[user_id] != 'paid_ads')
+            ):
+                referred_cohorts[user_id] = cohort
+        withdrawn -= set(referred_cohorts)
+
+    cohorts = []
+    for row in rows:
+        if row.get('source_type') == 'referral_link' and row.get('event_name') in REFERRED_USER_EVENTS:
+            user_id = row.get('user_id')
+            if user_id in referred_cohorts:
+                cohorts.append(referred_cohorts[user_id])
+                continue
+            if user_id in withdrawn:
+                cohorts.append('unknown')
+                continue
+            # No referral (yet, or its user was deleted): all three by the
+            # row's own code (a deposit row is stamped with its referral's).
+        if row.get('event_name') in SHARER_EVENTS and row.get('source_type') == 'referral_link':
+            # The signed-in sharer's own row: who shared decides, not a code or
+            # channel the client typed (a share tap is no ad click). Sharing
+            # needs a signed-in user: an anonymous one is not a real share.
+            if not row.get('user_id'):
+                cohorts.append('unknown')
+            else:
+                cohorts.append(accounts.cohort_for(user_id=row['user_id'], at=row.get('created_at'))
+                               or 'user_driven')
+            continue
+        props = row.get('properties')
+        props = props if isinstance(props, dict) else {}  # a legacy non-dict value counts as empty
+        if row.get('channel') and not (props.get('channel') or props.get('click_channel')):
+            props = {**props, 'channel': row['channel']}
+        elif row.get('source_type') == 'referral_link' and (
+                str(row.get('channel') or '').strip().lower() in PAID_REFERRAL_CHANNELS):
+            cohorts.append('paid_ads')  # a paid link's column wins over a property channel
+            continue
+        cohorts.append(derive_rollup_cohort(
+            row.get('event_name') or '', row.get('source_type') or '', props,
+            at=row.get('created_at'), accounts=accounts,
+        ))
+    return cohorts
 
 
 def emit_once(
@@ -429,9 +761,12 @@ def emit_referral_signup_step(
     properties: Optional[dict] = None,
 ) -> None:
     """Emit an idempotent referral signup/attach milestone."""
-    identifier = (referrer_identifier or '').lstrip('@').strip().upper()
+    identifier = _code(referrer_identifier)
     if not identifier:
         return
+    # The dedupe key is spelled as the backfill builds it (from the stored
+    # identifier), so the two never write the same milestone twice.
+    key_code = str(referrer_identifier or '').lstrip('@').strip().upper() or identifier
     emit_once(
         event_name,
         user=user,
@@ -443,7 +778,7 @@ def emit_referral_signup_step(
             **(properties or {}),
             'referral_code': identifier,
         },
-        dedupe_key=f'{event_name}:{source_type}:{identifier}',
+        dedupe_key=f'{event_name}:{source_type}:{key_code}',
     )
 
 

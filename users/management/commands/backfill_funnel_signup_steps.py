@@ -6,6 +6,25 @@ from django.utils import timezone
 from security.geo import country_of
 
 
+def dates_safe_to_reroll(dates, now=None):
+    """The dates a --reroll may rebuild: never the day at the 90-day cutoff
+    or older (partly pruned, a rebuild from its remaining raw rows would lose
+    its counts for good), nor a day the nightly rollup hasn't done yet (today,
+    or yesterday before its run: a partial rollup there would hide that the
+    day is missing)."""
+    from datetime import timezone as dt_timezone
+
+    from users.models_analytics import FunnelDailyRollup
+
+    now = now or timezone.now()
+    oldest_partial_day = (now - timedelta(days=90)).astimezone(dt_timezone.utc).date()
+    utc_today = now.astimezone(dt_timezone.utc).date()
+    yesterday = utc_today - timedelta(days=1)
+    yesterday_done = FunnelDailyRollup.objects.filter(date=yesterday).exists()
+    return sorted(date for date in dates if oldest_partial_day < date < utc_today
+                  and (date != yesterday or yesterday_done))
+
+
 class Command(BaseCommand):
     help = "Backfill signup_completed and referral_attached funnel events from durable referral tables."
 
@@ -53,7 +72,9 @@ class Command(BaseCommand):
         dry_run = bool(options["dry_run"])
         reroll = bool(options["reroll"])
         include_historical_referrals = bool(options["include_historical_referrals"])
-        referrer_identifier_filter = (options["referrer_identifier"] or "").lstrip("@").strip()
+        from users.funnel import normalize_referral_code
+
+        referrer_identifier_filter = normalize_referral_code(options["referrer_identifier"])
         cutoff = timezone.now() - timedelta(days=days)
         touched_dates = set()
 
@@ -94,6 +115,7 @@ class Command(BaseCommand):
         with transaction.atomic():
             if include_historical_referrals:
                 from achievements.models import UserReferral
+                from users.funnel import referral_attribution
 
                 referrals = (
                     UserReferral.objects
@@ -102,15 +124,17 @@ class Command(BaseCommand):
                     .exclude(status="inactive")
                     .order_by("created_at", "id")
                 )
-                if referrer_identifier_filter:
-                    referrals = referrals.filter(referrer_identifier__iexact=referrer_identifier_filter)
                 for referral in referrals.iterator(chunk_size=500):
                     user = referral.referred_user
-                    identifier = (referral.referrer_identifier or "").lstrip("@").strip().upper()
-                    if not identifier:
+                    # The code by the shared rule; dedupe keys from the stored identifier, as the model's.
+                    _, code = referral_attribution(referral.referrer_identifier, referral.attribution_data)
+                    if not code:
                         continue
+                    if referrer_identifier_filter and code != referrer_identifier_filter:
+                        continue  # by the shared rule, so a code only in attribution_data counts too
+                    identifier = (referral.referrer_identifier or "").lstrip("@").strip().upper() or code
                     base_props = {
-                        "referral_code": identifier,
+                        "referral_code": code,
                         "referral_type": "friend",
                         "attach_method": "backfill_user_referral",
                         "referral_id": referral.id,
@@ -192,7 +216,11 @@ class Command(BaseCommand):
                 transaction.set_rollback(True)
 
         if reroll and not dry_run:
-            for date in sorted(touched_dates):
+            safe = dates_safe_to_reroll(touched_dates)
+            for date in sorted(set(touched_dates) - set(safe)):
+                self.stdout.write(f"Not re-rolling {date}: at or past the 90-day cutoff, or not rolled up "
+                                  "nightly yet")
+            for date in safe:
                 rollup_funnel_events(str(date))
 
         self.stdout.write(self.style.SUCCESS(

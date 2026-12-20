@@ -4,6 +4,9 @@ Django Admin integration for analytics metrics
 Provides admin interfaces for viewing and managing DAU/WAU/MAU snapshots.
 """
 
+import logging
+
+from django import forms
 from django.contrib import admin
 from django.utils.html import format_html
 from django.urls import reverse
@@ -17,6 +20,8 @@ from decimal import Decimal
 from .models_analytics import DailyMetrics, CountryMetrics, FunnelEvent, FunnelDailyRollup, UserActivityDay
 from .models import User
 from .analytics import count_all_signups_for_date, count_cohort_onboarded_for_date
+
+logger = logging.getLogger(__name__)
 
 
 @admin.register(DailyMetrics)
@@ -522,3 +527,168 @@ class UserActivityDayAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+
+class TrackedReferralAccountForm(forms.ModelForm):
+    """Carries the version of the row the page showed: a save from a page
+    opened before someone else's edit is refused rather than undoing it."""
+
+    opened_version = forms.CharField(widget=forms.HiddenInput, required=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk and self.instance.updated_at:
+            self.fields['opened_version'].initial = self.instance.updated_at.isoformat()
+
+    def clean(self):
+        from django.db import connection
+
+        cleaned = super().clean()
+        user = self.cleaned_data.get('user')
+        # The locks need the admin's transaction; outside one (a script), skip them.
+        locking = connection.in_atomic_block
+        if locking and not self.instance.pk and user is not None:
+            # Two staff adding the same user at once: the second waits here,
+            # then the uniqueness check sees the first's row (a form error,
+            # not a server error).
+            from users.models import User
+            User.all_objects.select_for_update(no_key=True).filter(pk=user.pk).exists()  # FK inserts don't wait
+        opened = self.cleaned_data.get('opened_version')
+        current = None
+        if opened and self.instance.pk:
+            rows = type(self.instance).objects.select_for_update() if locking else type(self.instance).objects
+            # Locked until the admin's save commits: a concurrent save waits,
+            # then sees this one's version and is refused.
+            current = (rows
+                       .filter(pk=self.instance.pk).values_list('updated_at', flat=True).first())
+        if current and opened != current.isoformat():
+            raise forms.ValidationError('This account changed after you opened it (maybe by your own earlier '
+                                        'save): reload the page and make your change again.')
+        return cleaned
+
+
+class TrackedReferralAccountAdmin(admin.ModelAdmin):
+    """Referral links Confío drives itself (founder, UGC creators, official
+    accounts). Each gets its own row in the dashboard's referral funnel instead
+    of counting as user referrals.
+
+    The cohort is the label stored on rollups and referrals, so it, the user
+    and the kind are fixed once added, and rows are deactivated, never deleted
+    (a deleted account's history would be counted as user referrals)."""
+
+    list_display = ('tracked_username', 'kind', 'cohort', 'is_active', 'deactivated_at', 'note', 'created_at')
+    list_filter = ('kind', 'is_active')
+    list_select_related = ('user',)
+    search_fields = ('user__username', 'cohort', 'note')
+    raw_id_fields = ('user',)
+    actions = ('relabel_history',)
+    form = TrackedReferralAccountForm
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        field = super().formfield_for_foreignkey(db_field, request, **kwargs)
+        if db_field.name == 'user' and field is not None:
+            # The lookup popup lists deleted users too; picking one says why.
+            field.error_messages['invalid_choice'] = 'This user is deleted (or does not exist).'
+        return field
+
+    @admin.display(description='Username', ordering='user__username')
+    def tracked_username(self, obj):
+        return f'@{obj.username}'
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj:
+            # A superuser can correct the earlier inactive periods (an untick by mistake).
+            fixed = ('user', 'kind', 'cohort', 'created_at', 'updated_at')
+            return fixed if request.user.is_superuser else (*fixed, 'inactive_periods')
+        # Added active (unticked when the partnership ends).
+        return ('cohort', 'is_active', 'deactivated_at', 'inactive_periods', 'created_at', 'updated_at')
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        # Events keep the cohort they had at the time; the relabel catches
+        # referrals other processes filed with their cached list meanwhile.
+        if not change or {'is_active', 'deactivated_at', 'inactive_periods'} & set(form.changed_data):
+            from django.contrib import messages
+
+            from users.funnel import BUILTIN_COHORTS
+
+            if not obj.cohort or obj.cohort in BUILTIN_COHORTS:
+                self.message_user(
+                    request,
+                    f'Not re-labeled: @{obj.username} carries an empty or built-in label (set outside the '
+                    'admin), so the funnel ignores it. The label can only be fixed in the database.',
+                    messages.WARNING,
+                )
+            else:
+                self._enqueue_relabel(request, [obj])
+        if change and obj.is_active and 'is_active' in form.changed_data:
+            from django.contrib import messages
+
+            self.message_user(
+                request,
+                f'Reactivated: only links with the current name @{obj.username} are matched. If the '
+                'name changed while inactive, clicks on links with an older name stay user referrals.',
+                messages.WARNING,
+            )
+
+    @admin.action(description='Re-label the last 90 days of funnel data with the current list',
+                  permissions=['change'])
+    def relabel_history(self, request, queryset):
+        from django.contrib import messages
+
+        from users.funnel import BUILTIN_COHORTS
+
+        accounts = list(queryset.select_related('user'))
+        ignored = [a for a in accounts if not a.cohort or a.cohort in BUILTIN_COHORTS]
+        if ignored:
+            self.message_user(
+                request,
+                f'Not re-labeled: {", ".join("@" + a.username for a in ignored)} '
+                f'{"carries" if len(ignored) == 1 else "carry"} an empty or built-in label '
+                '(set outside the admin), so the funnel ignores them. The label can only be fixed in the database.',
+                messages.WARNING,
+            )
+        accounts = [a for a in accounts if a not in ignored]
+        if accounts:
+            self._enqueue_relabel(request, accounts)
+
+    def _enqueue_relabel(self, request, accounts):
+        from django.contrib import messages
+        from django.db import transaction
+
+        from users.funnel import TRACKED_RELABEL_DELAY_SECONDS
+        from users.tasks import relabel_tracked_referral_history
+
+        account_ids = [account.pk for account in accounts]
+
+        names = ", ".join("@" + a.username for a in accounts)
+        command = 'manage.py relabel_tracked_referrals ' + ' '.join(f'--account-id {i}' for i in account_ids)
+
+        def enqueue():
+            # After commit, and after every process's cached list has expired.
+            # (Messages are stored with the response, so they still show.)
+            try:
+                relabel_tracked_referral_history.apply_async(
+                    args=[account_ids], countdown=TRACKED_RELABEL_DELAY_SECONDS)
+            except Exception:
+                logger.exception('could not queue tracked referral relabel for accounts %s; run %s',
+                                 account_ids, command)
+                self.message_user(
+                    request,
+                    f'Could not queue the re-label of {names}. Run "Re-label the last 90 days" again later, '
+                    f'or `{command}` on the server.',
+                    messages.ERROR,
+                )
+                return
+            self.message_user(
+                request,
+                f'Asked for the last 90 days of {names} to be re-labeled in the background (in a few '
+                'minutes, after the analytics queue). If the dashboard has not moved in an hour, run "Re-label the last 90 '
+                'days" again, or `manage.py relabel_tracked_referrals` on the server.',
+                messages.INFO,
+            )
+
+        transaction.on_commit(enqueue)

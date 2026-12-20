@@ -1535,6 +1535,7 @@ from .models_analytics import (  # noqa: F401
     FunnelEvent,
     FunnelDailyRollup,
     UserActivityDay,
+    TrackedReferralAccount,
 )
 
 # Store-review deep link grants (users/review_access.py)

@@ -222,15 +222,29 @@ def propose_username(belt, username):
     from users.validators import validate_username
 
     name = (username or '').strip().lstrip('@')
-    valid, why = validate_username(name)
-    if not valid:
-        return {'ok': False, 'motivo': why}
     # The same checks as the app's own screen (users.schema.UpdateUsername),
     # which runs them again when the button is tapped.
     user = belt.viewer.user
     current = (getattr(user, 'username', '') or '')
-    if name.lower() == current.lower():
-        return {'ok': False, 'motivo': f'Su usuario ya es @{current}.'}
+    # Unchanged as the app reads it (users.schema.UpdateUsername): exact, or
+    # the stored name trimmed. A case-only change is still a change for the
+    # lock; otherwise it's refused below as the same name.
+    if name and (name == current or name == current.strip()):
+        return {'ok': False, 'motivo': f'Su usuario ya es @{current.strip()}.'}
+    # Before the format check: a locked name can't change at all.
+    from users.models_analytics import TrackedReferralAccount
+    lock = TrackedReferralAccount.username_lock_reason(user.pk)
+    if lock:
+        # For the model (third person, like the other reasons here).
+        return {'ok': False, 'motivo': ('Su nombre de usuario no se puede cambiar por ahora: sus enlaces de invitación '
+                                        'lo usan. Díselo; no propongas otro.' if lock == 'tracked'
+                                        else 'No se pudo revisar su nombre de usuario ahora: que lo intente de nuevo '
+                                             'en un momento.')}
+    if name and name.lower() == current.strip().lower():
+        return {'ok': False, 'motivo': f'Su usuario ya es @{current.strip()}.'}
+    valid, why = validate_username(name)
+    if not valid:
+        return {'ok': False, 'motivo': why}
     if name.lower().startswith('inversor_'):
         return {'ok': False, 'motivo': 'Ese nombre de usuario está reservado.'}
     if User.objects.filter(username__iexact=name).exclude(pk=user.pk).exists():

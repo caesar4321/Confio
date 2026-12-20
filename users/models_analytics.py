@@ -245,7 +245,9 @@ class FunnelEvent(models.Model):
     """Raw per-event stream for funnel analysis.
 
     Retention: 90 days. A nightly Celery job rolls up into FunnelDailyRollup
-    and deletes rows older than the retention window.
+    and deletes rows older than the retention window, except a day's rows of
+    a funnel that was never rolled up that day (kept, with an error logged
+    each night, up to 180 days, so ops can re-run the day).
     """
 
     # Canonical event names. Kept as free-form CharField (not choices) so new
@@ -370,8 +372,8 @@ class FunnelDailyRollup(models.Model):
         blank=True,
         db_index=True,
         help_text=(
-            "Low-cardinality funnel cohort, e.g. 'creator_julianmoonluna', "
-            "'user_driven', 'send_invite', or 'unknown'."
+            "Low-cardinality funnel cohort, e.g. 'creator_julianmoonluna', a tracked "
+            "account's 'ugc_…'/'official_…', 'paid_ads', 'user_driven', 'send_invite', or 'unknown'."
         ),
     )
 
@@ -445,3 +447,305 @@ class UserActivityDay(models.Model):
 
     def __str__(self):
         return f"{self.user_id} @ {self.day}"
+
+
+class TrackedReferralAccount(models.Model):
+    """A referral link Confío itself drives: the founder, a UGC creator it works
+    with, or an official brand account. Its referrals are their own funnel
+    cohort, so the brand's own acquisition never counts as user-driven (peer)
+    referrals.
+
+    Tracked by user, not by name: the link's code is the user's current
+    username. While deactivated, the account's referrals count as user
+    referrals; what came before keeps the account's cohort.
+    Managed in the admin; users.funnel reads it (cached) to classify events.
+    """
+
+    KIND_CREATOR = 'creator'
+    KIND_UGC = 'ugc_creator'
+    KIND_OFFICIAL = 'official'
+    KIND_CHOICES = [
+        (KIND_CREATOR, 'Creator (founder)'),
+        (KIND_UGC, 'UGC creator'),
+        (KIND_OFFICIAL, 'Official Confío account'),
+    ]
+    COHORT_PREFIX = {KIND_CREATOR: 'creator_', KIND_UGC: 'ugc_', KIND_OFFICIAL: 'official_'}
+
+    user = models.OneToOneField(
+        'users.User',
+        on_delete=models.PROTECT,
+        related_name='tracked_referral_account',
+        help_text="The Confío user whose referral link is tracked (the link's code is their username).",
+    )
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=KIND_UGC)
+    cohort = models.CharField(
+        max_length=32,
+        unique=True,
+        blank=True,
+        help_text=(
+            "Funnel cohort name stored on rollups and referrals. Made from the kind and "
+            "username when added and never changed after, so history keeps its label."
+        ),
+    )
+    is_active = models.BooleanField(
+        default=True,
+        help_text=(
+            "Untick when the partnership ends: from then on their referrals count as user "
+            "referrals, and everything before keeps this account's row. Ticking it again "
+            "tracks them from then on; the time in between stays user referrals."
+        ),
+    )
+    deactivated_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When the partnership ended: referrals from then on are user referrals. Set to now "
+            "when unticked; can be back-dated (not in the future)."
+        ),
+    )
+    inactive_periods = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Earlier times it was inactive, as [start, end] ISO timestamps; set on reactivation.",
+    )
+    note = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['kind', 'cohort']
+        verbose_name = 'Tracked referral account'
+        verbose_name_plural = 'Tracked referral accounts'
+
+    def __str__(self):
+        return f'@{self.username} ({self.get_kind_display()})'
+
+    @property
+    def username(self) -> str:
+        return self.user.username if self.user_id else ''
+
+    @classmethod
+    def locks_username(cls, user_id) -> bool:
+        """An active tracked account keeps its username: its shared invite
+        links carry it. Every rename path checks this. Once the partnership
+        has ended the user may rename (their earlier referrals still match by
+        user; only old links' clicks in a later re-label lose the label).
+        Any active row locks, even one the funnel ignores for its label (a raw
+        write): keeping a name longer than needed is the safe side."""
+        return bool(cls.username_lock_reason(user_id))
+
+    @classmethod
+    def username_lock_reason(cls, user_id):
+        """Why the username can't change now: 'tracked', 'unreadable' (the
+        list can't be read: fails closed), or None (free to change)."""
+        if not user_id:
+            return None
+        from django.db import Error as DbError, transaction
+        from django.db.transaction import TransactionManagementError
+
+        try:
+            with transaction.atomic():  # a savepoint: a failed read leaves the caller's transaction usable
+                return 'tracked' if cls.objects.filter(user_id=user_id, is_active=True).exists() else None
+        # Error, not DatabaseError: a dropped connection's InterfaceError too.
+        except (DbError, TransactionManagementError):  # also inside a caller's already-broken transaction
+            # Can't tell: keep the name (a rename can wait; a sign-in must not fail).
+            import logging
+            logging.getLogger(__name__).exception('could not read tracked referral accounts')
+            return 'unreadable'
+
+    @property
+    def referral_code(self) -> str:
+        from users.funnel import normalize_referral_code
+
+        return normalize_referral_code(self.username)
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        if self.user_id and self._state.adding:  # the user is fixed once added
+            from django.contrib.auth import get_user_model
+
+            username = (self.user.username or '').strip()
+            if not username or username.lower().startswith('inversor_'):
+                raise ValidationError({'user': 'This user has no username of their own, so no referral link to track.'})
+            if getattr(self.user, 'deleted_at', None):
+                raise ValidationError({'user': 'This user is deleted.'})
+            if self.user.username != username.lstrip('@').strip():
+                # Other users' renames are only checked against plain names.
+                raise ValidationError({'user': 'This username has spaces or a leading @ (an old name): have it '
+                                               'renamed to the plain name first.'})
+            from users.funnel import code_iregex
+
+            # As the funnel reads names (case, surrounding spaces, leading '@'s don't count).
+            if get_user_model().all_objects.filter(username__iregex=code_iregex(username.lstrip('@').strip())).exclude(
+                    pk=self.user_id).exists():
+                raise ValidationError({'user': 'Another user (possibly deleted) has a username the funnel reads as '
+                                               'the same code (other case, spaces or a leading @), so their links '
+                                               'could not be told apart.'})
+        if self._state.adding and not self.is_active:
+            # Not keyed to the field: it is read-only on the admin's add form.
+            raise ValidationError('Add the account active; untick it when the partnership ends.')
+        self.inactive_periods = self.inactive_periods or []  # an emptied field
+        stored = None
+        if not self._state.adding:
+            stored = (TrackedReferralAccount.objects.filter(pk=self.pk)
+                      .values('is_active', 'deactivated_at', 'inactive_periods').first())
+
+        def _to_second(moment):  # the admin's date widget drops microseconds
+            return moment.replace(microsecond=0) if moment else moment
+
+        date_changed = stored is None or _to_second(self.deactivated_at) != _to_second(stored['deactivated_at'])
+        from users.funnel import CLOCK_SKEW
+
+        if date_changed and self.deactivated_at and self.deactivated_at > timezone.now() + CLOCK_SKEW:
+            raise ValidationError({'deactivated_at': 'The end of the partnership cannot be in the future.'})
+        if date_changed and self.deactivated_at and self.deactivated_at > timezone.now():
+            self.deactivated_at = timezone.now()  # a browser clock a little ahead ("Now"): now
+        # Only what this edit changes is checked: a bad value a raw write left
+        # must not block an unrelated edit (save() repairs a leftover date).
+        if self.inactive_periods and (stored is None or self.inactive_periods != stored['inactive_periods']):
+            from users.funnel import parse_period_moment
+
+            # Not keyed to the field: it is read-only for non-superusers.
+            try:
+                periods = [(parse_period_moment(start), parse_period_moment(end)) for start, end in self.inactive_periods]
+            except (TypeError, ValueError):
+                raise ValidationError('Inactive periods: a list of [start, end] ISO timestamps with a '
+                                      'timezone, e.g. ["2026-01-01T00:00:00+00:00", "2026-02-01T00:00:00Z"] '
+                                      '(a superuser can correct them).')
+            if any(not start < end or end > timezone.now() + CLOCK_SKEW for start, end in periods):
+                raise ValidationError('Inactive periods: each needs start before end, not in the future.')
+        if self.is_active and stored and not stored['is_active'] and self.inactive_periods:
+            # Reactivating appends a period: the list it goes to must be readable.
+            from users.funnel import parse_period_moment
+
+            try:
+                [(parse_period_moment(start), parse_period_moment(end)) for start, end in self.inactive_periods]
+            except (TypeError, ValueError):
+                raise ValidationError('The stored inactive periods cannot be read: a superuser must '
+                                      'correct them before this account is reactivated.')
+        if self.is_active and self.deactivated_at and stored and stored['is_active'] and date_changed:
+            # An end date typed on an active row (reactivating is untick → tick).
+            raise ValidationError({'deactivated_at': 'Untick "active" to set when the partnership ended.'})
+
+    def _cohort_candidates(self):
+        import re
+
+        # A name with no ASCII letter or digit falls back to the user id.
+        name = re.sub(r'[^a-z0-9_]+', '', self.username.lower())
+        if not name.strip('_'):
+            name = f'u{self.user_id}'
+        base = (self.COHORT_PREFIX.get(self.kind, 'ugc_') + name)[:32]
+        yield base
+        n = 2
+        while True:
+            suffix = f'_{n}'
+            yield base[:32 - len(suffix)] + suffix
+            n += 1
+
+    def save(self, *args, **kwargs):
+        from django.db import IntegrityError, transaction
+
+        if kwargs.get('update_fields') is not None:
+            if not kwargs['update_fields']:
+                return super().save(*args, **kwargs)  # saves nothing: change nothing either
+            if not {'is_active', 'deactivated_at', 'inactive_periods'} & set(kwargs['update_fields']):
+                # Not a tracking change: this copy's tracking fields may be stale,
+                # so they're neither derived nor written.
+                kwargs['update_fields'] = {*kwargs['update_fields'], 'updated_at'}
+                return super().save(*args, **kwargs)
+        self.inactive_periods = self.inactive_periods or []
+        # The stored row, read once: (is_active, deactivated_at), or None when adding.
+        stored = None if self._state.adding else (
+            TrackedReferralAccount.objects.filter(pk=self.pk).values_list('is_active', 'deactivated_at').first())
+        was_active, kept = stored or (None, None)
+        was_inactive = stored is not None and not was_active
+        if self._state.adding:
+            if self.is_active:
+                self.deactivated_at = None  # a new active row has ended nothing
+        elif self.deactivated_at is not None:
+            if kept and kept.replace(microsecond=0) == self.deactivated_at.replace(microsecond=0):
+                # The same date to the second (the admin widget's precision) keeps the stored one.
+                self.deactivated_at = kept
+                if was_active and not self.is_active:
+                    # Unticked with a leftover date (a raw write) posted back
+                    # unchanged: it ends now, not on that stale date.
+                    self.deactivated_at = timezone.now()
+            if self.is_active and was_active:
+                self.deactivated_at = None  # an end date set on an active row: nothing ended
+        elif was_inactive:
+            # Clearing the date on a row that was inactive keeps the date it had.
+            if kept is None and self.is_active:
+                # Inactive with no date counted as never tracked: keep that span
+                # (an account's links count from before it was added, so from the start).
+                from users.funnel import START_OF_TIME
+                self.deactivated_at = START_OF_TIME
+            else:
+                self.deactivated_at = kept
+        if self.is_active and self.deactivated_at is not None:
+            # Reactivated: the inactive time stays user referrals (none if the
+            # stored end date was in the future: nothing ended yet).
+            now = timezone.now()
+            start = self.deactivated_at
+            from users.funnel import CLOCK_SKEW
+
+            if start > now + CLOCK_SKEW:
+                # A future end date (a raw write) counted as never tracked
+                # while inactive, like a dateless row: that span stays so.
+                from users.funnel import START_OF_TIME
+                start = START_OF_TIME
+            else:
+                # Within the clock allowance: an ordinary end date, as the funnel reads it.
+                start = min(start, now)
+            if start >= now:
+                pass  # nothing ended yet (an end date within the clock allowance): no period
+            elif isinstance(self.inactive_periods, list):
+                self.inactive_periods = [*self.inactive_periods, [start.isoformat(), now.isoformat()]]
+            else:
+                # Not a list (a raw write; the admin refuses this): left as it
+                # is, so the account stays untracked and the dashboard says so.
+                import logging
+                logging.getLogger(__name__).error(
+                    'tracked referral account %s reactivated over unreadable inactive_periods', self.cohort)
+            self.deactivated_at = None
+        elif not self.is_active and self.deactivated_at is None and not was_inactive and not self._state.adding:
+            # Unticked now. (A row already inactive with no date, from a raw
+            # update, stays untracked throughout until someone sets the date.)
+            self.deactivated_at = timezone.now()
+        if kwargs.get('update_fields') is not None:
+            # These follow is_active: a partial save must write them all.
+            # (updated_at too: the admin's stale-page check compares it.)
+            kwargs['update_fields'] = {*kwargs['update_fields'], 'is_active', 'deactivated_at', 'inactive_periods',
+                                       'updated_at'}
+        if self.cohort or not self._state.adding:
+            # (cohort is unique, so at most one row can carry an empty label;
+            # only a raw write makes one.) Only a new row is given a label: one a raw write left empty stays
+            # empty (ignored) rather than starting to count without a re-label.
+            return super().save(*args, **kwargs)
+        # The cohort must be unique: take the first free name; a concurrent
+        # add that takes it first makes this insert retry with the next one.
+        taken = set(TrackedReferralAccount.objects.exclude(pk=self.pk).values_list('cohort', flat=True))
+        # Nor a label already in history (an account removed outside the
+        # admin): its past must not become the new account's row.
+        from django.db.models import Q
+
+        from achievements.models import UserReferral
+
+        prefixes = Q()
+        for prefix in set(self.COHORT_PREFIX.values()):
+            prefixes |= Q(cohort__startswith=prefix)
+        taken |= set(UserReferral.all_objects.filter(prefixes).order_by().values_list('cohort', flat=True).distinct())
+        taken |= set(FunnelDailyRollup.objects.filter(prefixes).order_by().values_list('cohort', flat=True).distinct())
+        for attempt, candidate in enumerate(c for c in self._cohort_candidates() if c not in taken):
+            self.cohort = candidate
+            try:
+                with transaction.atomic():
+                    return super().save(*args, **kwargs)
+            except IntegrityError:
+                self.cohort = ''  # a retried save() picks a label again
+                if attempt >= 5 or TrackedReferralAccount.objects.filter(user_id=self.user_id).exclude(pk=self.pk).exists():
+                    raise
+                continue
+            except Exception:
+                self.cohort = ''  # a retried save() picks a label again
+                raise
