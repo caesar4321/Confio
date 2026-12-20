@@ -13,7 +13,8 @@ class WhatsAppReadingTests(SimpleTestCase):
         prompt = build_system_prompt(first_name='Joseph', account_label='personal', country=None, screen='Home',
                                      local_now='2026-12-09 07:30', destinations=[])
         self.assertIn('lees sin que te lo pida los mensajes de texto nuevos de sus chats individuales', prompt)
-        self.assertIn('no grupos, estados ni canales', prompt)
+        self.assertIn('no estados ni canales', prompt)
+        self.assertIn('sus grupos solo si ella te lo pidió', prompt)
         self.assertIn('lo único que envías por tu cuenta es una nota en su propio chat', prompt)
         self.assertIn('guardas sus chats de los últimos 30 días', prompt)
         self.assertIn('todo lo demás sale solo si ella toca Enviar', prompt)

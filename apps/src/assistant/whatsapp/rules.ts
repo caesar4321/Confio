@@ -29,17 +29,17 @@ export function consentText(): string[] {
       + '«Chrome» en Dispositivos vinculados.',
     'Al vincularlo, Confío escribe una sola nota en tu chat contigo mismo («Mensaje para ti») diciendo que se '
       + 'vinculó: si alguien te pidió el código con engaños, lo ves ahí. Es el único mensaje que Confío escribe sin '
-      + 'que lo apruebes.',
+      + 'que lo hayas pedido.',
     'Mientras siga vinculado, recibimos los mensajes de tus chats personales, como cualquier dispositivo '
-      + 'vinculado: los que te escriben y los que tú envías desde tu teléfono. No recibimos estados ni canales, no '
-      + 'marcamos nada como leído y no apareces «en línea». Los mensajes que parecen códigos o contraseñas se '
+      + 'vinculado: los que te escriben y los que tú envías desde tu teléfono. Lo de tus estados y canales lo '
+      + 'descartamos al llegar, sin guardarlo ni leerlo; no marcamos nada como leído y no apareces «en línea». Los mensajes que parecen códigos o contraseñas se '
       + 'descartan sin guardarse.',
     'Tus grupos, solo si me lo pides en nuestra conversación («lee mis grupos»). Desde ese momento recibimos el '
       + 'texto de todos tus grupos (quién escribió y qué), no lo anterior, y lo guardamos cifrado igual que tus '
       + 'chats. No te mando notificaciones por tus grupos: un modelo de IA te los resume cuando me preguntas y en '
       + '«Tu día». Nunca escribimos en un grupo. Si me pides que deje de leerlos, borramos lo guardado de ellos.',
-    'Guardamos cifrados los últimos 30 días de cada chat, para entender la conversación completa (los mensajes '
-      + 'partidos, lo que ya respondiste) y no sugerirte algo fuera de contexto; lo más antiguo se borra solo.',
+    'Guardamos cifrados los últimos 30 días de cada chat, también los anteriores a vincularlo, para entender la '
+      + 'conversación completa (los mensajes partidos, lo que ya respondiste) y no sugerirte algo fuera de contexto; lo más antiguo se borra solo.',
     'Puedes preguntarme por esos mensajes en nuestra conversación («¿qué me dijo Ana del sábado?»): un modelo de '
       + 'IA busca en ellos para responderte a ti, y a nadie más.',
     'Un modelo de IA lee esa conversación, marca lo importante (cobros, pedidos, entregas, citas, alguien '
@@ -47,8 +47,9 @@ export function consentText(): string[] {
       + 'notificación que dice quién te escribió y qué, como la de WhatsApp. Guardamos lo '
       + 'importante, cifrado, mientras tu WhatsApp siga vinculado. Al desvincularlo, desde Confío o desde tu '
       + 'teléfono, lo borramos todo.',
-    'Solo enviamos un mensaje cuando tú lo apruebas aquí, uno por uno y a ritmo de persona. Nunca pagamos nada '
-      + 'desde WhatsApp.',
+    'Solo enviamos un mensaje cuando tú lo apruebas aquí, uno por uno y a ritmo de persona. Si me encargas '
+      + 'escribirle a negocios y lo confirmas una vez, les escribo y respondo por ti hasta el máximo de mensajes que '
+      + 'te muestro. Nunca pagamos nada desde WhatsApp.',
     'Puedes desvincularlo cuando quieras, aquí o desde tu teléfono.',
   ];
 }
