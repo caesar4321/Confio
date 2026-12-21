@@ -381,7 +381,7 @@ def card_actions(actions):
 
 # What an earlier piece of a split answer carries over from the answer: the marks that erase it with a link,
 # and the one that keeps stored data out of later turns. Never a card, a chip or a question.
-_PART_MARKS = ('whatsapp_read', 'whatsapp_follow', 'gmail_read', 'gmail_follow', 'recalled')
+_PART_MARKS = ('whatsapp_read', 'whatsapp_follow', 'gmail_read', 'gmail_follow', 'agent_mail_read', 'agent_mail_follow', 'recalled')
 
 
 def _recent(conversation, count):
@@ -840,6 +840,12 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
     if getattr(result, 'web_numbers', None) and (result.reply or '') in body:
         # Numbers this answer showed from a web search: a WhatsApp card may go to them later (engine.shown_numbers).
         metadata['web_numbers'] = list(result.web_numbers)
+    if getattr(result, 'agent_mail_read', False):
+        # Her Confío IA mailbox was read for this answer: later turns see what it quotes as a third party's.
+        metadata['agent_mail_read'] = True
+    elif _follows_mail_answer(history) and not (result.payment_intent or result.rule_proposal or result.pending_action):
+        # No read this time, but the answer right before quoted her mail ("¿y qué decía?"): so may this one.
+        metadata['agent_mail_follow'] = True
     if getattr(result, 'gmail_read', False):
         # Her Gmail or calendar was read for this answer, so it may quote them: tagged, to go with the connection
         # (gmail.chat.erase on disconnect).
@@ -1042,6 +1048,15 @@ def _follows_gmail_answer(history) -> bool:
         if getattr(said, 'sender_type', '') == 'USER':
             continue
         return bool((getattr(said, 'metadata', None) or {}).get('gmail_read'))
+    return False
+
+
+def _follows_mail_answer(history) -> bool:
+    """Is the last thing said before the message being answered an answer that read her Confío IA mailbox?"""
+    for said in reversed(history or []):
+        if getattr(said, 'sender_type', '') == 'USER':
+            continue
+        return bool((getattr(said, 'metadata', None) or {}).get('agent_mail_read'))
     return False
 
 

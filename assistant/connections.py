@@ -95,6 +95,10 @@ def _gmail_state(user, request):
         return ('connected' if row.status == GmailConnection.Status.ACTIVE else 'reconnect'), address
     if row is not None:
         return 'paused', ''  # nothing is read; disconnecting still works
+    if not pilot_open():
+        # Gmail linking is off (2026-12: her Confío IA mailbox, with forwarding, took its place): no list to join,
+        # no "soon" to wait for. Older builds read an unknown state as "update the app".
+        return 'off', ''
     wants = bool(request) and request.answer == Request.Answer.YES
     if request and request.ready_at:
         # Their account is already in Google: no address to ask for again.
@@ -128,7 +132,7 @@ def overview(user, account, jwt_context):
     state, address = _gmail_state(user, mail)
     return {
         'gmail': state,
-        'gmail_answered': (
+        'gmail_answered': state == 'off' or (
             mail is not None and not (state == 'request' and mail.answer == Request.Answer.YES)
             # A configured account has no place to decline: it is the owner's own.
             and not (state == 'invited' and str(user.pk) in gmail.configured_tester_ids())),
@@ -144,6 +148,8 @@ def answer(user, account, jwt_context, feature, wants, google_email=''):
         raise ConnectionRefused('Esto todavía no está disponible.')
     if feature not in Request.Feature.values:
         raise ConnectionRefused('No pude guardar tu respuesta.')
+    if feature == Request.Feature.GMAIL and wants and not pilot_open():
+        raise ConnectionRefused('Gmail ya no se conecta en Confío. Puedes reenviar tus correos de Gmail a tu correo de Confío IA.')
     with transaction.atomic():
         row = Request.objects.select_for_update().filter(user=user, feature=feature).first()
         address = ''

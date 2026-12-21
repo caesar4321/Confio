@@ -228,7 +228,7 @@
             <div class="panel">
                 <h3>Connected errands</h3>
                 <p class="ia-sub">Real people and, apart, the team (staff, founders): the rest of this tab counts real people only.</p>
-                {% with wa=ia.connections.whatsapp gm=ia.connections.gmail %}
+                {% with wa=ia.connections.whatsapp mb=ia.connections.mailbox gm=ia.connections.gmail %}
                 <table class="mini-table">
                     <thead><tr><th></th><th class="num">Real</th><th class="num">Team</th></tr></thead>
                     <tbody>
@@ -238,13 +238,23 @@
                         <tr><td>WhatsApp messages told in the chat, {{ ia.window_days }} days</td><td class="num{% if not wa.notices_30.real %} is-zero{% endif %}">{{ wa.notices_30.real|intcomma }}</td><td class="num">{{ wa.notices_30.team|intcomma }}</td></tr>
                         {% for st, real, team in wa.drafts %}<tr><td>WhatsApp replies: {{ st }}</td><td class="num{% if not real %} is-zero{% endif %}">{{ real }}</td><td class="num">{{ team }}</td></tr>{% empty %}<tr><td>WhatsApp replies</td><td class="num is-zero">0</td><td class="num is-zero">0</td></tr>{% endfor %}
                         {% else %}<tr><td colspan="3" class="is-zero">WhatsApp: unavailable.</td></tr>{% endif %}
-                        {% if gm %}
-                        <tr><td>Gmail connected now</td><td class="num{% if not gm.connected.real %} is-zero{% endif %}">{{ gm.connected.real|intcomma }}</td><td class="num">{{ gm.connected.team|intcomma }}</td></tr>
-                        <tr><td>…with Google Calendar</td><td class="num{% if not gm.calendar.real %} is-zero{% endif %}">{{ gm.calendar.real|intcomma }}</td><td class="num">{{ gm.calendar.team|intcomma }}</td></tr>
-                        <tr><td>…connected in {{ ia.window_days }} days</td><td class="num{% if not gm.connected_30.real %} is-zero{% endif %}">{{ gm.connected_30.real|intcomma }}</td><td class="num">{{ gm.connected_30.team|intcomma }}</td></tr>
-                        {% for st, real, team in gm.drafts %}<tr><td>Mail replies: {{ st|lower }}</td><td class="num{% if not real %} is-zero{% endif %}">{{ real }}</td><td class="num">{{ team }}</td></tr>{% empty %}<tr><td>Mail replies</td><td class="num is-zero">0</td><td class="num is-zero">0</td></tr>{% endfor %}
-                        <tr><td>Google accounts used of the {{ gm.grant_cap }} allowed <small>(everyone, team included)</small></td><td class="num{% if gm.grants >= 90 %} alarm{% endif %}" colspan="2">{{ gm.grants|intcomma }}</td></tr>
-                        {% else %}<tr><td colspan="3" class="is-zero">Gmail: unavailable.</td></tr>{% endif %}
+                        {% if mb %}
+                        <tr><td>Confío IA mailboxes, active</td><td class="num{% if not mb.active.real %} is-zero{% endif %}">{{ mb.active.real|intcomma }}</td><td class="num">{{ mb.active.team|intcomma }}</td></tr>
+                        <tr><td>…address seen in the app</td><td class="num{% if not mb.shown.real %} is-zero{% endif %}">{{ mb.shown.real|intcomma }}</td><td class="num">{{ mb.shown.team|intcomma }}</td></tr>
+                        <tr><td>…received mail in {{ ia.window_days }} days</td><td class="num{% if not mb.receiving_30.real %} is-zero{% endif %}">{{ mb.receiving_30.real|intcomma }}</td><td class="num">{{ mb.receiving_30.team|intcomma }}</td></tr>
+                        <tr><td>…forwarding their Gmail/iCloud, {{ ia.window_days }} days</td><td class="num{% if not mb.forwarding_30.real %} is-zero{% endif %}">{{ mb.forwarding_30.real|intcomma }}</td><td class="num">{{ mb.forwarding_30.team|intcomma }}</td></tr>
+                        <tr><td>…10+ mails in {{ ia.window_days }} days</td><td class="num{% if not mb.busy_30.real %} is-zero{% endif %}">{{ mb.busy_30.real|intcomma }}</td><td class="num">{{ mb.busy_30.team|intcomma }}</td></tr>
+                        <tr><td>Mails received, {{ ia.window_days }} days</td><td class="num{% if not mb.mails_30.real %} is-zero{% endif %}">{{ mb.mails_30.real|intcomma }}</td><td class="num">{{ mb.mails_30.team|intcomma }}</td></tr>
+                        <tr><td>…forwarded</td><td class="num{% if not mb.forwarded_30.real %} is-zero{% endif %}">{{ mb.forwarded_30.real|intcomma }}</td><td class="num">{{ mb.forwarded_30.team|intcomma }}</td></tr>
+                        <tr><td>…about an agent errand</td><td class="num{% if not mb.task_mails_30.real %} is-zero{% endif %}">{{ mb.task_mails_30.real|intcomma }}</td><td class="num">{{ mb.task_mails_30.team|intcomma }}</td></tr>
+                        <tr><td>…code typed by the agent</td><td class="num{% if not mb.codes_30.real %} is-zero{% endif %}">{{ mb.codes_30.real|intcomma }}</td><td class="num">{{ mb.codes_30.team|intcomma }}</td></tr>
+                        <tr><td>…told in the chat</td><td class="num{% if not mb.told_30.real %} is-zero{% endif %}">{{ mb.told_30.real|intcomma }}</td><td class="num">{{ mb.told_30.team|intcomma }}</td></tr>
+                        <tr><td>…opened by her</td><td class="num{% if not mb.opened_30.real %} is-zero{% endif %}">{{ mb.opened_30.real|intcomma }}</td><td class="num">{{ mb.opened_30.team|intcomma }}</td></tr>
+                        <tr><td>Mailboxes paused</td><td class="num{% if not mb.paused.real %} is-zero{% endif %}">{{ mb.paused.real|intcomma }}</td><td class="num">{{ mb.paused.team|intcomma }}</td></tr>
+                        {% else %}<tr><td colspan="3" class="is-zero">Confío IA mailbox: unavailable.</td></tr>{% endif %}
+                        {% if gm and gm.connected.real|add:gm.connected.team %}
+                        <tr><td>Gmail still linked <small>(linking closed; paused, can disconnect)</small></td><td class="num">{{ gm.connected.real|intcomma }}</td><td class="num">{{ gm.connected.team|intcomma }}</td></tr>
+                        {% endif %}
                     </tbody>
                 </table>
                 {% endwith %}

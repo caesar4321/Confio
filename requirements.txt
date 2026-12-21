@@ -33,6 +33,8 @@ django-graphql-jwt
 py-algorand-sdk==2.7.0
 pyteal==0.27.0
 cryptography>=42.0.0  # x509.verification (payment_accounts.pix_payload)
+dkimpy==1.1.8  # agent_mail: DKIM verified on the raw mail, never read from a header
+dnspython==2.7.0  # dkimpy's DNS lookups
 cbor2==5.9.0
 pyOpenSSL>=25.1.0
 django-otp==1.6.3

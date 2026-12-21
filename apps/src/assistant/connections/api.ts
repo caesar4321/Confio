@@ -1,7 +1,7 @@
 import { gql } from '@apollo/client';
 
 export type GmailState =
-  | 'soon' | 'request' | 'full' | 'left' | 'waiting' | 'waiting_full' | 'invited' | 'connected' | 'reconnect' | 'paused';
+  | 'off' | 'soon' | 'request' | 'full' | 'left' | 'waiting' | 'waiting_full' | 'invited' | 'connected' | 'reconnect' | 'paused';
 
 export type Connections = {
   gmail: GmailState;

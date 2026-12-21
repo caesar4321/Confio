@@ -314,6 +314,10 @@ def sign_in(step, browser, reader, seen, asked=False):
     if code is not None and password is None and identifier is None:
         typed = vault.take_code(task)
         if not typed:
+            # Sent to her Confío IA mailbox by this store (DKIM-signed) in the last minutes: typed without asking.
+            from agent_mail.codes import take as mailed_code
+            typed = mailed_code(task)
+        if not typed:
             if count(task, 'asked_otp') >= MAX_ASKS:
                 return step.stop('sign_in')
             return step.hand_over('otp', counts=counted(task, 'asked_otp'))

@@ -15,6 +15,12 @@ from .gmail.models import GmailConnection
 from .test_gmail_pilot import GmailPilotTest, gmail_message
 
 KEPT = (
+    ('Envío en camino', 'Tu pedido va en camino a tu dirección.\nCódigo postal: 15001'),
+    ('Shipped', 'Your order is on its way.\nPostal code: 15001'),
+    ('Envío en camino', 'Tu pedido va en camino.\nCódigo de pedido: 482913'),
+    ('Envío en camino', 'Tu pedido va en camino.\nCódigo de envío: 482913'),
+    ('Envío en camino', 'Tu pedido va en camino. 123456 es tu código de pedido'),
+    ('Shipped', 'Your order is on its way. 123456 is your tracking code'),
     ('Cuota', 'Tu cuota de Bs 1250 del préstamo 00123456 vence el 30/11. Recuerda: nunca te pediremos tu clave.'),
     ('Tarjeta', 'Tarjeta terminada en 4521. Pago mínimo Bs 300. No compartas tu PIN.'),
     ('Mensualidad', 'Código de socio: 456789 / Monto: Bs 88,00'),

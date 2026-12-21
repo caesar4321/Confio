@@ -7,8 +7,8 @@ from .entity import AGENT_ADDRESS, ENTITY_DESCRIPTION
 
 TERMS = {
     'title': 'Términos de Servicio',
-    'version': '1.12.0',
-    'last_updated': '2026-12-20',
+    'version': '1.13.0',
+    'last_updated': '2026-12-21',
     'is_legally_binding': True,
     'sections': [
         {
@@ -198,13 +198,16 @@ TERMS = {
             ]
         },
         {
-            'title': '16. WhatsApp y otros servicios de terceros que usted conecta',
+            'title': '16. WhatsApp, su correo de Confío IA y otros servicios de terceros que usted conecta',
             'content': [
                 'Si usted vincula su cuenta de WhatsApp, su Gmail o su calendario a Confío, lo hace por decisión propia y puede desvincularlos en cualquier momento desde la app.',
                 'Esos servicios pertenecen a terceros y se rigen por sus propios términos y políticas. Usted es responsable de cumplirlos cuando usa su cuenta a través de Confío.',
                 'Los mensajes que usted aprueba en Confío se envían desde su propio número de WhatsApp y se consideran enviados por usted.',
                 'Confío no es responsable de las suspensiones, bloqueos o restricciones que WhatsApp u otro tercero imponga a su cuenta o a su número por el uso de estas funciones, ni de la pérdida de acceso a esa cuenta, a ese número o a los servicios asociados.',
-                'Confío tampoco es responsable de las interrupciones, fallas o cambios de esos servicios, ni de las decisiones de sus proveedores que afecten el funcionamiento de la conexión.'
+                'Confío tampoco es responsable de las interrupciones, fallas o cambios de esos servicios, ni de las decisiones de sus proveedores que afecten el funcionamiento de la conexión.',
+                'Confío le asigna una dirección de correo de Confío IA para que Confío IA la use en las reservas y compras que hace por usted. La dirección es de Confío y su uso es personal: no puede transferirla ni usarla para recibir correo de otras personas o actividades ajenas a su cuenta. Si su cuenta se elimina, la dirección se retira y no se vuelve a asignar.',
+                'Los correos que llegan ahí los escriben terceros. Confío no responde por su contenido, ni por los correos que un sitio o un tercero dejen de enviar, ni por los que se descarten por superar 25 MB, por llegar a una dirección pausada o por borrarse al llenarse su espacio. Si necesita conservar un correo o un adjunto, guárdelo fuera de Confío.',
+                'Si una dirección recibe correo masivo o abusivo, o se usa en contra de estos Términos, Confío puede pausarla o retirarla. Si la retira, Confío IA vuelve a usar el correo de su cuenta.'
             ]
         },
         {
@@ -223,8 +226,8 @@ TERMS = {
 
 PRIVACY = {
     'title': 'Política de Privacidad',
-    'version': '1.25.0',
-    'last_updated': '2026-12-20',
+    'version': '1.26.0',
+    'last_updated': '2026-12-21',
     'is_legally_binding': True,
     'sections': [
         {
@@ -388,7 +391,8 @@ PRIVACY = {
                 'En Comprar, los datos de entrega de cada pedido (dirección, punto en el mapa, referencia y teléfono) se conservan con el pedido como registro de la transacción. Las direcciones de su libreta incluyen dirección, coordenadas cuando las indica, teléfono y referencia; al borrar una entrada, deja de aparecer y de estar disponible para seleccionarla, pero sus datos permanecen almacenados como una entrada marcada como eliminada, y borrarla no elimina ni modifica los datos de entrega conservados en pedidos anteriores. Conservamos cada lectura de ubicación con la que Comprar buscó su ciudad como registro, igual que las de Bre-B',
                 'Documentos del gobierno: si usted le pide a Confío IA un documento suyo de un sitio oficial del gobierno (por ejemplo, un certificado de antecedentes o una constancia tributaria), un navegador en la nube de Browserbase (Estados Unidos) lo busca en ese sitio por cuenta de Confío. Antes de escribir en un formulario datos de su cuenta y de su identidad verificada (nombre, tipo y número de documento, fecha de nacimiento, correo, teléfono, dirección), le mostramos cuáles y en qué sitio en una tarjeta, y los escribimos solo si usted lo aprueba; en otro sitio se lo preguntamos de nuevo. En su nombre aceptamos las condiciones de uso que el sitio pide para la consulta, no otros usos de sus datos. Si el sitio pide comprobar que es una persona o iniciar sesión, lo hace usted en la pantalla: no guardamos su contraseña de ese sitio, y su sesión allí se borra al cerrarse el navegador. Browserbase ve lo que pasa en ese navegador, también lo que usted escribe en él. Para avanzar, OpenAI y Google leen las páginas de ese sitio, incluido lo que el sitio muestre de usted; su nombre, número de documento, fecha de nacimiento, correo, teléfono y dirección, una vez que los escribimos por usted, los tapamos antes. El texto de esas páginas se guarda con el pedido y se borra a los 30 días. El documento que obtenemos (un PDF) se guarda cifrado en nuestros servidores en Suiza; lo que ese navegador descarga, Browserbase lo guarda hasta que le pedimos borrarlo, al leerlo o en los minutos siguientes a terminar. Usted lo abre desde su conversación con un enlace que vence en minutos, y se borra 30 días después de obtenerlo o al eliminarse su cuenta. No pagamos tasas ni enviamos trámites en su nombre: un segundo modelo revisa cada botón antes de presionarlo y rechaza los que pagan o envían algo, una revisión automática que puede fallar',
                 'En la memoria de Confío IA, una preferencia se conserva hasta que usted la borra, la reemplaza una más reciente (guardamos hasta tres de algunos tipos) o se elimina el mensaje con que la pidió; al borrarla eliminamos su contenido y conservamos solo fechas de registro. Lo que recuerda de un contacto (hasta 20: uno nuevo reemplaza al más antiguo) se conserva hasta que usted lo borra, dice otra cosa del mismo contacto o se elimina el mensaje en que lo dijo; la confirmación que Confío IA le da en el chat lo repite y queda en la conversación, como el resto de sus mensajes. Las referencias a mensajes anteriores se reemplazan a medida que la conversación avanza y dejan de usarse si usted las borra o si se elimina el mensaje. Filtramos de forma automática claves, documentos, direcciones, montos y temas sensibles como salud, política o religión; ese filtro puede fallar. El nombre de un contacto debe ser uno de sus chats de WhatsApp y se usa solo mientras su WhatsApp siga vinculado. Las copias de seguridad automáticas de la base de datos se eliminan a los 7 días',
-                'En Comunidad, lo que usted elimina y el contenido de una cuenta eliminada dejan de mostrarse y se eliminan, incluidos sus textos y fotos. El contenido que retiramos por moderación se conserva de forma privada hasta 90 días para atender reportes y apelaciones, y luego se eliminan sus textos y fotos; conservamos solo el registro de la decisión de moderación. Las fotos que sube y no llegan a publicarse se eliminan a los 7 días'
+                'En Comunidad, lo que usted elimina y el contenido de una cuenta eliminada dejan de mostrarse y se eliminan, incluidos sus textos y fotos. El contenido que retiramos por moderación se conserva de forma privada hasta 90 días para atender reportes y apelaciones, y luego se eliminan sus textos y fotos; conservamos solo el registro de la decisión de moderación. Las fotos que sube y no llegan a publicarse se eliminan a los 7 días',
+                'Su correo de Confío IA: hasta que usted lo borre, hasta que se borren los más antiguos al llenarse su espacio de 1 GB, o hasta que se elimine su cuenta (sección 10)'
             ]
         },
         {
@@ -447,7 +451,24 @@ PRIVACY = {
             ]
         },
         {
-            'title': '10. Contacto',
+            'title': '10. Su correo de Confío IA',
+            'content': [
+                'Qué es: una dirección de correo propia que usted elige en la app (por ejemplo, maria.perez@ia.confio.lat). La elige una sola vez y no se puede cambiar después. Confío IA la usa en lugar de su correo personal cuando hace por usted una reserva o una compra en un sitio, para que la confirmación, los recibos, los códigos y los avisos de ese sitio lleguen ahí. La usamos en un formulario solo después de que la app le haya mostrado su correo de Confío IA; antes, usamos el correo de su cuenta. Como cualquier dirección, el sitio que la recibe ve su nombre en ella y puede escribirle, y también cualquier persona a la que el sitio o usted se la den. Esta dirección solo recibe correos: Confío no envía correos desde ella',
+                'Correos que usted reenvía: si usted configura su Gmail, iCloud u otro servicio de correo para reenviar sus correos a esta dirección, esos correos se reciben y se tratan como cualquier otro que llegue a ella, según todo este apartado. Usted decide qué reenvía y puede dejar de hacerlo en la configuración de ese servicio; la app le explica cómo. Confío no configura el reenvío por usted ni accede a ese servicio para hacerlo',
+                'Qué guardamos: cada correo que llega a su dirección, completo y tal como llegó, con sus archivos adjuntos, en Amazon Web Services en Suiza, cifrado. Para mostrarle la lista guardamos además, cifrados en nuestra base de datos, el remitente, el asunto, las primeras líneas del texto, los nombres y tamaños de los adjuntos y los dominios que firmaron el correo; y, sin cifrar, el tamaño y las fechas en que llegó, en que lo abrió y en que se lo contamos. Recibe y procesa los correos Amazon Web Services (Amazon SES), también en Suiza. No aceptamos correos de más de 25 MB ni correos a una dirección retirada o pausada; esos se descartan sin guardarse',
+                'Cuánto espacio y por cuánto tiempo: cada persona tiene 1 GB. Los correos se conservan hasta que usted los borra o hasta que, al llegar uno nuevo que no cabe, borramos automáticamente los más antiguos hasta que quepa. No tienen otro plazo de vencimiento. En la app ve cuánto espacio usa',
+                'Códigos de acceso: si Confío IA está haciendo algo por usted en un sitio y ese sitio le pide un código, usamos el código que llegue a su correo de Confío IA solo si el correo está firmado por el dominio de ese mismo sitio, llegó en los últimos 10 minutos y contiene un único código. Lo escribimos una sola vez en la página de ese sitio, dentro del navegador en la nube de Browserbase (Estados Unidos) que hace la tarea. Ese código no lo lee ninguna inteligencia artificial ni aparece en su conversación. Un correo con un código o un enlace de acceso que no esperaba ninguna tarea no se lee con inteligencia artificial: solo le contamos en su conversación quién lo envió',
+                'Qué leemos para contarle: cuando llega un correo, OpenAI (Estados Unidos) lo procesa por cuenta de Confío, con hasta 100 correos al día por persona, para decidir si trae algo que usted debe atender o querría saber: recibe el remitente, el asunto, la fecha y hasta 6.000 caracteres del texto, sin los enlaces que detectamos y con los códigos y contraseñas que detectamos tapados; esa detección es automática y puede fallar. No lee los adjuntos. OpenAI no usa estos datos para entrenar sus modelos y puede conservarlos hasta 30 días para controlar abusos, o más si la ley lo exige o si es necesario para proteger sus servicios o a terceros, conforme a sus condiciones',
+                'En su conversación con Confío IA: si el correo es de un sitio donde Confío IA hizo algo por usted en los últimos 30 días, o si trae algo que usted debe atender, Confío IA se lo cuenta (como máximo 6 al día): quién escribió, el asunto y un resumen de una línea, con un botón para abrir el correo. Los boletines y la publicidad se guardan sin contárselos. Le avisamos al teléfono como máximo una vez por hora, con un texto fijo que no dice remitente, asunto ni contenido («Llegó un correo a tu correo de Confío IA»); como toda notificación, pasa por los servicios de Apple o de Google. Si usted le pregunta a Confío IA por este correo, buscamos entre sus 60 correos más recientes, OpenAI lee hasta 5 de ellos para responderle, y lo que encontró lo procesan también los proveedores de inteligencia artificial de Confío IA (OpenAI, Anthropic y Google) para contestarle en su conversación. Esos mensajes quedan en su conversación, que el equipo de Confío puede leer si usted pide ayuda',
+                'En la app: ve su dirección, el espacio usado y sus correos. Cada correo se muestra como texto, sin cargar imágenes ni contenido de internet, de modo que abrirlo no avisa al remitente. Los adjuntos se abren solo si usted los toca',
+                'Cómo borrar: desde su correo de Confío IA en la app puede borrar un correo o todos. Se borran de inmediato de nuestra base de datos y del almacenamiento. Las copias de seguridad automáticas de la base de datos se eliminan a los 7 días',
+                'Si su cuenta se elimina: borramos todos sus correos y retiramos su dirección, normalmente en menos de una hora. Una dirección retirada no se asigna nunca a otra persona; conservamos solo la dirección, sin vínculo con su cuenta, para que nadie la vuelva a recibir. Si su cuenta se desactiva o se suspende, pausamos su dirección (los correos nuevos se descartan) y la reactivamos si su cuenta se reactiva',
+                'Acceso de personas: el equipo de Confío no lee sus correos, salvo que usted lo autorice para correos específicos, que sea necesario por seguridad, por ejemplo para investigar un abuso, o que la ley lo exija. Nuestro panel interno muestra solo el estado de cada dirección, el espacio usado y sus fechas',
+                'Qué nunca hacemos: vender estos correos; usarlos para publicidad, para evaluar su crédito o para verificar su identidad; ni usarlos, o permitir que se usen, para entrenar modelos de inteligencia artificial. El texto de un correo se trata como información de terceros: la inteligencia artificial que lo lee no tiene acceso a su dinero ni puede ejecutar acciones, y un correo nunca inicia un pago ni elige a quién se le paga'
+            ]
+        },
+        {
+            'title': '11. Contacto',
             'content': {
                 'email': 'privacy@confio.lat',
                 'telegram': 'https://t.me/confio4world'
@@ -458,8 +479,8 @@ PRIVACY = {
 
 DELETION = {
     'title': 'Eliminación de Datos',
-    'version': '1.3.0',
-    'last_updated': '2026-12-20',
+    'version': '1.4.0',
+    'last_updated': '2026-12-21',
     'is_legally_binding': True,
     'sections': [
         {
@@ -483,6 +504,7 @@ DELETION = {
                 'Su memoria de Confío IA (preferencias y referencias a mensajes anteriores) se vacía al eliminarse su cuenta, aunque deban conservarse otros registros; quedan solo fechas y marcas técnicas sin contenido',
                 'Si pidió un cupo para conectar su Gmail, la dirección que indicó se elimina al salir de la lista o al eliminarse su cuenta. Su respuesta y sus fechas, sin esa dirección, pueden conservarse para contar los cupos usados',
                 'Si conectó su Gmail, el permiso de acceso, su dirección de Gmail, los avisos y los borradores se eliminan al desconectar o al eliminarse su cuenta, aunque deban conservarse otros registros. Las copias de seguridad automáticas se eliminan a los 7 días',
+                'Su correo de Confío IA: todos sus correos y adjuntos se eliminan al eliminarse su cuenta, aunque deban conservarse otros registros, y la dirección se retira sin volver a asignarse; conservamos solo la dirección retirada, sin vínculo con su cuenta. Las copias de seguridad automáticas se eliminan a los 7 días',
                 'También podremos desactivar su acceso, cerrar la cuenta y eliminar o desvincular configuraciones operativas asociadas a la cuenta',
                 'Sus publicaciones, comentarios, fotos y foto de perfil en Comunidad dejan de mostrarse y se eliminan, incluidos sus textos y fotos; también puede eliminarlos usted mismo en cualquier momento desde la app',
                 'Cuando técnicamente o legalmente no sea posible una eliminación inmediata, restringiremos el uso de los datos y los conservaremos solo para fines permitidos'

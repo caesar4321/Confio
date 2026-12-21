@@ -1617,3 +1617,8 @@ from whatsapp_link.admin import WhatsAppLinkAdmin, WhatsAppLinkRecordAdmin
 from whatsapp_link.models import WhatsAppLink, WhatsAppLinkRecord
 confio_admin_site.register(WhatsAppLink, WhatsAppLinkAdmin)
 confio_admin_site.register(WhatsAppLinkRecord, WhatsAppLinkRecordAdmin)
+
+# Confío IA's own mailbox (agent_mail/): states and sizes only, never a mail.
+from agent_mail.admin import MailboxAdmin
+from agent_mail.models import Mailbox
+confio_admin_site.register(Mailbox, MailboxAdmin)

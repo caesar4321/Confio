@@ -187,3 +187,26 @@ class ConnectionSplitTests(AssistantPivotTests):
         wa = self.build()['connections']['whatsapp']
         self.assertEqual(wa['linked'], {'real': 1, 'team': 1})
         self.assertEqual(wa['linked_30'], {'real': 1, 'team': 1})
+
+
+class MailboxNumbersTests(AssistantPivotTests):
+    def test_active_mailboxes_and_their_mail(self):
+        # Founder, 2026-12-20: judge the Confío IA mailbox (and forwarding), not linked Gmail.
+        from agent_mail.models import Mail, Mailbox
+        real = Mailbox.objects.create(user=self.people[0], local_part='ana.aa11', shown_at=self.now)
+        mine = Mailbox.objects.create(user=self.staff, local_part='staff.bb22')
+        Mailbox.objects.create(user=self.people[1], local_part='luis.cc33', status='paused', pause_reason='account')
+        for n in range(11):
+            Mail.objects.create(mailbox=real, key=f'box/1/{n}', digest=f'd{n}', size=1, received_at=self.now,
+                                sealed='x', forwarded=n < 9, read_at=self.now if n < 2 else None)
+        Mail.objects.create(mailbox=mine, key='box/2/0', digest='e', size=1, received_at=self.now, sealed='x')
+        mb = self.build()['connections']['mailbox']
+        self.assertEqual(mb['active'], {'real': 1, 'team': 1})
+        self.assertEqual(mb['shown'], {'real': 1, 'team': 0})
+        self.assertEqual(mb['receiving_30'], {'real': 1, 'team': 1})
+        self.assertEqual(mb['forwarding_30'], {'real': 1, 'team': 0})
+        self.assertEqual(mb['busy_30'], {'real': 1, 'team': 0})
+        self.assertEqual(mb['mails_30'], {'real': 11, 'team': 1})
+        self.assertEqual(mb['forwarded_30'], {'real': 9, 'team': 0})
+        self.assertEqual(mb['opened_30'], {'real': 2, 'team': 0})
+        self.assertEqual(mb['paused'], {'real': 1, 'team': 0})

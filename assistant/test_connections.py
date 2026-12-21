@@ -64,17 +64,14 @@ class ConnectionsTests(TestCase):
         with self.assertRaises(connections.ConnectionRefused):
             connections.answer(self.user, object(), {'account_type': 'business'}, 'gmail', True)
 
-    def test_soon_is_a_plain_answer_and_keeps_no_address(self):
-        self.assertEqual(self.see()['gmail'], 'soon')
-        row = self.say(email='other@gmail.com')
-        self.assertEqual((row.answer, row.google_email), ('yes', ''))
-        self.assertEqual(self.see()['gmail'], 'waiting')
-
-    def test_leaving_the_list_and_coming_back(self):
-        self.say()
-        self.assertEqual(self.say(wants=False).answer, 'no')
-        self.assertEqual(self.see()['gmail'], 'soon')
+    def test_gmail_linking_off_offers_no_list(self):
+        # 2026-12: Gmail linking is closed (her Confío IA mailbox took its place): no "soon", no list to join.
+        self.assertEqual(self.see()['gmail'], 'off')
         self.assertTrue(self.see()['gmail_answered'])
+        with self.assertRaises(connections.ConnectionRefused):
+            self.say(email='other@gmail.com')
+        self.assertEqual(self.say(wants=False).answer, 'no')
+        self.assertEqual(self.see()['gmail'], 'off')
 
     def test_unknown_feature_is_refused(self):
         with self.assertRaises(connections.ConnectionRefused):
@@ -96,14 +93,6 @@ class ConnectionsTests(TestCase):
                 self.say(email=bad)
         self.assertEqual(self.say(email='second@gmail.com').google_email, 'second@gmail.com')
         self.assertEqual(self.see()['google_email'], 'second@gmail.com')
-
-    def test_an_early_yes_chooses_the_account_when_places_open(self):
-        row = self.say()  # signs in with Gmail: still never used without asking
-        with override_settings(**ON):
-            seen = self.see()
-            self.assertEqual((seen['gmail'], seen['gmail_answered']), ('request', False))
-            self.assertEqual(seen['suggested_email'], 'ana@gmail.com')
-            self.assertEqual(connections.reserve([row.pk])['skipped'], 1)
 
     @override_settings(**ON)
     def test_reserved_is_frozen_and_has_no_access_until_given(self):
@@ -162,10 +151,11 @@ class ConnectionsTests(TestCase):
         self.invite(self.say(email='ana@gmail.com'))
         with override_settings(GMAIL_PILOT_USER_IDS=''):
             self.assertEqual(self.say(wants=False).answer, 'no')
-            self.assertEqual(self.see()['gmail'], 'left')
+            self.assertEqual(self.see()['gmail'], 'off')
 
     def test_no_places_while_the_pilot_is_off(self):
-        row = self.say()
+        with override_settings(**ON):
+            row = self.say(email='ana@gmail.com')
         self.assertEqual(connections.reserve([row.pk])['skipped'], 1)
         self.assertEqual(connections.give([row.pk])['skipped'], 1)
         self.assertIsNone(Request.objects.get().invited_at)
@@ -176,7 +166,7 @@ class ConnectionsTests(TestCase):
         with override_settings(GMAIL_PILOT_USER_IDS=''):
             self.assertEqual(config.tester_ids(), set())
             self.assertFalse(config.user_allowed(self.user))
-            self.assertEqual(self.see()['gmail'], 'waiting')
+            self.assertEqual(self.see()['gmail'], 'off')   # linking closed: nothing to wait for
             self.connected(self.user)
             self.assertEqual(self.see()['gmail'], 'paused')
 

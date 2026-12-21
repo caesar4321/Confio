@@ -129,8 +129,9 @@ export function promptKind(input: {
   if (!starters) {
     return 'chip';
   }
-  // Something waits on them: "Ahora no" doesn't hide it.
-  if (build.mail && (data.gmail === 'invited' || data.gmail === 'reconnect')) {
+  // Something waits on them: "Ahora no" doesn't hide it. Gmail linking is closed (2026-12): only a link she
+  // already has can need her, never a new invitation.
+  if (build.mail && data.gmail === 'reconnect') {
     return 'card';
   }
   // Their answer and their "Ahora no" hold.

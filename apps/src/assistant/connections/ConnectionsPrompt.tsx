@@ -125,7 +125,7 @@ function Prompt({ userId, where, starters }: { userId: string; where: Where; sta
     );
   }
   // Only a build that can open Gmail has something waiting there (promptKind says the same).
-  const ready = build.mail && (connections.gmail === 'invited' || connections.gmail === 'reconnect');
+  const ready = build.mail && connections.gmail === 'reconnect';
   // Something waits on them in Gmail first; otherwise WhatsApp, which anyone can link today.
   const showsWhatsApp = offerWhatsApp && !ready;
   const whatsAppCard = link?.state === 'gone' ? WHATSAPP_RELINK_CARD

@@ -18,7 +18,9 @@ describe('discovery', () => {
     expect(kind(data(state, { gmailAnswered: true }))).toBe('chip');
   });
   it('"Ahora no" leaves the chip', () => expect(kind(data('soon'), { snoozedUntil: 11 })).toBe('chip'));
-  it('an invitation beats "Ahora no"', () => expect(kind(data('invited'), { snoozedUntil: 11 })).toBe('card'));
+  it('a link to fix beats "Ahora no"', () => expect(kind(data('reconnect'), { snoozedUntil: 11 })).toBe('card'));
+  it('Gmail linking closed: an old invitation is no card', () =>
+    expect(kind(data('invited'), { snoozedUntil: 11 })).toBe('chip'));
   it('an invitation this build cannot open is not a card', () =>
     expect(kind(data('invited'), { build: OFF })).toBe('chip'));
   it('never a card for someone connected or in the list', () => {

@@ -15,6 +15,8 @@ jest.mock('../../../components/common/AppText', () => {
 });
 jest.mock('../../calendar/CalendarConnectSheet', () => 'CalendarConnectSheet');
 jest.mock('../../mail/MailSheet', () => 'MailSheet');
+jest.mock('../../mailbox/MailboxRow', () => 'MailboxRow');
+jest.mock('../../mailbox/MailboxSheet', () => 'MailboxSheet');
 jest.mock('../../mail/session', () => ({ mailSession: () => ({ open: false }), closeMailSession: jest.fn() }));
 jest.mock('../store', () => ({
   closeConnections: jest.fn(), useConnectionsOpen: () => true, keepTypedEmail: jest.fn(),
@@ -96,41 +98,23 @@ it('WhatsApp: anyone can open the way to link it', async () => {
   expect(words()).toContain('WhatsAppSheet');
 });
 
-it('full: says so, asks for no address, and takes the waitlist answer', async () => {
-  const { words, press } = show('full');
-  expect(words()).toContain('Cupos completos');
-  expect(words()).not.toContain('El Gmail que quieres conectar');
-  await press('Sí, avísame');
-  expect(mockAnswer).toHaveBeenCalledWith({ variables: { feature: 'gmail', wants: true, googleEmail: null } });
+it('Gmail linking is closed: no list, no sign-up, only someone already linked sees it', () => {
+  for (const state of ['off', 'soon', 'full', 'request', 'waiting', 'waiting_full', 'left'] as GmailState[]) {
+    const words = show(state).words();
+    expect(words).not.toContain('Avisos de facturas, vencimientos y viajes');
+    expect(words).not.toContain('Sí, avísame: Gmail');
+  }
+  expect(show('paused', true).words()).toContain('Avisos de facturas, vencimientos y viajes');
+  expect(show('connected', true).words()).toContain('Abrir mi correo');
 });
 
-it('places left: sends the address to add in Google', async () => {
-  const { press } = show('request');
-  await press('Pedir un cupo');
-  expect(mockAnswer).toHaveBeenCalledWith({ variables: { feature: 'gmail', wants: true, googleEmail: 'ana@gmail.com' } });
-});
-
-it('waiting: can leave the list', async () => {
-  const { press } = show('waiting_full');
-  await press('Salir de la lista');
-  expect(mockAnswer).toHaveBeenCalledWith({ variables: { feature: 'gmail', wants: false, googleEmail: null } });
-});
-
-it('invited but an old build: no button to a screen it lacks', () => {
-  const { words } = show('invited');
-  expect(words()).toContain('Actualiza la app');
-  expect(words()).not.toContain('Conectar Gmail');
-});
-
-it('invited: connect', () => {
-  expect(show('invited', true).words()).toContain('Conectar Gmail');
-});
-
-it('back from the app lock: what they typed, not the sign-in Gmail', async () => {
-  mockTyped = 'second@gmail.com';
-  const { press } = show('request');
-  await press('Pedir un cupo');
-  expect(mockAnswer).toHaveBeenCalledWith({ variables: { feature: 'gmail', wants: true, googleEmail: 'second@gmail.com' } });
+it('Gmail linking is closed: an invitation from before offers no way to link', () => {
+  // Founder, 2026-12-21: Gmail linking is not going to be used; her own mail comes by forwarding instead.
+  for (const ready of [false, true]) {
+    const { words } = show('invited', ready);
+    expect(words()).not.toContain('Conectar Gmail');
+    expect(words()).not.toContain('Tienes cupo');
+  }
 });
 
 it('a calendar connected before, lost on this phone: says so and offers it back', async () => {

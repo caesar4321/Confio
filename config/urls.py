@@ -11,6 +11,7 @@ from assistant import fio_views
 from django.contrib.admin.views.decorators import staff_member_required
 from graphene_django.views import GraphQLView
 from agent_tasks.views import document as agent_document_view
+from agent_mail.views import attachment as agent_mail_file_view
 from .views import (
     terms_view,
     privacy_view,
@@ -198,6 +199,8 @@ urlpatterns = [
     path(f'{settings.ADMIN_PATH}/', confio_admin_site.urls),
     # Her government document's PDF (agent_tasks/views.py): under /graphql/, the one path the app's host proxies.
     path('graphql/agent-document/<str:token>/', agent_document_view, name='agent-document'),
+    # A file in her Confío IA mailbox (agent_mail/views.py), by a two-minute signed link.
+    path('graphql/agent-mail-file/<str:token>/', agent_mail_file_view, name='agent-mail-file'),
     path('graphql/fio/v1/manifest.json', fio_views.manifest),
     re_path(r'^graphql/fio/v1/(?P<digest>[a-f0-9]{64})\.png$', fio_views.sprite),
     path('graphql/', csrf_exempt(LoggingGraphQLView.as_view(graphiql=True))),

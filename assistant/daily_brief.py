@@ -36,7 +36,7 @@ OPEN_DAYS = 7                 # still open and this recent: worth a word
 CONTEXT_DAYS = 7              # what they talked about with Confío IA, this recent
 QUIET_AFTER_CHAT = timedelta(hours=1)  # no «Tu día» this soon after they wrote to Confío IA
 THIRD_PARTY_MARKS = ['whatsapp', 'gmail', 'whatsapp_read', 'gmail_read', 'whatsapp_follow', 'gmail_follow',
-                     'web_note']
+                     'web_note', 'agent_mail', 'agent_mail_read', 'agent_mail_follow']
 MAX_ITEMS = 8                 # per source
 AGENT_WORDS = 40              # Confío IA's replies since her oldest word: 10 words answered in 2-3 bubbles each fit
 OFFER_DAYS = 3                # an offer of Confío IA she never answered, this recent: brought up once

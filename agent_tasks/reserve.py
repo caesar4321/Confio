@@ -314,7 +314,14 @@ def guest_details(user):
         details['last_name'] = last.title() if last.isupper() else last
     if first or last:
         details['full_name'] = ' '.join(part for part in (details.get('first_name'), details.get('last_name')) if part)
-    email = str(getattr(user, 'email', '') or '').strip()
+    # Her Confío IA mailbox once her app shows it: what the booking sends back is read by the agent and kept where she
+    # reads it (agent_mail). Before that, her own email, as always.
+    try:
+        from agent_mail.addresses import for_forms
+        email = for_forms(user)
+    except Exception:  # noqa: BLE001 - her own email, as before
+        email = ''
+    email = email or str(getattr(user, 'email', '') or '').strip()
     if '@' in email and not email.lower().endswith(('privaterelay.appleid.com', '.invalid')):
         details['email'] = email
     phone = re.sub(r'\D', '', str(getattr(user, 'phone_number', '') or ''))

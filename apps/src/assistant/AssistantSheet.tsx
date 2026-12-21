@@ -61,6 +61,7 @@ import AssistantMascot, { callMood, type MascotMood } from './AssistantMascot';
 import { useAssistant, type BoxChannel } from './AssistantContext';
 import { TAP_ONLY_KEYS, cardFor, openDestination, resolveNavigate } from './destinations';
 import { WhatsAppConsentChip, WhatsAppDraftCard, WhatsAppLinkChip, WhatsAppNoticeCard, WhatsAppReplyChips, noticeAction } from './whatsapp/ChatCards';
+import { MailboxOpenChip } from './mailbox/ChatCards';
 import { MailDraftCard, MailNoticeCard, MailReplyChip, parseMailNotice } from './mail/ChatCards';
 import { requestGuideWalk } from './guidePointer';
 import ConnectionsHost from './connections/ConnectionsHost';
@@ -387,6 +388,8 @@ function Bubble({ message, onAction, onWalk, roomy, onPrepared, companion, statu
         .map((a) => <WhatsAppDraftCard key={`${message.id}:wa`} draftId={String(a.target)} />)}
       {/* Gmail (assistant/gmail/chat.py): "Responder…" under a mail it told, and the card a mail waits on. */}
       {message.pending ? null : <MailReplyChip actions={message.actions} />}
+      {/* Her Confío IA mailbox (agent_mail/react.py): «Ver correo» opens the mail it told. */}
+      {message.pending ? null : <MailboxOpenChip actions={message.actions} where={roomy ? 'home' : 'box'} />}
       {message.pending ? null : message.actions.filter((a) => a.type === 'mail_draft' && a.target).slice(0, 1)
         .map((a) => <MailDraftCard key={`${message.id}:mail`} draftId={String(a.target)} />)}
       {/* A stock bought or sold here: one card per answer, approved on the card. */}

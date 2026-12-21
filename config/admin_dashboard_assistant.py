@@ -532,7 +532,8 @@ def depth(turns):
 
 
 def connections(w, counted, team):
-    """The errands' reach: WhatsApp linked as a device, Gmail and calendar, each figure as {'real', 'team'}
+    """The errands' reach: WhatsApp linked as a device and the Confío IA mailbox (Gmail linking closed 2026-12),
+    each figure as {'real', 'team'}
     (the rest of this tab counts real people only; the team's connections are shown beside them, never mixed
     in). Google's 100-account count is one number for everyone: a grant is a hashed Google account, not a
     person here. Each block on its own: a missing app or table leaves only that block empty."""
@@ -569,6 +570,43 @@ def connections(w, counted, team):
         }
     except Exception:  # noqa: BLE001
         logger.info('assistant dashboard: WhatsApp unavailable', exc_info=True)
+    try:
+        from agent_mail.models import Mail, Mailbox
+        from django.db.models import Count, Q
+        # Every app user can have one: no IN of them all, the database groups and Python keeps the counted people.
+        boxes = [r for r in Mailbox.objects.exclude(status='retired').order_by()
+                 .values_list('user_id', 'status', 'shown_at').iterator(chunk_size=5000)
+                 if r[0] in counted or r[0] in team]
+        per_box = list(Mail.objects.filter(received_at__gte=since).order_by()
+                       .values('mailbox__user_id').annotate(
+                           mails=Count('id'), forwarded=Count('id', filter=Q(forwarded=True)),
+                           task=Count('id', filter=Q(task__isnull=False)),
+                           codes=Count('id', filter=Q(code_used_at__isnull=False)),
+                           told=Count('id', filter=Q(told_at__isnull=False)),
+                           opened=Count('id', filter=Q(read_at__isnull=False))))
+
+        def boxes_with(test):
+            return pair([(row['mailbox__user_id'],) for row in per_box if test(row)])
+
+        def mails(field):
+            return {side: sum(row[field] for row in per_box if row['mailbox__user_id'] in people)
+                    for side, people in (('real', counted), ('team', team))}
+        out['mailbox'] = {
+            'active': pair(boxes, lambda r: r[1] == 'active'),
+            'shown': pair(boxes, lambda r: r[1] == 'active' and r[2] is not None),
+            'receiving_30': boxes_with(lambda row: row['mails']),
+            'forwarding_30': boxes_with(lambda row: row['forwarded']),
+            'busy_30': boxes_with(lambda row: row['mails'] >= 10),
+            'mails_30': mails('mails'),
+            'forwarded_30': mails('forwarded'),
+            'task_mails_30': mails('task'),
+            'codes_30': mails('codes'),
+            'told_30': mails('told'),
+            'opened_30': mails('opened'),
+            'paused': pair(boxes, lambda r: r[1] == 'paused'),
+        }
+    except Exception:  # noqa: BLE001
+        logger.info('assistant dashboard: mailbox unavailable', exc_info=True)
     try:
         from assistant.gmail.models import GmailConnection, GmailGrant, MailDraft
         conns = [r for r in GmailConnection.objects.order_by().values_list(

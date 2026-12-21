@@ -13,6 +13,9 @@ import { readCalendarConsent } from '../calendar/consent';
 import { hasCalendarAccess } from '../calendar/deviceCalendar';
 import { useRememberCalendar, useRememberedCalendar } from '../calendar/relink';
 import MailSheet from '../mail/MailSheet';
+import MailboxRow from '../mailbox/MailboxRow';
+import MailboxSheet from '../mailbox/MailboxSheet';
+import { closeMailboxSession, mailboxSession } from '../mailbox/session';
 import { closeMailSession, mailSession } from '../mail/session';
 import WhatsAppLogo from '../../assets/svg/WhatsApp.svg';
 import CalendarMark from '../../components/svg/CalendarMark';
@@ -28,6 +31,8 @@ import {
   useWhatsAppRequested, type Where,
 } from './store';
 import { useConnections, useViewer } from './useConnections';
+
+const GMAIL_SHOWN: string[] = ['connected', 'reconnect', 'paused'];
 
 type SheetProps = { userId: string; data: Connections; build: Build; refresh: () => void };
 
@@ -47,6 +52,22 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
   const tellCalendar = useRememberCalendar(userId);
   // WhatsApp's sheet is opened from its row; its open state survives the lock (whatsapp/session.ts).
   const [whatsAppOpen, setWhatsAppOpenState] = useState(() => whatsAppSession(userId).open);
+  // The Confío IA mailbox: opened from its row or from a mail told in the chat («Ver correo»).
+  const [mailboxOpen, setMailboxOpenState] = useState(() => mailboxSession(userId).open);
+  const setMailboxOpen = (value: boolean) => {
+    if (value) {
+      mailboxSession(userId).open = true;
+    } else {
+      // Opened from a mail told in the chat: closing goes back to the chat, not to this list.
+      const fromChat = mailboxSession(userId).fromChat;
+      closeMailboxSession(userId);
+      if (fromChat) {
+        closeConnections();
+        return;
+      }
+    }
+    setMailboxOpenState(value);
+  };
   const setWhatsAppOpen = (value: boolean) => {
     if (value) {
       whatsAppSession(userId).open = true;
@@ -152,7 +173,7 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
 
   // One full-screen modal at a time: a sheet stacked inside this one could leave it deaf to touches after closing
   // (seen on Android). The list hides while a sheet is open and comes back when it closes.
-  const sheetOpen = mailOpen || calendarOpen || whatsAppOpen;
+  const sheetOpen = mailOpen || calendarOpen || whatsAppOpen || mailboxOpen;
   return (
     <>
     <Modal visible={!sheetOpen} animationType="slide" onRequestClose={closeConnections}>
@@ -174,6 +195,10 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
               showsVerticalScrollIndicator
             >
               <WhatsAppRow userId={userId} onOpen={() => setWhatsAppOpen(true)} />
+              <MailboxRow onOpen={() => setMailboxOpen(true)} />
+              {/* Gmail linking is closed (her Confío IA mailbox and forwarding took its place): only someone already
+                  linked sees it, to disconnect. */}
+              {GMAIL_SHOWN.includes(data.gmail) ? (
               <View style={styles.source}>
                 <View style={styles.sourceTitle}>
                   <View style={styles.logoSmall}><GmailLogo size={24} /></View>
@@ -222,6 +247,7 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
                 ) : null}
                 {result('gmail')}
               </View>
+              ) : null}
 
               <View style={styles.source}>
                 <View style={styles.sourceTitle}>
@@ -267,7 +293,6 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
                 {result('calendar')}
               </View>
 
-              <Text style={styles.detail}>El correo de iCloud (iMail) todavía no se puede conectar.</Text>
             </ScrollView>
           </KeyboardAvoidingView>
         </SafeAreaView>
@@ -276,6 +301,7 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
     {mailOpen ? <MailSheet key={userId} userId={userId} onClose={closeMail} /> : null}
     {calendarOpen ? <CalendarConnectSheet key={userId} userId={userId} onClose={() => setCalendarOpen(false)} /> : null}
     {whatsAppOpen ? <WhatsAppSheet userId={userId} onClose={() => setWhatsAppOpen(false)} /> : null}
+    {mailboxOpen ? <MailboxSheet key={userId} userId={userId} onClose={() => setMailboxOpen(false)} /> : null}
     </>
   );
 }
