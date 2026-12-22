@@ -8,11 +8,20 @@ ENV['RCT_NEW_ARCH_ENABLED'] = '0'
 
 platform :ios, '15.1'
 
-# Didit iOS SDK: 'autodetection' = auto-capture without NFC passport reading
-# (no NFC step ever ran in production, and iOS lacks the NFC entitlement).
+# Didit iOS SDK: 'core' = auto-capture without NFC passport reading (no NFC
+# step ever ran in production, and iOS lacks the NFC entitlement). Since native
+# 4.10.0 'autodetection' is deprecated and identical to Core.
 # Set before use_native_modules!, which loads the wrapper's podspec that reads it.
 require 'json'
-$DiditSdkIosVariant = 'autodetection'
+$DiditSdkIosVariant = 'core'
+# Pinned so environment variables can't change what the wrapper links: with
+# DIDIT_SDK_IOS_LOCATION_ENABLED=true it would ask for DiditSDK/Core-Location, and with
+# DIDIT_SDK_IOS_LINKAGE=spm it would add the SPM package, each next to the
+# DiditSDK/Core pod below (two copies of the SDK). Location stays off on iOS,
+# as it was before (Android's Core artifact bundles it; a workflow Location step
+# would therefore behave differently per platform).
+$DiditSdkIosLocationEnabled = false
+$DiditSdkIosLinkage = 'cocoapods'
 didit_sdk_ios_version = JSON.parse(
   File.read(File.join(__dir__, '../node_modules/@didit-protocol/sdk-react-native/package.json'))
 ).dig('diditNativeSdkVersions', 'ios')
@@ -29,8 +38,9 @@ target 'Confio' do
   config = use_native_modules!
 
   # The release the wrapper depends on (its diditNativeSdkVersions.ios), not
-  # `main`, which drifts from it and breaks `pod install`.
-  pod 'DiditSDK/AutoDetection', :podspec => "https://raw.githubusercontent.com/didit-protocol/sdk-ios/#{didit_sdk_ios_version}/DiditSDK.podspec"
+  # `main`, which drifts from it and breaks `pod install`. Same subspec the
+  # wrapper declares for $DiditSdkIosVariant, or two DiditSDK.xcframeworks vendor.
+  pod 'DiditSDK/Core', :podspec => "https://raw.githubusercontent.com/didit-protocol/sdk-ios/#{didit_sdk_ios_version}/DiditSDK.podspec"
   
   use_react_native!(
     :path => config[:reactNativePath],

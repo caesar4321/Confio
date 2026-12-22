@@ -71,13 +71,44 @@ function resolveDiditStartFunction(): (sessionToken: string) => Promise<any> {
   return (sessionToken: string) => startVerification(sessionToken, undefined);
 }
 
-/** `onLaunch` runs only once the token and the native SDK are both there. */
+let androidVerificationInFlight = false;
+
+/**
+ * `onLaunch` marks a launch attempt: it runs once the token is a non-empty
+ * string and the start entry point is there (on iOS the bridge method; on
+ * Android the JS wrapper's export, whose import already looks up the native
+ * module, so one that isn't registered fails first). It doesn't mean Didit's
+ * screen appeared: an expired token, for one, is only rejected by Didit after.
+ *
+ * Android: one verification at a time, refused here before `onLaunch`. While
+ * one is open the wrapper itself opens nothing new: a different token gets
+ * failed/unknown, the same token shares the open verification's result (which
+ * would sync it twice). This lock is taken before `onLaunch` and released once
+ * the wrapper's promise settles, just after the wrapper's own lock ends.
+ *
+ * iOS: no such lock. A refused presentation settles as failed by itself, but
+ * one left attached and stalled settles (as cancelled) only when a new start
+ * replaces it or a JS reload retires its bridge, so blocking new starts could
+ * strand the user until a restart.
+ */
 export async function startDiditVerification(sessionToken: unknown, onLaunch?: () => void): Promise<any> {
   const normalizedSessionToken = normalizeDiditSessionToken(sessionToken);
 
   const startVerification = resolveDiditStartFunction();
-  onLaunch?.();
-  return startVerification(normalizedSessionToken);
+  if (Platform.OS !== 'android') {
+    onLaunch?.();
+    return startVerification(normalizedSessionToken);
+  }
+  if (androidVerificationInFlight) {
+    throw new Error('Ya hay una verificación abierta. Termínala antes de empezar otra.');
+  }
+  androidVerificationInFlight = true;
+  try {
+    onLaunch?.();
+    return await startVerification(normalizedSessionToken);
+  } finally {
+    androidVerificationInFlight = false;
+  }
 }
 
 export function getDiditResultSessionId(result: any, fallbackSessionId?: string | null): string | null {
@@ -100,7 +131,6 @@ const DIDIT_ERROR_MESSAGES: Record<string, string> = {
   sessionExpired: 'La sesión de verificación expiró. Inténtalo de nuevo.',
   networkError: 'Revisa tu conexión a internet e inténtalo de nuevo.',
   cameraAccessDenied: 'Permite el acceso a la cámara en los ajustes de tu teléfono para continuar.',
-  // Android only: the iOS bridge reports it as 'unknown'.
   retryBlocked: 'Alcanzaste el máximo de intentos de verificación. Contacta a soporte para continuar.',
 };
 

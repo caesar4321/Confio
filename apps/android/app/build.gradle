@@ -40,6 +40,8 @@ project.afterEvaluate {
 
 // 4) any other scripts (fonts, etc)
 apply from: file("fonts.gradle")
+// Release guard: only Didit native SDKs recent enough to show the biometric consent screen.
+apply from: file("didit-guard.gradle")
 
 // Proactively clear stale native build artifacts for VisionCamera so CMake regenerates cleanly
 def visionCameraCxxDir = file("$jsRoot/node_modules/react-native-vision-camera/android/.cxx")
@@ -266,9 +268,9 @@ dependencies {
     // Native modules come from autolinking (react-native.config.js governs
     // exclusions). Only the deliberately-manual Didit SDK stays explicit.
     implementation(project(':didit-sdk-react-native')) {
-        // 4.x's full `didit-sdk` adds the WalletConnect/Reown wallet module (OkHttp 4).
-        // Didit loads it only if present; we never use wallet ownership. This trims the
-        // app's runtime only: the library still resolves it (and jitpack) to compile.
+        // The `core` variant (gradle.properties) has no wallet module; the full `didit-sdk`
+        // adds WalletConnect/Reown (OkHttp 4), which Didit loads only if present and we
+        // never use. Kept as a guard in case the variant goes back to `all`.
         exclude group: 'me.didit', module: 'didit-sdk-wallet'
     }
 

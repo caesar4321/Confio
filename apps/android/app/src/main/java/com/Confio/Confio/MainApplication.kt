@@ -16,8 +16,9 @@ import com.facebook.soloader.ExternalSoMapping
 import com.facebook.soloader.SoLoader
 import java.io.File
 
-// Autolinked packages come from the generated PackageList; only packages
-// that CANNOT autolink are imported manually below.
+// Autolinked packages come from the generated PackageList; the ones imported
+// below are added by hand: the app's own, and Didit's (excluded from
+// autolinking on purpose; see react-native.config.js).
 import com.facebook.react.PackageList
 import com.Confio.Confio.MediaPickerPackage
 import com.sdkreactnative.SdkReactNativePackage
@@ -39,7 +40,7 @@ class MainApplication : Application(), ReactApplication {
             add(ConfioAudioRoutePackage())
             add(ConfioCalendarPackage())
             add(ConfioAppLauncherPackage())
-            // Manual: Didit SDK (custom maven repo; excluded from autolinking)
+            // Manual: Didit SDK (excluded from autolinking; see react-native.config.js)
             add(SdkReactNativePackage())
           }
         }

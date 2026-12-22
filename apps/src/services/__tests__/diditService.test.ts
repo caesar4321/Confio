@@ -15,6 +15,18 @@ it('explains known failures in Spanish from both result shapes', () => {
     .toMatch(/expiró/);
   expect(getDiditErrorMessage({type: 'failed', error: {type: 'retryBlocked', message: 'Retry blocked'}}))
     .toMatch(/máximo de intentos/);
+  expect(getDiditErrorMessage({type: 'failed', errorType: 'retryBlocked', errorMessage: 'Retry blocked'}))
+    .toMatch(/máximo de intentos/);
+});
+
+it.each([
+  ['networkError', /conexión a internet/],
+  ['sessionExpired', /expiró/],
+  ['cameraAccessDenied', /cámara/],
+  ['retryBlocked', /máximo de intentos/],
+])('explains %s in Spanish from the iOS and Android shapes', (type, message) => {
+  expect(getDiditErrorMessage({type: 'failed', errorType: type, errorMessage: 'x'})).toMatch(message);
+  expect(getDiditErrorMessage({type: 'failed', error: {type, message: 'x'}})).toMatch(message);
 });
 
 it('never passes the SDK\'s English text through', () => {

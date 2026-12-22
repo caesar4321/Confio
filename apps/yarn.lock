@@ -1107,10 +1107,10 @@
   resolved "https://registry.npmjs.org/@bcoe/v8-coverage/-/v8-coverage-0.2.3.tgz"
   integrity sha512-0hYQ8SB4Db5zvZB4axdMHGwEaQjkZzFjQiN9LVYvIFB2nSUHW9tYpxWriPrWDASIxiaXax83REcLxuSdnGPZtw==
 
-"@didit-protocol/sdk-react-native@4.9.0":
-  version "4.9.0"
-  resolved "https://registry.npmjs.org/@didit-protocol/sdk-react-native/-/sdk-react-native-4.9.0.tgz"
-  integrity sha512-+4wmzC1v7e4ekSOBrHxyBDNLUzNMUoq3O5umFG0J7LUB2ndwQax76OUk56aeMfZ24FbODu5OBy+kTdqQk35NUw==
+"@didit-protocol/sdk-react-native@4.16.2":
+  version "4.16.2"
+  resolved "https://registry.npmjs.org/@didit-protocol/sdk-react-native/-/sdk-react-native-4.16.2.tgz"
+  integrity sha512-xrXunDlN7deKqAa5oy/dswXUF3quOxL4+mtXdHj18pDklJOp9hF3FqqoyfwKUbyMn/YTGVt/KoqRx23XIcaypw==
 
 "@eslint-community/eslint-utils@^4.2.0", "@eslint-community/eslint-utils@^4.4.0":
   version "4.7.0"

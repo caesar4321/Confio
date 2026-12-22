@@ -34,6 +34,9 @@ buildscript {
         classpath("com.facebook.react:react-native-gradle-plugin")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
         // The RN plugin resolves Kotlin to 2.0.21; Compose needs the matching compiler plugin.
+        // Didit's wrapper 4.16.2 documents Kotlin 2.1.10+ (its SDK's POM declares stdlib 2.1.10). A
+        // clean release build on this resolved 2.0.21 passed (2026-12-21); re-run one when
+        // Kotlin, Compose or Didit changes.
         classpath("org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.0.21")
         // Vendored AWS liveness (LocalPackages/amplify-liveness) uses kotlinx.serialization.
         classpath("org.jetbrains.kotlin:kotlin-serialization:2.0.21")

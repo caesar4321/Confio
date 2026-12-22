@@ -1,6 +1,6 @@
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
-import {Text, Linking} from 'react-native';
+import {Text, TouchableOpacity, Linking} from 'react-native';
 import {startDiditVerification} from '../../services/diditService';
 
 let mockBusiness = false;
@@ -30,8 +30,12 @@ jest.mock('@apollo/client', () => ({
 }));
 let mockRouteParams: any;
 const mockSetParams = jest.fn();
+let mockFocused = true;
+const mockNavListeners: Record<string, () => void> = {};
+const mockNavigation = {setParams: mockSetParams, isFocused: () => mockFocused,
+  addListener: (event: string, listener: () => void) => { mockNavListeners[event] = listener; return () => { delete mockNavListeners[event]; }; }};
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({setParams: mockSetParams}), useFocusEffect: () => {}, useRoute: () => ({params: mockRouteParams}),
+  useNavigation: () => mockNavigation, useFocusEffect: () => {}, useRoute: () => ({params: mockRouteParams}),
 }));
 let mockAccountLoading = false;
 jest.mock('../../contexts/AccountContext', () => ({useAccount: () => ({activeAccount: mockAccountLoading ? null : {
@@ -42,16 +46,21 @@ jest.mock('../../apollo/queries', () => ({GET_ME: 'me', GET_MY_KYC_STATUS: 'any'
 jest.mock('../../apollo/mutations', () => ({
   CREATE_DIDIT_VERIFICATION_SESSION: 'create', CREATE_DIDIT_BROWSER_VERIFICATION_SESSION: 'browser', RESUME_DIDIT_VERIFICATION: 'resume', SYNC_DIDIT_VERIFICATION_SESSION: 'sync',
 }));
-jest.mock('../../services/diditService', () => ({getDiditResultSessionId: jest.fn(), startDiditVerification: jest.fn(),
+jest.mock('../../services/diditService', () => ({startDiditVerification: jest.fn(),
+  getDiditResultSessionId: jest.requireActual('../../services/diditService').getDiditResultSessionId,
+  getDiditErrorMessage: jest.requireActual('../../services/diditService').getDiditErrorMessage,
   openDiditSessionUrl: jest.requireActual('../../services/diditService').openDiditSessionUrl}));
 jest.mock('../../services/analyticsService', () => ({AnalyticsService: {logEvent: jest.fn()}}));
+const mockReportEnd = jest.fn();
+const mockReportLaunched = jest.fn();
+jest.mock('../../services/verificationReport', () => ({verificationReport: () => ({launched: mockReportLaunched, end: mockReportEnd})}));
 jest.mock('../../navigation/Header', () => ({Header: () => null}));
 jest.mock('../../components/common/Button', () => ({Button: 'Button'}));
 jest.mock('../../components/common/InlineBanner', () => ({InlineBanner: () => null}));
 
 import VerificationScreen from '../VerificationScreen';
 
-beforeEach(() => { mockActions = null; mockResume.mockReset(); mockRouteParams = undefined; mockSetParams.mockReset(); mockAccountLoading = false; mockBusiness = false; mockDocuments = []; mockBusinessStatus = 'rejected'; mockAnyStatus = null; mockPersonalStatus = 'rejected'; });
+beforeEach(() => { (startDiditVerification as jest.Mock).mockReset(); mockReportEnd.mockReset(); mockReportLaunched.mockReset(); mockFocused = true; mockActions = null; mockResume.mockReset(); mockRouteParams = undefined; mockSetParams.mockReset(); mockAccountLoading = false; mockBusiness = false; mockDocuments = []; mockBusinessStatus = 'rejected'; mockAnyStatus = null; mockPersonalStatus = 'rejected'; });
 
 it.each(['verified', 'pending', 'rejected'])('does not use %s personal KYC for an unverified business', async personalStatus => {
   mockBusiness = true;
@@ -383,6 +392,117 @@ describe('a document a reviewer sent back', () => {
     mockDocuments = [pendingDoc];
     const tree = await render();
     expect(texts(tree)).toContain('Estamos revisando este documento. Te avisaremos apenas termine.');
+    await act(async () => tree.unmount());
+  });
+});
+
+// Both ways into a first verification: the document card, and the button shown
+// when the server doesn't send the documents list.
+describe.each([
+  ['document card', [], (n: renderer.ReactTestInstance) => (n.type as any) === TouchableOpacity
+    && n.findAll(t => t.props.children === 'Documento de identidad o pasaporte').length > 0],
+  ['fallback button', null, (n: renderer.ReactTestInstance) => (n.type as any) === 'Button' && n.props.title === 'Verificar con Didit'],
+] as [string, any, (n: renderer.ReactTestInstance) => boolean][])('from the %s', (_entry, documents, isStart) => {
+  it.each([
+    ['stays', true, false, 1, 'cancelled'],
+    ['leaves', false, false, 0, 'failed'],
+    ['leaves and comes back', true, 'blur', 0, 'failed'],
+    ['is unmounted without a blur', true, 'unmount', 0, 'failed'],
+  ] as const)('opens Didit for a personal session only if the user stays on the screen (%s)', async (_case, focused, leave, launches, ending) => {
+    mockPersonalStatus = null;
+    mockDocuments = documents;
+    // Like the real service: marks the launch, then the user cancels.
+    (startDiditVerification as jest.Mock).mockReset().mockImplementation(async (_token: string, onLaunch?: () => void) => {
+      onLaunch?.();
+      return {type: 'cancelled'};
+    });
+    let createSession!: (value: any) => void;
+    mockCreateSession.mockReset().mockReturnValue(new Promise(resolve => { createSession = resolve; }));
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<VerificationScreen />); });
+    let press!: Promise<void>;
+    const start = tree.root.findAll(isStart);
+    expect(start).toHaveLength(1);
+    await act(async () => { press = start[0].props.onPress(); });
+    // The user leaves (or stays) while the session is being created.
+    if (leave === 'blur') act(() => mockNavListeners.blur());
+    if (leave === 'unmount') act(() => tree.unmount());
+    mockFocused = focused;
+    await act(async () => {
+      createSession({data: {createDiditVerificationSession: {success: true,
+        session: {sessionId: 'kyc-1', sessionToken: 'token-1'}}}});
+      await press;
+    });
+    expect(startDiditVerification).toHaveBeenCalledTimes(launches);
+    // With the session's token (not its id) and the report's launch mark.
+    if (launches) expect(startDiditVerification).toHaveBeenCalledWith('token-1', mockReportLaunched);
+    // A start abandoned before launch still ends its report.
+    expect(mockReportLaunched).toHaveBeenCalledTimes(launches);
+    expect(mockReportEnd).toHaveBeenCalledWith(ending);
+    if (leave !== 'unmount') await act(async () => tree.unmount());
+  });
+});
+
+it('counts unmounts in a layout effect, whose cleanup runs during the unmount commit', () => {
+  // A passive effect's cleanup can run after a pending session resolves; the
+  // test renderer flushes both kinds alike, so the choice is checked at source.
+  const source: string = require('fs').readFileSync(require('path').join(__dirname, '..', 'VerificationScreen.tsx'), 'utf8');
+  expect(source.replace(/\s+/g, ' ')).toContain("React.useLayoutEffect(() => { const unsubscribe = navigation.addListener('blur', () => { blurCountRef.current += 1; }); return () => { unsubscribe(); blurCountRef.current += 1; }; }, [navigation]);");
+});
+
+it('opens Didit on a new press after a start abandoned by leaving and coming back', async () => {
+  mockPersonalStatus = null;
+  mockDocuments = null;
+  (startDiditVerification as jest.Mock).mockResolvedValue({type: 'cancelled'});
+  const session = {data: {createDiditVerificationSession: {success: true, session: {sessionId: 'kyc-1', sessionToken: 'token-1'}}}};
+  let createSession!: (value: any) => void;
+  mockCreateSession.mockReset()
+    .mockReturnValueOnce(new Promise(resolve => { createSession = resolve; }))
+    .mockResolvedValue(session);
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => { tree = renderer.create(<VerificationScreen />); });
+  const press = () => tree.root.findAll(n => (n.type as any) === 'Button' && n.props.title === 'Verificar con Didit')[0].props.onPress();
+  let first!: Promise<void>;
+  await act(async () => { first = press(); });
+  act(() => mockNavListeners.blur());
+  await act(async () => { createSession(session); await first; });
+  expect(startDiditVerification).not.toHaveBeenCalled();
+  // Back on the screen, the user presses again: this start opens Didit.
+  await act(async () => { await press(); });
+  expect(startDiditVerification).toHaveBeenCalledTimes(1);
+  await act(async () => tree.unmount());
+});
+
+describe('a personal verification result', () => {
+  const launch = async (native: any) => {
+    mockPersonalStatus = null;
+    mockDocuments = null;
+    (startDiditVerification as jest.Mock).mockResolvedValue(native);
+    mockCreateSession.mockReset().mockResolvedValue({data: {createDiditVerificationSession: {success: true,
+      session: {sessionId: 'kyc-created', sessionToken: 'token-1'}}}});
+    mockSyncSession.mockReset().mockResolvedValue({data: {syncDiditVerificationSession: {success: true, verificationStatus: 'In Review'}}});
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => { tree = renderer.create(<VerificationScreen />); });
+    const start = tree.root.findAll(n => (n.type as any) === 'Button' && n.props.title === 'Verificar con Didit');
+    await act(async () => { await start[0].props.onPress(); });
+    return tree;
+  };
+
+  it('syncs the session Didit returns when it completes', async () => {
+    const tree = await launch({type: 'completed', sessionId: 'kyc-returned', status: 'Pending'});
+    expect(mockSyncSession).toHaveBeenCalledWith({variables: {sessionId: 'kyc-returned'}});
+    expect(mockReportEnd).toHaveBeenCalledWith('completed');
+    await act(async () => tree.unmount());
+  });
+
+  it('shows Didit\'s Spanish message and syncs nothing when it fails', async () => {
+    const native = {type: 'failed', errorType: 'retryBlocked', errorMessage: 'Retry blocked'};
+    const tree = await launch(native);
+    expect(mockSyncSession).not.toHaveBeenCalled();
+    expect(mockReportEnd).toHaveBeenCalledWith('failed');
+    const expected = jest.requireActual('../../services/diditService').getDiditErrorMessage(native);
+    expect(expected).toBeTruthy();
+    expect(tree.root.findAll(n => n.props.variant === 'error' && n.props.message === expected).length).toBeGreaterThan(0);
     await act(async () => tree.unmount());
   });
 });

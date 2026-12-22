@@ -49,12 +49,7 @@
 # Didit React Native bridge
 -keep class com.sdkreactnative.** { *; }
 
-# Didit enumerates ReactModuleInfo constructors and invokes them with booleans.
-# Preserve their signatures: R8 can otherwise replace a boolean parameter with
-# an int, causing an IllegalArgumentException while creating the React context.
--keepclassmembers class com.facebook.react.module.model.ReactModuleInfo {
-    public <init>(...);
-}
+# ReactModuleInfo's constructors: the Didit wrapper's consumer-rules.pro keeps them.
 
 # Preserve metadata used by reflective/generic parsing in release builds
 -keepattributes Signature

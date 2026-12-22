@@ -1,0 +1,884 @@
+diff --git a/node_modules/@didit-protocol/sdk-react-native/android/src/main/java/com/sdkreactnative/SdkReactNativeModule.kt b/node_modules/@didit-protocol/sdk-react-native/android/src/main/java/com/sdkreactnative/SdkReactNativeModule.kt
+index 949f442..dd22552 100644
+--- a/node_modules/@didit-protocol/sdk-react-native/android/src/main/java/com/sdkreactnative/SdkReactNativeModule.kt
++++ b/node_modules/@didit-protocol/sdk-react-native/android/src/main/java/com/sdkreactnative/SdkReactNativeModule.kt
+@@ -1,6 +1,8 @@
+ package com.sdkreactnative
+ 
+ import android.net.Uri
++import android.os.Handler
++import android.os.Looper
+ import com.facebook.react.bridge.Arguments
+ import com.facebook.react.bridge.LifecycleEventListener
+ import com.facebook.react.bridge.Promise
+@@ -14,6 +16,7 @@ import kotlin.coroutines.resume
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.cancel
+ import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.suspendCancellableCoroutine
+@@ -37,6 +40,75 @@ class SdkReactNativeModule(reactContext: ReactApplicationContext) :
+ 
+     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+ 
++    /** This module's open verification, until it ends (main thread only). */
++    private var activeOutcome: SingleOutcome? = null
++
++    /**
++     * Modules are numbered as created; a reload creates a newer one. The
++     * package marks this module eager, so it is created when its runtime
++     * starts and a newer runtime's module always has the higher number.
++     */
++    private val moduleSerial = newestModuleSerial.incrementAndGet()
++
++    // A reloaded JS runtime gets a new module. Stop this one's work: its
++    // coroutines, and its open verification's host listener, pending cancel
++    // and native session (claiming the outcome runs that cleanup; its promise
++    // belongs to the runtime that is gone).
++    override fun invalidate() {
++        scope.cancel()
++        Handler(Looper.getMainLooper()).post {
++            val outcome = activeOutcome ?: return@post
++            activeOutcome = null
++            outcome.claim()
++            cancelNativeSessionOf(outcome)
++        }
++        super.invalidate()
++    }
++
++    /**
++     * Makes `outcome` the owner of Didit's native session, or settles it as
++     * failed (false) when a newer module exists: a start from a runtime that a
++     * reload is replacing never takes Didit from the newer one.
++     */
++    private fun takeNativeSession(outcome: SingleOutcome): Boolean {
++        if (moduleSerial != newestModuleSerial.get()) {
++            outcome.resolve(
++                mapVerificationResult(
++                    VerificationResult.Failed(
++                        error = VerificationError.Unknown("Another verification started."),
++                        session = null
++                    )
++                )
++            )
++            return false
++        }
++        // A verification still owns Didit (a reloaded runtime's, not yet cleaned
++        // up): settle it as replaced, then end its native session, before this
++        // one starts, so its fetch can't publish into this one (the cancel's
++        // synchronous callback then finds it settled).
++        val previous = currentOutcome
++        if (previous != null && previous !== outcome) {
++            currentOutcome = null
++            (previous as? SingleOutcome)?.resolve(
++                mapVerificationResult(
++                    VerificationResult.Failed(
++                        error = VerificationError.Unknown("Another verification started."),
++                        session = null
++                    )
++                )
++            )
++            DiditSdk.cancelVerification()
++        }
++        activeOutcome = outcome
++        currentOutcome = outcome
++        return true
++    }
++
++    private fun releaseNativeSession(outcome: SingleOutcome) {
++        if (activeOutcome === outcome) activeOutcome = null
++        if (currentOutcome === outcome) currentOutcome = null
++    }
++
+     override fun initialize() {
+         super.initialize()
+         // Auto-initialize the SDK so consumers don't need to modify MainApplication
+@@ -53,9 +125,10 @@ class SdkReactNativeModule(reactContext: ReactApplicationContext) :
+         promise: Promise
+     ) {
+         logDebug("startVerification: started")
+-        val activity = reactApplicationContext.currentActivity
+         val outcome = SingleOutcome(promise)
+         scope.launch {
++            // On the main thread, like every check of who owns the SDK session.
++            if (!takeNativeSession(outcome)) return@launch
+             try {
+                 val configuration = parseConfiguration(config)
+ 
+@@ -65,12 +138,17 @@ class SdkReactNativeModule(reactContext: ReactApplicationContext) :
+                 ) { result ->
+                     logDebug("startVerification: onResult callback fired, type=${result::class.simpleName}")
+                     outcome.resolve(mapVerificationResult(result))
++                    // Didit ended its session itself: let go of it, ending nothing.
++                    Handler(Looper.getMainLooper()).post { releaseNativeSession(outcome) }
+                 }
+ 
+-                awaitReadyAndLaunchUI(outcome, activity)
++                awaitReadyAndLaunchUI(outcome)
+             } catch (e: Exception) {
+                 logDebugError("startVerification: exception", e)
+-                if (outcome.claim()) rejectWithError(promise, e)
++                if (outcome.claim()) {
++                    rejectWithError(promise, e)
++                    cancelNativeSessionOf(outcome)
++                }
+             }
+         }
+     }
+@@ -87,9 +165,10 @@ class SdkReactNativeModule(reactContext: ReactApplicationContext) :
+         promise: Promise
+     ) {
+         logDebug("startVerificationWithWorkflow: started")
+-        val activity = reactApplicationContext.currentActivity
+         val outcome = SingleOutcome(promise)
+         scope.launch {
++            // On the main thread, like every check of who owns the SDK session.
++            if (!takeNativeSession(outcome)) return@launch
+             try {
+                 val configuration = parseConfiguration(config)
+ 
+@@ -100,12 +179,17 @@ class SdkReactNativeModule(reactContext: ReactApplicationContext) :
+                 ) { result ->
+                     logDebug("startVerificationWithWorkflow: onResult callback fired, type=${result::class.simpleName}")
+                     outcome.resolve(mapVerificationResult(result))
++                    // Didit ended its session itself: let go of it, ending nothing.
++                    Handler(Looper.getMainLooper()).post { releaseNativeSession(outcome) }
+                 }
+ 
+-                awaitReadyAndLaunchUI(outcome, activity)
++                awaitReadyAndLaunchUI(outcome)
+             } catch (e: Exception) {
+                 logDebugError("startVerificationWithWorkflow: exception", e)
+-                if (outcome.claim()) rejectWithError(promise, e)
++                if (outcome.claim()) {
++                    rejectWithError(promise, e)
++                    cancelNativeSessionOf(outcome)
++                }
+             }
+         }
+     }
+@@ -115,21 +199,12 @@ class SdkReactNativeModule(reactContext: ReactApplicationContext) :
+     /**
+      * Waits for the SDK state to become Ready, then launches the verification UI.
+      * If the state becomes Error, resolves the promise with a failure result.
+-     * Includes a timeout to prevent the promise from hanging indefinitely.
++     * Readiness has a timeout; the wait for a resumed host after it has none
++     * (a destroyed host is waited for until it is recreated).
+      */
+-    private suspend fun awaitReadyAndLaunchUI(outcome: SingleOutcome, activity: android.app.Activity?) {
+-        if (activity == null) {
+-            logDebugError("awaitReadyAndLaunchUI: no active Activity at call time")
+-            val errorResult = mapVerificationResult(
+-                VerificationResult.Failed(
+-                    error = VerificationError.Unknown("No active Activity available to present verification UI."),
+-                    session = null
+-                )
+-            )
+-            outcome.resolve(errorResult)
+-            return
+-        }
+-
++    private suspend fun awaitReadyAndLaunchUI(outcome: SingleOutcome) {
++        // No Activity at call time (one being recreated) is not a failure yet:
++        // the launch below waits for a resumed host, and checks it has one.
+         val TIMEOUT_MS = 30_000L
+ 
+         val stateReached = withTimeoutOrNull(TIMEOUT_MS) {
+@@ -140,59 +215,135 @@ class SdkReactNativeModule(reactContext: ReactApplicationContext) :
+         }
+ 
+         if (stateReached is DiditSdkState.Ready) {
+-            awaitHostResumed()
+-            val host = reactApplicationContext.currentActivity ?: activity
++            // The coroutine continues a dispatch after the resume it waited for;
++            // the host may have paused again by then. Launch only on a host
++            // resumed now: from a paused one Android may drop the launch, and
++            // then nothing would settle the verification.
++            do {
++                awaitHostResumed()
++            } while (reactApplicationContext.lifecycleState != LifecycleState.RESUMED)
++            // A newer start (another runtime's) took the SDK while this one waited:
++            // its session is not this verification's to show, nor to end.
++            if (currentOutcome !== outcome) {
++                logDebugError("awaitReadyAndLaunchUI: a newer verification owns the SDK")
++                outcome.resolve(
++                    mapVerificationResult(
++                        VerificationResult.Failed(
++                            error = VerificationError.Unknown("Another verification started."),
++                            session = null
++                        )
++                    )
++                )
++                releaseNativeSession(outcome)
++                return
++            }
++            // A reload created a newer module while this one waited: its runtime
++            // is being replaced, so end this session instead of showing it. (One
++            // created just after this check is a reload with the screen already
++            // open: `invalidate` ends that session.)
++            if (moduleSerial != newestModuleSerial.get()) {
++                endNativeSession(outcome, "Another verification started.")
++                return
++            }
++            // The Activity current now, never one captured before the waits.
++            val host = reactApplicationContext.currentActivity
++            if (host == null || host.isFinishing || host.isDestroyed) {
++                logDebugError("awaitReadyAndLaunchUI: no Activity to present verification UI")
++                endNativeSession(outcome, "No active Activity available to present verification UI.")
++                return
++            }
++            // Watch the host before launching, so the pause the launch causes is seen.
++            cancelWhenHostReturnsFirst(outcome)
+             logDebug("awaitReadyAndLaunchUI: launching verification UI")
+             DiditSdk.launchVerificationUI(host)
+-            cancelWhenHostReturnsFirst(outcome)
+             return
+         }
+ 
+         if (stateReached is DiditSdkState.Error) {
+             logDebugError("awaitReadyAndLaunchUI: SDK entered Error state")
+-            val errorResult = mapVerificationResult(
+-                VerificationResult.Failed(
+-                    error = VerificationError.Unknown(stateReached.message ?: "SDK entered error state."),
+-                    session = null
+-                )
+-            )
+-            outcome.resolve(errorResult)
++            endNativeSession(outcome, stateReached.message ?: "SDK entered error state.")
+             return
+         }
+ 
+         if (stateReached == null) {
+             logDebugError("awaitReadyAndLaunchUI: timed out waiting for SDK state after ${TIMEOUT_MS}ms")
+-            val errorResult = mapVerificationResult(
+-                VerificationResult.Failed(
+-                    error = VerificationError.Unknown("Timed out waiting for verification SDK to become ready."),
+-                    session = null
+-                )
+-            )
+-            outcome.resolve(errorResult)
++            endNativeSession(outcome, "Timed out waiting for verification SDK to become ready.")
+         }
+     }
+ 
++    /**
++     * Fails the verification in JS, then ends Didit's native session: its
++     * cancelVerification() stops a session fetch still running and clears the
++     * SDK's shared session state, so a late response can't surface in the next
++     * verification. Its own result callback then finds this outcome settled.
++     */
++    private fun endNativeSession(outcome: SingleOutcome, message: String) {
++        outcome.resolve(
++            mapVerificationResult(
++                VerificationResult.Failed(error = VerificationError.Unknown(message), session = null)
++            )
++        )
++        cancelNativeSessionOf(outcome)
++    }
++
++    /**
++     * Ends Didit's process-wide native session, only if it still belongs to
++     * this verification: a newer one (this runtime's, or a reloaded runtime's)
++     * owns the SDK from its start on and is left alone. Ownership is taken and
++     * checked on the main thread only, so this check and a newer start's
++     * takeover can't interleave.
++     */
++    private fun cancelNativeSessionOf(outcome: SingleOutcome) {
++        if (activeOutcome === outcome) activeOutcome = null
++        if (currentOutcome !== outcome) return
++        currentOutcome = null
++        DiditSdk.cancelVerification()
++    }
++
+     private fun cancelWhenHostReturnsFirst(outcome: SingleOutcome) {
++        val handler = Handler(Looper.getMainLooper())
++        // Didit's result callback can land just after the host resumes; give it
++        // a moment to win (the outcome settles once) before calling it a cancel,
++        // or a finished verification reads as one. One later than that still
++        // reads as cancelled here; the session's real decision reaches the
++        // integrator's server through Didit's webhook either way.
++        // Ends Didit's native session too (clearing its shared state); its result
++        // callback settles the outcome as cancelled, with the fallback below if not.
++        val cancel = Runnable {
++            cancelNativeSessionOf(outcome)
++            outcome.resolve(mapVerificationResult(VerificationResult.Cancelled(session = null)))
++        }
+         val listener = object : LifecycleEventListener {
+             private var hostLeft = false
+ 
+             override fun onHostPause() {
++                // Left again (a transition, or Didit back on top): not a cancel yet.
++                handler.removeCallbacks(cancel)
+                 hostLeft = true
+             }
+ 
+             override fun onHostResume() {
+                 if (!hostLeft || reactApplicationContext.lifecycleState != LifecycleState.RESUMED) return
+-                reactApplicationContext.removeLifecycleEventListener(this)
+-                logDebug("cancelWhenHostReturnsFirst: host resumed without a result, resolving cancelled")
+-                outcome.resolve(mapVerificationResult(VerificationResult.Cancelled(session = null)))
++                logDebug("cancelWhenHostReturnsFirst: host resumed without a result, cancelling in ${RESULT_GRACE_MS}ms")
++                handler.removeCallbacks(cancel)
++                handler.postDelayed(cancel, RESULT_GRACE_MS)
+             }
+ 
+             override fun onHostDestroy() {
+-                reactApplicationContext.removeLifecycleEventListener(this)
++                // The JS runtime outlives its host Activity, and Didit can still
++                // deliver a result. Keep listening, so the recreated host's resume
++                // settles the verification (cancelled) if no result came; removing
++                // the listener here left the promise, and every later start, stuck.
++                handler.removeCallbacks(cancel)
++                hostLeft = true
+             }
+         }
+-        outcome.onSettled { reactApplicationContext.removeLifecycleEventListener(listener) }
++        // Added before onSettled, so an outcome already settled removes it at once.
+         reactApplicationContext.addLifecycleEventListener(listener)
++        outcome.onSettled {
++            handler.removeCallbacks(cancel)
++            reactApplicationContext.removeLifecycleEventListener(listener)
++        }
+     }
+ 
+     private class SingleOutcome(private val promise: Promise) {
+@@ -227,13 +378,16 @@ class SdkReactNativeModule(reactContext: ReactApplicationContext) :
+ 
+                 override fun onHostPause() = Unit
+ 
+-                override fun onHostDestroy() {
+-                    reactApplicationContext.removeLifecycleEventListener(this)
+-                    continuation.cancel()
+-                }
++                // A destroyed Activity is usually recreated (rotation, "don't keep
++                // activities") in the same process and JS runtime: keep waiting
++                // for its resume instead of failing a verification ready to show.
++                // If the process dies, this coroutine and its promise go with it.
++                override fun onHostDestroy() = Unit
+             }
+-            continuation.invokeOnCancellation { reactApplicationContext.removeLifecycleEventListener(listener) }
++            // Registered first: a cancellation already pending runs its handler at
++            // once, which then finds the listener there to remove.
+             reactApplicationContext.addLifecycleEventListener(listener)
++            continuation.invokeOnCancellation { reactApplicationContext.removeLifecycleEventListener(listener) }
+         }
+     }
+ 
+@@ -534,6 +688,12 @@ class SdkReactNativeModule(reactContext: ReactApplicationContext) :
+     }
+ 
+     companion object {
++        /** The verification that owns Didit's native session (process-wide, like the SDK; main thread only). */
++        private var currentOutcome: Any? = null
++        /** The serial of the newest module created (see `moduleSerial`). */
++        private val newestModuleSerial = java.util.concurrent.atomic.AtomicInteger(0)
++        /** How long a resumed host waits for Didit's result before calling it a cancel. */
++        private const val RESULT_GRACE_MS = 2_000L
+         const val NAME = NativeSdkReactNativeSpec.NAME
+         private const val TAG = "DiditSdkRN"
+ 
+diff --git a/node_modules/@didit-protocol/sdk-react-native/android/src/main/java/com/sdkreactnative/SdkReactNativePackage.kt b/node_modules/@didit-protocol/sdk-react-native/android/src/main/java/com/sdkreactnative/SdkReactNativePackage.kt
+index 4cf2bff..c9f82b3 100644
+--- a/node_modules/@didit-protocol/sdk-react-native/android/src/main/java/com/sdkreactnative/SdkReactNativePackage.kt
++++ b/node_modules/@didit-protocol/sdk-react-native/android/src/main/java/com/sdkreactnative/SdkReactNativePackage.kt
+@@ -27,7 +27,9 @@ class SdkReactNativePackage : BaseReactPackage() {
+         SdkReactNativeModule.NAME,
+         SdkReactNativeModule.NAME,
+         false, // canOverrideExistingModule
+-        false, // needsEagerInit
++        // Eager: created when its runtime starts, so module creation order is
++        // runtime order (SdkReactNativeModule.moduleSerial relies on it).
++        true,  // needsEagerInit
+         false, // isCxxModule
+         true   // isTurboModule
+       )
+diff --git a/node_modules/@didit-protocol/sdk-react-native/ios/DiditSdkBridge.swift b/node_modules/@didit-protocol/sdk-react-native/ios/DiditSdkBridge.swift
+index 6abf050..379b64a 100644
+--- a/node_modules/@didit-protocol/sdk-react-native/ios/DiditSdkBridge.swift
++++ b/node_modules/@didit-protocol/sdk-react-native/ios/DiditSdkBridge.swift
+@@ -12,6 +12,49 @@ public class DiditSdkBridge: NSObject, @unchecked Sendable {
+     private var hostingController: UIViewController?
+     private var presentationGeneration = 0
+     private var hasDeliveredResult = false
++    /// The open presentation's completion, until its result is claimed.
++    private var pendingCompletion: (@Sendable (NSDictionary) -> Void)?
++    /// The host being dismissed, and what waits for that dismissal: one logical
++    /// dismissal at a time, and no presentation while one is in flight. (A
++    /// timed-out request is reissued while UIKit may still be running the
++    /// first; the token keeps a late completion from finishing the wrong one.)
++    private var dismissingHost: UIViewController?
++    private var afterDismissal: [() -> Void] = []
++    /// Identifies the current dismissal request, so its completion and its
++    /// timeout finish it once, and a late one never finishes a newer request.
++    private var dismissalToken = 0
++    private var dismissalAttempts = 0
++    /// A host that stayed attached after every dismissal attempt. Kept, never
++    /// dropped while on screen, and its dismissal retried on its own
++    /// (`retryLeftoverDismissal`) and by the next start; until one succeeds it
++    /// can still block touches.
++    private var leftoverHost: UIViewController?
++    /// UIKit may never call a dismissal's completion (one requested mid-transition).
++    /// After this long the host is checked: gone, the dismissal is done; still
++    /// attached, it is requested again, `maxDismissalAttempts` requests in all.
++    /// A host still attached after the last one becomes `leftoverHost`.
++    private static let dismissalTimeout: TimeInterval = 2
++    private static let maxDismissalAttempts = 3
++    /// Every host a bridge in this process presented, mapped to the bridge that
++    /// owns it now (both weak: UIKit keeps an attached host alive). A JS reload
++    /// creates a new bridge, possibly before the old one is invalidated; this
++    /// lets it see, and take over, a host the old one left. Main thread only.
++    private static let hostOwners = NSMapTable<UIViewController, DiditSdkBridge>.weakToWeakObjects()
++    private static var isDismissingAbandoned = false
++    /// Set when the module is invalidated or a newer bridge takes over one of
++    /// its hosts: from then on this bridge presents and dismisses nothing; the
++    /// static loop dismisses the hosts it owns.
++    private var isRetired = false
++    /// Bridges are numbered as created (a reload creates a newer one); only the
++    /// newest presents, so an older runtime never takes Didit from a newer one.
++    private static var newestSerial = 0
++    private let serial: Int
++
++    public override init() {
++        Self.newestSerial += 1
++        serial = Self.newestSerial
++        super.init()
++    }
+ 
+     // MARK: - Start Verification with Token
+ 
+@@ -82,16 +125,131 @@ public class DiditSdkBridge: NSObject, @unchecked Sendable {
+         completion: @escaping @Sendable (NSDictionary) -> Void,
+         startAction: @escaping @Sendable () -> Void
+     ) {
+-        removeStaleHostIfPresent()
++        settleReplacedPresentation()
++        retireIfSuperseded()
++        guard !isRetired else {
++            completion([
++                "type": "failed",
++                "errorType": "unknown",
++                "errorMessage": "Another verification started."
++            ])
++            return
++        }
+         let generation = beginPresentation()
++        pendingCompletion = completion
++
++        // Present only after the dismissal in flight is over (presenting over a
++        // host still being dismissed fails), and only if no newer start took
++        // over meanwhile: that one settles this completion as cancelled. A
++        // dismissal is over when UIKit's completion or a timeout finds the host
++        // gone, or its attempts ran out (see `dismissalTimeout`).
++        let stale = hostingController ?? leftoverHost ?? takeOverAttachedHost()
++        hostingController = nil
++        leftoverHost = nil
++        let present: () -> Void = { [weak self] in
++            guard let self = self, self.isStillCurrent(generation) else { return }
++            self.presentHost(generation: generation, completion: completion, startAction: startAction)
++        }
++        if let stale = stale {
++            dismissHost(stale, then: present)
++        } else if dismissingHost != nil {
++            afterDismissal.append(present)
++        } else {
++            present()
++        }
++    }
++
++    /// Dismisses `host`, then runs `continuation`. A request for the host
++    /// already being dismissed joins that dismissal; one for another host waits
++    /// for it to be over first.
++    private func dismissHost(_ host: UIViewController, then continuation: @escaping () -> Void) {
++        if let current = dismissingHost {
++            if current === host {
++                afterDismissal.append(continuation)
++            } else {
++                afterDismissal.append { [weak self] in self?.dismissHost(host, then: continuation) }
++            }
++            return
++        }
++        dismissingHost = host
++        afterDismissal.append(continuation)
++        dismissalAttempts = 0
++        requestDismissal(host)
++    }
++
++    private func requestDismissal(_ host: UIViewController) {
++        dismissalToken += 1
++        let token = dismissalToken
++        // Once retired, or for a host another bridge took over, this bridge
++        // issues no dismissal and stops waiting on the host: the next completion
++        // already issued, or this request's timeout, runs its continuations,
++        // even with the host still attached (the new owner dismisses it).
++        // Only requests actually sent count against `maxDismissalAttempts`.
++        if mayDismiss(host),
++           Self.dismissFromPresenter(host, completion: { [weak self] in self?.finishDismissal(token, confirmed: true) }) {
++            dismissalAttempts += 1
++        }
++        DispatchQueue.main.asyncAfter(deadline: .now() + Self.dismissalTimeout) { [weak self] in
++            self?.finishDismissal(token, confirmed: false)
++        }
++    }
++
++    private func finishDismissal(_ token: Int, confirmed: Bool) {
++        guard let host = dismissingHost, dismissalToken == token else { return }
++        if host.presentingViewController != nil && mayDismiss(host) {
++            // UIKit confirmed a dismissal yet the host is still attached: the
++            // pending timeout of this request retries it.
++            if confirmed { return }
++            if dismissalAttempts < Self.maxDismissalAttempts {
++                requestDismissal(host)
++                return
++            }
++            leftoverHost = host
++            DispatchQueue.main.asyncAfter(deadline: .now() + Self.dismissalTimeout) { [weak self] in
++                self?.retryLeftoverDismissal(host)
++            }
++        }
++        let waiting = afterDismissal
++        afterDismissal = []
++        dismissingHost = nil
++        waiting.forEach { $0() }
++    }
++
++    /// Tries again to dismiss a host left attached, until it goes, unless a
++    /// start took it over meanwhile (it then dismisses it itself).
++    private func retryLeftoverDismissal(_ host: UIViewController) {
++        guard leftoverHost === host, dismissingHost == nil else { return }
++        guard host.presentingViewController != nil, mayDismiss(host) else {
++            leftoverHost = nil
++            return
++        }
++        leftoverHost = nil
++        dismissHost(host) {}
++    }
++
++    private func presentHost(
++        generation: Int,
++        completion: @escaping @Sendable (NSDictionary) -> Void,
++        startAction: @escaping @Sendable () -> Void
++    ) {
++        // A host is still on screen (one that would not dismiss, or another
++        // bridge's): presenting over it would leave it unowned underneath. Fail;
++        // the next start takes it over and retries its dismissal.
++        if leftoverHost != nil || !Self.attachedHosts().isEmpty {
++            failPresentation(
++                generation: generation,
++                message: "The previous verification screen is still open.",
++                completion: completion
++            )
++            return
++        }
+ 
+         guard let rootVC = Self.findRootViewController() else {
+-            let error: NSDictionary = [
+-                "type": "failed",
+-                "errorType": "unknown",
+-                "errorMessage": "Unable to find root view controller to present verification UI."
+-            ]
+-            completion(error)
++            failPresentation(
++                generation: generation,
++                message: "Unable to find root view controller to present verification UI.",
++                completion: completion
++            )
+             return
+         }
+ 
+@@ -105,14 +263,141 @@ public class DiditSdkBridge: NSObject, @unchecked Sendable {
+         hostingVC.modalPresentationStyle = .overFullScreen
+         hostingVC.view.backgroundColor = .clear
+         self.hostingController = hostingVC
++        Self.hostOwners.setObject(self, forKey: hostingVC)
++
++        // Start the SDK flow only for the presentation still current, on a host
++        // no newer bridge has taken over.
++        rootVC.present(hostingVC, animated: false) { [weak self] in
++            guard let self = self, self.isStillCurrent(generation), self.ownsHost(hostingVC) else { return }
++            startAction()
++        }
+ 
+-        presentHostThenStartFlow(hostingVC, from: rootVC, startFlow: startAction)
++        // UIKit refuses a presentation (the presenter is busy) without calling the
++        // completion above; settle the promise instead of leaving it pending.
++        if hostingVC.presentingViewController == nil {
++            if hostingController === hostingVC { hostingController = nil }
++            failPresentation(
++                generation: generation,
++                message: "The verification screen could not be presented.",
++                completion: completion
++            )
++        }
+     }
+ 
+-    private func removeStaleHostIfPresent() {
+-        guard let stale = hostingController else { return }
+-        Self.dismissFromPresenter(stale)
+-        hostingController = nil
++    private func failPresentation(
++        generation: Int,
++        message: String,
++        completion: @escaping @Sendable (NSDictionary) -> Void
++    ) {
++        guard claimResultDelivery(for: generation) else { return }
++        let error: NSDictionary = [
++            "type": "failed",
++            "errorType": "unknown",
++            "errorMessage": message
++        ]
++        completion(error)
++    }
++
++    /// The module is going away (a JS runtime reload): end this bridge's
++    /// presentation. Its pending resolver is called as cancelled, and a claimed
++    /// result whose 0.3 s delay is still running when this block executes still
++    /// reaches its resolver (React Native may discard either once the runtime
++    /// is gone); one already queued behind a dismissal is dropped, and SDK callbacks for the old presentation become
++    /// no-ops. Every host it still owns, referenced or only queued, is
++    /// abandoned: dismissed by the static loop until it detaches, unless a
++    /// newer bridge takes it over first.
++    public func invalidate() {
++        DispatchQueue.main.async {
++            self.retire()
++            self.afterDismissal = []
++            self.hostingController = nil
++            self.leftoverHost = nil
++            self.dismissingHost = nil
++        }
++    }
++
++    private static func attachedHosts() -> [UIViewController] {
++        (hostOwners.keyEnumerator().allObjects as? [UIViewController] ?? [])
++            .filter { $0.presentingViewController != nil }
++    }
++
++    private func ownsHost(_ host: UIViewController) -> Bool {
++        Self.hostOwners.object(forKey: host) === self
++    }
++
++    /// A newer bridge exists (a reload): this one is done, now or at its next
++    /// start or deferred step.
++    private func retireIfSuperseded() {
++        if serial != Self.newestSerial && !isRetired { retire() }
++    }
++
++    /// Whether the presentation of `generation` may still go ahead: not
++    /// replaced, and its bridge neither retired nor superseded.
++    private func isStillCurrent(_ generation: Int) -> Bool {
++        retireIfSuperseded()
++        return !isRetired && presentationGeneration == generation
++    }
++
++    private func mayDismiss(_ host: UIViewController) -> Bool {
++        !isRetired && ownsHost(host)
++    }
++
++    /// Takes over a host still on screen that another bridge owns (one a reload
++    /// is replacing, before or after its invalidation), to dismiss it before
++    /// presenting. The old owner (a runtime being replaced) is retired.
++    private func takeOverAttachedHost() -> UIViewController? {
++        guard let host = Self.attachedHosts().first(where: { !ownsHost($0) }) else { return nil }
++        let previousOwner = Self.hostOwners.object(forKey: host)
++        Self.hostOwners.setObject(self, forKey: host)
++        previousOwner?.retire()
++        return host
++    }
++
++    /// Ends this bridge's presentations for good. The current or queued one
++    /// ends as a replaced one would: an unclaimed promise settles as cancelled,
++    /// a claimed result is still delivered (`tearDownThenResolve` finds a newer
++    /// generation, or its dismissal ends by timeout) unless `invalidate` then
++    /// drops the results queued behind a dismissal, and a pending SDK start,
++    /// a queued presentation and late SDK callbacks become no-ops. New starts
++    /// fail; the hosts it owns are left to the static loop.
++    private func retire() {
++        isRetired = true
++        settleReplacedPresentation()
++        presentationGeneration += 1
++        Self.dismissAbandonedHosts()
++    }
++
++    /// Dismisses every attached host no live bridge owns, again every
++    /// `dismissalTimeout`, until none is left. One loop at a time.
++    private static func dismissAbandonedHosts() {
++        guard !isDismissingAbandoned else { return }
++        isDismissingAbandoned = true
++        abandonedDismissalPass()
++    }
++
++    private static func abandonedDismissalPass() {
++        let abandoned = attachedHosts().filter { host in
++            guard let owner = hostOwners.object(forKey: host) else { return true }
++            return owner.isRetired
++        }
++        guard !abandoned.isEmpty else {
++            isDismissingAbandoned = false
++            return
++        }
++        abandoned.forEach { dismissFromPresenter($0) }
++        DispatchQueue.main.asyncAfter(deadline: .now() + dismissalTimeout) { abandonedDismissalPass() }
++    }
++
++    /// A new start replaces the open presentation. Its result, if not claimed
++    /// yet, would be dropped (wrong generation) and its JS promise never
++    /// settled, so settle it as cancelled here. A claimed result is still
++    /// delivered by `tearDownThenResolve`, so it is left alone.
++    private func settleReplacedPresentation() {
++        let replaced = pendingCompletion
++        pendingCompletion = nil
++        guard !hasDeliveredResult, let replaced = replaced else { return }
++        hasDeliveredResult = true
++        replaced(["type": "cancelled"])
+     }
+ 
+     func beginPresentation() -> Int {
+@@ -121,7 +406,14 @@ public class DiditSdkBridge: NSObject, @unchecked Sendable {
+         return presentationGeneration
+     }
+ 
+-    /// Sends the native result of one presentation to JS, once, after its host is dismissed.
++    /// Sends the native result of one presentation to JS, once, no sooner than
++    /// 0.3 s after it arrives: then, if a newer start has taken over, right away;
++    /// otherwise once its host's dismissal is over (UIKit's completion or a
++    /// timeout found the host detached, or its retries ran out; a completion
++    /// with the host still attached leaves it to that request's timeout). If
++    /// another bridge takes the host over meanwhile, the next completion or
++    /// timeout delivers it even with the host still attached. `invalidate`
++    /// drops a result still queued behind a dismissal: its runtime is gone.
+     func deliverResult(
+         _ result: VerificationResult,
+         generation: Int,
+@@ -138,6 +430,7 @@ public class DiditSdkBridge: NSObject, @unchecked Sendable {
+     private func claimResultDelivery(for generation: Int) -> Bool {
+         guard !hasDeliveredResult, presentationGeneration == generation else { return false }
+         hasDeliveredResult = true
++        pendingCompletion = nil
+         return true
+     }
+ 
+@@ -152,21 +445,14 @@ public class DiditSdkBridge: NSObject, @unchecked Sendable {
+                 completion(result)
+                 return
+             }
+-            Self.dismissFromPresenter(host) {
+-                self.hostingController = nil
++            self.dismissHost(host) {
++                // Clears only this host's reference (defensive: one still set is this host).
++                if self.hostingController === host { self.hostingController = nil }
+                 completion(result)
+             }
+         }
+     }
+ 
+-    private func presentHostThenStartFlow(
+-        _ host: UIViewController,
+-        from presenter: UIViewController,
+-        startFlow: @escaping @Sendable () -> Void
+-    ) {
+-        presenter.present(host, animated: false, completion: startFlow)
+-    }
+-
+     // MARK: - View Controller Helpers
+ 
+     private static func findRootViewController() -> UIViewController? {
+@@ -189,8 +475,30 @@ public class DiditSdkBridge: NSObject, @unchecked Sendable {
+         return controller
+     }
+ 
+-    private static func dismissFromPresenter(_ controller: UIViewController, completion: (() -> Void)? = nil) {
++    /// When each host's last dismissal was sent (system uptime, which a clock
++    /// change can't move), by any bridge or the abandoned-host loop (weak
++    /// keys; main thread only).
++    private static let lastDismissalRequest = NSMapTable<UIViewController, NSNumber>.weakToStrongObjects()
++    /// A request for a host already asked to dismiss within this window is not
++    /// sent (its completion never runs; every caller's timeout or next pass
++    /// rechecks the host), so a retired bridge, the abandoned-host loop and a
++    /// new bridge don't stack requests. Past the window, a request UIKit has
++    /// not completed is presumed dropped (one asked mid-transition) and is sent
++    /// again, on purpose, even if UIKit is in fact still running it.
++    private static let dismissalRequestWindow: TimeInterval = 1.5
++
++    /// Sends a dismissal of `controller` unless one was sent within
++    /// `dismissalRequestWindow`; returns whether it was sent.
++    @discardableResult
++    private static func dismissFromPresenter(_ controller: UIViewController, completion: (() -> Void)? = nil) -> Bool {
++        let now = ProcessInfo.processInfo.systemUptime
++        if let last = lastDismissalRequest.object(forKey: controller)?.doubleValue,
++           now - last < dismissalRequestWindow {
++            return false
++        }
++        lastDismissalRequest.setObject(NSNumber(value: now), forKey: controller)
+         (controller.presentingViewController ?? controller).dismiss(animated: false, completion: completion)
++        return true
+     }
+ 
+     // MARK: - Configuration Parsing
+diff --git a/node_modules/@didit-protocol/sdk-react-native/ios/SdkReactNative.h b/node_modules/@didit-protocol/sdk-react-native/ios/SdkReactNative.h
+index b5d106a..0ca55b9 100644
+--- a/node_modules/@didit-protocol/sdk-react-native/ios/SdkReactNative.h
++++ b/node_modules/@didit-protocol/sdk-react-native/ios/SdkReactNative.h
+@@ -1,5 +1,7 @@
++#import <React/RCTBridgeModule.h>
++#import <React/RCTInvalidating.h>
+ #import <SdkReactNativeSpec/SdkReactNativeSpec.h>
+ 
+-@interface SdkReactNative : NativeSdkReactNativeSpecBase <NativeSdkReactNativeSpec>
++@interface SdkReactNative : NativeSdkReactNativeSpecBase <NativeSdkReactNativeSpec, RCTBridgeModule, RCTInvalidating>
+ 
+ @end
+diff --git a/node_modules/@didit-protocol/sdk-react-native/ios/SdkReactNative.mm b/node_modules/@didit-protocol/sdk-react-native/ios/SdkReactNative.mm
+index bf4c41a..b351d02 100644
+--- a/node_modules/@didit-protocol/sdk-react-native/ios/SdkReactNative.mm
++++ b/node_modules/@didit-protocol/sdk-react-native/ios/SdkReactNative.mm
+@@ -15,6 +15,8 @@ @implementation SdkReactNative {
+     DiditSdkBridge *_bridge;
+ }
+ 
++RCT_EXPORT_MODULE(SdkReactNative);
++
+ - (instancetype)init {
+     if (self = [super init]) {
+         _bridge = [[DiditSdkBridge alloc] init];
+@@ -22,6 +24,17 @@ - (instancetype)init {
+     return self;
+ }
+ 
+++ (BOOL)requiresMainQueueSetup
++{
++    return YES;
++}
++
++// A JS runtime reload replaces this module; don't leave its screen behind.
++- (void)invalidate
++{
++    [_bridge invalidate];
++}
++
+ // MARK: - Codegen Struct → NSDictionary Helpers
+ 
+ - (NSDictionary *)configDictFrom:(JS::NativeSdkReactNative::VerificationConfig &)config
+@@ -285,9 +298,20 @@ - (void)handleBankLinkReturn:(NSString *)url
+     return std::make_shared<facebook::react::NativeSdkReactNativeSpecJSI>(params);
+ }
+ 
+-+ (NSString *)moduleName
++// Old-architecture (bridge) entry point: the app runs with
++// RCT_NEW_ARCH_ENABLED=0, where the TurboModule spec methods above are not
++// reachable from NativeModules. Only startVerification(token, null) is used.
++RCT_REMAP_METHOD(startVerification,
++                 startVerificationLegacy:(NSString *)token
++                 config:(NSDictionary * _Nullable)config
++                 resolver:(RCTPromiseResolveBlock)resolve
++                 rejecter:(RCTPromiseRejectBlock)reject)
+ {
+-    return @"SdkReactNative";
++    [_bridge startVerificationWithToken:token
++                                 config:config
++                             completion:^(NSDictionary *result) {
++        resolve(result);
++    }];
+ }
+ 
+ @end

@@ -367,7 +367,19 @@ const VerificationScreen = () => {
   // Business verification resumes its pending hosted session; personal
   // verification starts a new native session.
   const guideAnchor = useGuideAnchor('verify_start');
+  // Counts blurs and unmounts, so a start can tell the user left meanwhile,
+  // even if they came back (or the screen was torn down without a blur). A
+  // layout effect: its cleanup runs during the unmount commit itself, not later.
+  const blurCountRef = React.useRef(0);
+  React.useLayoutEffect(() => {
+    const unsubscribe = navigation.addListener('blur', () => { blurCountRef.current += 1; });
+    return () => {
+      unsubscribe();
+      blurCountRef.current += 1;
+    };
+  }, [navigation]);
   const handleStartDidit = React.useCallback(async () => {
+    const blursAtStart = blurCountRef.current;
     setIsLaunchingDidit(true);
     awaitingBrowserRef.current = false;
     // Personal checks only: a business continues on Didit's page, not in the SDK.
@@ -383,6 +395,12 @@ const VerificationScreen = () => {
         await openDiditSessionUrl(result.session.sessionUrl, 'No se recibió un enlace seguro para verificar tu negocio.');
         setBanner({ variant: 'info', message: 'Completa los datos del negocio, sus documentos y las verificaciones de sus representantes en Didit. Al volver, actualiza esta pantalla para ver el resultado.' });
         await refreshStatuses();
+        return;
+      }
+      // Left while the session was being created (even if back by now): never
+      // open Didit over another screen, nor unasked after a return.
+      if (!navigation.isFocused() || blurCountRef.current !== blursAtStart) {
+        report?.end('failed');
         return;
       }
       const sdkResult = await startDiditVerification(result.session.sessionToken, report?.launched);
@@ -406,7 +424,7 @@ const VerificationScreen = () => {
     } finally {
       setIsLaunchingDidit(false);
     }
-  }, [createDiditSession, isBusinessAccount, refreshStatuses, syncSessionAndRefresh]);
+  }, [createDiditSession, isBusinessAccount, navigation, refreshStatuses, syncSessionAndRefresh]);
 
   // Fallback for devices where the in-app camera stays black: the same
   // verification on Didit's page, using the browser's camera.

@@ -1,0 +1,77 @@
+// Didit's native SDKs can show the biometric consent screen (BIPA/CUBI/
+// HB 24-1130) only from 4.10.0; whether a session shows it is Didit's call.
+// This enforces that minimum: the release build fails if it would ship anything but the
+// core variant (didit-sdk-core and the didit-signals module it depends on, at
+// one version) as a stable release from 4.10.0, at exactly the version the
+// wrapper pins for Android (diditServiceLaunch.test.ts checks that pin equals the
+// iOS one): a downgrade or prerelease would
+// drop or not guarantee the screen without any error, and `all` would bring
+// back the NFC module (the wallet one is excluded in build.gradle).
+
+// Returns why the resolved Didit artifacts ("name:version") can't ship, or null.
+def diditReleaseProblem = { Collection<String> didit, String pin ->
+    def names = didit.collect { it.tokenize(":")[0] } as Set
+    def versions = didit.collect { it.tokenize(":")[1] } as Set
+    if (names != ["didit-sdk-core", "didit-signals"] as Set || versions.size() != 1) {
+        return "expected didit-sdk-core and didit-signals at one version, got ${didit}"
+    }
+    def version = versions.first()
+    if (!(version ==~ /\d+(\.\d+)*/)) {
+        return "native SDK must be a stable release, got ${version}"
+    }
+    def parts = version.tokenize(".").collect { it as int }
+    if ((parts[0] <=> 4 ?: (parts.size() > 1 ? parts[1] : 0) <=> 10) < 0) {
+        return "native SDK below 4.10.0 has no biometric consent screen, got ${version}"
+    }
+    if (version != pin) {
+        return "native SDK ${version} differs from the wrapper's pin ${pin}"
+    }
+    return null
+}
+
+// Self-check on every configuration, so an edit that breaks the rule fails fast.
+[
+    [["didit-sdk-core:4.16.2", "didit-signals:4.16.2"], "4.16.2", true],
+    [["didit-sdk-core:4.10.0", "didit-signals:4.10.0"], "4.10.0", true],
+    [["didit-sdk-core:5.0.0", "didit-signals:5.0.0"], "5.0.0", true],
+    [["didit-sdk-core:4.9.0", "didit-signals:4.9.0"], "4.9.0", false],
+    [["didit-sdk-core:4.16.2-beta.1", "didit-signals:4.16.2-beta.1"], "4.16.2-beta.1", false],
+    [["didit-sdk-core:4.15.0", "didit-signals:4.15.0"], "4.16.2", false],
+    [["didit-sdk-core:4.16.2", "didit-signals:4.15.0"], "4.16.2", false],
+    [["didit-sdk-core:4.16.2"], "4.16.2", false],
+    [["didit-sdk:4.16.2", "didit-sdk-core:4.16.2", "didit-signals:4.16.2", "didit-sdk-nfc:4.16.2"], "4.16.2", false],
+].each { artifacts, pin, ok ->
+    if ((diditReleaseProblem(artifacts, pin) == null) != ok) {
+        throw new GradleException("didit-guard.gradle self-check failed for ${artifacts} @ ${pin} (expected ${ok ? 'accepted' : 'rejected'})")
+    }
+}
+
+// The Android native version the installed wrapper pins.
+def diditAndroidPin = new groovy.json.JsonSlurper()
+    .parse(file("${rootDir}/../node_modules/@didit-protocol/sdk-react-native/package.json"))
+    .diditNativeSdkVersions.android as String
+
+// The resolution is captured as a provider at configuration time, the shape
+// Gradle's configuration cache expects. Untested with it: other plugins in this
+// build don't support that cache yet.
+afterEvaluate {
+    def resolution = configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult.rootComponent
+    tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+        doLast {
+            def seen = [] as Set
+            def didit = []
+            def visit
+            visit = { component ->
+                if (!seen.add(component.id)) return
+                def mv = component.moduleVersion
+                if (mv != null && mv.group == "me.didit") didit << "${mv.name}:${mv.version}".toString()
+                component.dependencies.each { dep ->
+                    if (dep instanceof org.gradle.api.artifacts.result.ResolvedDependencyResult) visit(dep.selected)
+                }
+            }
+            visit(resolution.get())
+            def problem = diditReleaseProblem(didit, diditAndroidPin)
+            if (problem != null) throw new GradleException("Didit: ${problem}")
+        }
+    }
+}
