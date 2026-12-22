@@ -481,7 +481,8 @@ def sent(user, draft_id):
         logger.warning('Gmail send outcome not posted: %s', type(exc).__name__)
 
 
-READ_ERASED = 'Borré esta respuesta porque hablaba de tu Gmail o tu calendario y lo desconectaste.'
+# Also said when Confío closed Gmail linking (2026-12-21), so it never says who disconnected it.
+READ_ERASED = 'Borré esta respuesta: hablaba de tu Gmail o tu calendario, que ya no está conectado.'
 
 
 def erase(user_id):

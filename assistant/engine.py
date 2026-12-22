@@ -159,13 +159,50 @@ def language_note(belt):
     """The reply's language when it is not Spanish (resolved_language): short Portuguese messages
     were answered in Spanish (2026-11-25); a phone set to Portuguese is answered in Portuguese
     until the person writes in Spanish."""
+    note = ''
     try:
         name = LANGUAGE_NAMES.get(belt.language())
+        if name:
+            note = f'\nLa persona usa el {name} (sus mensajes o el idioma de su app): contesta todo en {name}.\n'
     except Exception:  # noqa: BLE001 - no note, the prompt's own rule stands
+        pass
+    return note + screen_language_note(belt)
+
+
+def mailbox_note(belt):
+    """Where her mail is read now, only to someone whose app and account have the Confío IA mailbox: the base
+    prompt alone would send others to look for a screen they do not have."""
+    if not belt.confio_mail_ready():
         return ''
-    if not name:
+    return ('\nPara su correo existe su dirección propia de Confío IA, que elige una sola vez en «WhatsApp, correo y '
+            'calendario»: a ella puede reenviar los correos que quiera que le revises, y tú los lees con '
+            '`ask_my_confio_mail`.\n')
+
+
+# Screen names as an app in Portuguese draws them (apps/src/i18n/pt-BR.json; test_review51 compares them).
+PORTUGUESE_SCREENS = {
+    'Recargar': 'Recarregar', 'Recibir': 'Receber', 'Retirar': 'Sacar', 'Invertir': 'Investir',
+    'Descubrir': 'Descobrir', 'Mi dinero': 'Meu dinheiro', 'Inicio': 'Início', 'Mensajes': 'Mensagens',
+    'Perfil y ajustes': 'Perfil e ajustes', 'Seguridad': 'Segurança', 'Biometría / PIN': 'Biometria / PIN',
+    'Verificación': 'Verificação', 'Avanzado': 'Avançado', 'A mi propia cuenta': 'Para minha própria conta',
+    'Transferencia bancaria': 'Transferência bancária', 'Acciones': 'Ações', 'Preventa': 'Pré-venda',
+    'Tu mes': 'Seu mês', 'Salida de emergencia': 'Saída de emergência',
+    'Efectivo con un agente': 'Dinheiro com um agente', 'Cuenta inteligente': 'Conta inteligente',
+    'Oro y Bitcoin': 'Ouro e Bitcoin', 'Comunidad': 'Comunidade',
+    'WhatsApp, correo y calendario': 'WhatsApp, e-mail e calendário',
+}
+
+
+def screen_language_note(belt):
+    """The app's own language when it is Portuguese, whatever language the person writes in: someone who writes in
+    English, sees Portuguese screens, and was told the app is only in Spanish (2026-12-21)."""
+    from notifications.i18n import request_language
+    if request_language(belt.viewer.request_meta) != 'pt':
         return ''
-    return f'\nLa persona usa el {name} (sus mensajes o el idioma de su app): contesta todo en {name}.\n'
+    names = ', '.join(f'{es} = {pt}' for es, pt in PORTUGUESE_SCREENS.items())
+    return ('\nLas pantallas de su app están en portugués (se cambia en Perfil → Idioma), aunque escriba en otro '
+            f'idioma. Nombra las pantallas y botones como los ve ahí: {names}. Los que no están en esta lista, '
+            'tradúcelos al portugués.\n')
 
 
 def resolved_language(viewer, last_user_message):
@@ -3694,6 +3731,16 @@ _SCREEN_WORDS = {
     'Mi dinero': 'home',
     'Efectivo con un agente': 'cash_directory', 'Tu mes': 'month_summary', 'la lista de acciones': 'stocks',
 }
+
+
+def _with_portuguese(words):
+    """The same screens by their Portuguese names, which screen_language_note asks the model to write. Not
+    «Início»: like «Inicio» it may be this conversation."""
+    return {**words, **{PORTUGUESE_SCREENS[es]: key for es, key in words.items()
+                        if es in PORTUGUESE_SCREENS and es != 'Inicio'}}
+
+
+_SCREEN_WORDS = _with_portuguese(_SCREEN_WORDS)
 # Present or future only ("abriré", "te abro", "te llevo"): a past "abrí" in a
 # turn that opened nothing is about an earlier turn, or simply false. The
 # screen is matched case-sensitively, so a verb ("te llevo a pagar") isn't one.
@@ -3704,6 +3751,11 @@ _CLAIMED_SCREEN = re.compile(
 # happened, in this turn's words. Open the one screen the sentence names, so the words come true.
 # Only "acabo de": "Ya te abrí Invertir hace un momento" is an earlier turn, and opens nothing.
 _PAST_OPEN = re.compile(r'(?i)\bte (?:lo |la )?acabo de abrir\b')
+# A reply that opens with "Ya abrí la pantalla de recarga." answers this message (2026-12-20: nothing
+# opened and she had to ask again). Only as its first words, and never "…hace un momento" or "…ayer".
+_JUST_OPENED = re.compile(r'(?i)^(?:listo, )?ya (?:te )?abr[ií] la (?:pantalla|secci[oó]n) (?:para|de) '
+                          r'(?!.*\b(?:hace|ayer)\b)')
+_DONE_WORD = re.compile(r'(?i)^¡?listo[.!]*$')
 _DENIED = re.compile(r'(?i)\b(?:no|nunca|jam[aá]s|todav[ií]a)\b')
 # "Te lo abro ahora mismo" names no screen: it is the one just mentioned.
 _PRONOUN_OPEN = re.compile(r'(?i)^(?:listo,? |ya |ahora )?te (?:lo|la) (?:abro|abrir[eé])\b')
@@ -3714,11 +3766,15 @@ _ANY_SCREEN = re.compile('|'.join(rf'\b{re.escape(k)}\b' for k in _SCREEN_WORDS)
 # A promised card may also name Verificación ("Te dejo aquí el acceso a Verificación:"); kept out of
 # _SCREEN_WORDS so a claim like "Te abro Perfil → Verificación" still opens Perfil.
 # Preventa too: "te dejo aquí el acceso a la Preventa de $CONFIO:" with nothing under it (Jose, 2026-11-28).
-_PROMISE_SCREEN_WORDS = {**_SCREEN_WORDS, 'Verificación': 'verification', 'Preventa': 'presale'}
+_PROMISE_SCREEN_WORDS = _with_portuguese({**_SCREEN_WORDS, 'Verificación': 'verification', 'Preventa': 'presale'})
 _PROMISE_SCREEN = re.compile('|'.join(rf'\b{re.escape(k)}\b' for k in _PROMISE_SCREEN_WORDS))
 # "Abro la pantalla para recargar" names Recargar by its verb (Carlos, 2026-11-26: told it was
 # opening, nothing opened). Only right after "pantalla para/de": elsewhere the verb is just a verb.
 _SCREEN_VERB = re.compile(r'(?i)\bpantalla (?:para|de) (recargar|retirar|enviar|recibir|pagar|invertir)\b')
+# "Ya abrí la pantalla de recarga.": the same screen by its noun, only when the phrase ends there (never "la
+# pantalla de recarga de tu banco").
+_SCREEN_NOUN = re.compile(r'(?i)\b(?:pantalla|secci[oó]n) de (recarga|retiro|env[ií]o)s?\b(?=\s*(?:$|[.,:;]))')
+_NOUN_SCREENS = {'recarga': 'Recargar', 'retiro': 'Retirar', 'envío': 'Enviar', 'envio': 'Enviar'}
 
 
 def _ve_rail(viewer, country, direction):
@@ -4482,8 +4538,11 @@ def _open_claimed_screen(belt, result):
     previous = ''
     for sentence in re.split(r'(?<=[.!?:;])\s+', reply):
         sentence = _SCREEN_VERB.sub(lambda m: f'pantalla de {m.group(1).capitalize()}', sentence.strip())
+        just_opened = (not previous or _DONE_WORD.match(previous)) and _JUST_OPENED.match(sentence)
+        if just_opened:
+            sentence = _SCREEN_NOUN.sub(lambda m: f'pantalla de {_NOUN_SCREENS[m.group(1).lower()]}', sentence)
         before, previous = previous, sentence
-        past = _PAST_OPEN.search(sentence)
+        past = _PAST_OPEN.search(sentence) or just_opened
         if not (past or re.search(r'(?i)\b(abro|abrir[eé]|llevo)\b', sentence)):
             continue
         screens = set(_ANY_SCREEN.findall(sentence))
@@ -4770,7 +4829,7 @@ def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, 
     from .rails import colombia_pause_note
     from .verification_note import verification_note
     system += colombia_pause_note(country) + rejected_order_note(viewer) + verification_note(viewer)
-    system += language_note(belt)
+    system += language_note(belt) + mailbox_note(belt)
     if ((viewer.request_meta or {}).get('HTTP_X_FIO_CHAT') == '1'
             and viewer.account_type == 'personal' and not belt.waiting_for_team):
         from .fio_activity import DIRECTION

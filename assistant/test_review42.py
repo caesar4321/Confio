@@ -190,7 +190,8 @@ class LinkRedactionTests(SimpleTestCase):
 
 
 class AppLanguageFaqTests(SimpleTestCase):
-    def test_faq_says_the_screens_are_spanish_only(self):
+    def test_faq_says_the_screens_are_in_spanish_and_portuguese(self):
         text = (Path(__file__).parent / 'faq.md').read_text(encoding='utf-8')
-        self.assertIn('las pantallas de Confío están solo en español', text)
-        self.assertIn('cambiar el idioma del teléfono no las cambia', text)
+        self.assertIn('las pantallas de Confío están en español y en portugués de Brasil', text)
+        self.assertIn('Perfil → Idioma', text)
+        self.assertNotIn('solo en español', text)

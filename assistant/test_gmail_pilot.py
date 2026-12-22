@@ -324,7 +324,7 @@ class SyncTests(GmailPilotTest):
                                 due_date=now.date() + timedelta(days=1))
         self.assertEqual(sync.nudge(now), 1)
         self.notify.assert_called_once_with(
-            self.user, ('Confío IA', f'Tienes por atender: 1 pago. {sync.WHERE}'))
+            self.user, ('Fío · Confío', f'Tienes por atender: 1 pago. {sync.WHERE}'))
         MailNeed.objects.create(connection=row, source_key='b', kind='trip', sealed=crypto.seal({'id': 'b'}),
                                 due_date=now.date() + timedelta(days=1))
         self.assertEqual(sync.nudge(now), 0)

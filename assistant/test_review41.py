@@ -59,7 +59,7 @@ class PromptLinesTests(SimpleTestCase):
     def test_a_bare_name_is_an_introduction(self):
         from . import prompts
         text = open(prompts.__file__, encoding='utf-8').read()
-        self.assertIn('se está presentando', text)
+        self.assertIn('Si la persona se presenta, salúdala por su nombre', text)
 
     def test_argentina_top_up_and_withdrawal_lines(self):
         import os
