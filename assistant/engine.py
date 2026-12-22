@@ -4441,7 +4441,19 @@ _FORM_WORDS = (
     ('agenda_pagomovil', re.compile(r'(?i)\bagenda\b')),
     ('investor_bio', re.compile(r'(?i)\bdescripci[oó]n\b')),
     ('profile_name', re.compile(r'(?i)\bcambi\w*\s+(?:tu|su)\s+(?:nombre|apellido)\b')),
+    # To a bank only: never "retirar USDC a otra billetera" nor cash with an agent.
+    ('withdraw', re.compile(
+        r'(?i)^(?![^\n]*\b(?:usdt|usdc|otra\s+billetera|wallet|efectivo|agente)\b)[^\n]*?'
+        r'(?:\bretir\w*\b[^.!?\n]{0,40}\b(?:banco|bancari[ao])\b|\bformulario\b[^.!?\n]{0,40}\bretir'
+        r'|\bretir\w*\b[^.!?\n]{0,60}\bformulario\b)')),
+    # The home address, by name: never a wallet's, an e-mail's or a deposit's.
+    ('ramp_address', re.compile(
+        r'(?i)\bdomicilio\b|\bdirecci[oó]n\s+(?:de\s+(?:tu\s+|su\s+)?casa|donde\s+viv\w+)\b'
+        r'|\bformulario\b[^.!?\n]{0,40}\b(?:tu|su)\s+direcci[oó]n\b'
+        r'(?!\s+(?:de\s+)?(?:correo|e-?mail|dep[oó]sito|recepci|env[ií]o|bsc|bnb|usd|billetera|wallet|cripto|bep|binance))')),
 )
+# Said beside another form ("para recargar necesitas tu dirección"): that other one is the promise.
+_SIDE_FORMS = ('ramp_address', 'withdraw')
 
 
 def _form_promises(reply, dangling_counts=True):
@@ -4490,6 +4502,9 @@ def _keep_form_promise(belt, result):
         keys = [key for key, words in _FORM_WORDS if key in offered and words.search(promised)]
         if not keys and before:
             keys = [key for key, words in _FORM_WORDS if key in offered and words.search(before)]
+        for side in _SIDE_FORMS:
+            if len(keys) > 1:
+                keys = [key for key in keys if key != side]
         if len(keys) == 1:
             (key,) = keys
             result.actions.append({'type': 'form', 'target': key, 'label': here.FORMS[key][0]})

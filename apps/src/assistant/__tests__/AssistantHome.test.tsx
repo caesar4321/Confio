@@ -53,6 +53,7 @@ jest.mock('../whatsapp/ChatCards', () => ({ WhatsAppDraftCard: 'WhatsAppDraftCar
   WhatsAppNoticeCard: 'WhatsAppNoticeCard', noticeAction: () => null }));
 jest.mock('../StockTradeCard', () => ({ StockTradeCard: 'StockTradeCard' }));
 jest.mock('../AddressForm', () => ({ AddressForm: 'AddressForm' }));
+jest.mock('../WithdrawForm', () => ({ WithdrawForm: 'WithdrawForm' }));
 jest.mock('../TopUpForm', () => ({
   TopUpForm: 'TopUpForm',
   resolveTopUp: (a: any) => (a.type === 'form' && String(a.target).startsWith('topup')
@@ -511,6 +512,22 @@ describe('a thread with history', () => {
     // On Inicio the order is created right here (no hand-over to the screen).
     expect(forms[0].props.onLeaveBox).toBeUndefined();
     expect(tree.root.findAllByType('HereForm' as any)).toHaveLength(0);
+    await act(async () => tree.unmount());
+  });
+
+  it('a withdrawal and the address are their own forms, one per answer', async () => {
+    const tree = await mountThenLoad(thread([
+      message('1', 'user', 'quiero retirar a mi banco'),
+      message('2', 'assistant', 'Escribe cuánto y elige tu cuenta.', [
+        { type: 'form', target: 'withdraw', label: 'Retirar a mi banco' },
+        { type: 'form', target: 'ramp_address', label: 'Mi dirección' },
+      ]),
+      message('3', 'user', 'cambia mi dirección'),
+      message('4', 'assistant', 'Escríbela aquí abajo.', [{ type: 'form', target: 'ramp_address', label: 'Mi dirección' }]),
+    ]));
+    const forms = tree.root.findAllByType('WithdrawForm' as any);
+    expect(forms.map((f) => [f.props.messageId, f.props.label, f.props.onLeaveBox])).toEqual([['2', 'Retirar a mi banco', undefined]]);
+    expect(tree.root.findAllByType('AddressForm' as any).map((f) => f.props.label)).toEqual(['Mi dirección']);
     await act(async () => tree.unmount());
   });
 

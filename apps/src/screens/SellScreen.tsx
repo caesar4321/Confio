@@ -61,7 +61,7 @@ import {
 } from '../utils/withdrawalRail';
 import { useSavingsResume } from '../hooks/useSavingsResume';
 import { resumeSavingsMints } from '../services/savingsLegC';
-import { FaceCheckError, isFaceStepUpRequired, withFaceStepUp } from '../services/faceStepUp';
+import { placeWithdrawal, withdrawalMicros } from '../services/placeWithdrawal';
 import { formatPercent, getSeparators, normalizeAmountInput, sanitizeAmountInput } from '../utils/numberLocale';
 
 type NavigationProp = NativeStackNavigationProp<MainStackParamList, 'Sell'>;
@@ -135,7 +135,8 @@ export const SellScreen = () => {
   const { width } = useWindowDimensions();
   const { activeAccount } = useAccount();
 
-  const [amount, setAmount] = useState('');
+  // From the chat's withdrawal form: the amount already written there, as typed.
+  const [amount, setAmount] = useState(String((route.params as any)?.amount || ''));
   const [selectedMethodCode, setSelectedMethodCode] = useState<string | null>(null);
   const [selectedSavedMethodId, setSelectedSavedMethodId] = useState<string | null>(null);
   const [showAddMethodModal, setShowAddMethodModal] = useState(false);
@@ -437,10 +438,7 @@ export const SellScreen = () => {
     }
     // Cap at the available balance. Floor rather than round: the cap is a
     // bound, and rounding it up is the one direction that can overdraw.
-    const availableMicros = availableCusdBalance > 0
-      ? BigInt(Math.floor(availableCusdBalance * 1e6))
-      : requestedMicros;
-    const exactMicros = requestedMicros < availableMicros ? requestedMicros : availableMicros;
+    const exactMicros = withdrawalMicros(requestedMicros, availableCusdBalance);
 
     const authenticated = await requestRampCriticalAuth({
       amount: microsToNumber(exactMicros),
@@ -470,73 +468,40 @@ export const SellScreen = () => {
       // transferred on-chain. Deriving these separately — toFixed(6) here,
       // Math.round(x*1e6) there — is how the funded amount could differ from
       // the ordered one (audit [P1] #6).
-      const placeOrder = () => createRampOrder({
-        variables: {
-          direction: 'OFF_RAMP',
-          amount: formatMicros(exactMicros),
-          countryCode: availability?.countryCode,
-          fiatCurrency,
-          paymentMethodCode: selectedMethod.code,
-          bankInfoId: selectedSavedMethod.id,
-          ...(isSavingsSell ? { destination: 'cusd_plus' } : {}),
-        },
-      });
-      let response;
-      try {
-        // One Confío Face check covers this withdrawal and its funding
-        // transfer (the server accepts a check from the last few minutes).
-        response = await withFaceStepUp('withdrawal', placeOrder,
-          r => isFaceStepUpRequired(r?.data?.createRampOrder?.nextStep));
-      } catch (faceError) {
-        if (faceError instanceof FaceCheckError) return;
-        throw faceError;
-      }
-
-      const result = response?.data?.createRampOrder;
-      if (!result?.success || !result?.orderId) {
-        Alert.alert('No se pudo crear la orden', getFriendlyRampError(result?.error));
-        return;
-      }
-
-      let autoFundingWarning: string | null = null;
-      if (String(result.nextStep || '').toUpperCase() === 'WAIT_FOR_USDC_TRANSFER') {
+      const placed = await placeWithdrawal({
+        createOrder: () => createRampOrder({
+          variables: {
+            direction: 'OFF_RAMP',
+            amount: formatMicros(exactMicros),
+            countryCode: availability?.countryCode,
+            fiatCurrency,
+            paymentMethodCode: selectedMethod.code,
+            bankInfoId: selectedSavedMethod.id,
+            ...(isSavingsSell ? { destination: 'cusd_plus' } : {}),
+          },
+        }),
         // Same provider and order, different settlement chain: the savings
         // rail pays Koywe in USDT-BSC, the default rail in Algorand cUSD.
-        const fundingResult = isSavingsSell
-          ? await tryFundKoyweSavingsOffRampInBackground({
+        fund: (order) => (isSavingsSell
+          ? tryFundKoyweSavingsOffRampInBackground({
             amountMicros: exactMicros,
-            paymentDetails: result.paymentDetails,
+            paymentDetails: order.paymentDetails,
             vaultAddress: savingsVaultAddress,
             cusdAddress: savingsCusdAddress,
           })
-          : await tryFundKoyweOffRampInBackground({
+          : tryFundKoyweOffRampInBackground({
             amount: formatMicros(exactMicros),
-            paymentDetails: result.paymentDetails,
-            providerOrderId: result.orderId,
+            paymentDetails: order.paymentDetails,
+            providerOrderId: order.orderId,
             activeAccount,
-          });
-
-        if (fundingResult.status === 'unknown') {
-          // Handed to the network, verdict lost. Say so plainly — telling the
-          // user it failed is what sends them back to fund a second time.
-          autoFundingWarning = 'No pudimos confirmar si tu retiro salió. Es posible que ya se '
-            + 'haya enviado: revisa tu historial en unos minutos antes de intentarlo de nuevo.';
-        } else if (fundingResult.status === 'failed') {
-          autoFundingWarning = fundingResult.reason === 'invalid_amount'
-            ? 'No pudimos iniciar el envío automático del retiro.'
-            : `No pudimos iniciar el envío automático del retiro: ${fundingResult.reason}.`;
-        } else if (fundingResult.status === 'skipped') {
-          // The server declined to vouch for a destination — either the
-          // provider gave no order-specific address, or the amount it echoed
-          // back didn't match the order. Either way we will NOT move money
-          // automatically, and there is no verified in-app way to complete
-          // it, so point at support rather than implying it just needs a
-          // retry (round 3 [P2] #10).
-          autoFundingWarning = 'No pudimos verificar los datos de depósito de tu retiro, '
-            + 'así que no enviamos nada. Tu dinero sigue en tu cuenta. '
-            + 'Escríbenos para completar esta orden.';
-        }
+          })),
+      });
+      if (placed.kind === 'cancelled') return;
+      if (placed.kind === 'refused') {
+        Alert.alert('No se pudo crear la orden', getFriendlyRampError(placed.error));
+        return;
       }
+      const { order: result, warning: autoFundingWarning } = placed;
 
       navigation.replace('RampInstructions', {
         direction: 'OFF_RAMP',

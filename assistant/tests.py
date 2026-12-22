@@ -4836,7 +4836,7 @@ class TopupLimitsTests(TestCase):
 
         form = message([{'type': 'form', 'target': 'topup:BOB=500', 'label': 'Recargar 500 bolivianos'}])
         self.assertEqual(topup_limits.card(user, form.pk), ('none', None))
-        RampTransaction.objects.create(provider='koywe', direction='ON_RAMP', provider_order_id='ord-1', actor_user=user,
+        RampTransaction.objects.create(provider='koywe', direction='on_ramp', provider_order_id='ord-1', actor_user=user,
                                        country_code='BO', fiat_currency='BOB', fiat_amount=Decimal('500'))
         # Only their own order, on their own top-up form.
         other = User.objects.create_user(username='otra_order', email='oo@example.com', password='x', firebase_uid='fb-oo')
@@ -4849,7 +4849,7 @@ class TopupLimitsTests(TestCase):
         self.assertEqual(order, {'order_id': 'ord-1', 'country_code': 'BO', 'fiat_currency': 'BOB', 'fiat_amount': '500',
                                  'payment_method_code': 'QRI-BO', 'payment_method_display': 'QR Simple'})
         # Kept once: a second order never replaces it.
-        RampTransaction.objects.create(provider='koywe', direction='ON_RAMP', provider_order_id='ord-2', actor_user=user)
+        RampTransaction.objects.create(provider='koywe', direction='on_ramp', provider_order_id='ord-2', actor_user=user)
         self.assertFalse(topup_limits.attach(user, form.pk, 'ord-2'))
         self.assertEqual(topup_limits.card(user, form.pk)[1]['order_id'], 'ord-1')
         # A method the app made up is not kept; a form lasts a day; other messages are not forms.

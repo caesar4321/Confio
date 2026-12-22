@@ -103,6 +103,17 @@ class AssistantTopUpType(graphene.ObjectType):
     payment_method_display = graphene.String()
 
 
+class AssistantWithdrawalType(graphene.ObjectType):
+    # none | creating | order | expired | gone (assistant/withdraw_form.py)
+    status = graphene.String(required=True)
+    order_id = graphene.String()
+    country_code = graphene.String()
+    fiat_currency = graphene.String()
+    fiat_amount = graphene.String()
+    payment_method_code = graphene.String()
+    payment_method_display = graphene.String()
+
+
 class AttachAssistantTopUp(graphene.Mutation):
     """The top-up form of this message created this order: the conversation keeps it."""
     class Arguments:
@@ -648,6 +659,16 @@ class Query(graphene.ObjectType):
         from . import topup_limits
         status, order = topup_limits.card(info.context.user, message_id)
         return AssistantTopUpType(status=status, **(order or {}))
+
+    assistant_withdrawal = graphene.Field(
+        AssistantWithdrawalType, required=True, message_id=graphene.ID(required=True),
+        description="The withdrawal created since the form on one of the viewer's own assistant messages, if any.")
+
+    @login_required
+    def resolve_assistant_withdrawal(self, info, message_id):
+        from . import withdraw_form
+        status, order = withdraw_form.card(info.context.user, message_id)
+        return AssistantWithdrawalType(status=status, **(order or {}))
 
     assistant_stock_trade = graphene.Field(
         AssistantStockTradeType, required=True, message_id=graphene.ID(required=True),

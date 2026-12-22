@@ -70,6 +70,7 @@ import { HERE_CARDS, resolveHere, runHere, type HereAction } from './hereActions
 import { resolveTrade } from './stockTrade';
 import { resolveTopUp, TopUpForm } from './TopUpForm';
 import { AddressForm } from './AddressForm';
+import { WithdrawForm } from './WithdrawForm';
 import { StockTradeCard } from './StockTradeCard';
 import { handsOffActions } from './handsOff';
 import { PaymentIntentCard } from './PaymentIntentCard';
@@ -421,8 +422,12 @@ function Bubble({ message, onAction, onWalk, roomy, onPrepared, companion, statu
       {message.actions.map((a) => ({
         topUp: resolveTopUp(a), form: resolveForm(a),
         address: a.type === 'form' && a.target === 'ramp_address' && a.label ? a.label : null,
-      })).filter((f) => f.topUp || f.form || f.address).slice(0, 1).map(({ topUp, form, address }) => (topUp ? (
+        withdraw: a.type === 'form' && a.target === 'withdraw' && a.label ? a.label : null,
+      })).filter((f) => f.topUp || f.form || f.address || f.withdraw).slice(0, 1).map(({ topUp, form, address, withdraw }) => (topUp ? (
           <TopUpForm key={`${message.id}:topup`} messageId={message.id} label={topUp.label} prefill={topUp.prefill}
+            onLeaveBox={roomy ? undefined : onWalk} />
+        ) : withdraw ? (
+          <WithdrawForm key={`${message.id}:withdraw`} messageId={message.id} label={withdraw}
             onLeaveBox={roomy ? undefined : onWalk} />
         ) : address ? (
           <AddressForm key={`${message.id}:address`} label={address} onOpenScreen={() => {

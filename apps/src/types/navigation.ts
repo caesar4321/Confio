@@ -206,7 +206,7 @@ export type MainStackParamList = {
   // amount + amountCurrency: a top-up started from the chat, with the amount
   // the person wrote (filled in only when the screen is in that currency).
   TopUp: { destination?: 'cusd' | 'cusd_plus'; amount?: string; amountCurrency?: string } | undefined;
-  Sell: { destination?: 'cusd' | 'cusd_plus' } | undefined;
+  Sell: { destination?: 'cusd' | 'cusd_plus'; amount?: string } | undefined;
   ConvertSavings: undefined;
   WithdrawSavings: undefined;
   ReceiveSavings: { destination?: 'cusd_plus' | 'usdt' | 'confio' } | undefined;

@@ -64,6 +64,14 @@ FORMS = {
     'pagomovil_payment': ('Enviar por Pago Móvil',
                           'enviar por Pago Móvil a alguien que todavía no tiene guardado: escribe a quién y cuánto, '
                           'queda guardado en su Agenda y aparece el pago para revisar y aprobar', True),
+    # Drawn by apps/src/assistant/AddressForm in every build whose Inicio is the chat.
+    'ramp_address': ('Mi dirección',
+                     'escribir o cambiar su dirección de casa (calle, ciudad, código postal) y su actividad económica: '
+                     'el banco las pide para recargar y retirar. Nunca para una dirección de billetera ni un envío', False),
+    # A bank withdrawal made here (assistant/withdraw_form.py says where it is offered).
+    'withdraw': ('Retirar a mi banco',
+                 'retirar sus dólares a una cuenta bancaria o billetera propia aquí mismo: escribe cuánto, elige o '
+                 'agrega la cuenta, ve cuánto le llega y lo confirma', False),
 }
 TOOLS = {'act_here', 'propose_username', 'notification_settings', 'ask_details',
          'privacy_settings', 'propose_referrer'}
@@ -73,6 +81,20 @@ _NOT_YET = ('Todavía no cambió nada: quedó un botón bajo tu respuesta y el c
 
 def _personal_owner(viewer) -> bool:
     return viewer.account_type in ('personal', 'smart') and not viewer.is_employee
+
+
+def _address_asked(viewer) -> bool:
+    """Their country's bank top-ups and withdrawals ask for an address."""
+    if viewer.account_type != 'personal':
+        return False
+    try:
+        from ramps.koywe import get_country_ramp_config
+        from ramps.rail_country import primary_rail_country
+        return bool((get_country_ramp_config((primary_rail_country(viewer.user) or '').upper()) or {}).get('methods'))
+    except Exception:  # noqa: BLE001 - not offered, never a failed turn
+        import logging
+        logging.getLogger(__name__).warning('here: address form unavailable', exc_info=True)
+        return False
 
 
 def forms_for(viewer, belt=None):
@@ -87,6 +109,11 @@ def forms_for(viewer, belt=None):
         from . import topup_limits
         if topup_limits.offered(belt):
             keys.append('topup')
+    from . import withdraw_form
+    if withdraw_form.offered(viewer):
+        keys.append('withdraw')
+    if _address_asked(viewer):
+        keys.append('ramp_address')
     try:
         from ramps import ve_pagomovil
         from security.geo import country_of

@@ -271,6 +271,7 @@ export const tryFundKoyweSavingsOffRampInBackground = async ({
   paymentDetails,
   vaultAddress,
   cusdAddress,
+  walletContext,
 }: {
   /** The order's canonical amount in micro-units — the SAME BigInt the order
    *  was created with, never a re-parsed float (see utils/tokenAmount). */
@@ -280,6 +281,8 @@ export const tryFundKoyweSavingsOffRampInBackground = async ({
   vaultAddress?: string | null;
   /** Universal cUSD proxy for non-yield balances. */
   cusdAddress?: string | null;
+  /** Whose dollars pay it, whatever account is active by then; omit for the active one. */
+  walletContext?: { type: 'personal' | 'business'; index: number; businessId?: string };
 }): Promise<FundingResult> => {
   const destinationAddress = extractEvmAddress(paymentDetails);
   if (!destinationAddress) {
@@ -309,6 +312,9 @@ export const tryFundKoyweSavingsOffRampInBackground = async ({
     const { installBscServerTransport } = await import('./bscServerRpc');
     installBscServerTransport();
     const { fundUsdtDestination } = await import('./cusdPlusVault');
+    const wallet = walletContext
+      ? await (await import('./secureDeterministicWallet')).getActiveEvmWallet(walletContext)
+      : undefined;
 
     // ONE sponsored batch: redeem the shortfall (if any) and pay Koywe
     // together. This avoids leaving shares redeemed while the provider order
@@ -319,6 +325,7 @@ export const tryFundKoyweSavingsOffRampInBackground = async ({
       grossDebitWei,
       vaultAddress,
       cusdAddress,
+      ...(wallet ? { wallet } : {}),
     });
     return { status: 'submitted', transactionId: res.txHash, destinationAddress };
   } catch (error: any) {

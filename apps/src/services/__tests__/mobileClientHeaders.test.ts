@@ -36,6 +36,7 @@ describe('Face release compatibility headers', () => {
       'X-Confio-Store-Screen': '1',
       'X-Confio-Documents': '1',
       'X-Confio-Mailbox': '1',
+      'X-Confio-Withdraw-Form': '1',
     });
   });
 
@@ -63,6 +64,7 @@ describe('Face release compatibility headers', () => {
       'X-Confio-Store-Screen': '1',
       'X-Confio-Documents': '1',
       'X-Confio-Mailbox': '1',
+      'X-Confio-Withdraw-Form': '1',
     });
   });
 });

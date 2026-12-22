@@ -33,6 +33,8 @@ export const mobileClientHeaders = (): Record<string, string> => {
   headers['X-Confio-Documents'] = '1';
   // And the Confío IA mailbox (assistant/mailbox): only then does the agent give her Confío address on a booking.
   headers['X-Confio-Mailbox'] = '1';
+  // And the bank withdrawal made in the conversation (assistant/WithdrawForm).
+  headers['X-Confio-Withdraw-Form'] = '1';
   const keychainDiagnostic = getKeychainDiagnostic();
   if (keychainDiagnostic) headers['X-Confio-KC-Diag'] = keychainDiagnostic;
   return headers;

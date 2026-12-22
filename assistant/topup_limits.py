@@ -290,7 +290,7 @@ def _order_row(user, order_id):
     from ramps.models import RampTransaction
 
     return RampTransaction.objects.filter(
-        provider='koywe', direction='ON_RAMP', provider_order_id=str(order_id or ''), actor_user=user,
+        provider='koywe', direction='on_ramp', provider_order_id=str(order_id or ''), actor_user=user,
     ).exclude(provider_order_id='').first()
 
 
