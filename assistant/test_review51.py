@@ -4,6 +4,7 @@ to a person who had only answered the team's question."""
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase
@@ -61,6 +62,20 @@ class PromptLinesTests(SimpleTestCase):
     def test_the_mailbox_is_told_only_to_who_has_it(self):
         self.assertIn('reenviar', mailbox_note(SimpleNamespace(confio_mail_ready=lambda: True)))
         self.assertEqual(mailbox_note(SimpleNamespace(confio_mail_ready=lambda: False)), '')
+
+    def test_the_mailbox_space_is_the_servers_own_setting(self):
+        belt = SimpleNamespace(confio_mail_ready=lambda: True, viewer=SimpleNamespace(user=object()))
+        box = SimpleNamespace(used_bytes=1536 * 1024)
+        with patch('agent_mail.addresses.usable', return_value=box):
+            with self.settings(AGENT_MAIL_QUOTA_BYTES=100 * 1024 ** 3):
+                self.assertIn('Su límite de espacio es 100 GB por persona', mailbox_note(belt))
+                self.assertIn('Ahora usa 1,5 MB.', mailbox_note(belt))
+            with self.settings(AGENT_MAIL_QUOTA_BYTES=int(2.5 * 1024 ** 3)):
+                self.assertIn('Su límite de espacio es 2,5 GB por persona', mailbox_note(belt))
+        # No address chosen yet: the limit, and nothing about use.
+        with patch('agent_mail.addresses.usable', return_value=None):
+            self.assertIn('100 GB', mailbox_note(belt))
+            self.assertNotIn('Ahora usa', mailbox_note(belt))
 
     def test_the_chat_and_the_guide_name_gmails_buttons_alike(self):
         note = mailbox_note(SimpleNamespace(confio_mail_ready=lambda: True))

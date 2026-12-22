@@ -52,6 +52,15 @@ def text(name) -> str:
     return str(get(name) or '').strip()
 
 
+def size_words(size) -> str:
+    """A size as the mailbox screen writes it (apps/src/assistant/mailbox/rules.ts sizeWords), without a bare ",0"."""
+    size = max(0, int(size or 0))
+    for unit, name in ((1024 ** 3, 'GB'), (1024 ** 2, 'MB')):
+        if size >= unit:
+            return f'{size / unit:.1f}'.replace('.', ',').removesuffix(',0') + f' {name}'
+    return f'{round(size / 1024)} KB' if size >= 1024 else f'{size} B'
+
+
 def configured() -> bool:
     return bool(get('AGENT_MAIL_ENABLED')) and all(
         text(name) for name in ('AGENT_MAIL_DOMAIN', 'AGENT_MAIL_BUCKET', 'AGENT_MAIL_KEY'))

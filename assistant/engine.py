@@ -201,7 +201,23 @@ def mailbox_note(belt):
     return ('\nPara su correo existe su dirección propia de Confío IA, que cualquiera puede tener sin invitación ni Cuenta inteligente: termina '
             f'en @{conf.domain()} y ella elige la primera parte, una sola vez, en «WhatsApp, correo y '
             'calendario»: a ella puede reenviar los correos que quiera que le revises, y tú los lees con '
-            '`ask_my_confio_mail`. ' + FORWARDING_HELP + '\n')
+            '`ask_my_confio_mail`. ' + _mailbox_space(belt, conf) + FORWARDING_HELP + '\n')
+
+
+def _mailbox_space(belt, conf):
+    """How much it keeps, from the live settings, and how much of it is used: asked and answered "no tengo el dato
+    exacto" (2026-12-22)."""
+    used = ''
+    try:
+        from agent_mail import addresses
+        box = addresses.usable(belt.viewer.user)
+        if box is not None:
+            used = f' Ahora usa {conf.size_words(box.used_bytes)}.'
+    except Exception:  # noqa: BLE001 - the limit is still told
+        logger.warning('Confio Assistant: mailbox use not read', exc_info=True)
+    return (f"Su límite de espacio es {conf.size_words(conf.get('AGENT_MAIL_QUOTA_BYTES'))} por persona.{used} Si se llena, "
+            'cada correo nuevo borra primero los más antiguos. Cada correo que recibe puede pesar hasta '
+            f"{conf.size_words(conf.get('AGENT_MAIL_MAX_MAIL_BYTES'))} con sus adjuntos. Si pregunta por el espacio, dile estos números. ")
 
 
 # Screen names as an app in Portuguese draws them (apps/src/i18n/pt-BR.json; test_review51 compares them).
