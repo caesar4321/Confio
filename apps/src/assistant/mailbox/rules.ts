@@ -87,6 +87,17 @@ export function senderAddress(sender: string): string {
   return (match ? match[1] : sender || '').trim();
 }
 
+/** Her other address a mail was sent to before Gmail or iCloud forwarded it here, or ''. */
+export function forwardedVia(mail: Pick<MailboxMail, 'sent' | 'toAddress'>, address: string | null): string {
+  return !mail.sent && mail.toAddress && address && mail.toAddress.toLowerCase() !== address.toLowerCase() ? mail.toAddress : '';
+}
+
+/** «Para: ana@gmail.example · reenviado aquí»; just the address when it was sent straight here; '' when unknown. */
+export function arrivedAt(mail: Pick<MailboxMail, 'sent' | 'toAddress'>, address: string | null): string {
+  if (mail.sent || !mail.toAddress) return '';
+  return `Para: ${mail.toAddress}${forwardedVia(mail, address) ? ' · reenviado aquí' : ''}`;
+}
+
 /** The avatar's letter: the first letter or digit of the name. */
 export function initial(sender: string): string {
   const found = /[\p{L}\p{N}]/u.exec(senderName(sender));
@@ -222,7 +233,9 @@ type ForwardGuideWords = {
   notes: string[];
 };
 
-/** How to forward her own mail here. Gmail sends a confirmation link to this address first; iCloud asks nothing. */
+/** How to forward her own mail here. Gmail sends a confirmation link to this address first; iCloud asks nothing.
+ * Some accounts show an empty box instead of the button, refuse the address or drop the setting on reload: turning
+ * it off, saving and adding the address again fixed it (seen 2026-12-22). */
 export const FORWARD_GUIDES: Record<ForwardProvider, ForwardGuideWords> = {
   gmail: {
     name: 'Gmail',
@@ -232,13 +245,18 @@ export const FORWARD_GUIDES: Record<ForwardProvider, ForwardGuideWords> = {
       'Abre la pestaña «Reenvío y correo POP/IMAP» y elige «Agregar una dirección de reenvío».',
       'Pega tu dirección de Confío IA y continúa. Google puede pedirte tu contraseña o tu verificación en dos pasos.',
       'Google te manda un correo de confirmación aquí: vuelve a tu correo de Confío IA, ábrelo, toca su enlace y, en la página que se abre, toca «Confirmar».',
-      'Vuelve a Gmail, recarga la página y elige «Reenviar una copia del correo entrante a» tu dirección de Confío IA, con «conservar la copia de Gmail en Recibidos». Toca «Guardar cambios».',
+      'Confirmar no lo activa todavía. Gmail reenvía todo a una sola dirección: si ya reenvías a otra, esta la reemplaza. Vuelve a Gmail, recarga la página y cambia «Inhabilitar el reenvío» por «Reenviar una copia de los mensajes entrantes a» tu dirección de Confío IA, con «conservar la copia de Gmail en Recibidos». Baja y toca «Guardar cambios».',
+      'Listo cuando recargas y arriba sigue el aviso rojo «Estás reenviando el correo electrónico a» tu dirección. Es normal: Gmail lo muestra unos 7 días.',
     ],
     button: 'Copiar el enlace para la computadora',
     url: 'https://mail.google.com/mail/#settings/fwdandpop',
     urlWords: 'mail.google.com',
     copyLink: true,
     notes: [
+      'Si tu Gmail está en inglés, la pestaña es «Forwarding and POP/IMAP», el botón «Add a forwarding address» y la opción «Forward a copy of incoming mail to».',
+      'Si Google te avisa de actividad en tu cuenta, revísala en myaccount.google.com/security y confirma que fuiste tú solo si la reconoces; si no, cambia tu contraseña. Luego recarga Gmail y revisa que el reenvío siga activado.',
+      'Si ves un cuadro vacío, «Dirección de reenvío no válida», o el reenvío no queda activado, empieza de nuevo (si ya reenvías a otra dirección no lo hagas: lo apagaría): elige «Inhabilitar el reenvío», guarda, recarga la página, quita tu dirección de Confío IA si aparece y agrégala otra vez.',
+      'Si aun así no queda, inténtalo otro día. Mientras tanto, puedes reenviarme a mano los correos que quieras.',
       'Solo llegan los correos nuevos, desde que lo activas.',
       'Deja la copia en Gmail: aquí guardo hasta {quota} y, si se llena, borro primero los más antiguos.',
       'Para dejar de reenviar, vuelve a esa pestaña y elige «Inhabilitar el reenvío».',
@@ -249,9 +267,10 @@ export const FORWARD_GUIDES: Record<ForwardProvider, ForwardGuideWords> = {
     where: 'Se hace en iCloud.com, desde el navegador del teléfono o de una computadora.',
     steps: [
       'Entra a icloud.com/mail con tu cuenta de Apple.',
-      'Toca el botón de configuración encima de tus buzones y elige «Configuración».',
-      'Abre «Reenvío de correo» y marca «Reenviar mi correo a».',
-      'Pega tu dirección de Confío IA y guarda. iCloud no pide confirmación.',
+      'En el teléfono, si ves tus correos, toca «Buzones» arriba a la izquierda para ver la lista de buzones.',
+      'Toca el botón de configuración arriba de esa lista y elige «Configuración». No es la configuración de iCloud que sale al tocar tu foto.',
+      'Abre «Reenviar correo» y marca «Reenviar mi correo a». En el teléfono, si no lo ves, toca el ícono azul junto a la X: ahí está la lista de secciones.',
+      'Pega tu dirección de Confío IA. Apple te manda aquí, a tu correo de Confío IA, un código que vence en 30 minutos: escríbelo en la página de iCloud y guarda.',
     ],
     button: 'Abrir iCloud Mail',
     url: 'https://www.icloud.com/mail',
@@ -259,7 +278,8 @@ export const FORWARD_GUIDES: Record<ForwardProvider, ForwardGuideWords> = {
     copyLink: false,
     notes: [
       'Solo llegan los correos nuevos, desde que lo activas.',
-      'No marques «Eliminar mensajes después de reenviarlos»: aquí guardo hasta {quota} y, si se llena, borro primero los más antiguos.',
+      'No marques «Eliminar mensajes tras reenviarlos»: aquí guardo hasta {quota} y, si se llena, borro primero los más antiguos.',
+      'Si tu iCloud está en inglés: «Mailboxes», «Settings», «Mail Forwarding» y «Forward my email to».',
       'Para dejar de reenviar, desmarca «Reenviar mi correo a».',
     ],
   },

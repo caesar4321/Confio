@@ -19,7 +19,7 @@ import {
   type Mailbox, type MailboxAttachment, type MailboxFilter, type MailboxMail,
 } from './api';
 import {
-  ARRIVES, FILTERS, NEARLY_FULL, PAGE, avatarTone, countWords, emptyWords, fileIcon, fullDateWords, initial,
+  ARRIVES, FILTERS, NEARLY_FULL, PAGE, arrivedAt, avatarTone, countWords, emptyWords, fileIcon, forwardedVia, fullDateWords, initial,
   linkHost, linkLooksOdd, linkParts, senderAddress, senderDomain, senderName, sizeWords, usageShare, usageWords,
   whenWords, withDays,
   type ListItem,
@@ -355,7 +355,7 @@ export default function MailboxSheet({ userId, onClose }: Props) {
                     </View>
                   )}
                   renderItem={({ item }) => (
-                    <Item item={item} onOpen={(mail) => show(mail.id)} onLongPress={(mail) => askRemove(mail)} />
+                    <Item item={item} address={box?.address ?? null} onOpen={(mail) => show(mail.id)} onLongPress={(mail) => askRemove(mail)} />
                   )}
                   onEndReached={() => void loadMore()}
                   onEndReachedThreshold={0.5}
@@ -381,6 +381,7 @@ export default function MailboxSheet({ userId, onClose }: Props) {
                 id={openId}
                 listed={listed}
                 business={!!box?.business}
+                address={box?.address ?? null}
                 onBack={() => show(null)}
                 onRead={markRead}
                 onDelete={(mail) => askRemove(mail, () => show(null))}
@@ -529,13 +530,14 @@ function Top({ box, filter, onFilter, stale, onDeleteAll, onGuide }: {
   );
 }
 
-function Item({ item, onOpen, onLongPress }: {
-  item: ListItem; onOpen: (mail: MailboxMail) => void; onLongPress: (mail: MailboxMail) => void;
+function Item({ item, address, onOpen, onLongPress }: {
+  item: ListItem; address: string | null; onOpen: (mail: MailboxMail) => void; onLongPress: (mail: MailboxMail) => void;
 }) {
   if (item.kind === 'day') {
     return <Text style={styles.day} accessibilityRole="header">{item.label}</Text>;
   }
   const { mail } = item;
+  const via = forwardedVia(mail, address);
   const other = mail.sent && mail.recipient ? mail.recipient : mail.sender;
   const name = mail.sent ? `Para: ${senderName(other)}` : senderName(mail.sender);
   // A name nobody verified ("Confío", "Tu banco") is shown with the domain it really came from.
@@ -547,7 +549,7 @@ function Item({ item, onOpen, onLongPress }: {
       onLongPress={() => onLongPress(mail)}
       delayLongPress={400}
       accessibilityRole="button"
-      accessibilityLabel={`${mail.read ? '' : 'Sin leer. '}${name}${domain ? `, de ${domain}` : ''}. ${mail.subject || 'Sin asunto'}. ${whenWords(mail.receivedAt)}`}
+      accessibilityLabel={`${mail.read ? '' : 'Sin leer. '}${name}${domain ? `, de ${domain}` : ''}. ${mail.subject || 'Sin asunto'}. ${whenWords(mail.receivedAt)}${via ? `. Enviado a ${via}` : ''}`}
       accessibilityHint="Mantén presionado para borrarlo"
       accessibilityActions={[{ name: 'delete', label: 'Borrar' }]}
       onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === 'delete') onLongPress(mail); }}
@@ -565,11 +567,13 @@ function Item({ item, onOpen, onLongPress }: {
           {mail.subject || 'Sin asunto'}
         </Text>
         {mail.preview ? <Text style={styles.preview} numberOfLines={2}>{mail.preview}</Text> : null}
-        {mail.sent || mail.taskSite || mail.codeUsed || mail.attachments.length ? (
+        {mail.sent || mail.taskSite || mail.codeUsed || via || mail.attachments.length ? (
           <View style={styles.tags}>
             {mail.sent ? <Tag icon="send" text="Enviado por Confío IA" /> : null}
             {mail.taskSite ? <Tag icon="shopping-bag" text={mail.taskSite} /> : null}
             {mail.codeUsed ? <Tag icon="key" text="Código usado" /> : null}
+            {/* Which of her addresses it was sent to, when it was not this one: several can forward here. */}
+            {via ? <Tag icon="at-sign" text={via} muted /> : null}
             {mail.attachments.length ? (
               <Tag
                 icon="paperclip"
@@ -678,10 +682,11 @@ function Problem({ text, onRetry }: { text: string; onRetry?: () => void }) {
   );
 }
 
-function MailView({ id, listed, business, onBack, onRead, onDelete }: {
+function MailView({ id, listed, business, address, onBack, onRead, onDelete }: {
   id: string;
   listed: MailboxMail | null;
   business: boolean;
+  address: string | null;
   onBack: () => void;
   onRead: (id: string) => void;
   onDelete: (mail: MailboxMail) => void;
@@ -799,6 +804,9 @@ function MailView({ id, listed, business, onBack, onRead, onDelete }: {
               <Text style={styles.fromAddress} selectable numberOfLines={1}>
                 {shown.sent ? senderAddress(shown.recipient || '') : senderAddress(shown.sender)}
               </Text>
+              {arrivedAt(shown, address) ? (
+                <Text style={styles.fromAddress} selectable numberOfLines={2}>{arrivedAt(shown, address)}</Text>
+              ) : null}
               <Text style={styles.fromDate}>{fullDateWords(shown.receivedAt)}</Text>
             </View>
           </View>

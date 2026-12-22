@@ -41,6 +41,8 @@ class AgentMailType(graphene.ObjectType):
     code_used = graphene.Boolean(required=True, description='The agent typed this mail\'s code in that site')
     sent = graphene.Boolean(description='Confío IA sent this from her address, in a tarea she approved')
     recipient = graphene.String(description='Who a sent mail went to')
+    to_address = graphene.String(description='Which address of hers it was sent to (this one, or one that forwards here); '
+                                            'null when unknown')
 
 
 class AgentMailboxType(graphene.ObjectType):
@@ -147,7 +149,8 @@ def _item(row, body=None, files=None):
                      for item in (data.get('attachments') or [] if files is None else files)],
         body=body, verified_domain=verified_domain(data.get('from'), data.get('dkim')),
         task_site=(str(task.site or '').removeprefix('www.') or None) if task is not None else None,
-        code_used=row.code_used_at is not None, sent=row.sent, recipient=(data.get('to') or None) if row.sent else None)
+        code_used=row.code_used_at is not None, sent=row.sent, recipient=(data.get('to') or None) if row.sent else None,
+        to_address=(data.get('to_address') or None) if not row.sent else None)
 
 
 def _mine(user, mail_id):

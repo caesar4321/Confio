@@ -62,6 +62,16 @@ class PromptLinesTests(SimpleTestCase):
         self.assertIn('reenviar', mailbox_note(SimpleNamespace(confio_mail_ready=lambda: True)))
         self.assertEqual(mailbox_note(SimpleNamespace(confio_mail_ready=lambda: False)), '')
 
+    def test_the_chat_and_the_guide_name_gmails_buttons_alike(self):
+        note = mailbox_note(SimpleNamespace(confio_mail_ready=lambda: True))
+        guide = (Path(settings.BASE_DIR) / 'apps/src/assistant/mailbox/rules.ts').read_text(encoding='utf-8')
+        for words in ('«Inhabilitar el reenvío»', '«Agregar una dirección de reenvío»', '«Dirección de reenvío no válida»',
+                      '«Reenviar una copia de los mensajes entrantes a»', '«Guardar cambios»', '«Reenvío y correo POP/IMAP»',
+                      'myaccount.google.com/security', '«Estás reenviando el correo electrónico a',
+                      '«Buzones»', '«Reenviar correo»', '«Reenviar mi correo a»', 'ícono azul junto a la X', 'vence en 30 minutos'):
+            self.assertIn(words, note)
+            self.assertIn(words, guide)
+
     def test_gmail_is_not_offered_and_a_question_from_the_team_is_no_promise(self):
         text = Path(prompts.__file__).read_text(encoding='utf-8')
         self.assertIn('Gmail ya no se conecta a Confío IA', text)

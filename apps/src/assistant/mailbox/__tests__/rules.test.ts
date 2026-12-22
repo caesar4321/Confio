@@ -1,5 +1,5 @@
 import {
-  avatarTone, countWords, dayLabel, fileIcon, fullDateWords, initial, linkHost, linkLooksOdd, linkParts, senderAddress,
+  arrivedAt, avatarTone, countWords, dayLabel, fileIcon, forwardedVia, fullDateWords, initial, linkHost, linkLooksOdd, linkParts, senderAddress,
   senderDomain, senderName,
   sizeWords, usageShare, usageWords, whenWords, withDays,
 } from '../rules';
@@ -56,6 +56,17 @@ describe('mailbox rules', () => {
     expect(senderAddress('Hostal Sol <reservas@hostal.example>')).toBe('reservas@hostal.example');
     expect(initial('¡Ñandú Viajes! <a@b.example>')).toBe('Ñ');
     expect(senderDomain('Confío <avisos@Correo.Example>')).toBe('correo.example');
+  });
+
+  it('says which of her addresses a mail was sent to', () => {
+    const here = 'ana@ia.example';
+    expect(arrivedAt({ toAddress: 'ana@gmail.example' }, here)).toBe('Para: ana@gmail.example · reenviado aquí');
+    expect(forwardedVia({ toAddress: 'ana@gmail.example' }, here)).toBe('ana@gmail.example');
+    expect(arrivedAt({ toAddress: here }, here)).toBe('Para: ana@ia.example');
+    expect(forwardedVia({ toAddress: here }, here)).toBe('');
+    // Not known (filed before the server kept it, or nothing in the mail says): no guess.
+    expect(arrivedAt({ toAddress: null }, here)).toBe('');
+    expect(arrivedAt({ sent: true, toAddress: here }, here)).toBe('');
   });
 
   it('gives a store the same colour on every mail', () => {

@@ -230,7 +230,10 @@ def file(box, raw: bytes, indexed=None, arrived=None, extra=None, digest=None, a
     if Mail.objects.filter(mailbox=box, digest=digest).exists() \
             or Deleted.objects.filter(mailbox=box, digest=digest).exists():
         return None   # kept already, or one she deleted coming in again
-    sealed = crypto.seal(indexed or index(raw, now.astimezone(dt_timezone.utc)))
+    fields = dict(indexed or index(raw, now.astimezone(dt_timezone.utc)))
+    if not (extra or {}).get('sent'):
+        fields['to_address'] = mime.to_address(raw, addresses.address(box))
+    sealed = crypto.seal(fields)
     forwarded = mime.forwarded_from_own_mail(raw, addresses.address(box))
     quota = int(conf.get('AGENT_MAIL_QUOTA_BYTES'))
     if len(raw) > quota:   # bigger than the whole mailbox: it would push out every mail and still not fit

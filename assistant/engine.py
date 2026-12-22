@@ -169,6 +169,29 @@ def language_note(belt):
     return note + screen_language_note(belt)
 
 
+# What fixed it for a real account (2026-12-22); the app's own guide says the same (mailbox/rules.ts FORWARD_GUIDES).
+FORWARDING_HELP = (
+    'La guía para reenviar Gmail o iCloud está en «Abrir mi correo»; en Gmail se hace desde una computadora, no en su '
+    'app. Si el reenvío de Gmail le falla (cuadro vacío en vez del botón «Agregar una dirección de reenvío», '
+    '«Dirección de reenvío no válida», no llega el correo de confirmación, se apaga al recargar o dice que ya está '
+    'configurado y no llega nada), dile estos pasos: 1) si Google le avisó de actividad en su cuenta, revisarla en '
+    'myaccount.google.com/security y confirmar que fue ella solo si la reconoce (si no, cambiar su contraseña); 2) en '
+    '«Reenvío y correo POP/IMAP», si no reenvía ya a otra dirección (esto lo apagaría: entonces, avisarle antes y que '
+    'decida), elegir «Inhabilitar el reenvío» y «Guardar cambios»; 3) recargar la página y quitar su dirección de '
+    'Confío IA si aparece; 4) agregarla otra vez con «Agregar una dirección de reenvío» y abrir el enlace del correo '
+    'de confirmación, que llega a su correo de Confío IA; 5) volver a Gmail, recargar, cambiar «Inhabilitar el '
+    'reenvío» por «Reenviar una copia de los mensajes entrantes a» su dirección y «Guardar cambios». Gmail reenvía '
+    'todo a una sola dirección: si ya reenvía a otra, avisarle que esta la reemplaza. Confirmar el correo no activa '
+    'el reenvío: falta siempre este paso 5, y es lo primero que revisar si ya confirmó y no llega nada. Funcionó si '
+    'al recargar sigue arriba el aviso rojo «Estás reenviando el correo electrónico a…», que es normal y se quita '
+    'solo en unos 7 días. Solo llegan los correos nuevos. Si aun así falla, que lo intente otro día y mientras tanto '
+    'reenvíe a mano los que quiera. En iCloud se hace en icloud.com/mail: tocar «Buzones» arriba a la izquierda, el '
+    'botón de configuración arriba de esa lista, «Configuración» (no la que sale al tocar su foto), «Reenviar correo» '
+    'y marcar «Reenviar mi correo a» su dirección. Apple manda un código a su correo de Confío IA, que vence en 30 '
+    'minutos: lo escribe en la página de iCloud para terminar. En el teléfono «Reenviar correo» está escondido: se '
+    'abre con el ícono azul junto a la X.')
+
+
 def mailbox_note(belt):
     """Where her mail is read now, only to someone whose app and account have the Confío IA mailbox: the base
     prompt alone would send others to look for a screen they do not have."""
@@ -176,7 +199,7 @@ def mailbox_note(belt):
         return ''
     return ('\nPara su correo existe su dirección propia de Confío IA, que elige una sola vez en «WhatsApp, correo y '
             'calendario»: a ella puede reenviar los correos que quiera que le revises, y tú los lees con '
-            '`ask_my_confio_mail`.\n')
+            '`ask_my_confio_mail`. ' + FORWARDING_HELP + '\n')
 
 
 # Screen names as an app in Portuguese draws them (apps/src/i18n/pt-BR.json; test_review51 compares them).

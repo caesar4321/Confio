@@ -474,12 +474,14 @@ _FORWARDING_HOSTS = {'gmail.com', 'googlemail.com', 'icloud.com', 'me.com', 'mac
 
 def forwarded_from_own_mail(raw: bytes, address: str) -> bool:
     """Forwarded here from her own Gmail or iCloud (counts only): not written to this address, and Gmail's forwarding
-    headers or a To/Cc at those providers say so. A store's Bcc or a list mail is neither."""
+    headers, iCloud's (a domain of hers there too) or a To/Cc at those providers say so. A store's Bcc or a list mail is neither."""
     if written_to(raw, address):
         return False
     msg = message(raw)
     names = {str(name).lower() for name in list(msg.keys())[:MAX_HEADERS]}
     if names & {'x-forwarded-to', 'x-forwarded-for', 'x-gm-original-to'}:
+        return True
+    if any(_other_address(value, address) for value in (msg.get_all('original-recipient') or [])[:3]):
         return True
     for name in ('to', 'cc', 'delivered-to'):
         for value in (msg.get_all(name) or [])[:5]:
@@ -487,6 +489,41 @@ def forwarded_from_own_mail(raw: bytes, address: str) -> bool:
                 if found.strip().lower().rpartition('@')[2] in _FORWARDING_HOSTS:
                     return True
     return False
+
+
+def _other_address(value, address: str) -> str:
+    """The first address in a forwarding header when it is not this mailbox's own (a +tag of it is its own), else ''."""
+    # «rfc822;ana@...» is how the standard writes an Original-Recipient.
+    words = str(value)[:1000].rpartition(';')[2].replace(',', ' ').split()
+    found = text.addresses(words[0].strip('<>').lower()) if words else []
+    if len(found) != 1 or found[0].count('@') != 1:
+        return ''
+    local, _, host = found[0].partition('@')
+    return '' if f"{local.split('+', 1)[0]}@{host}" == address.lower() else found[0]
+
+
+def came_through(raw: bytes, address: str) -> str:
+    """Which of her other addresses it was sent to before it was forwarded here («para julian@tienda.example»), or ''.
+    Only what a forwarding provider writes: Gmail's X-Forwarded-For (her account, then this one), iCloud's
+    Original-Recipient (a domain of hers there too). Never To, Cc or Delivered-To: they can name a list.
+    For showing only: whoever writes the mail can write these headers too."""
+    msg = message(raw)
+    for value in (msg.get_all('x-forwarded-for') or [])[:3]:
+        # «hers this-one»: one that names another destination is an earlier forward, between other people's mail.
+        words = str(value)[:1000].replace(',', ' ').split()
+        if len(words) == 2 and '@' in words[1] and not _other_address(words[1], address):
+            return _other_address(words[0], address)
+    for value in (msg.get_all('original-recipient') or [])[:3]:
+        other = _other_address(value, address)
+        if other:
+            return other
+    return ''
+
+
+def to_address(raw: bytes, address: str) -> str:
+    """Which address of hers it was sent to: another one that forwards here, this one when its To or Cc names it, or ''
+    when nothing says."""
+    return came_through(raw, address) or (address.lower() if written_to(raw, address) else '')
 
 
 def sent_at(raw: bytes):

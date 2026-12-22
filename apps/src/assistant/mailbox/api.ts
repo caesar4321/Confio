@@ -21,6 +21,8 @@ export type MailboxMail = {
   /** Confío IA sent it from her address, in a tarea she approved; `recipient` is who it went to. */
   sent?: boolean | null;
   recipient?: string | null;
+  /** Which address of hers it was sent to: this one, or one that forwards here. Null when unknown. */
+  toAddress?: string | null;
   body?: string | null;
 };
 
@@ -45,7 +47,7 @@ export type Mailbox = {
 };
 
 const MAIL_FIELDS = `
-  id sender subject preview receivedAt read size verifiedDomain taskSite codeUsed sent recipient
+  id sender subject preview receivedAt read size verifiedDomain taskSite codeUsed sent recipient toAddress
   attachments { index name size mimeType }
 `;
 

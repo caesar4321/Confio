@@ -2273,6 +2273,46 @@ class ListTest(MailboxBase):
         self.assertEqual([m.subject for m in after.mails], ['n2', 'n1'])
 
 
+class CameThroughTest(MailboxBase):
+    HERS = f'maria.ab23@{DOMAIN}'
+
+    def through(self, *headers, to='maria@tienda.example'):
+        raw = '\r\n'.join(headers).encode() + b'\r\n' + raw_mail(to=to, received_for=self.HERS)
+        return raw, mime.came_through(raw, self.HERS)
+
+    def test_gmail_icloud_and_mail_sent_straight_here(self):
+        self.assertEqual(self.through(f'X-Forwarded-For: Ana@gmail.com {self.HERS}', 'Delivered-To: ana@gmail.com')[1],
+                         'ana@gmail.com')
+        for value in ('maria@tienda.example', 'rfc822;maria@tienda.example', 'rfc822; <maria@tienda.example>'):
+            with self.subTest(value):
+                self.assertEqual(self.through(f'Original-Recipient: {value}')[1], 'maria@tienda.example')
+        self.assertEqual(self.through(f'Delivered-To: {self.HERS}', to=self.HERS)[1], '')
+        self.assertEqual(self.through('X-Mailer: x', to='lista@club.example')[1], '')   # a To alone proves nothing
+        self.assertEqual(self.through('Original-Recipient: ', 'X-Forwarded-For: no es una dirección')[1], '')
+        # Forwarded by someone's Gmail to her iCloud, and by that one here: hers is the iCloud one.
+        self.assertEqual(self.through('X-Forwarded-For: ventas@gmail.com maria@icloud.com',
+                                      'Original-Recipient: maria@icloud.com')[1], 'maria@icloud.com')
+        self.assertEqual(self.through('X-Forwarded-For: ventas@gmail.com otra@club.example')[1], '')
+        # A list hands its mail on with its own address there: not one of hers.
+        self.assertEqual(self.through('Delivered-To: lista@club.example', to='lista@club.example')[1], '')
+
+    def test_her_own_address_is_never_another_one(self):
+        for value in (self.HERS, f'rfc822;maria.ab23+hotel@{DOMAIN}', ''):
+            with self.subTest(value):
+                raw, found = self.through(f'Original-Recipient: {value}', f'Delivered-To: {value}', to='x@club.example')
+                self.assertEqual(found, '')
+                self.assertFalse(mime.forwarded_from_own_mail(raw, self.HERS))
+
+    def test_the_list_says_it_and_the_count_takes_a_domain_on_icloud(self):
+        from agent_mail import schema
+        mail = ingest.file(self.box, self.through('Original-Recipient: maria@tienda.example')[0])
+        self.assertTrue(mail.forwarded)
+        self.assertEqual(schema._item(mail).to_address, 'maria@tienda.example')
+        self.assertEqual(schema._item(ingest.file(self.box, raw_mail())).to_address, self.HERS)
+        unknown = ingest.file(self.box, raw_mail(to='lista@club.example', received_for=self.HERS))
+        self.assertIsNone(schema._item(unknown).to_address)
+
+
 class StoreTest(TestCase):
     def test_s3_errors_in_the_answer_are_a_failure(self):
         # delete_objects reports refused keys in its answer, not as an exception: still there, so not done.
