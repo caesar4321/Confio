@@ -64,7 +64,10 @@ jest.mock('../googleDriveStorage', () => ({
   },
 }));
 
-import { classifyBackupBody, decryptBackupDetailed } from '../secureDeterministicWallet';
+import {
+  bscRegistrationFailure, classifyBackupBody, CorruptMasterSecretError, decryptBackupDetailed,
+} from '../secureDeterministicWallet';
+import { WalletRecoveryError } from '../walletRecoveryErrors';
 
 const AES = require('crypto-js/aes');
 const Utf8 = require('crypto-js/enc-utf8');
@@ -420,5 +423,18 @@ describe('sign-in recovery reporting', () => {
       .rejects.toMatchObject({ code: 'missing' });
     expect(apolloClient.mutate).toHaveBeenCalledTimes(1);
     expect(apolloClient.mutate.mock.calls[0][0].variables.foundAny).toBe(false);
+  });
+});
+
+describe('bscRegistrationFailure', () => {
+  it('names the reason by error type, never by its message', () => {
+    const named = (name: string) => Object.assign(new Error('missing key'), { name });
+    expect(bscRegistrationFailure(new WalletRecoveryError('unexpected'))).toBe('bsc_no_key');
+    expect(bscRegistrationFailure(new WalletRecoveryError('missing'))).toBe('bsc_no_key');
+    expect(bscRegistrationFailure(new CorruptMasterSecretError('alias', 3))).toBe('bsc_key_corrupt');
+    expect(bscRegistrationFailure(named('MissingOAuthSubjectError'))).toBe('bsc_no_identity');
+    expect(bscRegistrationFailure(named('SecureStorageReadError'))).toBe('bsc_read_error');
+    expect(bscRegistrationFailure(named('Error'))).toBe('bsc_error');
+    expect(bscRegistrationFailure(undefined)).toBe('bsc_error');
   });
 });

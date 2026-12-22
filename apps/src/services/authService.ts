@@ -237,14 +237,17 @@ async function verifiedTokenForContext(ctx: AccountContext): Promise<string | nu
  * bounded because every other abort reason is sticky, and a genuine mismatch
  * must not spin.
  */
-export async function ensureBscAddressRegistered(addressOverride?: string) {
+export async function ensureBscAddressRegistered(addressOverride?: string): Promise<boolean> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const outcome = await attemptBscRegistration(addressOverride);
-    if (outcome !== 'token_rotated') return;
+    if (outcome !== 'token_rotated') return outcome === 'registered';
   }
+  return false;
 }
 
-type BscRegistrationOutcome = 'done' | 'token_rotated';
+// 'registered' = the server holds this account's address; 'done' = nothing
+// more to try now, and it may not.
+type BscRegistrationOutcome = 'registered' | 'done' | 'token_rotated';
 
 /**
  * True when two access tokens were issued to the same user.
@@ -284,6 +287,9 @@ function sameTokenSubject(a: string, b: string): boolean {
 }
 
 async function attemptBscRegistration(addressOverride?: string): Promise<BscRegistrationOutcome> {
+  // Set once the token is proven to be the active account's: a failure is
+  // reported under it or not at all.
+  let reportToken: string | undefined;
   try {
     const Keychain = await import('react-native-keychain');
     const { getActiveEvmWallet } = await import('./secureDeterministicWallet');
@@ -304,6 +310,7 @@ async function attemptBscRegistration(addressOverride?: string): Promise<BscRegi
       console.log('[AuthService] Skipping BSC registration: JWT does not match the active account');
       return 'done';
     }
+    reportToken = tokenAtStart;
 
     // DERIVE, never trust a cached address. getEvmAddressForDisplay reads a
     // keychain slot keyed only by account shape ("personal_0") — not by OAuth
@@ -338,7 +345,7 @@ async function attemptBscRegistration(addressOverride?: string): Promise<BscRegi
     }
     const markerService = `confio_bsc_registered_v2_${registeredUserId}_${address.toLowerCase()}`;
     const marker = await Keychain.getGenericPassword({ service: markerService }).catch(() => null);
-    if (marker) return 'done'; // already registered for THIS account from this device
+    if (marker) return 'registered'; // already registered for THIS account from this device
     const { UPDATE_ACCOUNT_BSC_ADDRESS } = await import('../apollo/queries');
     const { apolloClient } = await import('../apollo/client');
     // Re-check BOTH halves immediately before sending. The gate above and this
@@ -385,14 +392,28 @@ async function attemptBscRegistration(addressOverride?: string): Promise<BscRegi
     if (res?.data?.updateAccountBscAddress?.success) {
       await Keychain.setGenericPassword('ok', '1', { service: markerService }).catch(() => {});
       console.log('Registered BSC (savings) address');
-    } else {
-      console.log('BSC registration not accepted:', res?.data?.updateAccountBscAddress?.error);
+      return 'registered';
     }
+    console.log('BSC registration not accepted:', res?.data?.updateAccountBscAddress?.error);
     return 'done';
   } catch (e) {
     console.log('BSC address registration skipped (non-fatal, will retry):', e);
+    await reportBscRegistrationFailure(e, reportToken);
     return 'done';
   }
+}
+
+/**
+ * Tell the server why. An account without its address shows no balance and
+ * cannot receive, and until 2026-12 the only trace was a line in this phone's
+ * console.
+ */
+async function reportBscRegistrationFailure(cause: unknown, token?: string): Promise<void> {
+  if (!token) return;
+  try {
+    const { bscRegistrationFailure, reportWalletRecoveryDiagnostic } = await import('./secureDeterministicWallet');
+    await reportWalletRecoveryDiagnostic(bscRegistrationFailure(cause), {}, token);
+  } catch { /* a report never breaks the app */ }
 }
 
 type WalletReplacementBackup = {
@@ -452,7 +473,7 @@ export function driveWalletBackup({ subject, driveToken, sessionToken, onProgres
   };
 }
 
-async function registerBscAddressBestEffort() {
+async function registerBscAddressBestEffort(): Promise<boolean> {
   return ensureBscAddressRegistered();
 }
 

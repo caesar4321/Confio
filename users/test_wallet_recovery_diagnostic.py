@@ -40,6 +40,18 @@ class ReportWalletRecoveryDiagnosticTest(TestCase):
         self.assertFalse(result.success)
         self.assertEqual(WalletRecoveryDiagnostic.objects.count(), 0)
 
+    def test_background_reports_add_one_row_a_day_and_never_displace_sign_in_evidence(self):
+        send = lambda code: ReportWalletRecoveryDiagnostic.mutate(None, info_for(self.user), code=code)  # noqa: E731
+        self.assertTrue(send('unreadable').success)
+        for _ in range(3):
+            self.assertTrue(send('bsc_no_key').success)
+        rows = WalletRecoveryDiagnostic.objects.filter(user=self.user)
+        self.assertEqual(rows.filter(code='bsc_no_key').count(), 1)
+        with mock.patch.object(ReportWalletRecoveryDiagnostic, 'KEEP_PER_USER', 1):
+            self.assertTrue(send('bsc_error').success)
+        self.assertEqual(rows.filter(code='unreadable').count(), 1)
+        self.assertEqual(rows.filter(code__startswith='bsc_').count(), 1)
+
     def test_stores_the_shape_and_never_the_contents(self):
         result = ReportWalletRecoveryDiagnostic.mutate(
             None, info_for(self.user), code='unreadable',

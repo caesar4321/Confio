@@ -116,7 +116,7 @@ class NoAddressPortfolioTests(SimpleTestCase):
     def test_says_why_and_never_blames_a_tool(self):
         from . import engine
         viewer = SimpleNamespace(is_employee=False, account=SimpleNamespace(bsc_address=None, created_at=None),
-                                 tz=ZoneInfo('UTC'), user=SimpleNamespace(pk=1))
+                                 account_type='personal', tz=ZoneInfo('UTC'), user=SimpleNamespace(pk=None))
         with mock.patch.object(engine, '_ondo_decision', return_value=(True, '')), \
                 mock.patch.object(engine, '_legacy_cusd', return_value=None), \
                 mock.patch.object(engine, 'month_summary_data', return_value={}), \
@@ -124,7 +124,6 @@ class NoAddressPortfolioTests(SimpleTestCase):
             out = engine.portfolio_data(viewer)
         self.assertEqual(out['confio_dollar_usd'], 'desconocido')
         self.assertIn('red nueva', out['motivo_saldos'])
-        self.assertIn('Inicio', out['motivo_saldos'])
         self.assertIn('No digas que es 0', out['motivo_saldos'])
 
     def test_the_prompt_forbids_talking_about_tools(self):

@@ -25,6 +25,9 @@ export const MigrationModal = () => {
     // an older epoch belongs to an identity that is gone: it must not open
     // prompts, start migrations, or act on anyone's behalf.
     const authEpochRef = useRef(0);
+    // The epoch whose BSC address the server is known to hold.
+    const bscRegisteredEpochRef = useRef(-1);
+    const bscAttemptsRef = useRef({ epoch: -1, count: 0 });
     const mountedRef = useRef(true);
 
     useEffect(() => {
@@ -137,6 +140,7 @@ export const MigrationModal = () => {
                 void performMigration(iss, sub, aud, provider, epoch);
             } else {
                 setVisible(false);
+                registerBscAddress(epoch);
             }
         } catch (error) {
         } finally {
@@ -147,6 +151,27 @@ export const MigrationModal = () => {
                 void checkMigration();
             }
         }
+    };
+
+    // The server refuses a BSC address until the account is marked migrated,
+    // and the app start's only attempt runs beside the check that marks it: it
+    // lost that race and waited for the next cold start. Try again now that
+    // the check is over, until the server has it.
+    const registerBscAddress = (epoch: number) => {
+        if (bscRegisteredEpochRef.current === epoch) return;
+        // Every attempt reads the keystore, which takes seconds on some
+        // phones, and this runs each time the app comes back: a phone without
+        // the key stops after a few until the next start.
+        const attempts = bscAttemptsRef.current;
+        if (attempts.epoch !== epoch) bscAttemptsRef.current = { epoch, count: 0 };
+        if (bscAttemptsRef.current.count >= 3) return;
+        bscAttemptsRef.current.count += 1;
+        void import('../services/authService')
+            .then(({ ensureBscAddressRegistered }) => ensureBscAddressRegistered())
+            .then(registered => {
+                if (registered && epoch === authEpochRef.current) bscRegisteredEpochRef.current = epoch;
+            })
+            .catch(() => { });
     };
 
     const performMigration = async (iss: string, sub: string, aud: string, provider: 'google' | 'apple', epoch: number) => {
@@ -185,6 +210,7 @@ export const MigrationModal = () => {
 
         if (succeeded) {
             setStatus('¡Actualización completada!');
+            registerBscAddress(epoch);
 
             // Trigger global refresh
             try {

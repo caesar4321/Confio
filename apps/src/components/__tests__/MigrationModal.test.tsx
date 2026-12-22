@@ -13,6 +13,7 @@ const mockCheck = jest.fn();
 const mockPerform = jest.fn();
 const mockSignOut = jest.fn();
 const mockOAuth = jest.fn();
+const mockEnsureBsc = jest.fn();
 let mockAuthState = { isAuthenticated: true, accountContextTick: 0 };
 
 jest.mock('../../services/migrationService', () => {
@@ -30,6 +31,7 @@ jest.mock('../../services/migrationService', () => {
 jest.mock('../../services/authService', () => ({
   __esModule: true,
   default: { signOut: jest.fn().mockResolvedValue(undefined) },
+  ensureBscAddressRegistered: () => mockEnsureBsc(),
 }));
 jest.mock('../../services/oauthStorageService', () => ({
   oauthStorage: { getOAuthSubject: (...args: any[]) => mockOAuth(...args) },
@@ -79,6 +81,7 @@ beforeEach(() => {
   alertSpy.mockClear();
   mockCheck.mockReset().mockResolvedValue({ needsMigration: true });
   mockPerform.mockReset().mockRejectedValue(new DriveAuthorizationRequiredError());
+  mockEnsureBsc.mockReset().mockResolvedValue(true);
   mockSignOut.mockReset().mockResolvedValue(undefined);
   mockOAuth.mockReset().mockResolvedValue({ provider: 'google', subject: 'sub' });
   mockAuthState = { isAuthenticated: true, accountContextTick: 0 };
@@ -258,5 +261,34 @@ it('shows a refusal with a way out instead of retrying on a timer', async () => 
   await act(async () => { button(0, 'Cerrar sesión').onPress(); });
   expect(mockSignOut).toHaveBeenCalledTimes(1);
   expect(mockPerform).toHaveBeenCalledTimes(1);
+  await act(async () => { tree.unmount(); });
+});
+
+it('registers the BSC address once the check is over, and stops when the server has it', async () => {
+  mockCheck.mockResolvedValue({ needsMigration: false });
+  mockEnsureBsc.mockResolvedValueOnce(false).mockResolvedValue(true);
+  const tree = await render();
+  expect(mockEnsureBsc).toHaveBeenCalledTimes(1);
+  for (let i = 0; i < 3; i++) {
+    await act(async () => { appStateHandler('active'); });
+    await flush();
+    await flush();
+  }
+  expect(mockEnsureBsc).toHaveBeenCalledTimes(2);
+  await act(async () => { tree.unmount(); });
+});
+
+it('gives up after three tries on a phone without the key, and never tries on an unknown status', async () => {
+  mockCheck.mockResolvedValue({ needsMigration: false, statusUnknown: true });
+  mockEnsureBsc.mockResolvedValue(false);
+  const tree = await render();
+  expect(mockEnsureBsc).not.toHaveBeenCalled();
+  mockCheck.mockResolvedValue({ needsMigration: false });
+  for (let i = 0; i < 5; i++) {
+    await act(async () => { appStateHandler('active'); });
+    await flush();
+    await flush();
+  }
+  expect(mockEnsureBsc).toHaveBeenCalledTimes(3);
   await act(async () => { tree.unmount(); });
 });

@@ -3765,6 +3765,7 @@ class UpdateAccountBscAddress(graphene.Mutation):
             and account.algorand_address
             and not account.is_keyless_migrated
         ):
+            logger.info("[bsc_address] refused: wallet not migrated yet, account=%s user=%s", account.pk, user.id)
             return UpdateAccountBscAddress(
                 success=False,
                 error="Esta cuenta debe completar la recuperación segura de su billetera.",
@@ -3772,6 +3773,8 @@ class UpdateAccountBscAddress(graphene.Mutation):
         # Same immutability posture as the Algorand address: once set, a
         # DIFFERENT address is refused (protects against wrong-seed clients).
         if account.bsc_address and account.bsc_address.lower() != addr.lower():
+            logger.warning("[bsc_address] refused: another address is registered, account=%s user=%s",
+                           account.pk, user.id)
             return UpdateAccountBscAddress(
                 success=False,
                 error="Esta cuenta ya tiene una dirección BSC registrada distinta.",
@@ -6070,6 +6073,11 @@ class ReportWalletRecoveryDiagnostic(graphene.Mutation):
         inventory = graphene.String(required=False)
 
     CODES = {'missing', 'unreadable', 'mismatch', 'local_corrupt', 'drive_access', 'unexpected'}
+    # Why the phone could not derive the account's BSC address, sent on every
+    # app start until it can (a refusal is logged by UpdateAccountBscAddress). One row a day per code is all they add: more
+    # would push the sign-in evidence above out of KEEP_PER_USER.
+    BACKGROUND_CODES = {'bsc_no_identity', 'bsc_no_key', 'bsc_key_corrupt', 'bsc_read_error',
+                        'bsc_error'}
     SHAPES = {'payload', 'legacy', 'manifest', 'revision', 'other'}
     FORMATS = {'v2_envelope', 'legacy_aes', 'header_only', 'empty', 'json', 'unknown'}
     OUTCOMES = {'decrypted', 'auth_failed', 'bad_commitment', 'bad_secret', 'not_v2', 'empty', 'parsed', 'malformed', 'download_failed', 'anchor_mismatch', 'unknown'}
@@ -6111,7 +6119,7 @@ class ReportWalletRecoveryDiagnostic(graphene.Mutation):
         user = info.context.user
         if not user or not user.is_authenticated:
             return cls(success=False, error='Authentication required')
-        if code not in cls.CODES:
+        if code not in cls.CODES | cls.BACKGROUND_CODES:
             return cls(success=False, error='Invalid code')
         if isinstance(inventory, str) and len(inventory) > cls.MAX_INVENTORY_CHARS:
             return cls(success=False, error='Inventory too large')
@@ -6143,15 +6151,24 @@ class ReportWalletRecoveryDiagnostic(graphene.Mutation):
             # the user row and queue behind legitimate writes to it. This
             # read decides nothing on its own: admission is still settled
             # under the lock below.
+            def told_today():
+                return code in cls.BACKGROUND_CODES and WalletRecoveryDiagnostic.objects.filter(
+                    user=user, code=code, created_at__gte=timezone.now() - timedelta(days=1),
+                ).exists()
+
+            if told_today():
+                return cls(success=True, error=None)
             window_start = timezone.now() - timedelta(hours=1)
             if WalletRecoveryDiagnostic.objects.filter(
-                user=user, created_at__gte=window_start,
+                user=user, code__in=cls.CODES, created_at__gte=window_start,
             ).count() >= cls.RATE_LIMIT_PER_HOUR:
                 return cls(success=False, error='Too many reports')
             with transaction.atomic():
                 User.objects.select_for_update().filter(pk=user.pk).first()
+                if told_today():  # two of the app's attempts at once
+                    return cls(success=True, error=None)
                 recent = WalletRecoveryDiagnostic.objects.filter(
-                    user=user, created_at__gte=timezone.now() - timedelta(hours=1),
+                    user=user, code__in=cls.CODES, created_at__gte=timezone.now() - timedelta(hours=1),
                 ).count()
                 if recent >= cls.RATE_LIMIT_PER_HOUR:
                     return cls(success=False, error='Too many reports')
@@ -6167,7 +6184,9 @@ class ReportWalletRecoveryDiagnostic(graphene.Mutation):
                 # in three days), so cap the history instead of letting it grow.
                 stale = list(
                     WalletRecoveryDiagnostic.objects
-                    .filter(user=user)
+                    .filter(user=user, **(
+                        {'code__in': cls.BACKGROUND_CODES} if code in cls.BACKGROUND_CODES
+                        else {'code__in': cls.CODES}))
                     .order_by('-created_at')
                     .values_list('id', flat=True)[cls.KEEP_PER_USER:]
                 )

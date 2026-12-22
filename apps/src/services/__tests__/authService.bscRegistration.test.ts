@@ -11,6 +11,7 @@ const mockMutate = jest.fn();
 const mockGetGenericPassword = jest.fn();
 const mockSetGenericPassword = jest.fn();
 const mockEvmWallet = jest.fn();
+const mockReport = jest.fn();
 const mockGetInternetCredentials = jest.fn();
 
 // The same shallow mock set the other authService tests use, so importing the
@@ -44,6 +45,8 @@ jest.mock('../../apollo/client', () => ({
 jest.mock('../../apollo/queries', () => ({ UPDATE_ACCOUNT_BSC_ADDRESS: 'updateBsc' }));
 jest.mock('../secureDeterministicWallet', () => ({
   getActiveEvmWallet: (...args: any[]) => mockEvmWallet(...args),
+  bscRegistrationFailure: () => 'bsc_no_key',
+  reportWalletRecoveryDiagnostic: (...args: any[]) => mockReport(...args),
 }));
 
 import { Buffer } from 'buffer';
@@ -120,5 +123,37 @@ describe('BSC address registration marker', () => {
 
     expect(mockMutate).not.toHaveBeenCalled();
     expect(mockSetGenericPassword).not.toHaveBeenCalled();
+  });
+
+  it('says whether the server holds the address', async () => {
+    signedInAs(1);
+    expect(await ensureBscAddressRegistered()).toBe(true);
+    expect(await ensureBscAddressRegistered()).toBe(true); // by the marker
+    expect(mockReport).not.toHaveBeenCalled();
+  });
+
+  it('reports a phone without the key under the account it failed for', async () => {
+    signedInAs(2);
+    mockEvmWallet.mockRejectedValue(new Error('no key'));
+    expect(await ensureBscAddressRegistered()).toBe(false);
+    expect(mockReport).toHaveBeenCalledWith('bsc_no_key', {}, currentToken);
+    expect(mockMutate).not.toHaveBeenCalled();
+  });
+
+  it('leaves a refusal to the server\'s own log, and a broken report changes nothing', async () => {
+    signedInAs(3);
+    mockMutate.mockResolvedValue({ data: { updateAccountBscAddress: { success: false, error: 'no' } } });
+    expect(await ensureBscAddressRegistered()).toBe(false);
+    expect(mockReport).not.toHaveBeenCalled();
+    mockEvmWallet.mockRejectedValue(new Error('no key'));
+    mockReport.mockRejectedValueOnce(new Error('offline'));
+    expect(await ensureBscAddressRegistered()).toBe(false);
+  });
+
+  it('reports nothing when the token is not this account\'s', async () => {
+    currentToken = tokenWith({ user_id: 4, account_type: 'business', business_id: 9 });
+    mockEvmWallet.mockRejectedValue(new Error('no key'));
+    expect(await ensureBscAddressRegistered()).toBe(false);
+    expect(mockReport).not.toHaveBeenCalled();
   });
 });

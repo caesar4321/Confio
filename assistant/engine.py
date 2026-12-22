@@ -948,6 +948,127 @@ def _legacy_cusd(account):
     return out
 
 
+def _no_address_reason(viewer):
+    """Why this account's dollars can't be read, and the way out that works. Telling people to update the app
+    changed nothing. Opening or updating the app
+    registers the address only when the phone holds the wallet's key. When it doesn't, signing in again brings the
+    key back from Drive, said only where that can cost nothing (_can_sign_in_again)."""
+    account, user = viewer.account, viewer.user
+    text = ('Su billetera de la red nueva (BNB Smart Chain) todavía no está activada en esta cuenta, así que desde '
+            'este chat no ves saldo en dólares, Confío Dollar+ ni acciones. No digas que es 0, que hubo un error ni '
+            'que una herramienta falló, y no le digas que actualizar la app lo resuelve. ')
+    if viewer.account_type == 'business':
+        text += 'Para activarla, el dueño entra a la cuenta del negocio en la app.'
+    elif not getattr(account, 'algorand_address', ''):
+        text += 'Para activarla, que cierre Confío del todo y la vuelva a abrir con internet.'
+    elif _can_sign_in_again(user, account):
+        text += ('Para activarla: Perfil → Cerrar Sesión (abajo del todo) y volver a entrar con la misma cuenta de '
+                 'Google de siempre, aceptando el permiso de Google Drive. Si al volver sigue igual, que lo escriba '
+                 'aquí. No le prometas que aparecerá dinero.')
+    else:
+        text += ('No es algo que pueda resolver desde su teléfono: no le propongas cerrar sesión; pídele que por '
+                 'ahora no cierre sesión, no borre la app ni cambie de teléfono, y dile que su caso queda en este '
+                 'chat, que el equipo lee, sin prometer un plazo.')
+    if _legacy_cusd(account):
+        text += ' El antiguo Confío Dollar sí aparece abajo: ese lo puedes decir.'
+    return text
+
+
+def _can_sign_in_again(user, account) -> bool:
+    """Whether signing out and back in is safe to suggest. With no backup found, Google sign-in makes a new wallet and
+    retires the old address without looking at what it holds, and Apple sign-in ends in an error with the person
+    locked out; backup_verified_at proves nothing on an iPhone. So: Google sign-in, Drive backup, no other account
+    that would change with it, and an old wallet just read as empty."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from users.models import Account
+
+    if getattr(user, 'backup_provider', '') != 'google_drive' or not getattr(user, 'backup_verified_at', None):
+        return False
+    if _old_wallet(account).get('billetera_anterior') != OLD_WALLET_EMPTY:
+        return False
+    try:
+        from blockchain.balance_service import BalanceService
+        from firebase_admin import auth as firebase_auth
+
+        algo = BalanceService._get_cached_balance(account, 'ALGO')
+        if algo is None or algo.amount is None or algo.amount > 5:  # Confío puts under 5 there for fees
+            return False
+        if Account.objects.filter(user_id=user.pk).exclude(pk=account.pk).exists():
+            return False
+        pool = ThreadPoolExecutor(1)
+        try:
+            person = pool.submit(firebase_auth.get_user, user.firebase_uid).result(timeout=4)
+        finally:
+            pool.shutdown(wait=False)
+        return [p.provider_id for p in person.provider_data] == ['google.com']
+    except Exception:  # noqa: BLE001 - unknown is never "safe"
+        logger.warning('Confio Assistant: sign-in method unknown', exc_info=True)
+        return False
+
+
+OLD_WALLET_EMPTY = 'hoy no tiene dólares ni $CONFIO en la billetera que usaba antes (eso sí lo puedes decir)'
+OLD_WALLET_TOKENS = (('CUSD', 'antiguo Confío Dollar'), ('USDC', 'USDC'), ('CONFIO', '$CONFIO'),
+                     ('CONFIO_PRESALE', '$CONFIO de preventa'))
+
+
+def _old_wallet(account):
+    """What the wallet used before (Algorand) holds, as Home last stored it: said only when every token was read in
+    the last day, so "no tiene nada" is never a guess."""
+    if account is None or not getattr(account, 'algorand_address', ''):
+        return {}
+    from blockchain.balance_service import BalanceService
+
+    held = []
+    try:
+        for token, label in OLD_WALLET_TOKENS:
+            row = BalanceService._get_cached_balance(account, token)
+            if (row is None or row.amount is None or row.last_synced is None or getattr(row, 'is_stale', False)
+                    or timezone.now() - row.last_synced > timedelta(days=1)):
+                return {'billetera_anterior': 'desconocido'}
+            if row.amount > 0:
+                amount = Decimal(row.amount).quantize(Decimal('0.01'), rounding=ROUND_DOWN)
+                held.append(f'{amount:f} {label}' if amount else f'menos de 0.01 {label}')
+    except Exception:  # noqa: BLE001 - the rest of the answer stands without it
+        logger.warning('Confio Assistant: old wallet unavailable', exc_info=True)
+        return {'billetera_anterior': 'desconocido'}
+    return {'billetera_anterior': ', '.join(held) if held else OLD_WALLET_EMPTY}
+
+
+OLD_ORDER_STATES = {'finished': 'completada', 'failed': 'fallida', 'refunded': 'devuelta',
+                    'expired': 'vencida sin completarse'}
+
+
+def _topup_history(viewer):
+    """The person's top-ups of all time, in one line: "¿qué pasó con mi saldo?" is often an order that was never
+    paid, long before the 30 days get_topup_status covers. Nothing found says nothing: it proves nothing."""
+    if viewer.account_type == 'business' or not getattr(viewer.user, 'pk', None):
+        return {}
+    from ramps.models import RampTransaction
+    from usdc_transactions.models import GuardarianTransaction
+
+    try:
+        rows = [(r.created_at, r.fiat_amount, r.fiat_currency, RAMP_STATUS_ES.get(r.status, r.status.lower()))
+                for r in RampTransaction.objects.filter(actor_user_id=viewer.user.pk, actor_business__isnull=True,
+                                                        direction='on_ramp')]
+        # Orders from before every provider shared one table.
+        rows += [(g.created_at, g.from_amount, g.from_currency, OLD_ORDER_STATES.get(g.status, 'sin completar'))
+                 for g in GuardarianTransaction.objects.filter(user_id=viewer.user.pk, ramp_transaction__isnull=True)
+                 .exclude(account__account_type='business') if not g.from_currency.upper().startswith(('USDC', 'USDT'))]
+    except Exception:  # noqa: BLE001 - the rest of the answer stands without it
+        logger.warning('Confio Assistant: top-up history unavailable', exc_info=True)
+        return {}
+    if not rows:
+        return {}
+    asked, amount, currency, state = max(rows, key=lambda r: r[0])
+    done = sum(1 for r in rows if r[3] == 'completada')
+    shown = f'{amount.normalize():f} {currency}' if amount else 'monto desconocido'
+    return {'recargas_de_siempre': (
+        f'pedidas: {len(rows)}; completadas: {done}; la última la pidió el '
+        f'{timezone.localtime(asked, viewer.tz):%Y-%m-%d} por {shown} y está {state}. Si pregunta qué pasó con su '
+        'saldo, cuéntaselo. Los depósitos y envíos recibidos no cuentan aquí')}
+
+
 def portfolio_data(viewer: Viewer):
     """What the user holds and spends, from the same cached sources the app
     shows. A value we couldn't read is "desconocido", never a confident 0."""
@@ -964,13 +1085,9 @@ def portfolio_data(viewer: Viewer):
         # saldos" was the answer (2026-11-26): an internal failure, to someone
         # whose only reason was that.
         result.update(confio_dollar_usd='desconocido', confio_dollar_plus_usd='desconocido', acciones='desconocido',
-                      motivo_saldos=('Su cuenta todavía no tiene registrada su dirección de la red nueva (BNB Smart '
-                                     'Chain), así que desde este chat no ves su saldo en dólares, Confío Dollar+ ni '
-                                     'acciones. Dile que lo vea en Inicio y que, si ahí no aparece, actualice Confío '
-                                     'desde la tienda y vuelva a abrirla. No digas que es 0, que hubo un error ni '
-                                     'que una herramienta falló.'
-                                     + (' El antiguo Confío Dollar sí aparece abajo: ese lo puedes decir.'
-                                        if _legacy_cusd(viewer.account) else '')))
+                      motivo_saldos=_no_address_reason(viewer))
+        result.update(_old_wallet(viewer.account))
+        result.update(_topup_history(viewer))
     else:
         from blockchain.bsc_balance_service import BscBalanceService
 

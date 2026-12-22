@@ -292,7 +292,9 @@ export async function getActiveEvmWallet(
   const { oauthStorage } = await import('./oauthStorageService');
   const oauth = await oauthStorage.getOAuthSubject();
   if (!oauth?.subject || !oauth?.provider) {
-    throw new Error('Missing OAuth subject/provider for EVM signing');
+    const missing = new Error('Missing OAuth subject/provider for EVM signing');
+    missing.name = 'MissingOAuthSubjectError';
+    throw missing;
   }
 
   let ctx = ctxOverride;
@@ -4618,8 +4620,26 @@ const failureLabel = (error: unknown): string => {
 };
 const lastReportAt = new Map<string, number>();
 
+/** Why the BSC address could not be registered (server: BACKGROUND_CODES). */
+export type BscRegistrationFailure =
+  'bsc_no_identity' | 'bsc_no_key' | 'bsc_key_corrupt' | 'bsc_read_error' | 'bsc_error';
+
+/** By type only, never by message text: a message can quote anything. */
+export const bscRegistrationFailure = (error: unknown): BscRegistrationFailure => {
+  if (error instanceof WalletRecoveryError) {
+    // With no Drive token and allowGenerate:false, 'missing' (Apple) and
+    // 'unexpected' (Google) both mean this phone holds no key.
+    return error.code === 'local_corrupt' ? 'bsc_key_corrupt'
+      : error.code === 'missing' || error.code === 'unexpected' ? 'bsc_no_key' : 'bsc_error';
+  }
+  const name = (error as any)?.name;
+  if (name === 'MissingOAuthSubjectError') return 'bsc_no_identity';
+  if (name === 'SecureStorageReadError') return 'bsc_read_error';
+  return 'bsc_error';
+};
+
 export const reportWalletRecoveryDiagnostic = async (
-  code: 'missing' | 'unreadable' | 'mismatch' | 'local_corrupt' | 'drive_access' | 'unexpected',
+  code: 'missing' | 'unreadable' | 'mismatch' | 'local_corrupt' | 'drive_access' | 'unexpected' | BscRegistrationFailure,
   // inventory is categorical by construction and whitelisted again by the
   // server, so this accepts whatever the failing path collected.
   details: { foundAny?: boolean; foundDecryptable?: boolean; inventory?: readonly unknown[] },

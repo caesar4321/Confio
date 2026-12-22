@@ -1575,7 +1575,8 @@ class WalletRecoveryDiagnostic(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     # WalletRecoveryFailure in the app: missing | unreadable | mismatch |
-    # local_corrupt | drive_access | unexpected
+    # local_corrupt | drive_access | unexpected; bsc_* when the app could not
+    # register the account's BSC address (ReportWalletRecoveryDiagnostic)
     code = models.CharField(max_length=32)
     found_any = models.BooleanField(default=False)
     found_decryptable = models.BooleanField(default=False)
