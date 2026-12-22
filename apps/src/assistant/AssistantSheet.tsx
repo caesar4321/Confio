@@ -61,7 +61,7 @@ import AssistantMascot, { callMood, type MascotMood } from './AssistantMascot';
 import { useAssistant, type BoxChannel } from './AssistantContext';
 import { TAP_ONLY_KEYS, cardFor, openDestination, resolveNavigate } from './destinations';
 import { WhatsAppConsentChip, WhatsAppDraftCard, WhatsAppLinkChip, WhatsAppNoticeCard, WhatsAppReplyChips, noticeAction } from './whatsapp/ChatCards';
-import { MailboxOpenChip } from './mailbox/ChatCards';
+import { MailboxNoticeCard, MailboxOpenChip, mailboxNotice } from './mailbox/ChatCards';
 import { MailDraftCard, MailNoticeCard, MailReplyChip, parseMailNotice } from './mail/ChatCards';
 import { requestGuideWalk } from './guidePointer';
 import ConnectionsHost from './connections/ConnectionsHost';
@@ -372,6 +372,7 @@ function Bubble({ message, onAction, onWalk, roomy, onPrepared, companion, statu
     if (copiedTimer.current) clearTimeout(copiedTimer.current);
     copiedTimer.current = setTimeout(() => setCopied(false), 1500);
   }, [words]);
+  const boxNotice = mine || message.pending ? null : mailboxNotice(message.actions, words);
   const extras = mine ? null : (
     <>
       {/* A prepared payment: the card reads its figures from the server by
@@ -493,6 +494,9 @@ function Bubble({ message, onAction, onWalk, roomy, onPrepared, companion, statu
         ) : !mine && words && message.actions.some((a) => a.type === 'mail_notice') && parseMailNotice(words) ? (
           // A Gmail message told here (assistant/gmail): drawn as a card; any other body stays plain text.
           <MailNoticeCard body={words} kind={message.actions.find((a) => a.type === 'mail_notice')?.label} />
+        ) : boxNotice ? (
+          // A mail that came to her Confío IA mailbox (agent_mail/react.py), the same way.
+          <MailboxNoticeCard notice={boxNotice} />
         ) : words ? (
           <Text noTranslate style={[styles.bubbleText, mine && styles.bubbleTextMine]}>
             {words}

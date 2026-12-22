@@ -126,6 +126,17 @@ const KIND_CHIPS: Record<string, { icon: string; label: string }> = {
   money: { icon: 'dollar-sign', label: 'Dinero para ti' },
 };
 
+/** What a told mail seems to be: Gmail's and her Confío IA mailbox's (../mailbox/ChatCards.tsx) alike. */
+export function MailKindChip({ kind }: { kind?: string | null }) {
+  const chip = KIND_CHIPS[String(kind || '')];
+  return chip ? (
+    <View style={styles.kindChip}>
+      <Icon name={chip.icon} size={13} color={colors.primaryDeep} />
+      <Text style={styles.kindText}>{chip.label}</Text>
+    </View>
+  ) : null;
+}
+
 /** The parts of a notice the server wrote (assistant/gmail/chat.py tell), or null when it is not one. */
 export function parseMailNotice(body: string): { sender: string; subject: string; summary: string | null } | null {
   const [first = '', ...rest] = String(body || '').split('\n');
@@ -144,7 +155,6 @@ export function MailNoticeCard({ body, kind }: { body: string; kind?: string | n
   if (!notice) {
     return null;
   }
-  const chip = KIND_CHIPS[String(kind || '')];
   return (
     <View style={styles.notice} accessible accessibilityLabel={`Correo de ${notice.sender}: ${notice.subject}`}>
       <View style={styles.head}>
@@ -154,12 +164,7 @@ export function MailNoticeCard({ body, kind }: { body: string; kind?: string | n
       </View>
       <Text noTranslate style={styles.noticeSubject} numberOfLines={3}>{notice.subject}</Text>
       {notice.summary ? <Text style={styles.noticeSummary}>Según el correo: {notice.summary}</Text> : null}
-      {chip ? (
-        <View style={styles.kindChip}>
-          <Icon name={chip.icon} size={13} color={colors.primaryDeep} />
-          <Text style={styles.kindText}>{chip.label}</Text>
-        </View>
-      ) : null}
+      <MailKindChip kind={kind} />
     </View>
   );
 }
@@ -341,8 +346,8 @@ const styles = StyleSheet.create({
   noticeSubject: { fontSize: 15, fontWeight: '600', color: colors.textFlat, lineHeight: 20 },
   noticeSummary: { fontSize: 13, color: colors.textSecondary, lineHeight: 18 },
   kindChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', borderRadius: 999,
+    flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', maxWidth: '100%', borderRadius: 999,
     backgroundColor: colors.mint, paddingHorizontal: 10, paddingVertical: 4,
   },
-  kindText: { fontSize: 12, fontWeight: '700', color: colors.primaryDeep },
+  kindText: { flexShrink: 1, fontSize: 12, fontWeight: '700', color: colors.primaryDeep },
 });

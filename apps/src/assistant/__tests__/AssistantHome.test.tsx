@@ -47,7 +47,7 @@ jest.mock('../../contexts/AuthContext', () => ({
 }));
 jest.mock('../../assets/svg/WhatsApp.svg', () => 'WhatsAppLogo');
 jest.mock('../PaymentIntentCard', () => ({ PaymentIntentCard: 'PaymentIntentCard' }));
-jest.mock('../mail/ChatCards', () => ({ MailDraftCard: 'MailDraftCard', MailReplyChip: 'MailReplyChip',
+jest.mock('../mail/ChatCards', () => ({ MailKindChip: () => null, MailDraftCard: 'MailDraftCard', MailReplyChip: 'MailReplyChip',
   MailNoticeCard: 'MailNoticeCard', parseMailNotice: () => null }));
 jest.mock('../whatsapp/ChatCards', () => ({ WhatsAppDraftCard: 'WhatsAppDraftCard', WhatsAppReplyChips: 'WhatsAppReplyChips', WhatsAppConsentChip: 'WhatsAppConsentChip', WhatsAppLinkChip: 'WhatsAppLinkChip',
   WhatsAppNoticeCard: 'WhatsAppNoticeCard', noticeAction: () => null }));
@@ -240,6 +240,18 @@ beforeEach(() => {
     consumeCall: () => false, consumeChannel: () => undefined, consumeDmFolder: () => undefined,
     consumeVoiceNote: () => false, consumeVoiceNoteData: () => undefined,
   };
+});
+
+it('draws a mail told from her Confío IA mailbox as a card, and an answer about her list as text', async () => {
+  const open = (target: string) => [{ type: 'agent_mail_open', target, label: 'Ver correo' }];
+  const tree = await mountThenLoad(thread([
+    message('1', 'assistant', '«Ana» escribió a tu correo de Confío IA: «¿Cenamos?»\nLo tienes en tu correo de Confío IA.', open('7')),
+    message('2', 'assistant', 'Tienes 3 correos sin leer.', open('inbox')),
+  ]));
+  const all = texts(tree);
+  expect(all).toEqual(expect.arrayContaining(['¿Cenamos?', 'A tu correo de Confío IA', 'Tienes 3 correos sin leer.']));
+  expect(all.join()).not.toContain('«Ana»');
+  await act(async () => tree.unmount());
 });
 
 describe('an empty thread', () => {
