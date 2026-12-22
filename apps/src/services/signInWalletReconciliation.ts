@@ -143,7 +143,7 @@ async function reconcileSignInWalletInner(
   if (authData.isNewUser) return false;
   const {
     getSignInWalletCandidate, createMissingSignInWalletCandidate, reportBackupStatus,
-    clearReconciledLegacyWallets, reportTerminalRecoveryFailure,
+    clearReconciledLegacyWallets, reportTerminalRecoveryFailure, recoverMasterSecretFromBlockStore,
   } = await import('./secureDeterministicWallet');
   let candidate: Awaited<ReturnType<typeof getSignInWalletCandidate>> | undefined;
   let restoredLegacyBackup = false;
@@ -215,6 +215,15 @@ async function reconcileSignInWalletInner(
   if (!accounts.some(row => row.accountType === 'personal' && row.accountIndex === 0
       && (row.algorandAddress || row.bscAddress))) refuseWithUnknownTypes();
   if (!accounts.some(row => row.algorandAddress || row.bscAddress)) return false;
+  // Before any cloud lookup, and before a missing backup can be answered with
+  // a NEW wallet: the registered one may still be where Android versions
+  // before May 2026 kept it. Only a confirmed absence, never a corrupt key.
+  if (candidate === null && await recoverMasterSecretFromBlockStore(subject, async () =>
+      accounts.find(row => row.accountType === 'personal' && row.accountIndex === 0))) {
+    candidate = await getSignInWalletCandidate(subject, undefined, {
+      reportAuthToken: authData.accessToken, evidenceSink,
+    });
+  }
   if (provider === 'google' && candidate === null && options.getLegacyV1Address
       && accounts.every(row => !row.isKeylessMigrated && !row.bscAddress)) {
     // A genuine deterministic V1 account needs no Drive authorization to

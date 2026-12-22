@@ -1,6 +1,7 @@
 jest.mock('../secureDeterministicWallet', () => ({
   getSignInWalletCandidate: jest.fn(),
   createMissingSignInWalletCandidate: jest.fn(),
+  recoverMasterSecretFromBlockStore: jest.fn(),
   clearReconciledLegacyWallets: jest.fn(),
   // Mirrors the real report-once rule, which is what keeps an inner
   // boundary and the outer one from filing the same lockout twice.
@@ -10,7 +11,7 @@ jest.mock('../secureDeterministicWallet', () => ({
   }),
   reportBackupStatus: jest.fn(),
 }));
-import { createMissingSignInWalletCandidate, getSignInWalletCandidate, clearReconciledLegacyWallets, reportBackupStatus } from '../secureDeterministicWallet';
+import { recoverMasterSecretFromBlockStore, createMissingSignInWalletCandidate, getSignInWalletCandidate, clearReconciledLegacyWallets, reportBackupStatus } from '../secureDeterministicWallet';
 import { reconcileSignInWallet, walletAccountChallenge } from '../signInWalletReconciliation';
 import { WalletRecoveryError } from '../walletRecoveryErrors';
 
@@ -390,4 +391,42 @@ it('does not let a blank primary generate a wallet beside a V1 sibling while a t
   // The same inventory without the unknown row still signs in as before.
   state.accounts.pop();
   expect(await reconcileSignInWallet(args)).toBe(false);
+});
+
+describe('a secret an older Android version left in Block Store', () => {
+  // f38e5c795 moved the secret to the Keystore and copied nothing. Without
+  // this lookup a person with no Drive backup was given a NEW wallet.
+  const setup = () => {
+    const f = fixture();
+    f.state.accounts = [{ ...f.state.accounts[0], algorandAddress: 'algo-primary', bscAddress: null }];
+    (getSignInWalletCandidate as jest.Mock).mockResolvedValueOnce(null);
+    return f;
+  };
+
+  it('signs in with it before Drive is asked, checked against the server\'s personal account', async () => {
+    const { args } = setup();
+    (recoverMasterSecretFromBlockStore as jest.Mock).mockImplementation(async (_sub, anchors) =>
+      ((await anchors()).algorandAddress === 'algo-primary' ? new Uint8Array(32) : null));
+    expect(await reconcileSignInWallet(args)).toBe(false);
+    expect(args.getGoogleDriveToken).not.toHaveBeenCalled();
+    expect(createMissingSignInWalletCandidate).not.toHaveBeenCalled();
+    expect(args.beforeWalletChange).not.toHaveBeenCalled();
+    expect(args.authData.user.algorandAddress).toBe('algo-primary');
+  });
+
+  it('goes on to Drive when there is none', async () => {
+    const { args } = setup();
+    (recoverMasterSecretFromBlockStore as jest.Mock).mockResolvedValue(null);
+    await reconcileSignInWallet(args);
+    expect(args.getGoogleDriveToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not looked for when the Keystore has a wallet or a corrupt one', async () => {
+    await reconcileSignInWallet(fixture().args);
+    const { args } = fixture();
+    (getSignInWalletCandidate as jest.Mock).mockRejectedValueOnce(
+      Object.assign(new Error('corrupt'), { name: 'CorruptMasterSecretError' }));
+    await reconcileSignInWallet(args);
+    expect(recoverMasterSecretFromBlockStore).not.toHaveBeenCalled();
+  });
 });

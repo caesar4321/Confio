@@ -5,7 +5,7 @@ import { apolloClient } from '../apollo/client';
 import { SUBMIT_SPONSORED_GROUP } from '../apollo/mutations';
 import { gql } from '@apollo/client';
 import { oauthStorage } from './oauthStorageService';
-import { GET_MY_MIGRATION_STATUS } from '../apollo/queries';
+import { GET_MY_MIGRATION_STATUS, GET_MY_WALLET_ANCHORS } from '../apollo/queries';
 
 const MARK_WALLET_MIGRATED = gql`
     mutation MarkWalletMigrated($migratedFromAddress: String) {
@@ -25,7 +25,7 @@ const PREPARE_ATOMIC_MIGRATION = gql`
         }
     }
 `;
-import { secureDeterministicWallet, retrieveClientSecret, getOrCreateMasterSecret, storeClientSecret, deriveWalletV2 } from './secureDeterministicWallet';
+import { secureDeterministicWallet, retrieveClientSecret, getOrCreateMasterSecret, recoverMasterSecretFromBlockStore, storeClientSecret, deriveWalletV2 } from './secureDeterministicWallet';
 import authService, { registerAlgorandAddressChecked, redactAddress } from './authService';
 import { API_URL, CONFIO_ASSET_ID, CUSD_ASSET_ID, GOOGLE_CLIENT_IDS, USDC_ASSET_ID } from '../config/env';
 
@@ -82,16 +82,21 @@ class WalletMigrationService {
         this.algodClient = new algosdk.Algodv2('', server, '');
     }
 
-    private async finalizeSelfHealedV2Address(v2Address: string, accountIndex: number, businessId?: string, migratedFromAddress?: string): Promise<void> {
+    private async finalizeSelfHealedV2Address(v2Address: string, accountIndex: number, businessId?: string, migratedFromAddress?: string, alreadyRegistered = false): Promise<void> {
         // Keep backend, local storage, and migration status aligned once V1 is proven empty.
         // "Aligned" is the whole point, so a refused registration must abort here:
         // forcing the local address afterwards is what pins a device to a wallet
         // the server never accepted. The caller catches and falls through.
-        const registration = await registerAlgorandAddressChecked(v2Address, {
-            context: 'self_heal_v2',
-        });
-        if (!registration.success) {
-            throw new Error(`address_registration_refused: ${registration.error || 'unknown'}`);
+        // An address the server already has for this account is not sent again:
+        // the server files it under the ACTIVE account, so with a business open
+        // the personal address would land on the business.
+        if (!alreadyRegistered) {
+            const registration = await registerAlgorandAddressChecked(v2Address, {
+                context: 'self_heal_v2',
+            });
+            if (!registration.success) {
+                throw new Error(`address_registration_refused: ${registration.error || 'unknown'}`);
+            }
         }
 
         try {
@@ -267,6 +272,12 @@ class WalletMigrationService {
                 });
             } catch (e) {
                 console.log('[MigrationService] No existing V2 secret found during migration check.');
+                // It may be where versions before May 2026 kept it. These
+                // anchors are personal/0's, whatever account is active.
+                v2Secret = await recoverMasterSecretFromBlockStore(sub, async () => (await apolloClient.query({
+                    query: GET_MY_WALLET_ANCHORS,
+                    fetchPolicy: 'network-only',
+                })).data?.myWalletAnchors);
             }
 
             // Restore Legacy V1 Wallet to check its state
@@ -347,7 +358,7 @@ class WalletMigrationService {
                             iss, sub, aud, accountType: 'personal', accountIndex, businessId
                         });
                         const v2Address = v2Wallet.address;
-                        await this.finalizeSelfHealedV2Address(v2Address, accountIndex, businessId, v1Address);
+                        await this.finalizeSelfHealedV2Address(v2Address, accountIndex, businessId, v1Address, serverAlgorandAddress === v2Address);
                         console.log('[MigrationService] Self-healing complete. Switched to V2 and marked migrated.');
                         return { needsMigration: false, v2Address };
                     } catch (e) {

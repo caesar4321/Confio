@@ -28,7 +28,7 @@ jest.mock('../../apollo/client', () => ({
 }));
 
 jest.mock('../../apollo/mutations', () => ({ SUBMIT_SPONSORED_GROUP: {} }));
-jest.mock('../../apollo/queries', () => ({ GET_MY_MIGRATION_STATUS: {} }));
+jest.mock('../../apollo/queries', () => ({ GET_MY_MIGRATION_STATUS: { q: 'status' }, GET_MY_WALLET_ANCHORS: { q: 'anchors' } }));
 
 jest.mock('../oauthStorageService', () => ({
   oauthStorage: { getOAuthSubject: jest.fn() },
@@ -39,6 +39,7 @@ jest.mock('../secureDeterministicWallet', () => ({
     restoreLegacyV1Wallet: jest.fn().mockResolvedValue({ address: 'V1ADDR', privSeedHex: '00'.repeat(32) }),
   },
   getOrCreateMasterSecret: jest.fn().mockResolvedValue(new Uint8Array(32)),
+  recoverMasterSecretFromBlockStore: jest.fn().mockResolvedValue(null),
   deriveWalletV2: jest.fn().mockReturnValue({ address: 'V2ADDR', privSeedHex: '11'.repeat(32) }),
   retrieveClientSecret: jest.fn(),
   storeClientSecret: jest.fn(),
@@ -291,5 +292,39 @@ describe('post-migration balance inspection', () => {
     mockAccountInformation.mockResolvedValue(fundedV1);
     mockQuery.mockResolvedValue(registered('V1ADDR', false));
     expect(await check()).toMatchObject({ needsMigration: true, v1Balance: 300000, v1Assets: [31566704] });
+  });
+});
+
+describe('a secret an older Android version kept in Block Store', () => {
+  // f38e5c795 moved the secret to the Keystore and copied nothing.
+  const wallet = require('../secureDeterministicWallet');
+  const { registerAlgorandAddressChecked } = require('../authService');
+
+  it('is looked for against the personal anchors, and then counts as this phone holding the wallet', async () => {
+    wallet.getOrCreateMasterSecret.mockRejectedValueOnce(new Error('none'));
+    wallet.recoverMasterSecretFromBlockStore.mockImplementationOnce(async (_sub: string, anchors: () => Promise<any>) =>
+      ((await anchors())?.algorandAddress === 'V2ADDR' ? new Uint8Array(32) : null));
+    mockAccountInformation.mockResolvedValue({ amount: BigInt(0), minBalance: BigInt(0), assets: [] });
+    mockQuery.mockImplementation(async ({ query }: any) => (query.q === 'anchors'
+      ? { data: { myWalletAnchors: { algorandAddress: 'V2ADDR', bscAddress: null } } }
+      : registered('V2ADDR', true)));
+    const { apolloClient } = require('../../apollo/client');
+    apolloClient.mutate.mockClear();
+
+    const state = await check();
+
+    expect(state).toMatchObject({ needsMigration: false, v2Address: 'V2ADDR' });
+    // Already registered: sending it again would file it under the active
+    // account, which may be a business. It is only marked migrated.
+    expect(registerAlgorandAddressChecked).not.toHaveBeenCalled();
+    expect(apolloClient.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not looked for when the Keystore already has the wallet', async () => {
+    wallet.recoverMasterSecretFromBlockStore.mockClear();
+    mockAccountInformation.mockResolvedValue(strandedV1);
+    mockQuery.mockResolvedValue(registered('V2ADDR', true));
+    await check();
+    expect(wallet.recoverMasterSecretFromBlockStore).not.toHaveBeenCalled();
   });
 });

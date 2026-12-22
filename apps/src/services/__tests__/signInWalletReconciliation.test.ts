@@ -1,4 +1,4 @@
-jest.mock('../secureDeterministicWallet', () => ({ createMissingSignInWalletCandidate: jest.fn(), getSignInWalletCandidate: jest.fn(), clearReconciledLegacyWallets: jest.fn().mockResolvedValue(undefined), reportBackupStatus: jest.fn().mockResolvedValue(true), reportTerminalRecoveryFailure: jest.fn(async (_e: any, _t: any, sink: any) => { if (sink?.reported) return; if (sink) sink.reported = true; }) }));
+jest.mock('../secureDeterministicWallet', () => ({ createMissingSignInWalletCandidate: jest.fn(), recoverMasterSecretFromBlockStore: jest.fn(), getSignInWalletCandidate: jest.fn(), clearReconciledLegacyWallets: jest.fn().mockResolvedValue(undefined), reportBackupStatus: jest.fn().mockResolvedValue(true), reportTerminalRecoveryFailure: jest.fn(async (_e: any, _t: any, sink: any) => { if (sink?.reported) return; if (sink) sink.reported = true; }) }));
 import { createMissingSignInWalletCandidate, getSignInWalletCandidate, reportBackupStatus, reportTerminalRecoveryFailure } from '../secureDeterministicWallet';
 import { reconcileSignInWallet } from '../signInWalletReconciliation';
 import { WalletRecoveryError } from '../walletRecoveryErrors';

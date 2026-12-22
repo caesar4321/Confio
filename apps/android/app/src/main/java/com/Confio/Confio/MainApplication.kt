@@ -40,6 +40,7 @@ class MainApplication : Application(), ReactApplication {
             add(ConfioAudioRoutePackage())
             add(ConfioCalendarPackage())
             add(ConfioAppLauncherPackage())
+            add(ConfioBlockStorePackage())
             // Manual: Didit SDK (excluded from autolinking; see react-native.config.js)
             add(SdkReactNativePackage())
           }

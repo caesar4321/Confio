@@ -277,6 +277,9 @@ dependencies {
     // Add Google Sign-In dependencies
     implementation 'com.google.android.gms:play-services-auth:20.7.0'
 
+    // Reads wallet secrets saved before May 2026 (ConfioBlockStorePackage)
+    implementation 'com.google.android.gms:play-services-auth-blockstore:16.2.0'
+
     // Play Integrity API for device verification
     implementation 'com.google.android.play:integrity:1.3.0'
 

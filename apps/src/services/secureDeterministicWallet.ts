@@ -17,7 +17,7 @@ import * as nacl from 'tweetnacl';
 // algosdk will be required at runtime to avoid RN bundler issues
 import { jwtDecode } from 'jwt-decode';
 import * as Keychain from 'react-native-keychain';
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import DeviceInfo from 'react-native-device-info';
 import { apolloClient, AUTH_KEYCHAIN_SERVICE, AUTH_KEYCHAIN_USERNAME } from '../apollo/client';
 import { REPORT_BACKUP_STATUS, REPORT_WALLET_RECOVERY_DIAGNOSTIC } from '../apollo/queries';
@@ -881,6 +881,15 @@ async function tryStoreRecoveredAddressBoundSecret(
 
 // Mutex to prevent race conditions during secret creation
 let v2SecretMutex: Promise<void> = Promise.resolve();
+
+/** Wait for this module's other writers of the subject-bound secret. Not reentrant. */
+async function lockV2Secret(): Promise<() => void> {
+  const predecessor = v2SecretMutex;
+  let release!: () => void;
+  v2SecretMutex = new Promise<void>(resolve => { release = resolve; });
+  await predecessor.catch(() => {});
+  return release;
+}
 
 /**
  * Generate a random V2 client secret using CSPRNG.
@@ -2681,21 +2690,113 @@ async function getSignInWalletCandidateInner(userSub: string, driveToken?: strin
         const rereadReceipt = await credentialStorage.retrieveSecretStrict(pendingReportAlias);
         if (!rereadReceipt || !secretsEqual(rereadReceipt, receipt)) throw new WalletRecoveryError('local_corrupt');
       }
-      // Retain the previous valid key under its address alias; never erase it
-      // merely because it is no longer the active subject-bound key.
+      const release = await lockV2Secret();
       try {
-        const previous = await getExistingLocalV2MasterSecret(userSub);
-        if (previous) await storeAddressBoundMasterSecret(credentialStorage, derivePersonalV2Address(previous), previous);
-      } catch (error) {
-        if (!(error instanceof CorruptMasterSecretError)) throw error;
+        // Retain the previous valid key under its address alias; never erase it
+        // merely because it is no longer the active subject-bound key.
+        try {
+          const previous = await getExistingLocalV2MasterSecret(userSub);
+          if (previous) await storeAddressBoundMasterSecret(credentialStorage, derivePersonalV2Address(previous), previous);
+        } catch (error) {
+          if (!(error instanceof CorruptMasterSecretError)) throw error;
+        }
+        await credentialStorage.storeSecret(alias, recovered);
+        await credentialStorage.storeSecret(idAlias, stringToUtf8Bytes(walletId || generateUUID()));
+        await storeAddressBoundMasterSecret(credentialStorage, algo, recovered);
+        const reread = await getExistingLocalV2MasterSecret(userSub);
+        if (!reread || !secretsEqual(reread, recovered)) throw new WalletRecoveryError('local_corrupt');
+      } finally {
+        release();
       }
-      await credentialStorage.storeSecret(alias, recovered);
-      await credentialStorage.storeSecret(idAlias, stringToUtf8Bytes(walletId || generateUUID()));
-      await storeAddressBoundMasterSecret(credentialStorage, algo, recovered);
-      const reread = await getExistingLocalV2MasterSecret(userSub);
-      if (!reread || !secretsEqual(reread, recovered)) throw new WalletRecoveryError('local_corrupt');
     },
   };
+}
+
+const BLOCK_STORE_READ_DEADLINE_MS = 10_000;
+
+async function readOldBlockStore(key: string): Promise<string | null> {
+  const native = NativeModules.ConfioBlockStore;
+  if (!native?.retrieve) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      native.retrieve(key) as Promise<string | null>,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Block Store read timed out')), BLOCK_STORE_READ_DEADLINE_MS);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Bring back the master secret an app older than May 2026 saved in Google
+ * Block Store. f38e5c795 moved Android to the Keystore and copied nothing, so
+ * every phone that only updated lost sight of its own wallet key.
+ *
+ * Accepted only when it derives to exactly the Algorand address the server
+ * has for personal/0 (and to its BSC address, when it has one), and written
+ * only where the Keystore is confirmed empty: never over another, a corrupt
+ * or an unreadable secret.
+ * Block Store itself is left as it is. Returns null when nothing was adopted.
+ */
+export async function recoverMasterSecretFromBlockStore(
+  userSub: string,
+  registeredPersonal: () => Promise<{ algorandAddress?: string | null; bscAddress?: string | null } | null | undefined>,
+): Promise<Uint8Array | null> {
+  if (Platform.OS !== 'android' || !userSub) return null;
+  const safeSub = bytesToHex(sha256(utf8ToBytes(userSub)));
+  const secretAlias = `confio_master_secret_v2_${safeSub}`;
+  const walletIdKey = `confio_wallet_id_v2_${safeSub}`;
+  let secret: Uint8Array;
+  let address: string;
+  let walletId: string | null = null;
+  try {
+    const stored = await readOldBlockStore(secretAlias);
+    if (!stored) return null;
+    secret = strictBase64ToBytes(stored);
+    if (secret.length !== MASTER_SECRET_BYTES) return null;
+    const registered = await registeredPersonal();
+    address = derivePersonalV2Address(secret);
+    if (registered?.algorandAddress !== address
+        || (registered.bscAddress && registered.bscAddress.toLowerCase() !== derivePersonalEvmAddress(secret))) {
+      console.warn('[MasterSecret] Block Store holds a secret that is not the registered wallet; ignoring it.');
+      return null;
+    }
+    const storedId = await readOldBlockStore(walletIdKey).catch(() => null);
+    if (storedId) {
+      // Names this wallet's file in Drive; without it the next backup makes a second one.
+      try {
+        const id = decodeUtf8(strictBase64ToBytes(storedId));
+        if (/^[0-9a-f-]{36}$/i.test(id)) walletId = id;
+      } catch { /* a new id is generated when missing */ }
+    }
+  } catch {
+    console.warn('[MasterSecret] Block Store could not be used.');
+    return null;
+  }
+
+  // A sign-in may be writing this alias.
+  const release = await lockV2Secret();
+  try {
+    const { credentialStorage } = await import('./credentialStorage');
+    if (await readMasterSecret(credentialStorage, secretAlias, 'subject-bound keychain alias')) return null;
+    if (walletId && !(await credentialStorage.retrieveSecret(walletIdKey))) {
+      await credentialStorage.storeSecret(walletIdKey, stringToUtf8Bytes(walletId));
+    }
+    await credentialStorage.storeSecret(secretAlias, secret);
+    const kept = await readMasterSecret(credentialStorage, secretAlias, 'subject-bound keychain alias');
+    if (!kept || !bytesEqual(kept, secret)) return null;
+    await tryStoreRecoveredAddressBoundSecret(credentialStorage, address, secret);
+    console.log('[MasterSecret] Recovered the V2 secret an older version kept in Block Store.');
+    return secret;
+  } catch {
+    console.warn('[MasterSecret] The Keystore could not take the recovered secret.');
+    return null;
+  } finally {
+    release();
+  }
 }
 
 /**
