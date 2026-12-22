@@ -130,8 +130,8 @@ def jwt_account_type(context) -> str | None:
     try:
         header = (getattr(context, 'META', {}) or {}).get('HTTP_AUTHORIZATION', '') or ''
         if header.startswith('JWT '):
-            from graphql_jwt.utils import jwt_decode
-            value = jwt_decode(header[4:]).get('account_type', 'personal')
+            from users.jwt import decode_access_token
+            value = decode_access_token(header[4:]).get('account_type', 'personal')
     except Exception:  # noqa: BLE001 — an unreadable token is not a smart context
         value = None
     try:

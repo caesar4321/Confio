@@ -2441,10 +2441,10 @@ class CheckBusinessOptInMutation(graphene.Mutation):
                 request = info.context
                 auth_header = request.META.get('HTTP_AUTHORIZATION', '')
                 if auth_header.startswith('JWT '):
-                    from jwt import decode as jwt_decode
+                    from users.jwt import decode_access_token
                     token = auth_header[4:]
                     try:
-                        jwt_claims = jwt_decode(token, settings.SECRET_KEY, algorithms=['HS256'])
+                        jwt_claims = decode_access_token(token)
                     except:
                         jwt_claims = {}
                 else:

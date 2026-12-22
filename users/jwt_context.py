@@ -6,10 +6,11 @@ for GraphQL queries that should automatically use the user's active account cont
 """
 
 import logging
-from graphql_jwt.utils import jwt_decode
 from graphql_jwt.exceptions import PermissionDenied
 from graphql import GraphQLError
 from django.conf import settings
+
+from .jwt import decode_access_token
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +168,7 @@ def get_jwt_business_context_with_validation(info, required_permission=None, *, 
         token = auth_header[4:]  # Remove 'JWT ' prefix
         
         # Decode JWT payload
-        payload = jwt_decode(token)
+        payload = decode_access_token(token)
         
         # Extract context information
         jwt_context = {

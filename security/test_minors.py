@@ -333,7 +333,7 @@ class RailRefusalTests(MinorFixture):
         with self.settings(GUARDARIAN_API_KEY='k'), \
                 mock.patch('security.integrity_service.app_check_service.verify_request_header',
                            return_value={'success': True}), \
-                mock.patch('config.views.jwt_decode', return_value={'user_id': self.minor.id}), \
+                mock.patch('config.views.decode_access_token', return_value={'user_id': self.minor.id}), \
                 mock.patch('security.face_client.request_update_required', return_value=False):
             response = guardarian_transaction_proxy(request)
         self.assertEqual(response.status_code, 403)

@@ -318,7 +318,7 @@ class InfiniaPayoutSteps:
     def info(self, meta=None):
         from graphql_jwt.utils import jwt_encode
         now = int(timezone.now().timestamp())
-        payload = {'user_id': self.user.pk, 'username': self.user.username,
+        payload = {'type': 'access', 'user_id': self.user.pk, 'username': self.user.username,
                    'auth_token_version': getattr(self.user, 'auth_token_version', 1),
                    'account_type': 'personal', 'account_index': 0, 'business_id': None,
                    'exp': now + 3600, 'origIat': now}

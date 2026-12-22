@@ -12,10 +12,39 @@ def loggable(value):
     return value if len(str(value)) <= 64 else '[long value]'
 
 
+# What the app reads: 'Invalid payload' makes it renew its access token and retry,
+# 'Invalid refresh token' makes it sign in again (apps/src/apollo/client.ts).
+_WRONG_TYPE_MESSAGE = {'access': 'Invalid payload', 'refresh': 'Invalid refresh token'}
+
+
+def _decode_token(token, expected_type):
+    """Decode a Confío JWT and refuse one of the other type, or of no type.
+
+    Access tokens (1 hour) authenticate requests; refresh tokens (1 year) only
+    buy new access tokens. Tokens have carried the claim since May 2025, so one
+    without it cannot be a live session.
+    """
+    payload = jwt_decode(token)
+    if payload.get('type') != expected_type:
+        logger.warning('Refused a token that is not of type %s: user=%s', expected_type, payload.get('user_id'))
+        raise PermissionDenied(_WRONG_TYPE_MESSAGE[expected_type])
+    return payload
+
+
+def decode_access_token(token):
+    """For everything that authenticates a request or reads its account context."""
+    return _decode_token(token, 'access')
+
+
+def decode_refresh_token(token):
+    """For the RefreshToken mutation only."""
+    return _decode_token(token, 'refresh')
+
+
 def jwt_decode_handler_with_version_check(token, context=None):
     """Custom JWT decode handler that validates token version"""
     # First decode the token normally
-    payload = jwt_decode(token)
+    payload = decode_access_token(token)
 
     # Verify the auth_token_version
     user_id = payload.get('user_id')
@@ -164,7 +193,7 @@ def refresh_token_payload_handler(user, account_type='personal', account_index=0
 def verify_auth_token_version(token):
     """Verify that the token's auth_token_version matches the user's current version"""
     try:
-        payload = jwt_decode(token)
+        payload = decode_access_token(token)
         
         user_id = payload.get('user_id')
         token_version = payload.get('auth_token_version')

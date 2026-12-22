@@ -120,7 +120,7 @@ class FaceClientTests(SimpleTestCase):
         from config.views import guardarian_transaction_proxy
         request = RequestFactory().post('/api/guardarian/transaction/', data='{}',
                                         content_type='application/json', HTTP_AUTHORIZATION='JWT test')
-        with mock.patch('config.views.jwt_decode', return_value={'user_id': 1}), \
+        with mock.patch('config.views.decode_access_token', return_value={'user_id': 1}), \
              mock.patch('users.models.User.objects.get', return_value=SimpleNamespace(pk=1)), \
              mock.patch('security.integrity_service.app_check_service.verify_request_header', return_value={'success': True}), \
              mock.patch('config.views.requests.post') as provider:
@@ -141,7 +141,7 @@ class FaceClientTests(SimpleTestCase):
                     data=json.dumps({'amount': 10, 'from_currency': 'EUR', 'to_currency': 'USDC'}),
                     content_type='application/json', HTTP_AUTHORIZATION='JWT test',
                     **{'HTTP_' + k.upper().replace('-', '_'): v for k, v in headers().items()})
-                with mock.patch('config.views.jwt_decode', return_value={'user_id': 1}), \
+                with mock.patch('config.views.decode_access_token', return_value={'user_id': 1}), \
                      mock.patch('users.models.User.objects.get', return_value=user), \
                      mock.patch('security.integrity_service.app_check_service.verify_request_header', return_value={'success': True}), \
                      mock.patch('security.face_step_up.missing_face_step_up', return_value=preflight), \
@@ -166,7 +166,7 @@ class FaceClientTests(SimpleTestCase):
             data=json.dumps({'amount': 10, 'from_currency': 'USDC', 'to_currency': 'EUR'}),
             content_type='application/json', HTTP_AUTHORIZATION='JWT test',
             **{'HTTP_' + k.upper().replace('-', '_'): v for k, v in headers().items()})
-        with mock.patch('config.views.jwt_decode', return_value={'user_id': 1}), \
+        with mock.patch('config.views.decode_access_token', return_value={'user_id': 1}), \
              mock.patch('users.models.User.objects.get', return_value=user), \
              mock.patch('security.integrity_service.app_check_service.verify_request_header', return_value={'success': True}), \
              mock.patch('security.identity_reuse.outgoing_identity_restriction', return_value=''), \

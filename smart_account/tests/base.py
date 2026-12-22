@@ -269,7 +269,7 @@ class SmartAccountTestCase(TestCase):
 
     def info(self, user, account_type='personal', index=0, business_id=None, meta=None):
         from graphql_jwt.utils import jwt_encode
-        payload = {'user_id': user.pk, 'username': user.username, 'auth_token_version': 1,
+        payload = {'type': 'access', 'user_id': user.pk, 'username': user.username, 'auth_token_version': 1,
                    'account_type': account_type, 'account_index': index, 'business_id': business_id,
                    'exp': int(timezone.now().timestamp()) + 3600, 'origIat': int(timezone.now().timestamp())}
         headers = {'HTTP_AUTHORIZATION': 'JWT ' + jwt_encode(payload), **BUILD, **(meta or {})}

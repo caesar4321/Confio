@@ -146,7 +146,7 @@ class GuardarianProxyGuardTests(SimpleTestCase):
             '/api/guardarian/transaction/', data='{}', content_type='application/json')
         req.META['HTTP_AUTHORIZATION'] = 'JWT faketoken'
 
-        with mock.patch.object(views, 'jwt_decode', return_value={
+        with mock.patch.object(views, 'decode_access_token', return_value={
                     'user_id': 7, 'account_type': 'business', 'business_id': 42}), \
              mock.patch('users.models.User.objects.get', return_value=SimpleNamespace(id=7)), \
              mock.patch('users.jwt_context.is_business_employee', return_value=True), \
@@ -169,7 +169,7 @@ class GuardarianProxyGuardTests(SimpleTestCase):
             '/api/guardarian/transaction/', data='{}', content_type='application/json')
         req.META['HTTP_AUTHORIZATION'] = 'JWT faketoken'
 
-        with mock.patch.object(views, 'jwt_decode', return_value={
+        with mock.patch.object(views, 'decode_access_token', return_value={
                     'user_id': 7, 'account_type': 'business', 'business_id': 42}), \
              mock.patch('users.models.User.objects.get', return_value=SimpleNamespace(id=7)), \
              mock.patch('users.jwt_context.is_business_employee', return_value=False), \

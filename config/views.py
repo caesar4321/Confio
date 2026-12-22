@@ -17,7 +17,7 @@ from decimal import ROUND_CEILING, ROUND_DOWN, Decimal, InvalidOperation
 from django.conf import settings
 from django.views.decorators.csrf import csrf_exempt
 import requests
-from graphql_jwt.utils import jwt_decode
+from users.jwt import decode_access_token
 from security.geo import country_of
 from users.legal.entity import CONFIO_LEGAL_ENTITY
 
@@ -752,7 +752,7 @@ def guardarian_transaction_proxy(request):
 
     try:
         token = auth_header.split(' ', 1)[1]
-        payload = jwt_decode(token)
+        payload = decode_access_token(token)
     except Exception as e:
         logger.warning('Guardarian proxy token decode failed: %s', e)
         return JsonResponse({'error': 'Invalid token'}, status=401)

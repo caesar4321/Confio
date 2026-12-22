@@ -38,7 +38,7 @@ class GuardarianTransactionProxyTests(SimpleTestCase):
         GUARDARIAN_API_URL='https://api-payments.guardarian.com/v1',
     )
     @patch('security.integrity_service.app_check_service.verify_request_header')
-    @patch('config.views.jwt_decode')
+    @patch('config.views.decode_access_token')
     @patch('config.views.requests.post')
     def test_redirect_url_keeps_email_and_wallet_out_of_query(self, mock_post, mock_jwt_decode, mock_app_check):
         mock_app_check.return_value = {'success': True}
@@ -96,7 +96,7 @@ class GuardarianTransactionProxyTests(SimpleTestCase):
         CUSD_CONVERSION_FEE_ENABLED=True,
     )
     @patch('security.integrity_service.app_check_service.verify_request_header')
-    @patch('config.views.jwt_decode')
+    @patch('config.views.decode_access_token')
     @patch('cusd_plus.cusd_vault.current_fee_bps', return_value=50)
     @patch('config.views.requests.post')
     def test_bsc_buy_returns_confio_fee_preview(
@@ -147,7 +147,7 @@ class GuardarianTransactionProxyTests(SimpleTestCase):
         CUSD_CONVERSION_FEE_ENABLED=True,
     )
     @patch('security.integrity_service.app_check_service.verify_request_header')
-    @patch('config.views.jwt_decode')
+    @patch('config.views.decode_access_token')
     @patch('cusd_plus.cusd_vault.current_fee_bps', return_value=90)
     @patch('cusd_plus.cusd_vault.preview_redeem_wei')
     @patch('config.views.requests.post')
@@ -212,7 +212,7 @@ class GuardarianTransactionProxyTests(SimpleTestCase):
         CUSD_CONVERSION_FEE_ENABLED=True,
     )
     @patch('security.integrity_service.app_check_service.verify_request_header')
-    @patch('config.views.jwt_decode')
+    @patch('config.views.decode_access_token')
     @patch('cusd_plus.cusd_vault.current_fee_bps', side_effect=RuntimeError('RPC unavailable'))
     @patch('config.views.requests.post')
     def test_legacy_ineligible_bsc_sell_requires_update_before_fee_preflight(
@@ -255,7 +255,7 @@ class GuardarianTransactionProxyTests(SimpleTestCase):
         CUSD_CONVERSION_FEE_ENABLED=True,
     )
     @patch('security.integrity_service.app_check_service.verify_request_header')
-    @patch('config.views.jwt_decode')
+    @patch('config.views.decode_access_token')
     @patch('cusd_plus.cusd_vault.current_fee_bps', side_effect=RuntimeError('RPC unavailable'))
     @patch('config.views.requests.post')
     def test_legacy_ineligible_bsc_buy_requires_update_before_fee_preflight(
@@ -298,7 +298,7 @@ class GuardarianTransactionProxyTests(SimpleTestCase):
         CUSD_CONVERSION_FEE_ENABLED=True,
     )
     @patch('security.integrity_service.app_check_service.verify_request_header')
-    @patch('config.views.jwt_decode')
+    @patch('config.views.decode_access_token')
     @patch('cusd_plus.cusd_vault.current_fee_bps', return_value=90)
     @patch('cusd_plus.cusd_vault.preview_redeem_wei')
     @patch('config.views.requests.post')

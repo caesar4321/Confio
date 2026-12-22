@@ -33,9 +33,9 @@ from .phone_utils import normalize_any_phone
 from .phone_utils import normalize_phone
 from .phone_utils import phone_lookup_key
 from .review_numbers import is_review_test_phone_key
-from graphql_jwt.utils import jwt_encode, jwt_decode
+from graphql_jwt.utils import jwt_encode
 from graphql_jwt.shortcuts import create_refresh_token
-from users.jwt import loggable
+from users.jwt import decode_refresh_token, loggable
 from graphql_jwt.decorators import login_required
 from datetime import datetime, timedelta
 from django.utils import timezone
@@ -4297,7 +4297,7 @@ class RefreshToken(graphene.Mutation):
 			logger.info("RefreshToken overrides: type=%s, idx=%s, bid=%s",
 				loggable(account_type), account_index, loggable(business_id))
 			# Verify the refresh token
-			payload = jwt_decode(refreshToken)
+			payload = decode_refresh_token(refreshToken)
 			user_id = payload.get('user_id')
 			token_version = payload.get('auth_token_version')
 			

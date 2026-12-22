@@ -120,7 +120,7 @@ class Base(TestCase):
         from security.face_context import face_client_supported
 
         user = user or self.user
-        payload = {'user_id': user.pk, 'username': user.username, 'auth_token_version': user.auth_token_version,
+        payload = {'type': 'access', 'user_id': user.pk, 'username': user.username, 'auth_token_version': user.auth_token_version,
                    'account_type': account_type, 'account_index': 0, 'business_id': business_id,
                    'exp': int(timezone.now().timestamp()) + 3600, 'origIat': int(timezone.now().timestamp())}
         context = SimpleNamespace(user=user, META={'HTTP_AUTHORIZATION': 'JWT ' + jwt_encode(payload), **meta})
@@ -595,7 +595,7 @@ class KeyLifecycleTests(Base):
         from smart_account.context import REFUSAL_CODE, SmartContextGateMiddleware
 
         self.face()
-        payload = {'user_id': self.user.pk, 'username': self.user.username,
+        payload = {'type': 'access', 'user_id': self.user.pk, 'username': self.user.username,
                    'auth_token_version': self.user.auth_token_version, 'account_type': 'smart',
                    'account_index': 0, 'business_id': None,
                    'exp': int(timezone.now().timestamp()) + 3600, 'origIat': int(timezone.now().timestamp())}
