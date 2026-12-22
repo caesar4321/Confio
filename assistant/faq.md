@@ -221,7 +221,7 @@
 [[conversation]]
 - Invitar (la última fila del menú, o la línea "Invitar" en Perfil; en versiones anteriores de la app se llama "Invitar y ganar"): "Invitar por WhatsApp" y tu código de invitación. Si alguna vez recibiste comisiones, ahí está también su historial.
 [[/conversation]]
-- Perfil: verificación de identidad, tu usuario Confío, dirección para recargas y retiros, Mis cuentas, Mis instituciones, Notificaciones; Seguridad (Biometría / PIN, Respaldo en la nube, Salida de emergencia); grupo de Telegram; términos y cerrar sesión. La versión de la app está al final.
+- Perfil: verificación de identidad, tu usuario Confío, dirección para recargas y retiros, Agenda (solo en la cuenta personal: sus cuentas para retirar y las de las personas a quienes envía: ahí se agregan, se corrigen con el lápiz y se eliminan; ya no existe «Mis cuentas» aparte), Mis instituciones, Notificaciones; Seguridad (Biometría / PIN, Respaldo en la nube, Salida de emergencia); grupo de Telegram; términos y cerrar sesión. La versión de la app está al final.
 - Confío Face no es una opción de Perfil: la app te lo pide al confirmar un movimiento o al verificarte.
 [[tabs]]
 - Este chat: la burbuja flotante lo abre en cualquier pantalla. Arriba eliges con quién hablar: Confío IA, Julian o News. "✨ Tu asistente" cambia su mascota, color, nombre o foto. Mensajes no tiene un botón fijo en Inicio: se llega por la burbuja.

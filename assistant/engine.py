@@ -3873,6 +3873,14 @@ _PAST_OPEN = re.compile(r'(?i)\bte (?:lo |la )?acabo de abrir\b')
 _JUST_OPENED = re.compile(r'(?i)^(?:listo, )?ya (?:te )?abr[ií] la (?:pantalla|secci[oó]n) (?:para|de) '
                           r'(?!.*\b(?:hace|ayer)\b)')
 _DONE_WORD = re.compile(r'(?i)^¡?listo[.!]*$')
+# "Aquí tienes tu Agenda.", "Abriendo tu Agenda ahora mismo…" with nothing opened, three times in a row, to a person
+# asking where to correct a withdrawal account (2026-12-22). Apart from _SCREEN_WORDS: replies mention the Agenda in
+# passing all the time ("te abro Enviar; Ana queda en tu Agenda"), and that must not change what opens.
+_AGENDA_CLAIM = re.compile(
+    r'(?i:^[¡\s]*(?:(?:listo|claro|perfecto|ok|s[ií]|entendido|por supuesto|dale)[,.!:]*\s+(?:que s[ií][,.!]*\s+)?)?'
+    r'(?:ya\s+)?(?:te\s+)?(?:abro|abrir[eé]|llevo|acabo de abrir|estoy abriendo|abriendo|aqu[ií]\s+(?:tienes|ten[eé]s|est[aá]))\s+'
+    r'(?:ahora\s+(?:mismo\s+)?)?(?:(?:a|la\s+pantalla\s+de|la\s+secci[oó]n\s+de)\s+)?(?:tu\s+|la\s+)?)[*"“«]*Agenda\b(?P<rest>.*)', re.S)
+_AGENDA_IF = re.compile(r'(?i)\?|\b(?:si|cuando)\s+(?:la|lo|quieres|quer[eé]s|necesit\w+|prefier\w+|deseas)\b')
 _DENIED = re.compile(r'(?i)\b(?:no|nunca|jam[aá]s|todav[ií]a)\b')
 # "Te lo abro ahora mismo" names no screen: it is the one just mentioned.
 _PRONOUN_OPEN = re.compile(r'(?i)^(?:listo,? |ya |ahora )?te (?:lo|la) (?:abro|abrir[eé])\b')
@@ -4700,6 +4708,19 @@ def _open_claimed_screen(belt, result):
             result.tools.append({'name': 'navigate:auto', 'ok': True, 'args': {'destination': key}})
 
 
+def _open_claimed_agenda(belt, result):
+    """The reply says it opens (or here is) the Agenda and nothing is under it: open it."""
+    reply = result.reply or ''
+    if result.actions or not belt.can_navigate or 'agenda' not in belt.destinations or _CARD_PROMISE.search(reply):
+        return
+    for sentence in re.split(r'(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚ¡¿])|\n+', reply):
+        said = _AGENDA_CLAIM.match(sentence.strip())
+        if said and not _AGENDA_IF.search(said.group('rest')):
+            if belt.navigate('agenda').get('ok'):
+                result.tools.append({'name': 'navigate:auto', 'ok': True, 'args': {'destination': 'agenda'}})
+            return
+
+
 def run_turn(viewer: Viewer, history, *, first_name, account_label, country, analyses_left, can_navigate=True,
              reserve_analysis=None, reserve_news=None, reserve_web=None, waiting_for_team=False, guide_note='',
              photos=None, context=None):
@@ -4748,6 +4769,7 @@ def run_turn(viewer: Viewer, history, *, first_name, account_label, country, ana
             done = _run_turn(belt, result, viewer, history, first_name=first_name, account_label=account_label,
                              country=country)
         _open_claimed_screen(belt, done)
+        _open_claimed_agenda(belt, done)
         _keep_form_promise(belt, done)
         _keep_button_promise(belt, done)
         _keep_card_promise(belt, done)

@@ -92,6 +92,25 @@ it.each(['', '+13001234567', '+57300123', 'ana garcia', 'a'.repeat(255)])('rejec
   await press(tree, 'Agregar cuenta');
   expect(mockCreate).not.toHaveBeenCalled();
 });
+it('an older account without its own withdrawal method keeps the one it has, and its e-mail', async () => {
+  // Its P2P method's id belongs to another table: sent as a withdrawal method it saved another bank.
+  let tree!: renderer.ReactTestRenderer;
+  act(() => {
+    tree = renderer.create(<AddPayoutMethodModal isVisible onClose={jest.fn()} onSuccess={jest.fn()} accountId="1"
+      editingPayoutMethod={{
+        id: 'old', account: { id: '1', accountId: '1', displayName: 'Personal', accountType: 'personal' },
+        paymentMethod: { ...mockMethod, id: '7' }, rampPaymentMethod: null, accountHolderName: 'Ana García',
+        accountNumber: '12345678901', accountType: 'ahorro', isDefault: true, email: 'ana@example.com',
+        providerMetadata: JSON.stringify({ bankCode: 'co_bancolombia' }) as any,
+      } as any} />);
+  });
+  trees.push(tree);
+  await press(tree, 'Guardar cambios');
+  expect(mockUpdate.mock.calls[0][0].variables).toMatchObject({
+    bankInfoId: 'old', paymentMethodId: null, rampPaymentMethodId: null, email: 'ana@example.com', isDefault: true,
+  });
+});
+
 it('restores saved Bre-B metadata and updates without losing the key', async () => {
   const tree = render(true);
   expect(key(tree).props.value).toBe('ana@example.com');

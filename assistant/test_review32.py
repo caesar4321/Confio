@@ -100,11 +100,12 @@ def _belt(meta):
 
 class ClaimedOpenTests(TestCase):
     def opened(self, reply, meta=HOME_CHAT):
-        from .engine import _open_claimed_screen
+        from .engine import _open_claimed_agenda, _open_claimed_screen
         belt = _belt(dict(meta))
         belt.result.reply = reply
         _open_claimed_screen(belt, belt.result)
-        return [a['destination'] for a in belt.result.actions]
+        _open_claimed_agenda(belt, belt.result)
+        return [a.get('target') or a['destination'] for a in belt.result.actions]
 
     def test_te_lo_abro_opens_the_screen_just_named(self):
         # Federico, 2026-12-05: told it was opening, nothing opened.
@@ -113,6 +114,35 @@ class ClaimedOpenTests(TestCase):
                  'operar desde ahí.')
         self.assertEqual(self.opened(reply), ['home'])
         self.assertEqual(self.opened('Tu dirección está en Recibir. Te la abro.'), ['receive'])
+
+    def test_an_agenda_it_says_is_here_or_opening_opens(self):
+        # 2026-12-22: asked three times where to correct a withdrawal account, told this, and nothing opened.
+        for reply in ('Aquí tienes tu Agenda, donde puedes editar tu cuenta del Banco Mercantil Santa Cruz.',
+                      'Aquí tienes tu Agenda.',
+                      'Abriendo tu Agenda ahora mismo para que puedas editar tu cuenta del Banco Mercantil Santa Cruz.',
+                      'Listo. Te abro tu Agenda.', 'Te abro la Agenda.', 'Claro, aquí tienes tu **Agenda**.',
+                      'Perfecto, abriendo tu Agenda.', 'Te acabo de abrir tu Agenda.',
+                      'Aquí tienes tu Agenda para corregir o eliminar la cuenta. También puedes agregar otra.'):
+            self.assertEqual(self.opened(reply), ['agenda'], reply)
+
+    def test_agenda_only_mentioned_changes_nothing(self):
+        for reply, opens in (('Tu cuenta está guardada en tu Agenda.', []),
+                             ('Aquí tienes los pasos: entra a Perfil y toca Agenda.', []),
+                             ('Aquí está tu Agenda si la necesitas.', []), ('¿Quieres que abra tu Agenda?', []),
+                             ('Aquí no tienes Agenda.', []),
+                             ('Aquí tienes tu Agenda. Toca la tarjeta de abajo.', []),
+                             ('Te abro Enviar, y Ana queda guardada en tu Agenda.', ['send']),
+                             ('Te llevo a Retirar con la cuenta guardada en tu Agenda.', ['withdraw']),
+                             ('Te abro Perfil → Agenda.', ['profile'])):
+            self.assertEqual(self.opened(reply), opens, reply)
+
+    def test_agenda_card_already_there_is_enough(self):
+        from .engine import _open_claimed_agenda
+        belt = _belt(dict(HOME_CHAT))
+        belt.result.reply = 'Aquí tienes tu Agenda.'
+        belt.navigate('agenda', open_now=False)
+        _open_claimed_agenda(belt, belt.result)
+        self.assertEqual([a['type'] for a in belt.result.actions], ['card'])
 
     def test_que_te_acabo_de_abrir_opens_it(self):
         # Alexander, 2026-12-07.

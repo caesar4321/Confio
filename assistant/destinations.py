@@ -46,7 +46,8 @@ DESTINATIONS = {
     'invite': 'Invitar: invitar por WhatsApp y tu código de invitación. Invitar no paga nada.',
     'founder': 'El fundador: quién es Julian Moon, sus mensajes en la app y dónde seguirlo (TikTok, Instagram, YouTube, Facebook, WhatsApp).',
     'commissions': 'Mis comisiones: el historial de las comisiones que ya recibiste por invitar (el programa terminó en diciembre de 2026; no se suma nada nuevo).',
-    'agenda': 'Agenda: tus cuentas bancarias guardadas y las de las personas a quienes envías.',
+    'agenda': 'Agenda: tus cuentas guardadas para retirar y las de las personas a quienes envías; ahí se agrega una, '
+              'se corrige un número o se elimina.',
     'ramp_history': 'Historial de tus recargas y retiros con el banco.',
     'wallet_dollar': 'Tu dólar (Confío Dollar o Confío Dollar+): su saldo y su historial de movimientos.',
     'wallet_confio': '$CONFIO: tu saldo y su historial.',

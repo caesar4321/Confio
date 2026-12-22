@@ -921,9 +921,16 @@ export const AddPayoutMethodModal = ({
       if (countryCode === 'MX' && methodCode === 'STP' && !enrichedProviderMetadata.bankCode) {
         enrichedProviderMetadata.bankCode = 'STP';
       }
+      // An older account with no withdrawal method of its own shows its P2P
+      // method, whose id belongs to another table: left as it is, no id is
+      // sent and the server keeps the method the account already has.
+      const keepsOlderMethod = isEditing && !editingPayoutMethod!.rampPaymentMethod
+        && (selectedPaymentMethod as unknown) === editingPayoutMethod!.paymentMethod;
+      const sameMethod = isEditing && (keepsOlderMethod
+        || selectedPaymentMethod!.id === editingPayoutMethod!.rampPaymentMethod?.id);
       const variables = {
         paymentMethodId: null,
-        rampPaymentMethodId: selectedPaymentMethod!.id,
+        rampPaymentMethodId: keepsOlderMethod ? null : selectedPaymentMethod!.id,
         accountHolderName:
           methodCode === 'PSE' &&
           formData.providerMetadata.firstName?.trim() &&
@@ -932,7 +939,8 @@ export const AddPayoutMethodModal = ({
             : formData.accountHolderName.trim(),
         accountNumber: formData.accountNumber.trim() || null,
         phoneNumber: formData.phoneNumber.trim() || null,
-        email: null,
+        // The form has no e-mail field: a saved one stays with its method.
+        email: sameMethod ? formData.email.trim() || null : null,
         username: formData.username.trim() || null,
         accountType: showAccountTypeField ? toPayoutAccountType(formData.accountType) : null,
         identificationNumber: formData.identificationNumber.trim() || null,
