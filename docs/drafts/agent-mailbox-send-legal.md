@@ -13,6 +13,10 @@ Add after «Los mensajes que usted aprueba en Confío se envían desde su propio
 > archivos y los límites, y solo empieza si usted responde que sí. Después, dentro de esos límites, Confío IA
 > continúa la conversación por usted sin pedirle aprobación por cada correo, y le pregunta lo que solo usted puede
 > decidir. Usted puede detenerla en cualquier momento desde el chat.
+>
+> Enviar correos con Confío IA es parte de Cuenta inteligente. Recibir correos en su correo de Confío IA y leerlos no
+> la requiere. Si su Cuenta inteligente se cierra, las tareas de correo que usted ya aprobó continúan hasta terminar,
+> salvo que usted las detenga, y no se pueden empezar otras.
 
 Change the bullet «Confío le asigna una dirección…: no puede transferirla ni usarla para recibir correo de otras
 personas o actividades ajenas a su cuenta.» to:
@@ -39,7 +43,8 @@ New bullet after «Correos que usted reenvía»:
 > empieza si usted responde que sí. Solo escribe a direcciones que usted escribió o a quien le escribió a su
 > correo de Confío IA, hasta 5 por tarea; nunca a una dirección que leyó en el texto de un correo o en una página.
 > Solo adjunta archivos que ya están en su correo de Confío IA y que usted aprobó. El correo sale con su nombre
-> («Nombre (vía Confío IA)») y su dirección, por Amazon Simple Email Service en Suiza (Zúrich), que lo entrega al
+> («Nombre (vía Confío IA)»), su dirección y una firma al final que dice que lo envió Confío IA, asistente
+> personal de usted, con su nombre; por Amazon Simple Email Service en Suiza (Zúrich), que lo entrega al
 > servidor de correo del destinatario. Cada tarea envía hasta 10 correos en 14 días, como máximo 2 recordatorios
 > a quien no responde; cada persona, hasta 20 correos y 10 direcciones nuevas al día. Una copia de cada correo
 > enviado se guarda en su correo de Confío IA, ocupa su espacio de 1 GB y se borra como cualquier otro correo.

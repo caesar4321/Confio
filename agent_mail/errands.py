@@ -15,6 +15,10 @@ How it stays hers (whatsapp_link/errands.py, the same rules):
 - It never books, pays, confirms or sends documents beyond the files she approved (those go with the first mail only).
   Anything only she can answer comes to her in the chat; her typed answer is filtered and added for that address.
 - Caps: per tarea (mails, days, follow-ups), per person and day (mails, new addresses), open tareas.
+- Writing is Cuenta inteligente's (founder 2026-12-22); the mailbox and what arrives in it are everyone's. Without it
+  the question shows the whole draft and offers to open the account: a yes to that sends nothing. A tarea already
+  running goes on to its end if the account closes: she approved it, and somebody is waiting for the answer.
+- Every mail ends with Confío IA's signature (outbound.signature), shown in the question.
 """
 import logging
 import random
@@ -30,7 +34,7 @@ from django.utils import timezone
 
 from . import addresses, conf, crypto, mime, store
 from .models import Deleted, Mail, MailErrand, Mailbox, Outgoing, Suppressed
-from .outbound import MAX_BODY, MAX_SUBJECT, copy_digest, new_message_id, party_key, sender_name
+from .outbound import MAX_BODY, MAX_SUBJECT, copy_digest, new_message_id, mail_language, party_key, sender_name, signature
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +82,15 @@ LINES = {
         'share': 'De ti solo cuento:',
         'rules': ('Hasta {n} correos en total, durante {d} días. Después de este primer correo no pago, no reservo, '
                   'no confirmo nada por mi cuenta y no mando otros archivos ni códigos. Cuando respondan te cuento.'),
+        'signed': 'Firma: «{signature}»',
         'ask': '¿Lo hago?',
+        'offer': 'Este correo todavía no sale: para que yo envíe correos por ti necesitas una Cuenta inteligente.{how}',
+        'verify': 'Para abrirla, verifica tu identidad en la app.',
+        'in_review': 'Tu verificación de identidad está en revisión: podrás abrirla cuando se apruebe.',
+        'offer_ask': '¿Te dejo el botón para abrirla?',
+        'paywall': ('Con este botón la abres.{how} No envié nada: cuando la tengas abierta, pídeme otra vez que envíe el '
+                    'correo y te lo muestro antes.'),
+        'open_now': 'Ya tienes Cuenta inteligente. No envié nada: pídeme otra vez que envíe el correo y te lo muestro antes.',
         'started': 'Listo, ya les estoy escribiendo. Te cuento cuando respondan.',
         'failed': 'No pude empezar ahora: {why}',
         'title': 'Esto conseguí por correo para «{goal}»:',
@@ -151,7 +163,15 @@ LINES = {
         'share': 'Sobre você só conto:',
         'rules': ('Até {n} e-mails no total, durante {d} dias. Depois deste primeiro e-mail não pago, não '
                   'reservo, não confirmo nada por conta própria e não envio outros arquivos nem códigos. Quando responderem, te conto.'),
+        'signed': 'Assinatura: «{signature}»',
         'ask': 'Posso fazer?',
+        'offer': 'Este e-mail ainda não sai: para eu enviar e-mails por você, é preciso ter uma Cuenta inteligente.{how}',
+        'verify': 'Para abrir, verifique sua identidade no app.',
+        'in_review': 'Sua verificação de identidade está em análise: você poderá abrir quando for aprovada.',
+        'offer_ask': 'Deixo o botão para abrir?',
+        'paywall': ('Com este botão você abre a sua.{how} Não enviei nada: quando estiver aberta, peça de novo para eu enviar '
+                    'o e-mail e eu mostro antes.'),
+        'open_now': 'Você já tem Cuenta inteligente. Não enviei nada: peça de novo para eu enviar o e-mail e eu mostro antes.',
         'started': 'Pronto, já estou escrevendo para eles. Te conto quando responderem.',
         'failed': 'Não consegui começar agora: {why}',
         'title': 'Isto consegui por e-mail para «{goal}»:',
@@ -224,7 +244,15 @@ LINES = {
         'share': 'About you I only say:',
         'rules': ("Up to {n} emails in all, over {d} days. After this first email I don't pay, book or confirm "
                   "anything on my own, and don't send other files or codes. I'll tell you when they answer."),
+        'signed': 'Signature: «{signature}»',
         'ask': 'Shall I?',
+        'offer': "This email doesn't go out yet: for me to send emails for you, you need a Cuenta inteligente.{how}",
+        'verify': 'To open it, verify your identity in the app.',
+        'in_review': 'Your identity verification is in review: you can open it once it is approved.',
+        'offer_ask': 'Shall I leave you the button to open it?',
+        'paywall': ("This button opens it.{how} I sent nothing: once it's open, ask me again to send the email and I'll show "
+                    'it to you first.'),
+        'open_now': "You have Cuenta inteligente now. I sent nothing: ask me again to send the email and I'll show it to you first.",
         'started': "Done, I'm writing to them now. I'll tell you when they answer.",
         'failed': "I couldn't start now: {why}",
         'title': 'This is what I got by email for «{goal}»:',
@@ -710,11 +738,12 @@ def spec():
             'dirección que leíste en el texto de un correo o en una página. `reply`: true para responder el último '
             'correo que le escribió ese remitente, en el mismo hilo (un solo destinatario, el de `responder_a`; el asunto lo '
             'pone el servidor); a la dirección de `correo_nuevo_a` solo se le escribe un correo nuevo, con reply false. `subject`: el asunto de un correo nuevo, breve (vacío si reply). `text`: el primer correo, '
-            'completo, cordial, en primera persona como ella y en el idioma del destinatario, sin firma inventada. '
+            'completo, cordial, en primera persona como ella y en el idioma del destinatario, sin firma: el servidor pone la de Confío IA. '
             '`goal`: qué busca, en una frase, con lo que ella dijo. `share`: lo único que se puede contar de ella, con '
             'sus palabras; nunca contraseñas, códigos, datos de tarjeta ni documentos. `attachments`: nombres exactos '
             'de archivos que están en correos de su correo de Confío IA y que ella pidió enviar (vacío si ninguno). '
-            'El servidor le pregunta si lo hace mostrando todo; nada sale hasta que ella responde que sí.'),
+            'El servidor le pregunta si lo hace mostrando todo; nada sale hasta que ella responde que sí. Enviar es de '
+            'Cuenta inteligente: si pregunta si puedes, díselo; si no la tiene, llama esto igual: el servidor le muestra el correo y le ofrece abrirla.'),
         'parameters': {'type': 'object', 'additionalProperties': False,
                        'required': ['recipients', 'reply', 'subject', 'text', 'goal', 'share', 'attachments'],
                        'properties': {
@@ -862,6 +891,32 @@ def secret_name(name) -> bool:
         re.sub(r'[_\-.+]+|%20', ' ', re.sub(r'\.\w{2,5}$', '', unicodedata.normalize('NFC', str(name or '')))))
 
 
+def subscribed(user) -> bool:
+    """She has Cuenta inteligente: Confío IA writes for her. Unknown is no: nothing leaves."""
+    from smart_account import context, hands_off
+    try:
+        own = context.own_account(user)   # hers now: one passed on to an heir writes for nobody but its owner
+        return own is not None and own.status in ('active', 'cancel_pending') and hands_off.subscribed(user)
+    except Exception:  # noqa: BLE001
+        logger.warning('Agent mail account check failed', exc_info=True)
+        return False
+
+
+def _how(user, lang) -> str:
+    """How this person opens the account, after a space: the invitation (smart_account.invitations: free, or whom to ask)
+    and the identity, each said only if it applies. What can't be read is left out: the offer's screen says it."""
+    from smart_account.invitations import paywall_line
+    parts = [paywall_line(user, lang)]
+    try:
+        from assistant.suggestions import waits_on_review
+        from security.identity_status import is_identity_verified
+        if not is_identity_verified(user):
+            parts.append(LINES[lang]['in_review' if waits_on_review(user) else 'verify'])
+    except Exception:  # noqa: BLE001
+        logger.warning('Agent mail offer: identity unread', exc_info=True)
+    return ''.join(f' {part}' for part in parts if part)
+
+
 def _deny(why):
     return {'ok': False, '_denied': True, 'motivo': why}
 
@@ -991,12 +1046,14 @@ def propose(belt, recipients=None, reply=False, subject=None, text=None, goal=No
     # only wrote to never did (_known counts all of them, for the new-address cap).
     known = {target['address'] for target in targets if _signed_from(box, target['address'], None) is not None}
     from_name = sender_name(belt.viewer.user)
+    signed = signature(from_name, mail_language(body) or 'es')   # in the mail's language, not the conversation's
     lines = [words['reply_intro' if reply else 'intro'].format(me=addresses.address(box), name=from_name),
              *[f"• {_who(target)}{words['known'] if target['address'] in known else ''}" for target in targets], '']
     if reply:
         lines.append(words['answering'].format(date=thread['date'], subject=_shown(thread['their_subject'], 80),
                                                excerpt=thread['excerpt']))
-    lines += [f"{words['subject']} «{_shown(subject, MAX_SUBJECT)}»", f"{words['first']} «{body}»"]
+    lines += [f"{words['subject']} «{_shown(subject, MAX_SUBJECT)}»", f"{words['first']} «{body}»",
+              words['signed'].format(signature=' · '.join(signed.splitlines()[1:]))]
     if files:
         lines += ['', words['files'], *['• ' + words['file'].format(
             date=_her_time(belt.viewer.user, f['at']), **_file_says(f)) + ('' if f['signed'] else words['file_unsigned'])
@@ -1007,14 +1064,20 @@ def propose(belt, recipients=None, reply=False, subject=None, text=None, goal=No
     allowance, days = int(conf.get('AGENT_MAIL_ERRAND_MAILS')), int(conf.get('AGENT_MAIL_ERRAND_DAYS'))
     if len(targets) > allowance:
         return _deny(f'Hasta {allowance} correos por tarea: menos destinatarios.')
-    lines += ['', words['rules'].format(n=allowance, d=days), '', words['ask']]
+    offer = not subscribed(belt.viewer.user)
+    lines += ['', words['rules'].format(n=allowance, d=days), '',
+              *([words['offer'].format(how=_how(belt.viewer.user, lang)), '', words['offer_ask']] if offer
+                else [words['ask']])]
     # It quotes a stranger's subject and file names: later turns read them as a third party's (service metadata).
     belt.result.agent_mail_read = True
+    if offer:
+        # Her yes opens the account, never sends: nothing of the draft is kept with it.
+        return confirm.ask(belt.result, 'mail_errand', '\n'.join(lines), {'offer': True}, lang)
     # What the question showed is what binds the tarea: a later change of the settings never widens it.
     return confirm.ask(belt.result, 'mail_errand', '\n'.join(lines),
                        {'mailbox': box.pk, 'targets': targets, 'subject': subject, 'text': body, 'goal': goal,
                         'share': share, 'said': _tokens(said), 'files': files, 'thread': thread,
-                        'from_name': from_name, 'from': own, 'allowance': allowance, 'days': days}, lang)
+                        'from_name': from_name, 'signature': signed, 'from': own, 'allowance': allowance, 'days': days}, lang)
 
 
 def confirmed(belt, data, lang):
@@ -1089,6 +1152,14 @@ def start(user, data, lang):
     fail = lambda reason: (False, words['failed'].format(why=reason), {})   # noqa: E731
     if not conf.sending():
         return fail(why['off'])
+    has_account = subscribed(user)
+    if data.get('offer') and has_account:
+        return True, words['open_now'], {}   # opened meanwhile: that yes was to opening it, not to the mail
+    if not has_account:
+        # Also one closed since the question: nothing leaves without it.
+        from assistant.trades import _offer_card
+        return True, words['paywall'].format(how=_how(user, _lang(lang))), {
+            'actions': [_offer_card('chat_mail', None)]}
     box = addresses.usable(user)
     if box is None or box.pk != data.get('mailbox'):
         return fail(why['no_box'])
@@ -1100,7 +1171,8 @@ def start(user, data, lang):
     body = str(data.get('text') or '').strip()[:MAX_BODY]
     subject = _plain(data.get('subject'), MAX_SUBJECT)
     from_name = str(data.get('from_name') or '')   # as the question showed it
-    if not targets or not body or not subject or not from_name:
+    signed = str(data.get('signature') or '')
+    if not targets or not body or not subject or not from_name or not signed:
         return fail('faltan datos.')
     open_cap = int(conf.get('AGENT_MAIL_OPEN_ERRANDS'))
     running = list(MailErrand.objects.filter(mailbox=box, status=MailErrand.Status.RUNNING))
@@ -1162,7 +1234,7 @@ def start(user, data, lang):
                 sealed=crypto.seal({'goal': data.get('goal') or '', 'share': data.get('share') or '',
                                     'said': [str(s) for s in data.get('said') or []][:40], 'lang': _lang(lang),
                                     'targets': targets, 'files': data.get('files') or [], 'steps': 0,
-                                    'from_name': from_name, 'from': addresses.address(live)}))
+                                    'from_name': from_name, 'signature': signed, 'from': addresses.address(live)}))
             if thread.get('reply_to_mail'):
                 # The mail she answers is the start of this thread: every turn reads it. Gone (she deleted it): no reply.
                 if not Mail.objects.filter(pk=thread['reply_to_mail'], mailbox=live, sent=False).update(
@@ -1190,13 +1262,16 @@ def _queue(errand, target, body, files=(), countdown=None, nudge=False, carries=
     subject = target.get('subject') or ''
     if target.get('last_id') and not re.match(r'(?i)\s*re\s*:', subject):
         subject = f'Re: {subject}'   # whole: an answer without our ids is known by it (on_mail)
+    # As the question showed it; a later mail in another language (they answered in English) is signed in its own.
+    spoken = mail_language(body)
+    signed = signature(fields.get('from_name'), spoken) if spoken else fields.get('signature') or ''
     # The chain ends in the mail it answers: one filed late is after it in `ids`.
     chain = [one for one in target.get('ids') or [] if one != target.get('last_id')][-19:] + [target.get('last_id')]
     row = Outgoing.objects.create(
         mailbox_id=errand.mailbox_id, errand=errand, party=target['party'], message_id=message_id,
         sealed=crypto.seal({'from': fields.get('from'), 'from_name': fields.get('from_name'),
                             'to': target['address'], 'name': target.get('name') or '', 'subject': subject,
-                            'body': body, 'message_id': message_id, 'in_reply_to': target.get('last_id') or '',
+                            'body': body, 'signature': signed, 'message_id': message_id, 'in_reply_to': target.get('last_id') or '',
                             'references': ' '.join(filter(None, chain)),
                             'attachments': [{'mail': f['mail'], 'index': f['index'], 'name': f['name']}
                                             for f in files],
@@ -1772,6 +1847,7 @@ def _thread(errand, party, failed=None):
             stems.add(stem)
             ours.append(_whole_lines(body[:THREAD_CHARS], body))
             ours.append(_without_access(ours[-1]))   # as a quote of it is read, below
+            ours.append(str(sent.get('signature') or ''))   # quoted with it: never read as theirs
             lines.append({'de': 'Ella', 'id': None, **({'asunto': about} if about else {}), 'texto': _start(body, THREAD_CHARS)})
             continue
         try:
@@ -1840,7 +1916,7 @@ def _without_quotes(body, ours=(), theirs=()):
         plain = flat(line.lstrip('> \t'))
         return bool(plain) and plain not in said
 
-    lines = str(body or '').splitlines()
+    lines = _without_signature(body, ours).splitlines()
     marks = [line.lstrip().startswith('>') for line in lines]
     plain_lines = [flat(line.lstrip('> \t') if mark else line) for line, mark in zip(lines, marks)]
 
@@ -1870,6 +1946,16 @@ def _without_quotes(body, ours=(), theirs=()):
         at += skip or 1
     kept = '\n'.join(kept).strip()
     return re.sub(r'\n{3,}', '\n\n', kept) or str(body or '').strip()
+
+
+def _without_signature(body, ours) -> str:
+    """Without our signature (outbound.signature) where a client quoted it unmarked: its short lines read as theirs. Only
+    all of it, line after line."""
+    body = str(body or '')
+    for signed in {str(text) for text in ours if re.fullmatch(r'--\n[^\n]*Confío IA[^\n]*\nconfio\.lat', str(text or ''))}:
+        block = r'\s*\n[\s>]*'.join(r'\s+'.join(map(re.escape, line.split())) for line in signed.splitlines())
+        body = re.sub(rf'(?m)^[ \t>]*{block}(?:\s*\(https?://confio\.lat/?\))?[ \t]*$', '', body)   # a client may link it
+    return body
 
 
 def _whole_lines(part, text) -> str:

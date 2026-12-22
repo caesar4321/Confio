@@ -16,6 +16,23 @@ next release, with its own audit loop.
   `_allowed_case` pattern) and by code filters, exactly as in WhatsApp.
 - First version: new mails, replies in the thread, and attachments.
 
+## Who may send (founder, 2026-12-22)
+
+- The mailbox is everyone's: the address, the space, what arrives and its summaries. **Writing is Cuenta
+  inteligente's.** One sender of spam would ruin the whole domain's reputation, and an open account means a verified
+  identity and an invitation.
+- Without it, the question still shows the whole draft, then what this person
+  still needs to open it (invitation, identity) and «¿Te dejo el botón para abrirla?» instead of «¿Lo hago?».
+  A yes gives the button that opens it and sends nothing. Once it is open she asks again and sees the mail again.
+- A tarea already running when the account closes goes on to its end: she approved it.
+- Later, maybe: the few replies a free booking needs, for everyone. Not built. Decide when bookings really stop there.
+- The 1 GB is a limit, never a selling point. The offer is an assistant with its own email.
+
+## Signature (founder, 2026-12-22)
+
+The text speaks as her, so every mail ends with «Enviado por Confío IA, asistente personal de Nombre» and
+`confio.lat` (`outbound.signature`), in the mail's language (Spanish, Portuguese or English). The question shows it.
+
 ## What she approves (one question per tarea)
 
 Code writes the question (`confirm.ask`, kind `mail_errand`), never the model:

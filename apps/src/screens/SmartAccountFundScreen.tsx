@@ -43,6 +43,7 @@ export const CHAT_RETURN: Record<string, string> = {
   chat_purchase: 'Volver a mi compra',
   agent_purchase: 'Volver a mi compra',
   chat_trade: 'Volver al chat',
+  chat_mail: 'Volver al chat',
 };
 
 /**

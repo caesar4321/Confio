@@ -85,6 +85,40 @@ def sender_name(user) -> str:
     return f'{name} (vía Confío IA)' if name else 'Confío IA'
 
 
+_SIGNED = {'es': ('Enviado por Confío IA, asistente personal de {name}', 'Enviado por Confío IA'),
+           'pt': ('Enviado pela Confío IA, assistente pessoal de {name}', 'Enviado pela Confío IA'),
+           'en': ("Sent by Confío IA, {name}'s personal assistant", 'Sent by Confío IA')}
+
+
+# Words only one of the three has: «a», «do», «para» or «por» say nothing.
+_TELLS = {'es': 'hola buenos buenas días tardes gracias saludos quisiera quiero necesito el los las del y es en con una un mi cuánto cuál está están tienen tienes usted ustedes habitación',
+          'pt': 'olá oi bom boa dia tarde obrigado obrigada gostaria quero preciso é e da dos das em com uma um os meu minha você vocês quanto qual pode poderia está são têm não previsão',
+          'en': 'hello hi dear good morning thanks thank you your regards please would could is are the an my for with of and have available what when how it i we you can does did from to if this that there been was were will'}
+
+
+def mail_language(body) -> str:
+    """'es', 'pt' or 'en', whichever has more of its everyday words in the mail; '' when none has."""
+    said = set(re.findall(r'[^\W\d_]+', str(body or '').lower()))
+    scores = {lang: len(said & set(words.split())) for lang, words in _TELLS.items()}
+    best = max(scores.values())
+    found = [lang for lang, score in scores.items() if score == best]
+    return found[0] if len(found) == 1 else ''
+
+
+def signature(from_name, lang) -> str:
+    """What every mail ends with: the text speaks as her, so the reader is told who wrote it. `from_name`: sender_name's."""
+    name = str(from_name or '').removesuffix('(vía Confío IA)').strip()
+    if not re.fullmatch(r"[^\W\d_]+\.?(?:[ '’-][^\W\d_]+\.?)*", name):
+        name = ''   # «Ana tienda.com» would be a link under every mail: letters, initials, hyphens, apostrophes
+    named, alone = _SIGNED.get(lang, _SIGNED['es'])
+    return f"--\n{named.format(name=name) if name and name != 'Confío IA' else alone}\nconfio.lat"
+
+
+def _text(fields) -> str:
+    """The words of the mail and Confío IA's signature under them."""
+    return '\n\n'.join(filter(None, (fields['body'], fields.get('signature'))))
+
+
 def build(fields, files=()) -> bytes:
     """The mail exactly as approved, then read back: what leaves must be what was built. `files`: [(name, type,
     bytes)] from her own mailbox only."""
@@ -99,7 +133,7 @@ def build(fields, files=()) -> bytes:
     if fields.get('in_reply_to'):
         message['In-Reply-To'] = fields['in_reply_to']
         message['References'] = fields.get('references') or fields['in_reply_to']
-    message.set_content(fields['body'])
+    message.set_content(_text(fields))
     for name, kind, data in files:
         maintype, _, subtype = (kind or 'application/octet-stream').partition('/')
         message.add_attachment(data, maintype=maintype or 'application', subtype=subtype or 'octet-stream',
@@ -124,7 +158,7 @@ def _verify(raw, fields, names):
             and words(getaddresses(sent.get_all('from'))[0][0]) == words(fields['from_name'])
             and not any(sent.get_all(name) for name in ('cc', 'bcc', 'resent-to', 'reply-to'))
             and str(sent['subject'] or '') == fields['subject']
-            and body is not None and plain(body.get_content()) == plain(fields['body'])
+            and body is not None and plain(body.get_content()) == plain(_text(fields))
             and [words(part.get_filename()) for part in sent.iter_attachments()] == list(map(words, names))   # as she approved them
             and str(sent['message-id'] or '') == fields['message_id'])
     if not same:
