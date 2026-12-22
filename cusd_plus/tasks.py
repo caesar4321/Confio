@@ -203,12 +203,30 @@ def _redact(text: str) -> str:
     return _API_KEY_IN_URL.sub('/KEY', text or '')
 
 
+def _request_refusal(res):
+    """The JSON-RPC error of a 4xx that refuses THIS request (-32602, invalid
+    params), or None. publicnode answers 403 with it for more than 10
+    addresses and for blocks it no longer keeps: the endpoint is healthy, so
+    it must not be demoted as if it were down (12-2026: one such request a
+    minute kept it benched and sent every other scan to the metered one)."""
+    if not 400 <= res.status_code < 500 or res.status_code == 429:
+        return None
+    try:
+        error = res.json().get('error')
+    except Exception:  # noqa: BLE001 — not JSON-RPC: an ordinary HTTP failure
+        return None
+    return error if isinstance(error, dict) and error.get('code') == -32602 else None
+
+
 def _rpc_single(url, method, params, timeout=15):
     res = _rpc_session(url).post(
         url,
         json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params},
         timeout=timeout,
     )
+    refusal = _request_refusal(res)
+    if refusal:
+        raise RuntimeError(f'bsc rpc: {refusal}')
     res.raise_for_status()
     body = res.json()
     if 'error' in body:
@@ -221,7 +239,8 @@ def _rpc_single(url, method, params, timeout=15):
 # nothing pushed it down, so user requests on daphne sat 15 s per stalled
 # call (a sponsored subscribe took 32 s: two of them). An endpoint that fails
 # at the TRANSPORT level (timeout, connection error, HTTP 403/429/5xx) now
-# goes to the back of the pool for a while. A JSON-RPC error does not: the
+# goes to the back of the pool for a while. A JSON-RPC error does not (nor a
+# 4xx that carries an invalid-params one, _request_refusal): the
 # endpoint answered, and the error is usually about the request (a getLogs
 # range past head).
 _DOWN_KEY = 'cusd_plus_bsc_rpc_down:'

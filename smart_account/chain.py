@@ -317,14 +317,19 @@ def block_time(block_number: int):
     return to_dt(int(blk['timestamp'], 16)), (blk.get('hash') or '').lower()
 
 
+# publicnode, the free endpoint that leads the pool, refuses more than 10
+# addresses per eth_getLogs. One more and every read goes to the metered one.
+LOG_ADDRESSES_PER_REQUEST = 10
+
+
 def get_logs(addresses: list, from_block: int, to_block: int) -> list:
     from cusd_plus.tasks import _get_logs_chunked
     if not addresses:
         return []
     logs = []
-    # Providers cap the address list; 200 per request is well inside it.
-    for i in range(0, len(addresses), 200):
-        logs += _get_logs_chunked(from_block, to_block, None, address=addresses[i:i + 200])
+    for i in range(0, len(addresses), LOG_ADDRESSES_PER_REQUEST):
+        logs += _get_logs_chunked(from_block, to_block, None,
+                                  address=addresses[i:i + LOG_ADDRESSES_PER_REQUEST])
     return logs
 
 

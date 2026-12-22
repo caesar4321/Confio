@@ -33,7 +33,10 @@ from .models import (
 logger = logging.getLogger(__name__)
 
 CURSOR_KEY = 'events'
-MAX_BLOCKS_PER_RUN = 20_000
+# Three 2,000-block reads per batch of addresses. The cursor moves only after a
+# whole run, so a throttled backlog read must not lose much; the chain makes
+# ~135 blocks a minute, so this still catches up about 40 times faster.
+MAX_BLOCKS_PER_RUN = 6_000
 WAD = 10 ** 18
 
 

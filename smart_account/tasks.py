@@ -43,6 +43,26 @@ def _single(name: str, ttl: int, fn):
             cache.delete(key)
 
 
+# The scan moves its cursor every minute, new events or not.
+MIRROR_STALE_AFTER = timedelta(minutes=30)
+
+
+def _alert_if_mirror_stuck() -> None:
+    """The event scan retries forever on its own; people have to be told when
+    it is not getting anywhere (12-18 to 12-22-2026: four days unnoticed)."""
+    from .models import SmartAccountScanCursor
+    from .reconcile import CURSOR_KEY
+    row = SmartAccountScanCursor.objects.filter(key=CURSOR_KEY).first()
+    if row is None or timezone.now() - row.updated_at < MIRROR_STALE_AFTER:
+        return
+    from config.ops_alerts import send_ops_alert
+    since = timezone.localtime(row.updated_at).strftime('%d-%m %H:%M %Z')
+    send_ops_alert(f'Cuenta inteligente: la lectura de la red está detenida desde {since} (bloque '
+                   f'{row.block_number}). La app puede mostrar movimientos viejos. Revisar los proveedores '
+                   'BSC (cuota de NodeReal, límites de PublicNode).',
+                   dedupe_key='smart_account_mirror_stuck', dedupe_seconds=6 * 3600)
+
+
 @shared_task(name='smart_account.reconcile_events', ignore_result=True)
 def reconcile_events():
     # The chain moves whether or not the flag is on (a cancellation, a claim
@@ -63,6 +83,10 @@ def reconcile_events():
                     mirror()
                 except Exception:  # noqa: BLE001 — retried next minute
                     logger.exception('payout mirror failed')
+            try:
+                _alert_if_mirror_stuck()  # last: a slow Telegram never delays the payouts
+            except Exception:  # noqa: BLE001
+                logger.exception('mirror staleness check failed')
     return _single('reconcile_events', 240, follow)
 
 
