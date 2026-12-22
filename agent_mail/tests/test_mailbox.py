@@ -70,8 +70,11 @@ class Store:
         self.objects = {}
         self.counter = itertools.count(1)
 
-    def keep(self, mailbox_id, raw):
-        key = f'box/{mailbox_id}/{next(self.counter)}.eml'
+    def new_key(self, mailbox_id):
+        return f'box/{mailbox_id}/{next(self.counter)}.eml'
+
+    def keep(self, mailbox_id, raw, key=None):
+        key = key or self.new_key(mailbox_id)
         self.objects[key] = raw
         return key
 
@@ -102,7 +105,7 @@ class MailboxBase(TestCase):
         patcher = mock.patch('agent_mail.mime._dns', side_effect=fake_dns)
         patcher.start()
         self.addCleanup(patcher.stop)
-        for name in ('keep', 'read', 'delete', 'delete_prefix', 'inbound', 'hold'):
+        for name in ('new_key', 'keep', 'read', 'delete', 'delete_prefix', 'inbound', 'hold'):
             patcher = mock.patch(f'agent_mail.store.{name}', side_effect=getattr(self.store, name))
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -1732,7 +1735,7 @@ class CodeTest(MailboxBase):
         raw = raw_mail(dkim=None, subject='Código', body='Tu código de verificación es 482913')
         only_from = dkim.sign(raw, b's1', b'hostal.example', SIGNING_PEM, include_headers=[b'from']) + raw
         self.assertEqual(mime.dkim_check(only_from), {'dkim': ['hostal.example'], 'dkim_codes': [],
-                                                      'dkim_retry': []})
+                                                      'dkim_thread': [], 'dkim_retry': []})
         self.make_task()
         self.assertFalse(codes.offer(ingest.file(self.box, only_from)))
 
@@ -2209,6 +2212,32 @@ class FileLinkTest(MailboxBase):
         self.assertEqual(get(views.link_token(mail, index + 7)).status_code, 404)
         Mailbox.objects.filter(pk=self.box.pk).update(status=Mailbox.Status.PAUSED)
         self.assertEqual(get(token).status_code, 404)
+
+    def test_a_cache_that_is_down_leaves_the_notice_owed(self):
+        from agent_mail import react
+        mail = ingest.file(self.box, raw_mail(subject='Cita', body='Tu cita es el lunes a las 10'))
+        with mock.patch('agent_mail.react.cache.add', side_effect=OSError):
+            self.assertIsNone(react._claim_read(1))
+            with self.assertRaises(RuntimeError):
+                react.words(mail, self.store.read(mail.key, 10 ** 6), None)
+            self.assertIsNone(react.tell_later(mail.pk))
+
+    def test_a_file_past_the_twenty_of_the_list_opens_too(self):
+        from email.message import EmailMessage
+        from agent_mail import schema
+        message = EmailMessage()
+        message['From'], message['To'], message['Subject'] = 'x@y.example', 'a@ia.confio.lat', 'Fotos'
+        message.set_content('Van')
+        for number in range(21):
+            message.add_attachment(b'%PDF-1.4 x', maintype='application', subtype='pdf', filename=f'{number}.pdf')
+        mail = ingest.file(self.box, message.as_bytes())
+        info = SimpleNamespace(context=SimpleNamespace(META={}, user=self.user, build_absolute_uri=lambda path: path))
+        with mock.patch('agent_mail.schema._personal', return_value=self.user):
+            files = schema.Query.resolve_agent_mail.__wrapped__(None, info, mail.pk).attachments
+            link = lambda index: schema.AgentMailFileLink.mutate.__wrapped__(None, info, mail.pk, index).url   # noqa: E731
+            self.assertEqual((len(files), files[-1].name), (21, '20.pdf'))
+            self.assertTrue(link(files[-1].index))
+            self.assertIsNone(link(files[-1].index + 9))
 
     def test_anything_but_a_pdf_or_image_downloads(self):
         from agent_mail import views

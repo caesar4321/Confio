@@ -6,13 +6,13 @@ a run cut short reads it again, and the digest keeps it once.
 import email.errors
 import logging
 import time
-from datetime import timezone as dt_timezone
+from datetime import timedelta, timezone as dt_timezone
 
 from celery.exceptions import SoftTimeLimitExceeded
 
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import F
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 
 from . import addresses, conf, crypto, mime, store
@@ -25,6 +25,7 @@ LOCK_SECONDS = 120
 PER_RUN = 500
 BUDGET_SECONDS = 60   # then it stops between mails; beat starts the next run (soft limit 100 s)
 PREVIEW = 160
+ORPHAN = timedelta(minutes=10)   # a mail still pending after this is no longer being filed
 TRIES = 3   # a mail that fails this many runs is dropped: one bad mail must never stand before the others
 TRIES_SECONDS = 24 * 3600
 DELETED_DAYS = 30   # how long a mail she deleted is remembered (by digest) so a late copy never files it again
@@ -75,6 +76,7 @@ def poll():
             except Exception as exc:  # noqa: BLE001 - an outage, or ours: kept, and tried again next run
                 logger.warning('Agent mail not taken: %s', type(exc).__name__)
             _forget(f'killed:{key}')
+        _finish_pending(started)
     finally:
         cache.delete(LOCK)
     return done
@@ -169,62 +171,110 @@ def take(key, size, dns_until=None, arrived=None):
     except MAIL_FAULTS as exc:
         raise MailFault() from exc
     for box in boxes:
-        kept = file(box, raw, indexed, arrived)
+        kept = file(box, raw, indexed, arrived, extra={'pending': True})
+        if kept is None:
+            # Filed by a run that stopped before giving it to her tarea or telling her: finished now.
+            kept = Mail.objects.filter(mailbox=box, digest=mime.digest(raw), pending=True).first()
         if kept is not None:
-            from . import react
-            react.arrived(kept, raw)
+            _give(kept, raw)
     store.delete([key])   # kept, a copy, or nobody's: in/ is never a store (one she deletes stays out: Deleted)
+
+
+def _give(mail, raw):
+    """A filed mail, to the tarea it answers or to her."""
+    from . import errands, react
+    if errands.on_mail(mail, raw):
+        return   # a reply in one of her mail tareas: the tarea answers it and tells her
+    react.arrived(mail, raw)
+    Mail.objects.filter(pk=mail.pk).update(pending=False)
+
+
+def _finish_pending(started):
+    """Filed by a run that stopped before giving them, and their in/ copy is gone (the mailbox was paused then, or it was
+    dropped): given now from the copy kept. Only inside poll's lock, so never beside the run that is filing them."""
+    waiting = Mail.objects.select_related('mailbox__user').filter(
+        pending=True, sent=False, mailbox__status=Mailbox.Status.ACTIVE, received_at__lt=timezone.now() - ORPHAN)
+    for mail in waiting.order_by('pk')[:50]:
+        if time.monotonic() - started > BUDGET_SECONDS:
+            return
+        if _count(f'pending:{mail.pk}') > TRIES:   # counted before: one that kills its run too
+            Mail.objects.filter(pk=mail.pk).update(pending=False, tell_owed=True)   # hers as a normal mail (errands.sweep)
+            continue
+        try:
+            _give(mail, store.read(mail.key, int(conf.get('AGENT_MAIL_MAX_MAIL_BYTES'))))
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the next run
+            logger.warning('Agent mail left half-filed not given: %s', type(exc).__name__)
 
 
 def index(raw: bytes, received_at, dns_until=None) -> dict:
     """What the list shows. The sender's chosen name is dropped when it imitates an address or a site (text.Mail)."""
     parsed = mime.parse(raw, received_at)
     body = mime.readable_body(raw)
-    return {'from': parsed.sender, 'subject': parsed.subject or '', 'preview': ' '.join(body.split())[:PREVIEW],
+    return {'from': parsed.sender, 'reply_to': mime.reply_to(raw), 'subject': parsed.subject or '',
+            'preview': ' '.join(body.split())[:PREVIEW],
             **mime.dkim_check(raw, dns_until),
             'attachments': [{'index': item['index'], 'name': item['name'], 'size': item['size'], 'type': item['type']}
                             for item in mime.attachments(raw)[:20]]}
 
 
-def file(box, raw: bytes, indexed=None, arrived=None):
+def file(box, raw: bytes, indexed=None, arrived=None, extra=None, digest=None, also=None, stopped=None):
     """The new Mail, or None (already kept, or the mailbox stopped meanwhile). Oldest mails go when it would pass the
     quota: rows in this transaction, their objects after it commits. `arrived`: when it came (a code read late
-    is still as old as it is: codes.py matches it only to tasks that were waiting then)."""
+    is still as old as it is: codes.py matches it only to tasks that were waiting then). `extra`: more Mail fields (a
+    mail she sent: outbound.keep_copy). `digest`: what it is known by, when not its bytes. `also`:
+    saved with its row or not at all. `stopped`: called when the mailbox was no longer active, so not kept yet."""
     now = min(timezone.now(), arrived) if arrived is not None else timezone.now()
-    digest = mime.digest(raw)
+    digest = digest or mime.digest(raw)
     if Mail.objects.filter(mailbox=box, digest=digest).exists() \
             or Deleted.objects.filter(mailbox=box, digest=digest).exists():
         return None   # kept already, or one she deleted coming in again
     sealed = crypto.seal(indexed or index(raw, now.astimezone(dt_timezone.utc)))
     forwarded = mime.forwarded_from_own_mail(raw, addresses.address(box))
-    key = store.keep(box.pk, raw)
     quota = int(conf.get('AGENT_MAIL_QUOTA_BYTES'))
-    if len(raw) > quota:
-        _discard(key)   # bigger than the whole mailbox: it would push out every mail and still not fit
+    if len(raw) > quota:   # bigger than the whole mailbox: it would push out every mail and still not fit
         logger.warning('Agent mail larger than the quota: not filed')
         return None
+    # Named before it is made: a worker that dies before the row is saved leaves the sweep its name (FILING).
+    key = store.new_key(box.pk)
+    Leftover.objects.create(key=key, filing=True)
+    store.keep(box.pk, raw, key)
     gone = []
     committed = lost = False
     try:
         with transaction.atomic():
             current = Mailbox.objects.select_for_update().filter(
                 pk=box.pk, status=Mailbox.Status.ACTIVE, user__isnull=False, user__deleted_at__isnull=True).first()
-            if current is None:
-                gone.append(key)
+            if current is None and stopped is not None:
+                stopped()
+            if current is None or Deleted.objects.filter(mailbox=current, digest=digest).exists():
+                gone.append(key)   # deleted by her while this copy was being made: never back
                 return None
             mail = Mail.objects.create(mailbox=current, key=key, digest=digest, size=len(raw), received_at=now,
-                                       sealed=sealed, forwarded=forwarded)
+                                       sealed=sealed, forwarded=forwarded and not (extra or {}).get('sent'),
+                                       **(extra or {}))
+            if also is not None:
+                also()
+            Leftover.objects.filter(key=key).delete()
             used = current.used_bytes + len(raw)
             if used > quota:
-                # Oldest first, this one included: a late copy of an old mail never pushes out newer ones.
+                # Oldest first, this one included: a late copy of an old mail never pushes out newer ones. A mail
+                # whose file an approved tarea has yet to send stays until it leaves, and takes no other's place: the
+                # quota is passed by its size meanwhile, and the next mail filed after that takes it back.
+                keep = _files_on_their_way(current)
+                quota += Mail.objects.filter(mailbox=current, pk__in=keep).aggregate(size=Sum('size'))['size'] or 0
                 for old in Mail.objects.filter(mailbox=current).order_by('received_at', 'pk') \
                         .only('pk', 'key', 'size').iterator():
                     if used <= quota:
                         break
+                    if old.pk in keep:
+                        continue
                     used -= old.size
                     gone.append(old.key)
                     lost = lost or old.pk == mail.pk
                     old.delete()
+            _owe(gone)
             Mailbox.objects.filter(pk=current.pk).update(used_bytes=max(used, 0))
         committed = True
     except IntegrityError:
@@ -244,6 +294,21 @@ def file(box, raw: bytes, indexed=None, arrived=None):
     return None if lost else mail   # lost: the oldest of all, not kept and never announced
 
 
+def _files_on_their_way(box) -> set:
+    """Ids of her mails holding a file that a mail not yet sent will attach, or one just sent whose copy is not filed yet
+    (agent_mail/outbound.py: reconcile builds it again)."""
+    from .models import Outgoing
+    keep = set()
+    for sealed in Outgoing.objects.filter(mailbox=box).filter(
+            Q(status__in=(Outgoing.Status.QUEUED, Outgoing.Status.PREPARING, Outgoing.Status.SENDING))
+            | Q(status=Outgoing.Status.SENT, copied=False, sent_at__gt=timezone.now() - timedelta(days=21))).values_list('sealed', flat=True):
+        try:
+            keep.update(int(item['mail']) for item in (crypto.unseal(sealed) or {}).get('attachments') or [])
+        except Exception:  # noqa: BLE001 - unreadable: nothing kept for it
+            continue
+    return keep
+
+
 def _filed(key) -> bool:
     """A row names this copy, or the database cannot say (then it is kept: a stray copy, never a lost mail)."""
     try:
@@ -253,6 +318,22 @@ def _filed(key) -> bool:
         return Mail.objects.filter(key=key).exists()
     except Exception:  # noqa: BLE001
         return True
+
+
+FILING = timedelta(hours=1)   # a mail takes seconds to file, and its worker minutes at most
+
+
+def _owe(keys):
+    """Their rows go in this transaction: the objects are owed to the sweep until S3 deletes them."""
+    Leftover.objects.bulk_create([Leftover(key=key) for key in keys], ignore_conflicts=True)
+
+
+def _settled(keys):
+    try:
+        with transaction.atomic():
+            Leftover.objects.filter(key__in=keys).delete()
+    except Exception as exc:  # noqa: BLE001 - deleted already: the sweep asks S3 again, for nothing
+        logger.warning('Agent mail leftover not cleared: %s', type(exc).__name__)
 
 
 def _discard(key):
@@ -268,6 +349,8 @@ def _discard(key):
             logger.warning('Agent mail leftover not recorded')
         if isinstance(exc, SoftTimeLimitExceeded):
             raise
+    else:
+        _settled([key])
 
 
 def remove(keys):
@@ -283,10 +366,14 @@ def remove(keys):
     except Exception as exc:  # noqa: BLE001
         logger.warning('Agent mail objects not deleted, kept for the sweep: %s', type(exc).__name__)
         Leftover.objects.bulk_create([Leftover(key=key) for key in keys], ignore_conflicts=True)
+    else:
+        _settled(keys)
 
 
 def remove_leftovers(limit=500) -> int:
-    rows = list(Leftover.objects.order_by('pk').values_list('pk', 'key')[:limit])
+    waiting = Leftover.objects.filter(Q(filing=False) | Q(created_at__lt=timezone.now() - FILING))
+    # Never an object a mail still names.
+    rows = list(waiting.exclude(key__in=Mail.objects.values('key')).order_by('pk').values_list('pk', 'key')[:limit])
     if not rows:
         return 0
     try:
@@ -311,16 +398,36 @@ def retire(box):
         current = Mailbox.objects.select_for_update().filter(pk=box.pk).first()
         if current is None:
             return
+        owner = current.user
         Mailbox.objects.filter(pk=current.pk).update(status=Mailbox.Status.RETIRED, retired_at=timezone.now(),
                                                      user=None, used_bytes=0, pause_reason='')
         Mail.objects.filter(mailbox=current).delete()
+    if owner is not None:
+        try:
+            from assistant import confirm
+            confirm.forget(owner)   # a mail she had not said yes to yet
+        except Exception as exc:  # noqa: BLE001 - sealed, and gone by itself in minutes
+            logger.warning('Agent mail question not forgotten: %s', type(exc).__name__)
     purge(current.pk)
 
 
 def purge(mailbox_id):
-    """Every object of a retired mailbox; marked done only when S3 said so (the sweep retries otherwise)."""
+    """Every tarea (recipients, words, whole mails) and every object of a retired mailbox; marked done only when S3
+    said so (the sweep retries otherwise). The tareas go here, not in retire's transaction: a worker holding a tarea
+    can be waiting for the mailbox retire has locked. None starts once it is retired."""
+    from .models import MailErrand
+    MailErrand.objects.filter(mailbox_id=mailbox_id).delete()   # with its Outgoing
+    Deleted.objects.filter(mailbox_id=mailbox_id).delete()   # nothing comes in again to a retired address
     store.delete_prefix(f'{conf.BOX_PREFIX}{int(mailbox_id)}/')
     Mailbox.objects.filter(pk=mailbox_id).update(purged_at=timezone.now())
+
+
+def _forget_in_tareas(mailbox_id):
+    from . import errands
+    try:
+        errands.forget_deleted(mailbox_id)
+    except Exception as exc:  # noqa: BLE001 - the sweep does it
+        logger.warning('Agent mail deleted mails not forgotten yet: %s', type(exc).__name__)
 
 
 def delete(box, mail_ids=None):
@@ -338,5 +445,7 @@ def delete(box, mail_ids=None):
         Mailbox.objects.filter(pk=current.pk).update(
             used_bytes=F('used_bytes') - sum(size for _p, _k, size, _d in found))
         keys = [key for _pk, key, _size, _digest in found]
+        _owe(keys)
         transaction.on_commit(lambda: remove(keys))
+        transaction.on_commit(lambda: _forget_in_tareas(box.pk))
     return len(found)

@@ -2,10 +2,12 @@
 anyone else). A banned or deactivated person's mailbox is paused: mail to it is refused, nothing is deleted."""
 import logging
 
+from datetime import timedelta
+
 from django.db.models import Q
 from django.utils import timezone
 
-from . import ingest
+from . import conf, ingest, store
 from .models import Mailbox
 
 logger = logging.getLogger(__name__)
@@ -20,7 +22,6 @@ def _banned_ids():
 
 def sweep():
     try:
-        from datetime import timedelta
         from .models import Deleted
         Deleted.objects.filter(created_at__lt=timezone.now() - timedelta(days=ingest.DELETED_DAYS)).delete()
     except Exception as exc:  # noqa: BLE001 - the next sweep tries again
@@ -39,9 +40,14 @@ def sweep():
             ingest.purge(mailbox_id)
         except Exception as exc:  # noqa: BLE001 - the next sweep tries again
             logger.warning('Agent mailbox not purged: %s', type(exc).__name__)
+    # Once more for a day: a worker that was copying a mail when it closed may have left its object after the purge.
+    for mailbox_id in Mailbox.objects.filter(status=Mailbox.Status.RETIRED, purged_at__gt=timezone.now() - timedelta(days=1)) \
+            .values_list('pk', flat=True)[:500]:
+        try:
+            store.delete_prefix(f'{conf.BOX_PREFIX}{int(mailbox_id)}/')
+        except Exception as exc:  # noqa: BLE001 - the next sweep tries again
+            logger.warning('Agent mailbox not cleaned again: %s', type(exc).__name__)
     try:
-        from datetime import timedelta
-        from . import store
         # Held a day: back in/ for another try (the outage that stopped it may be over), then deleted.
         for key in store.held_before(timezone.now() - timedelta(days=1))[:500]:
             if store.releases(key) < store.RELEASES:

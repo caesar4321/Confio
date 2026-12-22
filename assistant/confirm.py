@@ -65,7 +65,7 @@ _NO = frozenset((
 ))
 # Words of one of the three languages only ("envíe", "compre" are Spanish too: not here).
 _PORTUGUESE = frozenset("""quero gostaria minha minhas meu meus voce vc acoes acao sim tudo obrigado obrigada
-uma pra ao esqueca esquece lembre lembra prefiro qual quanto quantos nao isso tambem esse essa ela ele dela
+um uma pra ao escreve escreva perguntando pergunte esqueca esquece lembre lembra prefiro qual quanto quantos nao isso tambem esse essa ela ele dela
 cair caia dinheiro invista investe deixe em""".split())
 _ENGLISH = frozenset("""i want sell buy send my the yes please shares dollars to pay forget remember what how
 much many thanks keep alert invest every monthly weekly daily month week day between drops drop rises rise falls in
@@ -95,12 +95,29 @@ def plain(text):
     return ' '.join(re.sub(r'[.,!¡;:*_"\'«»()“”‘’–—-]', ' ', _fold(text)).split())
 
 
+# The yes to a mail: "sí, mándalo", "dale, escríbeles", "yes please send it". Every word from these, one of them a yes
+# or the verb: "sí, pero cambia el asunto" is no yes.
+_MAIL_YES = frozenset("""si sii sip dale ok okay okey claro confirmo adelante hazlo hagalo envialo enviala envialos enviale
+enviales enviaselo enviaselos mandalo mandala mandalos mandale mandales mandaselo mandaselos escribele escribeles escribile
+escribiles sim pode manda mande mandar enviar envia envie yes yep yeah sure send""".split())
+_MAIL_COURTESY = frozenset("""por favor porfa porfavor gracias muchas ya listo perfecto bien el correo email mail asi nomas
+obrigado obrigada pra eles o please it thanks them the go ahead""".split())
+
+
+def _is_mail_yes(said):
+    words = said.split()
+    return bool(words) and all(word in _MAIL_YES or word in _MAIL_COURTESY for word in words) and any(
+        word in _MAIL_YES for word in words)
+
+
 def is_yes(text, pending):
     said = plain(text)
     if not said or len(said) > 40:
         return False
     if any(unicodedata.category(ch) in ('So', 'Sk') and ch not in _YES_SYMBOLS for ch in str(text)):
         return False
+    if pending.get('kind') == 'mail_errand' and _is_mail_yes(said):
+        return True
     data = pending.get('data') or {}
     verb = 'send' if pending.get('kind') == 'payment' else data.get('side')
     return said in _YES or said in _YES_TO.get(verb, ()) or (bool(data.get('sell_all')) and said in _YES_ALL)
@@ -405,8 +422,36 @@ def _key(conversation):
     return f'assistant:pending-action:{conversation.id}'
 
 
+def _sealed(pending):
+    """A mail's question and what it approves (people, text, files): sealed with the mailbox's own key while it waits."""
+    if pending.get('kind') != 'mail_errand':
+        return pending
+    from agent_mail import crypto
+    hidden = {name: pending[name] for name in ('question', 'data') if name in pending}
+    return {**{name: value for name, value in pending.items() if name not in hidden}, 'sealed': crypto.seal(hidden)}
+
+
+def _opened(pending):
+    """Unreadable: nothing was asked, so a yes approves nothing."""
+    if not pending or 'sealed' not in pending:
+        return pending
+    from agent_mail import crypto
+    try:
+        return {**{name: value for name, value in pending.items() if name != 'sealed'}, **crypto.unseal(pending['sealed'])}
+    except Exception as exc:  # noqa: BLE001 - by type: it holds a mail
+        logger.warning('Confio Assistant: a sealed question could not be read: %s', type(exc).__name__)
+        return None
+
+
+def forget(user):
+    """What any conversation of theirs still waits a yes for (their account closed)."""
+    from inbox.models import SupportConversation
+    for conversation in SupportConversation.objects.filter(user=user).only('pk'):
+        cache.delete(_key(conversation))
+
+
 def store(conversation, viewer, pending, reply):
-    cache.set(_key(conversation), {**pending, 'user_id': viewer.user.pk, 'account_id': viewer.account.id,
+    cache.set(_key(conversation), {**_sealed(pending), 'user_id': viewer.user.pk, 'account_id': viewer.account.id,
                                    'reply_id': reply.id}, SECONDS)
 
 
@@ -416,7 +461,7 @@ def take(conversation):
     pending = cache.get(key)
     if pending is not None:
         cache.delete(key)
-    return pending
+    return _opened(pending)
 
 
 # Words around a number that still leave it a number answer (code says why it can't take it).
@@ -542,6 +587,9 @@ def answer(conversation, viewer, text, pending, user_message, *, can_navigate=Tr
         return None
     if previous_message(conversation, user_message) != pending.get('reply_id'):
         return None
+    if pending.get('kind') == 'mail_errand' and not conversation.messages.filter(
+            pk=pending.get('reply_id'), body__contains=pending.get('question') or '').exists():
+        return None   # its question was replaced since (an unlink blanks what quoted that source): a yes approves nothing
     lang = pending.get('lang') if pending.get('lang') in ('es', 'pt', 'en') else 'es'
     if retry:
         # A number, but not one that can be taken ("1.500", "$20", "20 bolívares"): code asks again, saying why.
@@ -578,6 +626,9 @@ def answer(conversation, viewer, text, pending, user_message, *, can_navigate=Tr
         if kind == 'errand':
             from whatsapp_link import errands
             return errands.confirmed(belt, data, lang)
+        if kind == 'mail_errand':
+            from agent_mail import errands as mail_errands
+            return mail_errands.confirmed(belt, data, lang)
         if kind in ('rule', 'allocation', 'watch') and amount is not None:
             from . import asked
             return getattr(asked, kind)(belt, data, amount, lang)

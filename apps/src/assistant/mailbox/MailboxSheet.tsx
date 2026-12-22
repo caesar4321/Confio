@@ -502,7 +502,13 @@ function Top({ box, filter, onFilter, stale, onDeleteAll, onGuide }: {
           <Text style={styles.staleText}>No pude actualizar. Desliza hacia abajo para reintentar.</Text>
         </View>
       ) : null}
-      <View style={styles.filters} accessibilityRole="tablist">
+      {/* One line that scrolls: four chips never wrap into two rows on a small phone. */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filters}
+        accessibilityRole="tablist"
+      >
         {FILTERS.map((option) => {
           const on = option.key === filter;
           const count = option.key === 'unread' && box.unread ? ` ${box.unread}` : '';
@@ -518,7 +524,7 @@ function Top({ box, filter, onFilter, stale, onDeleteAll, onGuide }: {
             </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
     </View>
   );
 }
@@ -530,9 +536,10 @@ function Item({ item, onOpen, onLongPress }: {
     return <Text style={styles.day} accessibilityRole="header">{item.label}</Text>;
   }
   const { mail } = item;
-  const name = senderName(mail.sender);
+  const other = mail.sent && mail.recipient ? mail.recipient : mail.sender;
+  const name = mail.sent ? `Para: ${senderName(other)}` : senderName(mail.sender);
   // A name nobody verified ("Confío", "Tu banco") is shown with the domain it really came from.
-  const domain = !mail.verifiedDomain && name !== senderAddress(mail.sender) ? senderDomain(mail.sender) : '';
+  const domain = !mail.sent && !mail.verifiedDomain && name !== senderAddress(mail.sender) ? senderDomain(mail.sender) : '';
   return (
     <Pressable
       style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
@@ -545,7 +552,7 @@ function Item({ item, onOpen, onLongPress }: {
       accessibilityActions={[{ name: 'delete', label: 'Borrar' }]}
       onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === 'delete') onLongPress(mail); }}
     >
-      <Avatar sender={mail.sender} verified={!!mail.verifiedDomain} />
+      <Avatar sender={other} verified={!!mail.verifiedDomain} />
       <View style={styles.flex}>
         <View style={styles.rowTop}>
           <Text style={[styles.sender, !mail.read && styles.strong]} numberOfLines={1}>{name}</Text>
@@ -558,8 +565,9 @@ function Item({ item, onOpen, onLongPress }: {
           {mail.subject || 'Sin asunto'}
         </Text>
         {mail.preview ? <Text style={styles.preview} numberOfLines={2}>{mail.preview}</Text> : null}
-        {mail.taskSite || mail.codeUsed || mail.attachments.length ? (
+        {mail.sent || mail.taskSite || mail.codeUsed || mail.attachments.length ? (
           <View style={styles.tags}>
+            {mail.sent ? <Tag icon="send" text="Enviado por Confío IA" /> : null}
             {mail.taskSite ? <Tag icon="shopping-bag" text={mail.taskSite} /> : null}
             {mail.codeUsed ? <Tag icon="key" text="Código usado" /> : null}
             {mail.attachments.length ? (
@@ -783,13 +791,25 @@ function MailView({ id, listed, business, onBack, onRead, onDelete }: {
             </View>
           ) : null}
           <View style={styles.from}>
-            <Avatar sender={shown.sender} verified={!!shown.verifiedDomain} size={46} />
+            <Avatar sender={shown.sent && shown.recipient ? shown.recipient : shown.sender} verified={!!shown.verifiedDomain} size={46} />
             <View style={styles.flex}>
-              <Text style={styles.fromName} numberOfLines={1}>{senderName(shown.sender)}</Text>
-              <Text style={styles.fromAddress} selectable numberOfLines={1}>{senderAddress(shown.sender)}</Text>
+              <Text style={styles.fromName} numberOfLines={1}>
+                {shown.sent ? `Para: ${senderName(shown.recipient || '')}` : senderName(shown.sender)}
+              </Text>
+              <Text style={styles.fromAddress} selectable numberOfLines={1}>
+                {shown.sent ? senderAddress(shown.recipient || '') : senderAddress(shown.sender)}
+              </Text>
               <Text style={styles.fromDate}>{fullDateWords(shown.receivedAt)}</Text>
             </View>
           </View>
+          {shown.sent ? (
+            <View style={styles.trust}>
+              <Icon name="send" size={14} color={colors.successText} />
+              <Text style={[styles.trustText, styles.trustOk]}>
+                Lo envié yo desde tu dirección, en una tarea que aprobaste.
+              </Text>
+            </View>
+          ) : (
           <View style={styles.trust}>
             <Icon
               name={shown.verifiedDomain ? 'shield' : 'help-circle'}
@@ -800,6 +820,7 @@ function MailView({ id, listed, business, onBack, onRead, onDelete }: {
               {shown.verifiedDomain ? `Verificado: lo envió ${shown.verifiedDomain}` : 'No se pudo verificar quién lo envió'}
             </Text>
           </View>
+          )}
           {shown.attachments.length ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.files}>
               {shown.attachments.map((file) => (
@@ -885,7 +906,7 @@ const styles = StyleSheet.create({
   bar: { height: 6, borderRadius: 3, backgroundColor: colors.surfaceMuted, overflow: 'hidden' },
   barFill: { height: 6, borderRadius: 3, backgroundColor: colors.heroFieldDark },
   barFull: { backgroundColor: colors.warning.icon },
-  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 4 },
+  filters: { flexDirection: 'row', gap: 8, paddingBottom: 4 },
   filter: {
     minHeight: 44, paddingHorizontal: 16, borderRadius: 22, borderWidth: 1, borderColor: colors.border,
     alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white,

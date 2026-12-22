@@ -11,8 +11,9 @@ next release, with its own audit loop.
   tarea once, with a typed «sí» to a code-written question, and then Confío IA
   sends as many mails as the work needs, within the tarea's limits. No card per mail.
 - Every mail is written by Confío IA. There is no separate human or content
-  screening step: the model that writes is checked by a second model call (the
-  errands' `_allowed_case` pattern) and by code filters, exactly as in WhatsApp.
+  screening step. She reads the whole first mail in the question and allows it;
+  each later mail is checked by a second model call (the errands'
+  `_allowed_case` pattern) and by code filters, exactly as in WhatsApp.
 - First version: new mails, replies in the thread, and attachments.
 
 ## What she approves (one question per tarea)
@@ -23,7 +24,7 @@ Code writes the question (`confirm.ask`, kind `mail_errand`), never the model:
 - the subject and the exact first mail, in «»;
 - each attachment by file name and the mail it comes from;
 - «Busco:» the goal, «De ti solo cuento:» what may be shared;
-- the limits: «Hasta N correos en total, durante D días. No pago, no reservo,
+- the limits: «Hasta N correos en total, durante D días. Después de este primer correo no pago, no reservo,
   no mando otros archivos ni códigos.»;
 - «¿Lo hago? Escribe sí o no.»
 
@@ -43,7 +44,7 @@ WhatsApp errand does.
 - Only files that are already in her Confío IA mailbox (an attachment of one of
   her mails, by mail and index), named in the question.
 - The model never chooses an attachment that was not in the approved list.
-- Total size within SES's 40 MB raw limit (keep 20 MB to be safe).
+- Total size within SES's 40 MB raw limit (keep 18 MB to be safe).
 - Later, files she uploads in the chat; not in the first version.
 
 ## The worker
@@ -81,7 +82,7 @@ she stops a tarea by saying so in the chat («para», «ya no»).
 - SES v2 `SendEmail` with raw MIME, in eu-central-2, from
   `Nombre (vía Confío IA) <local@ia.confio.lat>`; `Message-ID` set by us and
   stored; `In-Reply-To`/`References` on replies.
-- A configuration set sends bounce and complaint events to SNS, then to a
+- A configuration set sends bounce, complaint and reject events to SNS, then to a
   signed endpoint that records them.
 - Each sent mail is stored as a `Mail` row with direction «enviado» (sealed like
   received mail) so the mailbox shows it and the worker can read the thread.
@@ -103,3 +104,34 @@ she stops a tarea by saying so in the chat («para», «ya no»).
 Privacy (what is sent, to whom, kept how long), Terms (she is the sender; the
 tarea's limits), the deletion text, and the App Review data declarations all
 describe the address as receive-only today and change with this release.
+
+## Setup and first real send, in order
+
+All of it in `eu-central-2`. Sending stays off until both prod variables of step 7
+are set (`conf.sending`), so the code can be deployed before or after.
+
+1. SES → Identities → Create: domain `ia.confio.lat`, Easy DKIM (RSA 2048). Custom
+   MAIL FROM `bounce.ia.confio.lat`.
+2. Cloudflare: the three DKIM CNAMEs (DNS only, no proxy); for
+   `bounce.ia.confio.lat` the MX and the SPF TXT that SES shows; on
+   `ia.confio.lat` the SPF TXT becomes `v=spf1 include:amazonses.com -all`. The MX
+   of `ia.confio.lat` (receiving) and DMARC stay as they are.
+3. SES → Account dashboard → Request production access. Transactional; mail a
+   person asked for, to addresses they chose; bounces and complaints stop that
+   address for good.
+4. SNS standard topic for the events; SQS standard queue subscribed to it (raw
+   message delivery on or off: `events.take` reads both). The queue's policy lets only `sns.amazonaws.com` send, with
+   `aws:SourceArn` equal to that topic. Without that condition anyone could
+   forge a bounce.
+5. SES → Configuration sets → Create; event destination: SNS, that topic, events
+   Bounce, Complaint and Reject only.
+6. IAM, on the prod role: `ses:SendEmail` and `ses:SendRawEmail` on the identity
+   and the configuration set, with the condition `ses:FromAddress` like
+   `*@ia.confio.lat`; `sqs:ReceiveMessage` and `sqs:DeleteMessage` on that queue.
+7. Prod env: `AGENT_MAIL_CONFIGURATION_SET` (its name) and
+   `AGENT_MAIL_EVENTS_QUEUE` (the queue's URL). Migrate, restart the seven units.
+8. Before telling anyone, from a founder account: a mail to
+   `bounce@simulator.amazonses.com` (the tarea must say it bounced), one to
+   `complaint@simulator.amazonses.com`, then a real one to a Gmail address and
+   one to Outlook. In each: SPF, DKIM and DMARC pass; the name reads right; the
+   copy is in Enviados. Answer it, and see the answer join the tarea.

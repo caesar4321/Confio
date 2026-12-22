@@ -217,6 +217,7 @@ def _usable(mail, task, now, dns_until=None):
             if signed_by(checked['dkim_retry'], task.site):
                 raise Unread()   # its DNS still did not answer: no answer yet, asked again next poll
             return ''
+        _keep_checked(mail, checked)
     # Written to her, and lately: never a genuine store mail re-sent here from someone else's login.
     sent = mime.sent_at(raw)
     # Written to her alone: never one of several (a name the sender let a stranger choose could hold an address).
@@ -224,6 +225,24 @@ def _usable(mail, task, now, dns_until=None):
             or sent is None or abs(now - sent) > WINDOW:
         return ''
     return the_code(raw)
+
+
+def _keep_checked(mail, checked):
+    """Verified now, its DNS had failed at intake: her mailbox and her mail tareas know this sender signs."""
+    from . import crypto, errands, mime
+    try:
+        data = crypto.unseal(mail.sealed) or {}
+        for name in ('dkim', 'dkim_codes', 'dkim_thread'):
+            data[name] = list(dict.fromkeys([*(data.get(name) or []), *checked[name]]))
+        data['dkim_retry'] = checked['dkim_retry']
+        sealed = crypto.seal(data)
+        if Mail.objects.filter(pk=mail.pk, sealed=mail.sealed).update(sealed=sealed):
+            mail.sealed = sealed
+            errands.now_signed(mail, mime.shown_address(data.get('from')))
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the code is good all the same
+        logger.warning('Agent mail signature not kept: %s', type(exc).__name__)
 
 
 def _claim(mail, task, now) -> bool:
@@ -284,6 +303,7 @@ def recheck() -> int:
                                          updated_at__gte=now - WINDOW).order_by('-updated_at')[:50]:
         for mail in Mail.objects.filter(
                 mailbox__user_id=task.user_id, mailbox__status=Mailbox.Status.ACTIVE, code_used_at__isnull=True,
+                sent=False,   # Confío IA's own sent copies never hold a store's code: they must not crowd it out
                 received_at__gte=max(task.created_at, now - WINDOW),
         ).select_related('mailbox__user').order_by('-received_at')[:3]:
             if time.monotonic() > until:
@@ -317,7 +337,7 @@ def take(task) -> str:
         if box is None:
             return ''
         now = timezone.now()
-        for mail in Mail.objects.filter(mailbox=box, code_used_at__isnull=True,
+        for mail in Mail.objects.filter(mailbox=box, code_used_at__isnull=True, sent=False,
                                         received_at__gte=now - WINDOW).order_by('-received_at')[:5]:
             try:
                 code = _usable(mail, task, now)

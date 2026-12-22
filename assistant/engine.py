@@ -252,7 +252,8 @@ _NOTHING_AFTER_A_NO = frozenset({'prepare_payment', 'propose_stock_trade', 'prop
                                  'smart_account_alerts', 'categorize_transactions', 'act_here',
                                  'prepare_whatsapp_reply', 'start_whatsapp_errand', 'answer_whatsapp_errand',
                                  'start_whatsapp_case', 'prepare_mail', 'start_mail_case',
-                                 'propose_comprar_purchase', 'set_whatsapp_groups'})
+                                 'propose_comprar_purchase', 'set_whatsapp_groups',
+                                 'start_mail_errand', 'answer_mail_errand'})
 PAYMENT_CODE_WINDOW = timedelta(minutes=15)
 # Replies code writes when the model left none.
 DONE_REPLY = 'Listo.'
@@ -2112,6 +2113,13 @@ class Toolbelt:
         if self.confio_mail_ready():
             from agent_mail import search as confio_mail
             specs.append(confio_mail.spec())
+        if self.confio_mail_send_ready():
+            from agent_mail import errands as mail_errands
+            specs.append(mail_errands.spec())
+            specs.append(mail_errands.answer_spec())
+        if self.confio_mail_can_stop():
+            from agent_mail import errands as mail_errands
+            specs.append(mail_errands.stop_spec())
         if self.payments_ready():
             specs.append({
                 'type': 'function',
@@ -2398,6 +2406,9 @@ class Toolbelt:
             'ask_my_mail': self.ask_my_mail,
             'get_my_calendar': self.get_my_calendar,
             'ask_my_confio_mail': self.ask_my_confio_mail,
+            'start_mail_errand': self.start_mail_errand,
+            'answer_mail_errand': self.answer_mail_errand,
+            'stop_mail_errands': self.stop_mail_errands,
         }.get(name)
         if name in ('prepare_whatsapp_reply', 'start_whatsapp_errand', 'start_whatsapp_case', 'answer_whatsapp_errand') \
                 and not self.whatsapp_ready():
@@ -2412,6 +2423,10 @@ class Toolbelt:
         if name == 'get_my_calendar' and not self.calendar_ready():
             handler = None
         if name == 'ask_my_confio_mail' and not self.confio_mail_ready():
+            handler = None
+        if name in ('start_mail_errand', 'answer_mail_errand') and not self.confio_mail_send_ready():
+            handler = None
+        if name == 'stop_mail_errands' and not self.confio_mail_can_stop():
             handler = None
         if name in ('prepare_payment', 'withdraw_payment_card') and not self.payments_ready():
             handler = None
@@ -2766,6 +2781,7 @@ class Toolbelt:
         'search_whatsapp_messages', 'summarize_whatsapp_groups', 'set_whatsapp_groups',
         # Her mail and calendar, the same: hers and third parties'.
         'ask_my_mail', 'get_my_calendar', 'ask_my_confio_mail',
+        'start_mail_errand', 'answer_mail_errand', 'stop_mail_errands',
     })
 
     def _names_a_contact(self, query) -> bool:
@@ -3151,6 +3167,84 @@ class Toolbelt:
             except Exception:  # noqa: BLE001 — no tool is always safe
                 logger.warning('Confio Assistant: Confío mailbox check failed', exc_info=True)
         return self._confio_mail_ready
+
+    def confio_mail_send_ready(self) -> bool:
+        if not hasattr(self, '_confio_mail_send_ready'):
+            self._confio_mail_send_ready = False
+            try:
+                from agent_mail import errands as mail_errands
+                self._confio_mail_send_ready = mail_errands.ready(self.viewer)
+            except Exception:  # noqa: BLE001 — no tool is always safe
+                logger.warning('Confio Assistant: Confío mail sending check failed', exc_info=True)
+        return self._confio_mail_send_ready
+
+    def confio_mail_can_stop(self) -> bool:
+        if not hasattr(self, '_confio_mail_can_stop'):
+            self._confio_mail_can_stop = False
+            try:
+                from agent_mail import errands as mail_errands
+                self._confio_mail_can_stop = mail_errands.can_stop(self.viewer)
+            except Exception:  # noqa: BLE001 — no tool is always safe
+                logger.warning('Confio Assistant: Confío mail stop check failed', exc_info=True)
+        return self._confio_mail_can_stop
+
+    def start_mail_errand(self, recipients=None, reply=False, subject=None, text=None, goal=None, share=None,
+                          attachments=None, **_unknown):   # an argument the model made up is dropped
+        # Writing by mail from her Confío IA address for her (agent_mail/errands.py): the WhatsApp errand's guards.
+        # The model only proposes; code asks her, showing every address, the first mail, each file and the caps,
+        # and only her typed yes starts it.
+        if self.saw_web:
+            return {'ok': False, '_denied': True,
+                    'motivo': 'Muéstrale la dirección y pregúntale si les escribes; lo encargas cuando ella acepte.'}
+        from . import confirm
+        if confirm.busy(self.result) or 'start_mail_errand' in self.paid_used:
+            return {'ok': False, '_denied': True, 'motivo': 'Ya hay una propuesta en esta respuesta.'}
+        own = getattr(self, 'store_texts', None) or self.payment_texts
+        if not own:
+            return {'ok': False, '_denied': True, 'motivo': 'Pídemelo con tus palabras.'}
+        # A refusal it can correct (a new mail instead of a reply) may be tried again, three tries in all.
+        self.mail_errand_tries = getattr(self, 'mail_errand_tries', 0) + 1
+        if self.mail_errand_tries > 3:
+            return {'ok': False, '_denied': True, 'motivo': 'No pude prepararlo. Dile qué falta y espera su respuesta.'}
+        from agent_mail import errands as mail_errands
+        try:
+            # Addresses only from what she typed (payment_texts): a voice note's transcript may mishear one.
+            answer = mail_errands.propose(self, recipients=recipients, reply=bool(reply), subject=subject, text=text,
+                                          goal=goal, share=share, attachments=attachments, own_words=own,
+                                          typed=mail_errands.typed_lately(self))
+            if answer.get('ok'):
+                self.paid_used.add('start_mail_errand')
+            return answer
+        except Exception as exc:  # noqa: BLE001 - by type: nothing was asked or sent
+            logger.warning('Confio Assistant: mail errand not proposed: %s', type(exc).__name__)
+            return {'ok': False, '_denied': True, 'motivo': 'No pude prepararlo ahora.'}
+
+    def answer_mail_errand(self, to='', **_unknown):
+        # Her typed answer to what someone of her mail tarea asked her: her words only, never the model's.
+        if self.saw_web or self.saw_mail or self.saw_whatsapp:   # nothing read this turn decides who gets her words
+            return {'ok': False, '_denied': True, 'motivo': 'Pregúntale primero; lo paso cuando ella responda.'}
+        if 'answer_mail_errand' in self.paid_used:
+            return {'ok': False, '_denied': True, 'motivo': 'Ya lo pasé.'}
+        own = self.payment_texts
+        if not own:
+            return {'ok': False, '_denied': True, 'motivo': 'Pídele que lo escriba.'}
+        from agent_mail import errands as mail_errands
+        try:
+            answer = mail_errands.answer(self, to=to, own_words=own)
+            if answer.get('ok'):   # a wrong `to` is put right in the same turn (her message itself passes once: 'heard')
+                self.paid_used.add('answer_mail_errand')
+            return answer
+        except Exception as exc:  # noqa: BLE001 - by type: nothing was sent
+            logger.warning('Confio Assistant: mail errand answer failed: %s', type(exc).__name__)
+            return {'ok': False, '_denied': True, 'motivo': 'No pude pasarlo ahora.'}
+
+    def stop_mail_errands(self):
+        from agent_mail import errands as mail_errands
+        try:
+            return mail_errands.stop(self)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('Confio Assistant: mail errands not stopped: %s', type(exc).__name__)
+            return {'ok': False, 'motivo': 'No pude detenerlas ahora. Inténtalo de nuevo.'}
 
     def ask_my_confio_mail(self, question=None):
         # Her Confío IA mailbox (agent_mail/): read as her Gmail is, under the same per-message limit.
@@ -3941,6 +4035,8 @@ RETRY_NOTES = {
                            'que encuentres.\n'),
     'ask_my_mail': ('\n# Busca antes de contestar\nLee su correo con ask_my_mail para lo que pregunta y contesta solo '
                     'con lo que encuentre. Nunca digas lo que hay o no hay en su correo sin leerlo.\n'),
+    'start_mail_errand': ('\n# Prepara el correo de verdad\nLlama start_mail_errand con el correo que ella pidió: sin esa '
+                          'llamada no hay nada preparado ni enviado, y nunca digas que lo hay.\n'),
 }
 
 
@@ -4036,6 +4132,15 @@ def _claimed_unread(belt, result):
             if name == 'ask_my_confio_mail':
                 return ''   # about her Confío IA mailbox: never answered by reading her Gmail instead
     return ''
+
+
+def _claimed_mail(belt, result) -> bool:
+    """The reply says a mail is ready or left, she asked for one to an address she typed, and no mail tool ran."""
+    if result.pending_action or not belt.payment_texts or not any('@' in text for text in belt.payment_texts) \
+            or any(isinstance(tool, dict) for tool in result.tools) or not belt.confio_mail_send_ready():
+        return False
+    from agent_mail import errands as mail_errands
+    return mail_errands.claims_mail(result, belt.viewer.user, belt.payment_texts)
 
 
 CARD_PASS_NOTE = (
@@ -4613,6 +4718,12 @@ def run_turn(viewer: Viewer, history, *, first_name, account_label, country, ana
             done.reply = ''
             done = _run_turn(belt, result, viewer, history, first_name=first_name, account_label=account_label,
                              country=country)
+        if not unread and not belt.shrunk and not belt.force_tool and _claimed_mail(belt, done):
+            # "Dejé preparado el correo" with nothing prepared: run once more, made to prepare it.
+            belt.force_tool = 'start_mail_errand'
+            done.reply = ''
+            done = _run_turn(belt, result, viewer, history, first_name=first_name, account_label=account_label,
+                             country=country)
         _open_claimed_screen(belt, done)
         _keep_form_promise(belt, done)
         _keep_button_promise(belt, done)
@@ -4944,9 +5055,9 @@ def _run_tool(belt, result, name, args):
         # Quotas count tool names; a refused call must not use a slot.
         'name': f'{name}:denied' if denied else name,
         # What she searched her chats for (a contact's name, her words) is not kept with the turn.
-        # Nor what she asked her mail.
+        # Nor what she asked her mail, nor a mail to be sent: that is kept sealed, and goes with her mailbox.
         'args': {} if name in ('search_whatsapp_messages', 'summarize_whatsapp_groups', 'ask_my_mail',
-                               'ask_my_confio_mail') else args,
+                               'ask_my_confio_mail', 'start_mail_errand', 'answer_mail_errand') else args,
         'ok': 'error' not in tool_output,
         'ms': int((time.monotonic() - started) * 1000),
     })

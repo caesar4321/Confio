@@ -577,7 +577,7 @@ def connections(w, counted, team):
         boxes = [r for r in Mailbox.objects.exclude(status='retired').order_by()
                  .values_list('user_id', 'status', 'shown_at').iterator(chunk_size=5000)
                  if r[0] in counted or r[0] in team]
-        per_box = list(Mail.objects.filter(received_at__gte=since).order_by()
+        per_box = list(Mail.objects.filter(received_at__gte=since, sent=False).order_by()
                        .values('mailbox__user_id').annotate(
                            mails=Count('id'), forwarded=Count('id', filter=Q(forwarded=True)),
                            task=Count('id', filter=Q(task__isnull=False)),

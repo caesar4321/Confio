@@ -35,6 +35,11 @@ UNAVAILABLE_REPLY = (
     'Ahora mismo no puedo responder. Vuelve a intentarlo en un momento. '
     'Si te falta dinero, no vuelvas a pagar y guarda el comprobante.'
 )
+# A mail's question got neither its sí nor its no: the model answers, and must not say it left.
+MAIL_UNSENT_NOTE = (
+    '\n# Correo sin enviar\nTu mensaje anterior le preguntó si enviabas ese correo y ella todavía no dijo que sí: NO se ha '
+    'enviado nada. Nunca digas que ya lo enviaste ni que lo estás enviando. Si quiere cambiar algo, llama '
+    '`start_mail_errand` otra vez con todo el correo ya cambiado: el servidor le vuelve a preguntar.\n')
 LIMIT_REPLY = (
     'Llegaste al límite de mensajes con Confio Assistant por hoy. Mañana seguimos. '
     'Si te falta dinero, no vuelvas a pagar y guarda el comprobante. Si es un fraude, '
@@ -245,6 +250,33 @@ def send_team_notice(conversation, body, tag, *, user_id, hand_back=True):
                 logger.exception('Team notice push failed: %s', message.id)
         transaction.on_commit(push)
     return message, True
+
+
+def _mail_stopped(viewer, clean):
+    """No turn left and she asks outright to stop her mail tareas: stopped without a model. What was done, or None."""
+    from types import SimpleNamespace
+
+    from agent_mail import errands as mail_errands
+    try:
+        which = mail_errands.asks_to_stop(clean)
+        if not which or not mail_errands.can_stop(viewer):
+            return None
+        if which == 'some':   # which one is a model's to tell: never all of them for it
+            return mail_errands.LINES[confirm.language([clean])]['stop_how']
+        with transaction.atomic():
+            return mail_errands.stop(SimpleNamespace(viewer=viewer))['hecho']
+    except Exception as exc:  # noqa: BLE001 - the limit is said as always
+        logger.warning('Confio Assistant: mail errands not stopped: %s', type(exc).__name__)
+        return None
+
+
+def _stop_mail_while_human(viewer, conversation, clean, user_message):
+    try:
+        stopped = _mail_stopped(viewer, clean)
+        if stopped:
+            _note_in_thread(conversation, stopped, f'mail-stopped:{user_message.pk}')
+    except Exception:  # noqa: BLE001 - the team has the message either way
+        logger.exception('Confio Assistant: mail errands could not be stopped while the team has the thread')
 
 
 def _withdraw_while_human(user, account, conversation, clean, user_message):
@@ -552,6 +584,10 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
             # is let go) and a server line says so; the message is the team's.
             transaction.on_commit(lambda: _withdraw_while_human(user, account, conversation, clean,
                                                                 user_message))
+            # So is "deja de enviar correos": her mail tareas go on whoever answers here.
+            transaction.on_commit(lambda: _stop_mail_while_human(
+                _viewer(user, account, business, jwt_context, screen=screen, tz_name=tz_name, request_meta=request_meta),
+                conversation, clean, user_message))
             if not waiting:
                 return AskOutcome(user_message=user_message, reply_message=None, mode='HUMAN',
                                   transcript=transcript)
@@ -566,8 +602,10 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
                 return AskOutcome(user_message=user_message, reply_message=None, mode='HUMAN',
                                   transcript=transcript)
             if remaining <= 0:
-                reply = _append(conversation, sender_type='AGENT', body=LIMIT_REPLY,
-                                metadata={'ai': True, 'limit': True})
+                stopped = _mail_stopped(_viewer(user, account, business, jwt_context, screen=screen, tz_name=tz_name,
+                                                request_meta=request_meta), clean)
+                reply = _append(conversation, sender_type='AGENT', body=stopped or LIMIT_REPLY,
+                                metadata={'ai': True, **({} if stopped else {'limit': True})})
                 return AskOutcome(user_message=user_message, reply_message=reply, remaining_turns=0,
                                   transcript=transcript)
             turn = AssistantTurn.objects.create(user=user, conversation=conversation, user_message=user_message,
@@ -592,6 +630,8 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         if answered is not None:
             return _answer_to_question(conversation, viewer, user_message, turn, pending_action, answered,
                                        remaining=remaining - 1, transcript=transcript)
+    # Her mail still waits for a yes: this message was neither, so nothing left (agent_mail/errands.unsent_claim).
+    mail_unsent = pending_action if (pending_action or {}).get('kind') == 'mail_errand' and not waiting else None
     if not waiting:          # a photo's caption ("no lo pagues, es estafa") withdraws too
         from . import sends
         withdrawn = sends.withdraw_declined(conversation, viewer, clean, user_message)
@@ -660,7 +700,8 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
             photos=seen_photos,
             **({'context': turn_context} if turn_context is not None else {}),
             guide_note='' if waiting else guide.steering_note(
-                guide_step, country_of(user), viewer=viewer, request_meta=viewer.request_meta),
+                guide_step, country_of(user), viewer=viewer, request_meta=viewer.request_meta)
+            + (MAIL_UNSENT_NOTE if mail_unsent else ''),
         )
     except AssistantUnavailable as exc:
         logger.warning('Confio Assistant unavailable: %s', exc)
@@ -738,6 +779,12 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
     paid_chip = None
     if result.payment_intent or waiting:
         result.pending_action = None
+    if mail_unsent and not result.pending_action and not result.payment_intent:
+        from agent_mail import errands as mail_errands
+        if mail_errands.unsent_claim(result):
+            # "Listo, ya le envié el correo" with nothing sent: code asks again, exactly what it asked.
+            result.pending_action = {key: mail_unsent[key] for key in ('kind', 'question', 'data', 'lang', 'step')
+                                     if key in mail_unsent}
     if result.payment_intent:
         result.pending_categorization = result.pending_watch = None     # the card is the one thing in it
     elif result.declined and result.payment_refusal:
@@ -771,7 +818,7 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
             # Nothing is paid until the owner signs: a reply that says
             # otherwise is replaced by the plain fact.
             result.reply = PAYMENT_PREPARED_REPLY
-    elif result.payment_refusal and (PAID_CLAIM.search(result.reply or '') or CARD_CLAIM.search(result.reply or '')):
+    elif result.payment_refusal and not result.pending_action and (PAID_CLAIM.search(result.reply or '') or CARD_CLAIM.search(result.reply or '')):
         # No payment was prepared: a reply that points at a card or claims a
         # payment is replaced by the reason the server gave.
         result.reply = result.payment_refusal
@@ -925,6 +972,10 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
                 metadata.pop('payment_intent', None)
                 metadata.pop('rule_proposal', None)
                 result.actions = metadata['actions'] = []
+            if result.pending_action and result.pending_action['question'] not in body:
+                # Something above replaced the question: a yes to other words never approves it.
+                result.pending_action = None
+                metadata.pop('asked', None)
             # The first-steps card shows `reply` alone: its answers stay whole.
             parts = (_split_reply(body, metadata, result, viewer.request_meta)
                      if not waiting and not guide_step else [body])

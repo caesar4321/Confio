@@ -22,6 +22,22 @@ DEFAULTS = {
     'AGENT_MAIL_CAPABLE_HEADER': 'HTTP_X_CONFIO_MAILBOX',
     # Told in the conversation at most this many a day.
     'AGENT_MAIL_TELLS_PER_DAY': 6,
+    # ── Sending (agent_mail/outbound.py, errands.py; docs/designs/agent-mailbox-send.md) ──
+    # The SES configuration set whose events (bounces, complaints) reach AGENT_MAIL_EVENTS_QUEUE. Sending is on once
+    # this is set: SES needs the domain identity, its DKIM records and production access first.
+    'AGENT_MAIL_CONFIGURATION_SET': '',
+    # The SQS queue (eu-central-2) the configuration set's SNS topic writes to; polled by agent_mail.events.
+    'AGENT_MAIL_EVENTS_QUEUE': '',
+    'AGENT_MAIL_SEND_ENABLED': True,
+    'AGENT_MAIL_ERRAND_MAILS': 10,          # per tarea, every recipient together
+    'AGENT_MAIL_ERRAND_DAYS': 14,
+    'AGENT_MAIL_NUDGE_HOURS': 48,           # silence before a follow-up
+    'AGENT_MAIL_NUDGES': 2,                 # follow-ups per recipient
+    'AGENT_MAIL_SENDS_PER_DAY': 20,         # per person, every tarea together
+    'AGENT_MAIL_NEW_RECIPIENTS_PER_DAY': 10,
+    'AGENT_MAIL_OPEN_ERRANDS': 3,
+    # Encoded (x1.37) it stays under MAX_MAIL_BYTES: her copy in the mailbox is read with that limit. SES takes 40 MB.
+    'AGENT_MAIL_ATTACH_BYTES': 18 * 1024 ** 2,
 }
 
 INBOUND_PREFIX = 'in/'
@@ -48,3 +64,11 @@ def domain() -> str:
 def capable(meta) -> bool:
     """This build shows the mailbox (apps/src/assistant/mailbox): it says so itself."""
     return str((meta or {}).get(get('AGENT_MAIL_CAPABLE_HEADER')) or '') == '1'
+
+
+def sending() -> bool:
+    """Mail may leave: the mailbox works and SES is set up (identity, DKIM, production access, the configuration
+    set and its events queue)."""
+    # The events queue too: without it a bounce or a complaint would never stop that address.
+    return configured() and bool(get('AGENT_MAIL_SEND_ENABLED')) and bool(text('AGENT_MAIL_CONFIGURATION_SET')) \
+        and bool(text('AGENT_MAIL_EVENTS_QUEUE'))

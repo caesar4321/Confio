@@ -86,3 +86,12 @@ describe('mailbox rules', () => {
     expect(countWords(5, 2)).toBe('2 sin leer · 5 correos');
   });
 });
+
+describe('sent mail', () => {
+  it('has its own list with words of its own when empty', () => {
+    const { FILTERS: filters, emptyWords: empty } = jest.requireActual('../rules');
+    expect(filters.map((option: { key: string }) => option.key)).toEqual(['all', 'unread', 'tasks', 'sent']);
+    expect(empty('sent').title).toBe('No hay correos enviados en tu buzón');
+    expect(empty('sent').text).toBe('Aquí verás los correos que envíe por ti.');
+  });
+});

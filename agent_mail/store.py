@@ -41,8 +41,12 @@ def read(key, limit) -> bytes:
         body.close()
 
 
-def keep(mailbox_id, raw: bytes) -> str:
-    key = f'{conf.BOX_PREFIX}{int(mailbox_id)}/{uuid.uuid4().hex}.eml'
+def new_key(mailbox_id) -> str:
+    return f'{conf.BOX_PREFIX}{int(mailbox_id)}/{uuid.uuid4().hex}.eml'
+
+
+def keep(mailbox_id, raw: bytes, key=None) -> str:
+    key = key or new_key(mailbox_id)
     client().put_object(Bucket=bucket(), Key=key, Body=raw, ContentType='message/rfc822')
     return key
 

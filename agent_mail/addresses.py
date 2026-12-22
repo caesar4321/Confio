@@ -57,6 +57,21 @@ def _reserved(key) -> bool:
     return False
 
 
+# Offices a person is not, besides RESERVED.
+_OFFICES = ('banco', 'bank', 'whatsapp', 'paypal', 'binance', 'policia', 'police', 'gobierno', 'governo', 'tesoreria', 'atencion al cliente')
+
+
+def poses(name) -> bool:
+    """A name nobody verified that reads as Confío's, or as an office's («Soporte Confío», «Banco Unión»)."""
+    folded = ''.join(char for char in unicodedata.normalize('NFKD', str(name or '')).lower() if not unicodedata.combining(char))
+    if any(char.isalpha() and not unicodedata.name(char, '').startswith('LATIN') for char in folded):
+        return True   # «Сonfío» with a letter of another alphabet
+    words = [word for word in re.split(r'[^a-z0-9]+', folded) if word]
+    joined = ''.join(words)
+    return _reserved(joined) or any(_reserved(word) for word in words) or any(
+        office in ' '.join(words) or office.replace(' ', '') in joined for office in _OFFICES)
+
+
 def _taken(local) -> bool:
     plain = Replace(Replace(Replace('local_part', Value('.'), Value('')), Value('_'), Value('')), Value('-'), Value(''))
     return Mailbox.objects.annotate(key=plain).filter(key=_key(local)).exists()

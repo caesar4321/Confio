@@ -322,6 +322,47 @@ class ConfirmFlowTests(FlowBase):
         self.assertEqual(reply.body, 'Listo, ya no lo tomo en cuenta. ¿Qué más?')
 
 
+@override_settings(AGENT_MAIL_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')   # a made-up key: a mail's question waits sealed
+class TheQuestionIsWhatTheyApproveTests(FlowBase):
+    """A typed yes approves only a question that was shown."""
+    QUESTION = 'Le escribo a ana@x.example: «Ya pagué con mi tarjeta». ¿Lo envío? Escribe sí o no.'
+
+    def turn(self, **more):
+        from assistant.engine import TurnResult
+        result = TurnResult(reply='Listo.', pending_action={'kind': 'mail_errand', 'question': self.QUESTION, 'data': {},
+                                                            'lang': 'es'}, **more)
+        with mock.patch('assistant.service.run_turn', return_value=result):
+            return service.ask(self.user, self.account, None, self.jwt, 'escríbele', request_meta=META).reply_message
+
+    def test_a_payment_refusal_never_takes_its_place(self):
+        reply = self.turn(payment_refusal='No pude preparar el pago ahora.')
+        self.assertIn(self.QUESTION, reply.body)
+        self.assertEqual(confirm.take(reply.conversation)['reply_id'], reply.id)
+
+    def test_a_question_that_was_replaced_is_not_kept(self):
+        with mock.patch('assistant.service._with_line', side_effect=lambda *_a: 'Otra cosa.'), \
+                mock.patch('assistant.service._whatsapp_still_linked', return_value=False):
+            from assistant.engine import TurnResult
+            result = TurnResult(reply='Listo.', pending_action={'kind': 'mail_errand', 'question': self.QUESTION,
+                                                                'data': {}, 'lang': 'es'})
+            result.whatsapp_read = 1
+            with mock.patch('assistant.service.run_turn', return_value=result):
+                reply = service.ask(self.user, self.account, None, self.jwt, 'escríbele', request_meta=META).reply_message
+        self.assertNotIn(self.QUESTION, reply.body)
+        self.assertIsNone(confirm.take(reply.conversation))
+
+    def test_a_yes_under_a_question_blanked_later_approves_nothing(self):
+        from assistant.engine import TurnResult
+        for blanked, calls in ((False, 1), (True, 0)):
+            reply = self.turn()
+            if blanked:
+                type(reply).objects.filter(pk=reply.pk).update(body='Borré lo que decía tu Gmail.')
+            with mock.patch('agent_mail.errands.confirmed', return_value=(True, 'Listo.', {})) as confirmed, \
+                    mock.patch('assistant.service.run_turn', return_value=TurnResult(reply='Dime.')):
+                service.ask(self.user, self.account, None, self.jwt, 'sí', request_meta=META)
+            self.assertEqual(confirmed.call_count, calls)
+
+
 class TradeMinimumWordingTests(SimpleTestCase):
     """The amount question names the minimum, and a refusal says the real minimum in the person's language
     (founder's first hands-off buy: "That amount is outside the minimum or maximum per trade", 2026-11-25)."""

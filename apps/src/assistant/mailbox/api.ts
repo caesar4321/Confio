@@ -18,10 +18,13 @@ export type MailboxMail = {
   /** The site of the agent task this mail is about. */
   taskSite?: string | null;
   codeUsed?: boolean;
+  /** Confío IA sent it from her address, in a tarea she approved; `recipient` is who it went to. */
+  sent?: boolean | null;
+  recipient?: string | null;
   body?: string | null;
 };
 
-export type MailboxFilter = 'all' | 'unread' | 'tasks';
+export type MailboxFilter = 'all' | 'unread' | 'tasks' | 'sent';
 
 export type Mailbox = {
   available: boolean;
@@ -42,7 +45,7 @@ export type Mailbox = {
 };
 
 const MAIL_FIELDS = `
-  id sender subject preview receivedAt read size verifiedDomain taskSite codeUsed
+  id sender subject preview receivedAt read size verifiedDomain taskSite codeUsed sent recipient
   attachments { index name size mimeType }
 `;
 

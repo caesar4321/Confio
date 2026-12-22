@@ -1,7 +1,6 @@
 """Her Confío IA mailbox, for builds with the mailbox screen. Personal account only; the account comes from the JWT.
 Operation names in the app hold "AssistantMail", so the request logs redact them (assistant/gmail/schema.py)."""
 import logging
-from email.utils import parseaddr
 
 import graphene
 from graphql import GraphQLError
@@ -40,6 +39,8 @@ class AgentMailType(graphene.ObjectType):
     verified_domain = graphene.String(description="The sender's domain when a DKIM signature that Amazon checked covers it")
     task_site = graphene.String(description='The site of the agent task this mail is about, if any')
     code_used = graphene.Boolean(required=True, description='The agent typed this mail\'s code in that site')
+    sent = graphene.Boolean(description='Confío IA sent this from her address, in a tarea she approved')
+    recipient = graphene.String(description='Who a sent mail went to')
 
 
 class AgentMailboxType(graphene.ObjectType):
@@ -102,7 +103,13 @@ class AgentMailFileLink(graphene.Mutation):
         user = _personal(info)
         row = _mine(user, mail_id) if user is not None else None
         data = crypto.unseal(row.sealed) if row is not None else {}
-        if row is None or not any(item.get('index') == int(index) for item in data.get('attachments') or []):
+        files = (data or {}).get('attachments') or []
+        if row is not None and len(files) >= 20 and not any(item.get('index') == int(index) for item in files):
+            try:   # past the twenty the index keeps
+                files = mime.attachments(store.read(row.key, int(conf.get('AGENT_MAIL_MAX_MAIL_BYTES'))))
+            except Exception as exc:  # noqa: BLE001 - by type only
+                logger.warning('Agent mail file not listed: %s', type(exc).__name__)
+        if row is None or not any(item.get('index') == int(index) for item in files):
             return AgentMailFileLink(url=None)
         path = reverse('agent-mail-file', args=[views.link_token(row, int(index))])
         return AgentMailFileLink(url=info.context.build_absolute_uri(path))
@@ -117,7 +124,7 @@ def _personal(info):
 
 def verified_domain(sender, dkim) -> str | None:
     """The From domain when one of the DKIM-passed domains is it or its parent (DMARC-style alignment), else None."""
-    address = parseaddr(sender or '')[1].lower()
+    address = mime.shown_address(sender)
     domain = address.rpartition('@')[2].strip('.')
     if not domain or '@' not in address:
         return None
@@ -128,7 +135,8 @@ def verified_domain(sender, dkim) -> str | None:
     return None
 
 
-def _item(row, body=None):
+def _item(row, body=None, files=None):
+    """`files`: all of its files; the index keeps the first twenty, for the list."""
     data = crypto.unseal(row.sealed)
     task = row.task if row.task_id else None
     return AgentMailType(
@@ -136,10 +144,10 @@ def _item(row, body=None):
         preview=data.get('preview') or '', received_at=row.received_at, read=row.read_at is not None, size=row.size,
         attachments=[AgentMailAttachmentType(index=item['index'], name=item['name'], size=item['size'],
                                              mime_type=item.get('type') or 'application/octet-stream')
-                     for item in data.get('attachments') or []],
+                     for item in (data.get('attachments') or [] if files is None else files)],
         body=body, verified_domain=verified_domain(data.get('from'), data.get('dkim')),
         task_site=(str(task.site or '').removeprefix('www.') or None) if task is not None else None,
-        code_used=row.code_used_at is not None)
+        code_used=row.code_used_at is not None, sent=row.sent, recipient=(data.get('to') or None) if row.sent else None)
 
 
 def _mine(user, mail_id):
@@ -154,7 +162,7 @@ def _mine(user, mail_id):
 
 class Query(graphene.ObjectType):
     agent_mailbox = graphene.Field(AgentMailboxType, offset=graphene.Int(), limit=graphene.Int(),
-                                   only=graphene.String(description="'unread' or 'tasks'; anything else is all"),
+                                   only=graphene.String(description="'unread', 'tasks' or 'sent'; anything else is all"),
                                    after=graphene.ID(description='The last mail she has: the page after it'),
                                    after_at=graphene.DateTime(description="That mail's receivedAt: the page still "
                                                                           'follows it if it was deleted meanwhile'))
@@ -190,6 +198,8 @@ class Query(graphene.ObjectType):
             rows = rows.filter(read_at__isnull=True)
         elif only == 'tasks':
             rows = rows.filter(task__isnull=False)
+        elif only == 'sent':
+            rows = rows.filter(sent=True)
         total = rows.count()
         rows = rows.select_related('task').order_by('-received_at', '-pk')
         # The next page after the last one she has (a mail read or deleted meanwhile shifts no offset): her own
@@ -228,7 +238,11 @@ class Query(graphene.ObjectType):
         if row is None:
             return None
         try:
-            body = mime.readable_body(store.read(row.key, int(conf.get('AGENT_MAIL_MAX_MAIL_BYTES'))))
+            raw = store.read(row.key, int(conf.get('AGENT_MAIL_MAX_MAIL_BYTES')))
+            body, missing = mime.shown_body(raw)
+            files = mime.attachments(raw)
+            if missing:
+                body = f'{body}\n\n[Este correo es muy largo: aquí no se ve completo.]'
         except Exception as exc:  # noqa: BLE001 - by type only
             # Storage failing is not the mail being gone: an error, so the app offers to try again.
             logger.warning('Agent mail not opened: %s', type(exc).__name__)
@@ -236,7 +250,7 @@ class Query(graphene.ObjectType):
         if row.read_at is None:
             Mail.objects.filter(pk=row.pk, read_at__isnull=True).update(read_at=timezone.now())
             row.read_at = timezone.now()
-        return _item(row, body=body)
+        return _item(row, body=body, files=files)
 
 
 class DeleteAgentMail(graphene.Mutation):

@@ -200,6 +200,9 @@ class MailboxNumbersTests(AssistantPivotTests):
             Mail.objects.create(mailbox=real, key=f'box/1/{n}', digest=f'd{n}', size=1, received_at=self.now,
                                 sealed='x', forwarded=n < 9, read_at=self.now if n < 2 else None)
         Mail.objects.create(mailbox=mine, key='box/2/0', digest='e', size=1, received_at=self.now, sealed='x')
+        # What Confío IA sent for her is kept in her mailbox too: never counted as received or opened.
+        Mail.objects.create(mailbox=real, key='box/1/sent', digest='sent', size=1, received_at=self.now, sealed='x',
+                            sent=True, read_at=self.now)
         mb = self.build()['connections']['mailbox']
         self.assertEqual(mb['active'], {'real': 1, 'team': 1})
         self.assertEqual(mb['shown'], {'real': 1, 'team': 0})

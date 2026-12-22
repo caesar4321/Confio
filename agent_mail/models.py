@@ -45,6 +45,19 @@ class Mail(models.Model):
     read_at = models.DateTimeField(null=True, blank=True)
     # Delivered here though its own To/Cc name another address: she forwards her Gmail or iCloud (counts only).
     forwarded = models.BooleanField(default=False)
+    # A mail Confío IA sent from her address (outbound.py): kept here so her mailbox shows it and the tarea can
+    # read its thread. Its sealed fields name who it went to ('to').
+    # Defaults in the database too: a worker still on the code before these columns files mail during a deploy, and
+    # a refused insert would read as "already kept" (ingest.file).
+    sent = models.BooleanField(default=False, db_default=False)
+    # The tarea it belongs to (sent by it, or a reply to it), and the other side's address, keyed (errands.party_key):
+    # a thread is read without unsealing every mail.
+    errand = models.ForeignKey('MailErrand', on_delete=models.SET_NULL, null=True, blank=True, related_name='mails')
+    party = models.CharField(max_length=64, blank=True, default='', db_default='', db_index=True)
+    # Filed, not yet given to a tarea or told (ingest.take): a worker that stops in between leaves it for the next run.
+    pending = models.BooleanField(default=False, db_default=False)
+    # A tarea gave it back (errands._tell_as_mail) and her normal notice has not run yet: the sweep queues it again.
+    tell_owed = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['mailbox', 'digest'], name='agent_mail_once')]
@@ -56,8 +69,10 @@ class Mail(models.Model):
 
 class Leftover(models.Model):
     """An S3 copy whose row is gone (she deleted it, or the quota pushed it out) but whose delete failed: the sweep
-    deletes it again, so a deleted mail never stays in storage."""
+    deletes it again, so a deleted mail never stays in storage. Written before the copy is made or its row goes, so a
+    worker that dies in between leaves its name. `filing`: being filed now, the sweep waits (ingest.FILING)."""
     key = models.CharField(max_length=200, unique=True)
+    filing = models.BooleanField(default=False, db_default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -76,3 +91,75 @@ class Deleted(models.Model):
 
     def __str__(self):
         return f'Deleted {self.pk}'
+
+
+class MailErrand(models.Model):
+    """A mail tarea she approved once with a typed yes (errands.py): Confío IA writes to the recipients shown, within
+    its limits, until it has what she asked for. Its words are sealed; the rows of its mails are Mail and Outgoing."""
+
+    class Status(models.TextChoices):
+        RUNNING = 'running', 'En curso'
+        DONE = 'done', 'Terminada'
+
+    mailbox = models.ForeignKey(Mailbox, on_delete=models.CASCADE, related_name='errands')
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.RUNNING, db_index=True)
+    reason = models.CharField(max_length=12, blank=True, default='')
+    allowance = models.PositiveSmallIntegerField()
+    sent_count = models.PositiveSmallIntegerField(default=0)
+    # {goal, share, said, lang, subject, attachments: [{mail, index, name, size}], targets: [...], steps}
+    sealed = models.TextField()
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    told_at = models.DateTimeField(null=True, blank=True)   # its result is in her conversation (or none is owed)
+
+    class Meta:
+        indexes = [models.Index(fields=['mailbox', 'status'], name='agent_mail_errand_box')]
+
+    def __str__(self):
+        return f'MailErrand {self.pk} {self.status}'
+
+
+class Outgoing(models.Model):
+    """One mail on its way out, sent at most once (gmail/compose.py's states): QUEUED until its worker claims it,
+    PREPARING while its files are read (cancellable), SENDING while SES is asked, then SENT, FAILED (SES refused
+    it: nothing left) or UNKNOWN (no answer: it may have left, so it is never sent again)."""
+
+    class Status(models.TextChoices):
+        QUEUED = 'queued', 'En cola'
+        PREPARING = 'preparing', 'Preparando'
+        SENDING = 'sending', 'Enviando'
+        SENT = 'sent', 'Enviado'
+        FAILED = 'failed', 'Rechazado'
+        UNKNOWN = 'unknown', 'Desconocido'
+        CANCELLED = 'cancelled', 'Cancelado'
+
+    mailbox = models.ForeignKey(Mailbox, on_delete=models.CASCADE, related_name='outgoing')
+    errand = models.ForeignKey(MailErrand, on_delete=models.CASCADE, related_name='outgoing')
+    party = models.CharField(max_length=64)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    # Ours, set before sending: replies name it in In-Reply-To / References.
+    message_id = models.CharField(max_length=250, unique=True)
+    ses_id = models.CharField(max_length=120, blank=True, default='', db_index=True)
+    # {to, name, subject, body, in_reply_to, references, attachments: [{mail, index, name}]}
+    sealed = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)   # handed to SES (its answer can come later: sent_at)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    recorded = models.BooleanField(default=False)   # its tarea has learned how it went (agent_mail/errands.after_send)
+    copied = models.BooleanField(default=False)     # her copy was filed, or could not be (outbound.keep_copy)
+
+    def __str__(self):
+        return f'Outgoing {self.pk} {self.status}'
+
+
+class Suppressed(models.Model):
+    """An address that bounced for good or complained: never written to again, by anyone's tarea (keyed only)."""
+    party = models.CharField(max_length=64, unique=True)
+    kind = models.CharField(max_length=10)   # 'bounce' or 'complaint'
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f'Suppressed {self.pk} {self.kind}'

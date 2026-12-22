@@ -9,7 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from . import codes, conf, crypto, mime
-from .models import Mail
+from .models import Mail, Mailbox
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,8 @@ def arrived(mail, raw: bytes):
     except Exception as exc:  # noqa: BLE001 - by type only
         logger.warning('Agent mail code not offered: %s', type(exc).__name__)
     # Reading it with a model is slow and paid: on its own queue, so the next code mail is never kept waiting.
+    # Owed until that task has looked at it: the sweep queues it again if the queue or its worker dies.
+    Mail.objects.filter(pk=mail.pk).update(tell_owed=True)
     try:
         from .tasks import tell as tell_task
         tell_task.delay(mail.pk)
@@ -38,14 +40,16 @@ def arrived(mail, raw: bytes):
 
 
 def tell_later(mail_id):
-    """The queued half of arrived(): tell her about this mail if it deserves it."""
+    """The queued half of arrived(): tell her about this mail if it deserves it. None: it could not be looked at now."""
     from . import store
     if not conf.configured():
-        return False   # switched off while it waited in the queue
+        return None   # switched off while it waited in the queue
     mail = Mail.objects.select_related('mailbox__user').filter(
         pk=mail_id, told_at__isnull=True, code_used_at__isnull=True, mailbox__status='active').first()
     if mail is None or mail.mailbox.user is None:
-        return False
+        # Paused for now: still owed once it is back (the sweep asks again).
+        return None if Mail.objects.filter(pk=mail_id, told_at__isnull=True, code_used_at__isnull=True,
+                                           mailbox__status='paused').exists() else False
     try:
         # Filed while the task was between checking the mailbox and asking her: offered now, not told.
         if codes.offer(mail):
@@ -54,7 +58,7 @@ def tell_later(mail_id):
         return tell(mail, raw, _task_of(mail))
     except Exception as exc:  # noqa: BLE001 - kept in her mailbox either way
         logger.warning('Agent mail not told: %s', type(exc).__name__)
-        return False
+        return None
 
 
 def _task_of(mail):
@@ -71,20 +75,23 @@ def _task_of(mail):
     return None
 
 
-def _claim_read(user_id) -> bool:
+def _claim_read(user_id):
+    """True, False (the day's are used), or None: no counter, so no paid call now."""
     key = f'agent-mail:reads:{user_id}:{timezone.now().date().isoformat()}'
     try:
         cache.add(key, 0, 2 * 86400)
         count = cache.incr(key)
-    except Exception:  # noqa: BLE001 - no counter, no paid call
-        return False
+    except Exception:  # noqa: BLE001 - the cache
+        return None
     return isinstance(count, int) and count <= READS_PER_DAY
 
 
 def _told_today(user) -> int:
     from inbox.models import SupportMessage
+    # A tarea's questions and results (errands._post) are answers she asked for: they never use up these notices.
     return SupportMessage.objects.filter(conversation__user=user, metadata__agent_mail=True,
-                                         created_at__gte=timezone.now() - timedelta(days=1)).count()
+                                         created_at__gte=timezone.now() - timedelta(days=1)) \
+        .exclude(metadata__notice__startswith='agent-mail-errand:').count()
 
 
 def _site_name(site) -> str:
@@ -109,7 +116,10 @@ def words(mail, raw: bytes, task):
         # A code or an access link (a sign-in, Gmail's forwarding confirmation): never read by a model, never repeated.
         return [f'«{sender}» envió un código o un enlace de acceso a tu correo de Confío IA.', WHERE]
     need = None
-    if _claim_read(mail.mailbox.user_id):
+    may_read = _claim_read(mail.mailbox.user_id)
+    if may_read is None and (task is None or parsed.to_a_list):
+        raise RuntimeError('no read counter')   # not judged yet, never «nothing to tell»: still owed (tell_later)
+    if may_read:
         offset = gmail_config.utc_offset(mail.mailbox.user)
         parsed.utc_offset = offset
         need = reader.detect(parsed, gmail_config.local_today(offset=offset))
@@ -140,7 +150,9 @@ def tell(mail, raw: bytes, task=None):
         Mail.objects.filter(pk=mail.pk).update(told_at=timezone.now())
         push(user)
         return True
-    return False
+    # Paused, or mail switched off, while it was read: still owed (tell_later).
+    return None if not conf.configured() or Mailbox.objects.filter(
+        pk=mail.mailbox_id, status=Mailbox.Status.PAUSED).exists() else False
 
 
 def post(user, body, tag, mail):
@@ -160,7 +172,6 @@ def post(user, body, tag, mail):
             return None
         if _told_today(user) >= int(conf.get('AGENT_MAIL_TELLS_PER_DAY')):
             return None   # counted again under her lock: two workers never both pass the day's limit
-        from .models import Mail, Mailbox
         # Her mailbox locked as deleting locks it: a mail she deletes is gone here, or deleted after the notice (as
         # any mail she deletes once told).
         live = Mailbox.objects.select_for_update().filter(pk=mail.mailbox_id, status=Mailbox.Status.ACTIVE).first()

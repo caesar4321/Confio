@@ -182,10 +182,14 @@ export const FILTERS: { key: MailboxFilter; label: string }[] = [
   { key: 'all', label: 'Todos' },
   { key: 'unread', label: 'Sin leer' },
   { key: 'tasks', label: 'De mis encargos' },
+  { key: 'sent', label: 'Enviados' },
 ];
 
 export function emptyWords(filter: MailboxFilter): { title: string; text: string } {
   if (filter === 'unread') return { title: 'Estás al día', text: 'Leíste todos tus correos.' };
+  if (filter === 'sent') {
+    return { title: 'No hay correos enviados en tu buzón', text: 'Aquí verás los correos que envíe por ti.' };
+  }
   if (filter === 'tasks') {
     return { title: 'Nada de tus encargos todavía', text: 'Aquí llega lo que te escriben los sitios donde reservo o compro por ti.' };
   }
