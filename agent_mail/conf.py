@@ -15,7 +15,7 @@ DEFAULTS = {
     # A Fernet key of its own: the wallet master key or Gmail's never open it, nor the reverse.
     'AGENT_MAIL_KEY': '',
     # Per person. When a new mail would pass it, the oldest mails go first (founder 2026-12-20).
-    'AGENT_MAIL_QUOTA_BYTES': 1024 ** 3,
+    'AGENT_MAIL_QUOTA_BYTES': 100 * 1024 ** 3,
     # Refused at the door by the traffic policy as well; checked again here.
     'AGENT_MAIL_MAX_MAIL_BYTES': 25 * 1024 ** 2,
     # The build has the mailbox screen: it says so itself, as X-Confio-Mailbox: 1.

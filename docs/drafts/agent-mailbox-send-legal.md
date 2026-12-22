@@ -1,7 +1,7 @@
 # Legal changes for sending from the Confío IA mailbox (draft, not published)
 
 Publish together with the deploy that turns sending on (`AGENT_MAIL_CONFIGURATION_SET` set on prod). Until then
-the live texts (Terms 1.13.0, Privacy 1.26.0, Deletion 1.4.0) stay accurate, because nothing is sent.
+the live texts (Terms 1.13.0, Privacy 1.27.0, Deletion 1.4.0) stay accurate, because nothing is sent.
 Published text is Spanish only. Bump the versions and set the date when it is published.
 
 ## Terms → 1.14.0, section 16
@@ -29,7 +29,7 @@ Add after the abuse bullet:
 > Si una dirección a la que Confío IA escribió rechaza los correos o los marca como no deseados, Confío IA no le
 > vuelve a escribir desde ninguna dirección de Confío IA.
 
-## Privacy → 1.27.0, section 10 «Su correo de Confío IA»
+## Privacy → 1.28.0, section 10 «Su correo de Confío IA»
 
 In «Qué es», replace «Esta dirección solo recibe correos: Confío no envía correos desde ella» with:
 
@@ -47,7 +47,7 @@ New bullet after «Correos que usted reenvía»:
 > personal de usted, con su nombre; por Amazon Simple Email Service en Suiza (Zúrich), que lo entrega al
 > servidor de correo del destinatario. Cada tarea envía hasta 10 correos en 14 días, como máximo 2 recordatorios
 > a quien no responde; cada persona, hasta 20 correos y 10 direcciones nuevas al día. Una copia de cada correo
-> enviado se guarda en su correo de Confío IA, ocupa su espacio de 1 GB y se borra como cualquier otro correo.
+> enviado se guarda en su correo de Confío IA, ocupa su espacio y se borra como cualquier otro correo.
 
 New bullet after «Qué leemos para contarle»:
 

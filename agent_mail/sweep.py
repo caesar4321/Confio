@@ -23,7 +23,7 @@ def _banned_ids():
 def sweep():
     try:
         from .models import Deleted
-        Deleted.objects.filter(created_at__lt=timezone.now() - timedelta(days=ingest.DELETED_DAYS)).delete()
+        ingest.delete_rows(Deleted.objects.filter(created_at__lt=timezone.now() - timedelta(days=ingest.DELETED_DAYS)))
     except Exception as exc:  # noqa: BLE001 - the next sweep tries again
         logger.warning('Agent mail deleted digests not pruned: %s', type(exc).__name__)
     closed = Mailbox.objects.exclude(status=Mailbox.Status.RETIRED).filter(
@@ -58,7 +58,7 @@ def sweep():
     except Exception as exc:  # noqa: BLE001 - the next sweep tries again
         logger.warning('Agent mail held mail not handled: %s', type(exc).__name__)
     try:
-        ingest.remove_leftovers()
+        ingest.remove_all_leftovers()
     except Exception as exc:  # noqa: BLE001 - the next sweep tries again
         logger.warning('Agent mail leftovers not deleted: %s', type(exc).__name__)
     away = Q(user__is_active=False) | Q(user_id__in=_banned_ids())

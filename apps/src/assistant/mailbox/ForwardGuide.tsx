@@ -37,7 +37,7 @@ export default function ForwardGuide({ address, quotaBytes, onBack }: {
   const [copied, setCopied] = useState<'address' | 'link' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const guide = FORWARD_GUIDES[provider];
-  const quota = sizeWords(quotaBytes || 1024 ** 3);
+  const quota = sizeWords(quotaBytes || 100 * 1024 ** 3);
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 

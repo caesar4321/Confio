@@ -42,7 +42,7 @@ Versiones vigentes al redactar: Términos 1.12.0 y Política de Privacidad 1.25.
   el correo; y, sin cifrar, el tamaño y las fechas en que llegó, en que lo abrió y en que se lo contamos. Recibe y
   procesa los correos Amazon Web Services (Amazon SES), también en Suiza. No aceptamos correos de más de 25 MB ni
   correos a una dirección retirada o pausada; esos se descartan sin guardarse.
-- Cuánto espacio y por cuánto tiempo: cada persona tiene 1 GB. Los correos se conservan hasta que usted los borra o
+- Cuánto espacio y por cuánto tiempo: cada persona tiene un espacio limitado, que puede ver en la app. Los correos se conservan hasta que usted los borra o
   hasta que, al llegar uno nuevo que no cabe, borramos automáticamente los más antiguos hasta que quepa. No tienen otro
   plazo de vencimiento. En la app ve cuánto espacio usa.
 - Códigos de acceso: si Confío IA está haciendo algo por usted en un sitio y ese sitio le pide un código, usamos el
@@ -86,7 +86,7 @@ Versiones vigentes al redactar: Términos 1.12.0 y Política de Privacidad 1.25.
 
 **Sección 6, Retención de Datos, punto nuevo:**
 
-- Su correo de Confío IA: hasta que usted lo borre, hasta que se borren los más antiguos al llenarse su espacio de 1 GB,
+- Su correo de Confío IA: hasta que usted lo borre, hasta que se borren los más antiguos al llenarse su espacio,
   o hasta que se elimine su cuenta (sección 10).
 
 ---

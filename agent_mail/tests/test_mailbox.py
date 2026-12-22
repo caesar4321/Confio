@@ -1655,6 +1655,58 @@ class IntakeTest(MailboxBase):
             ingest.poll()
         self.assertEqual(order, ['in/b-fine', 'in/a-slow'])
 
+    def _five(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            return [ingest.file(self.box, raw_mail(subject=f'n{n}')) for n in range(5)]
+
+    def test_deleting_all_goes_in_batches(self):
+        self._five()
+        with mock.patch.object(ingest, 'DELETE_BATCH', 2), self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(ingest.delete(self.box), 5)
+        self.box.refresh_from_db()
+        self.assertEqual((Mail.objects.count(), self.box.used_bytes), (0, 0))
+        self.assertFalse([key for key in self.store.objects if key.startswith('box/')])
+
+    def test_past_what_she_waits_for_the_sweep_deletes_the_rest_at_once(self):
+        self._five()
+        with mock.patch.object(ingest, 'DELETE_BATCH', 2), mock.patch.object(ingest, 'DELETE_NOW', 2), \
+                mock.patch('agent_mail.tasks.sweep.delay') as queued, self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(ingest.delete(self.box), 5)
+        queued.assert_called_once_with()
+        self.assertEqual(Mail.objects.count(), 0)
+        self.assertEqual(len([key for key in self.store.objects if key.startswith('box/')]), 3)
+        sweep.sweep()
+        self.assertFalse([key for key in self.store.objects if key.startswith('box/')])
+
+    def test_a_closed_account_is_emptied_in_batches(self):
+        self._five()
+        with mock.patch.object(ingest, 'DELETE_BATCH', 2), self.captureOnCommitCallbacks(execute=True):
+            ingest.retire(self.box)
+        self.box.refresh_from_db()
+        self.assertEqual((Mail.objects.count(), self.box.status), (0, 'retired'))
+        self.assertIsNotNone(self.box.purged_at)
+        self.assertFalse([key for key in self.store.objects if key.startswith('box/')])
+
+    def test_a_retired_mailbox_is_not_emptied_twice(self):
+        self._five()
+        Mailbox.objects.filter(pk=self.box.pk).update(status='retired', used_bytes=0)
+        self.assertEqual(ingest.delete(self.box), 0)
+        self.box.refresh_from_db()
+        self.assertEqual(self.box.used_bytes, 0)
+
+    def test_a_refused_leftover_never_keeps_the_others_waiting(self):
+        from agent_mail.models import Leftover
+        Leftover.objects.bulk_create([Leftover(key=f'box/x/{n}') for n in range(5)])
+
+        def refuse(keys):
+            if 'box/x/0' in keys:
+                raise RuntimeError('S3 kept 1 objects')
+        real = ingest._leftover_batch
+        with mock.patch.object(ingest, '_leftover_batch', lambda _limit, after: real(2, after)), \
+                mock.patch('agent_mail.store.delete', refuse):
+            self.assertEqual(ingest.remove_all_leftovers(), 4)
+        self.assertEqual(list(Leftover.objects.values_list('key', flat=True)), ['box/x/0'])
+
     def test_a_delete_s3_refuses_is_kept_and_the_sweep_finishes_it(self):
         from agent_mail.models import Leftover
         ingest.file(self.box, raw_mail())

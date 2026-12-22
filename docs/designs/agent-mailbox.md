@@ -200,7 +200,8 @@ either way.
 | What the assistant told in chat | The conversation | As the conversation (answers are context) |
 | Address ↔ person | Postgres | Life of the account, then retired, never reassigned |
 
-**Quota:** 1 GB per person to start, set in admin (one setting, not a release). Size is the raw MIME size.
+**Quota:** 100 GB per person (1 GB until 2026-12-22), one server setting (`AGENT_MAIL_QUOTA_BYTES`), not an app release.
+The legal texts never state the number (founder, 2026-12-22), so it can change without a new policy version. Size is the raw MIME size.
 When a new mail would pass the quota, the oldest mails are deleted, mail and index together, until it fits.
 A single mail over 25 MB is refused at the door. The mailbox screen shows how much is used. There is no push
 or warning row about it.

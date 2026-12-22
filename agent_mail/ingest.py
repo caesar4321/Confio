@@ -323,6 +323,8 @@ def _filed(key) -> bool:
         return True
 
 
+DELETE_BATCH = 2000
+DELETE_NOW = 10_000   # objects deleted while she waits; the rest by the sweep, started at once
 FILING = timedelta(hours=1)   # a mail takes seconds to file, and its worker minutes at most
 
 
@@ -373,12 +375,26 @@ def remove(keys):
         _settled(keys)
 
 
+def remove_all_leftovers(seconds=60) -> int:
+    """The sweep's: batch after batch while there is time (a very full mailbox emptied at once leaves many)."""
+    until, total, after = time.monotonic() + seconds, 0, 0
+    while after is not None and time.monotonic() < until:
+        done, after = _leftover_batch(1000, after)   # past the refused ones: they never keep the others waiting
+        total += done
+    return total
+
+
 def remove_leftovers(limit=500) -> int:
-    waiting = Leftover.objects.filter(Q(filing=False) | Q(created_at__lt=timezone.now() - FILING))
+    return _leftover_batch(limit)[0]
+
+
+def _leftover_batch(limit, after=0):
+    """How many were deleted, and the last one looked at (None: no more)."""
+    waiting = Leftover.objects.filter(Q(filing=False) | Q(created_at__lt=timezone.now() - FILING), pk__gt=after)
     # Never an object a mail still names.
     rows = list(waiting.exclude(key__in=Mail.objects.values('key')).order_by('pk').values_list('pk', 'key')[:limit])
     if not rows:
-        return 0
+        return 0, None
     try:
         store.delete([key for _pk, key in rows])
         done = [pk for pk, _key in rows]
@@ -391,12 +407,21 @@ def remove_leftovers(limit=500) -> int:
             except Exception as exc:  # noqa: BLE001
                 logger.warning('Agent mail leftover not deleted: %s', type(exc).__name__)
     Leftover.objects.filter(pk__in=done).delete()
-    return len(done)
+    return len(done), rows[-1][0]
+
+
+def delete_rows(rows):
+    """In batches, each kept: one statement over a very full mailbox would pass the database's time limit every time."""
+    while True:
+        batch = list(rows.order_by('pk').values_list('pk', flat=True)[:DELETE_BATCH])
+        if not batch:
+            return
+        rows.model.objects.filter(pk__in=batch).delete()
 
 
 def retire(box):
     """A closed account: retired first, under the lock (so no mail is filed after), then every mail and every object
-    under its prefix deleted. The address is never given to anyone else."""
+    under its prefix deleted (purge, which the sweep repeats until it is done). The address is never given to anyone else."""
     with transaction.atomic():
         current = Mailbox.objects.select_for_update().filter(pk=box.pk).first()
         if current is None:
@@ -404,7 +429,6 @@ def retire(box):
         owner = current.user
         Mailbox.objects.filter(pk=current.pk).update(status=Mailbox.Status.RETIRED, retired_at=timezone.now(),
                                                      user=None, used_bytes=0, pause_reason='')
-        Mail.objects.filter(mailbox=current).delete()
     if owner is not None:
         try:
             from assistant import confirm
@@ -415,12 +439,13 @@ def retire(box):
 
 
 def purge(mailbox_id):
-    """Every tarea (recipients, words, whole mails) and every object of a retired mailbox; marked done only when S3
+    """Every mail, tarea (recipients, words, whole mails) and object of a retired mailbox; marked done only when S3
     said so (the sweep retries otherwise). The tareas go here, not in retire's transaction: a worker holding a tarea
     can be waiting for the mailbox retire has locked. None starts once it is retired."""
     from .models import MailErrand
+    delete_rows(Mail.objects.filter(mailbox_id=mailbox_id))
     MailErrand.objects.filter(mailbox_id=mailbox_id).delete()   # with its Outgoing
-    Deleted.objects.filter(mailbox_id=mailbox_id).delete()   # nothing comes in again to a retired address
+    delete_rows(Deleted.objects.filter(mailbox_id=mailbox_id))   # nothing comes in again to a retired address
     store.delete_prefix(f'{conf.BOX_PREFIX}{int(mailbox_id)}/')
     Mailbox.objects.filter(pk=mailbox_id).update(purged_at=timezone.now())
 
@@ -434,21 +459,49 @@ def _forget_in_tareas(mailbox_id):
 
 
 def delete(box, mail_ids=None):
-    """Hers to delete: some or all. Returns how many."""
+    """Hers to delete: some or all. Returns how many. All: in batches, each kept, up to the last mail there was when
+    she asked (one that arrives meanwhile stays)."""
+    if mail_ids is not None:
+        total = _delete(box, Mail.objects.filter(pk__in=list(mail_ids)), now=True)
+    else:
+        last = Mail.objects.filter(mailbox_id=box.pk).order_by('-pk').values_list('pk', flat=True).first()
+        total = 0
+        while last is not None:
+            count = _delete(box, Mail.objects.filter(pk__lte=last).order_by('pk'), now=total < DELETE_NOW)
+            total += count
+            if count < DELETE_BATCH:
+                break
+    if total:
+        transaction.on_commit(lambda: _forget_in_tareas(box.pk))
+    if total > DELETE_NOW:
+        transaction.on_commit(_sweep_soon)
+    return total
+
+
+def _sweep_soon():
+    try:
+        from .tasks import sweep
+        sweep.delay()
+    except Exception as exc:  # noqa: BLE001 - it runs every hour anyway
+        logger.warning('Agent mail sweep not queued: %s', type(exc).__name__)
+
+
+def _delete(box, rows, now) -> int:
+    """One batch of these, its objects `now` or by the sweep."""
     with transaction.atomic():
-        current = Mailbox.objects.select_for_update().filter(pk=box.pk).first()
+        current = Mailbox.objects.select_for_update().filter(pk=box.pk).exclude(
+            status=Mailbox.Status.RETIRED).first()   # retired: purge empties it
         if current is None:
             return 0
-        rows = Mail.objects.filter(mailbox=current)
-        if mail_ids is not None:
-            rows = rows.filter(pk__in=list(mail_ids))
-        found = list(rows.values_list('pk', 'key', 'size', 'digest'))
+        found = list(rows.filter(mailbox=current).values_list('pk', 'key', 'size', 'digest')[:DELETE_BATCH])
+        if not found:
+            return 0
         Deleted.objects.bulk_create([Deleted(mailbox=current, digest=digest) for _pk, _key, _size, digest in found])
         Mail.objects.filter(pk__in=[pk for pk, _key, _size, _digest in found]).delete()
         Mailbox.objects.filter(pk=current.pk).update(
             used_bytes=F('used_bytes') - sum(size for _p, _k, size, _d in found))
         keys = [key for _pk, key, _size, _digest in found]
         _owe(keys)
-        transaction.on_commit(lambda: remove(keys))
-        transaction.on_commit(lambda: _forget_in_tareas(box.pk))
+        if now:
+            transaction.on_commit(lambda: remove(keys))
     return len(found)

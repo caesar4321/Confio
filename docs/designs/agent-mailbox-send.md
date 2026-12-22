@@ -29,7 +29,7 @@ next release, with its own audit loop.
   leave, and always say anyone can have the address, with no
   invitation. There is no paid plan: the account is free by invitation.
 - Later, maybe: the few replies a free booking needs, for everyone. Not built. Decide when bookings really stop there.
-- The 1 GB is a limit, never a selling point. The offer is an assistant with its own email.
+- The 100 GB is a limit, never a selling point. The offer is an assistant with its own email.
 
 ## Signature (founder, 2026-12-22)
 
