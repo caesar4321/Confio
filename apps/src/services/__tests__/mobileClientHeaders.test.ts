@@ -34,6 +34,8 @@ describe('Face release compatibility headers', () => {
       'X-Confio-Build': '157', 'X-Confio-Face-Capable': '1', 'X-Confio-Memory': '1', 'X-Confio-Language': 'es',
       'X-Confio-Browser-Tasks': '1',
       'X-Confio-Store-Screen': '1',
+      'X-Confio-Documents': '1',
+      'X-Confio-Mailbox': '1',
     });
   });
 
@@ -59,6 +61,8 @@ describe('Face release compatibility headers', () => {
       'X-Confio-Build': '1', 'X-Confio-Face-Capable': '1', 'X-Confio-Memory': '1', 'X-Confio-Language': 'es',
       'X-Confio-Browser-Tasks': '1',
       'X-Confio-Store-Screen': '1',
+      'X-Confio-Documents': '1',
+      'X-Confio-Mailbox': '1',
     });
   });
 });
