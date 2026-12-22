@@ -26,6 +26,7 @@ import {
 import { useAccount } from '../contexts/AccountContext';
 import { getDiditErrorMessage, getDiditResultSessionId, openDiditSessionUrl, startDiditVerification } from '../services/diditService';
 import { verificationReport } from '../services/verificationReport';
+import { useStayedOnScreen } from '../hooks/useStayedOnScreen';
 import { countryName } from '../config/localRails';
 import { AnalyticsService } from '../services/analyticsService';
 import { colors } from '../config/theme';
@@ -367,19 +368,9 @@ const VerificationScreen = () => {
   // Business verification resumes its pending hosted session; personal
   // verification starts a new native session.
   const guideAnchor = useGuideAnchor('verify_start');
-  // Counts blurs and unmounts, so a start can tell the user left meanwhile,
-  // even if they came back (or the screen was torn down without a blur). A
-  // layout effect: its cleanup runs during the unmount commit itself, not later.
-  const blurCountRef = React.useRef(0);
-  React.useLayoutEffect(() => {
-    const unsubscribe = navigation.addListener('blur', () => { blurCountRef.current += 1; });
-    return () => {
-      unsubscribe();
-      blurCountRef.current += 1;
-    };
-  }, [navigation]);
+  const watchScreen = useStayedOnScreen(navigation);
   const handleStartDidit = React.useCallback(async () => {
-    const blursAtStart = blurCountRef.current;
+    const stayed = watchScreen();
     setIsLaunchingDidit(true);
     awaitingBrowserRef.current = false;
     // Personal checks only: a business continues on Didit's page, not in the SDK.
@@ -399,7 +390,7 @@ const VerificationScreen = () => {
       }
       // Left while the session was being created (even if back by now): never
       // open Didit over another screen, nor unasked after a return.
-      if (!navigation.isFocused() || blurCountRef.current !== blursAtStart) {
+      if (!stayed()) {
         report?.end('failed');
         return;
       }
@@ -424,7 +415,7 @@ const VerificationScreen = () => {
     } finally {
       setIsLaunchingDidit(false);
     }
-  }, [createDiditSession, isBusinessAccount, navigation, refreshStatuses, syncSessionAndRefresh]);
+  }, [createDiditSession, isBusinessAccount, refreshStatuses, syncSessionAndRefresh, watchScreen]);
 
   // Fallback for devices where the in-app camera stays black: the same
   // verification on Didit's page, using the browser's camera.

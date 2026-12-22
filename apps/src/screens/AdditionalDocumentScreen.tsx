@@ -19,6 +19,7 @@ import {
   syncAdditionalDocument,
 } from '../services/localMoney';
 import { verificationReport } from '../services/verificationReport';
+import { useStayedOnScreen } from '../hooks/useStayedOnScreen';
 
 type Nav = NativeStackNavigationProp<MainStackParamList, 'AdditionalDocument'>;
 type Route = RouteProp<MainStackParamList, 'AdditionalDocument'>;
@@ -48,6 +49,7 @@ export default function AdditionalDocumentScreen() {
   const params = useRoute<Route>().params || {};
   const idCountry = params.idCountry || '';
   const documentTypes = params.documentTypes?.length ? params.documentTypes : ['P'];
+  const watchScreen = useStayedOnScreen(navigation);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result>(null);
   const [done, setDone] = useState(false);
@@ -57,13 +59,18 @@ export default function AdditionalDocumentScreen() {
     : documentTypes.length === 1 && documentTypes[0] === 'P' ? 'Verifica tu pasaporte' : 'Verifica otro documento';
 
   const verify = async () => {
+    const stayed = watchScreen();
     setBusy(true);
     setResult(null);
     const report = verificationReport();
     try {
       const session = await createAdditionalDocumentSession(idCountry, documentTypes);
-      // Left while the session was being created: never open Didit over another screen.
-      if (!navigation.isFocused()) return;
+      // Left while the session was being created (even if back by now): never
+      // open Didit over another screen, nor unasked after a return.
+      if (!stayed()) {
+        report.end('failed');
+        return;
+      }
       const sdk = await startDiditVerification(session.sessionToken, report.launched);
       if (sdk?.type === 'cancelled') {
         report.end('cancelled');
@@ -95,11 +102,12 @@ export default function AdditionalDocumentScreen() {
   // Didit's page. Didit's redirect back lands on Verificación, which syncs it.
   const verifyInBrowser = async () => {
     if (busy) return;
+    const stayed = watchScreen();
     setBusy(true);
     setResult(null);
     try {
       const session = await createAdditionalDocumentBrowserSession(idCountry, documentTypes);
-      if (!navigation.isFocused()) return;
+      if (!stayed()) return;
       await openDiditSessionUrl(session.sessionUrl, 'No se recibió un enlace seguro para verificarte en el navegador.');
       setResult({ variant: 'info', message: 'Termina la verificación en tu navegador. Al terminar, verás el resultado en Verificación.' });
     } catch (error: any) {

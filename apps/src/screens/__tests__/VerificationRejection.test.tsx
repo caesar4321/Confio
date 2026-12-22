@@ -31,7 +31,7 @@ jest.mock('@apollo/client', () => ({
 let mockRouteParams: any;
 const mockSetParams = jest.fn();
 let mockFocused = true;
-const mockNavListeners: Record<string, () => void> = {};
+const mockNavListeners: Record<string, (event?: any) => void> = {};
 const mockNavigation = {setParams: mockSetParams, isFocused: () => mockFocused,
   addListener: (event: string, listener: () => void) => { mockNavListeners[event] = listener; return () => { delete mockNavListeners[event]; }; }};
 jest.mock('@react-navigation/native', () => ({
@@ -407,6 +407,8 @@ describe.each([
     ['stays', true, false, 1, 'cancelled'],
     ['leaves', false, false, 0, 'failed'],
     ['leaves and comes back', true, 'blur', 0, 'failed'],
+    ['is still swiping back', true, 'closing', 0, 'failed'],
+    ['starts swiping back, then cancels', true, 'swipe cancelled', 0, 'failed'],
     ['is unmounted without a blur', true, 'unmount', 0, 'failed'],
   ] as const)('opens Didit for a personal session only if the user stays on the screen (%s)', async (_case, focused, leave, launches, ending) => {
     mockPersonalStatus = null;
@@ -426,6 +428,10 @@ describe.each([
     await act(async () => { press = start[0].props.onPress(); });
     // The user leaves (or stays) while the session is being created.
     if (leave === 'blur') act(() => mockNavListeners.blur());
+    if (leave === 'closing' || leave === 'swipe cancelled') act(() => mockNavListeners.transitionStart({data: {closing: true}}));
+    // Back again, or the swipe was cancelled (iOS then sends only gestureCancel): neither revives the press.
+    if (leave === 'blur') act(() => { mockNavListeners.focus?.(); mockNavListeners.transitionStart({data: {closing: false}}); });
+    if (leave === 'swipe cancelled') act(() => mockNavListeners.gestureCancel?.());
     if (leave === 'unmount') act(() => tree.unmount());
     mockFocused = focused;
     await act(async () => {
@@ -438,7 +444,7 @@ describe.each([
     if (launches) expect(startDiditVerification).toHaveBeenCalledWith('token-1', mockReportLaunched);
     // A start abandoned before launch still ends its report.
     expect(mockReportLaunched).toHaveBeenCalledTimes(launches);
-    expect(mockReportEnd).toHaveBeenCalledWith(ending);
+    expect(mockReportEnd.mock.calls).toEqual([[ending]]);
     if (leave !== 'unmount') await act(async () => tree.unmount());
   });
 });
@@ -446,8 +452,8 @@ describe.each([
 it('counts unmounts in a layout effect, whose cleanup runs during the unmount commit', () => {
   // A passive effect's cleanup can run after a pending session resolves; the
   // test renderer flushes both kinds alike, so the choice is checked at source.
-  const source: string = require('fs').readFileSync(require('path').join(__dirname, '..', 'VerificationScreen.tsx'), 'utf8');
-  expect(source.replace(/\s+/g, ' ')).toContain("React.useLayoutEffect(() => { const unsubscribe = navigation.addListener('blur', () => { blurCountRef.current += 1; }); return () => { unsubscribe(); blurCountRef.current += 1; }; }, [navigation]);");
+  const source: string = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'hooks', 'useStayedOnScreen.ts'), 'utf8');
+  expect(source.replace(/\s+/g, ' ')).toMatch(/React\.useLayoutEffect\(\(\) => \{ const left = .*return \(\) => \{ offBlur\(\); offTransition\(\); left\(\); \}; \}, \[navigation\]\);/);
 });
 
 it('opens Didit on a new press after a start abandoned by leaving and coming back', async () => {

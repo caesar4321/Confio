@@ -34,6 +34,7 @@ import {
   syncLimitIncreaseVerification,
 } from '../services/localMoney';
 import { sanitizeAmountInput } from '../utils/numberLocale';
+import { useStayedOnScreen } from '../hooks/useStayedOnScreen';
 
 type Nav = NativeStackNavigationProp<MainStackParamList, 'LocalLimitIncrease'>;
 
@@ -60,6 +61,7 @@ const STATUS_STEPS = ['Documentos recibidos', 'Preparando envío automático', '
 
 export default function LocalLimitIncreaseScreen() {
   const navigation = useNavigation<Nav>();
+  const watchScreen = useStayedOnScreen(navigation);
   const { activeAccount } = useAccount();
   const isBusiness = activeAccount?.type === 'business';
 
@@ -118,6 +120,7 @@ export default function LocalLimitIncreaseScreen() {
 
   const submit = async () => {
     if (!complete || submitting) return;
+    const stayed = watchScreen();
     setSubmitting(true);
     try {
       const session = await startLimitIncreaseVerification({
@@ -126,8 +129,9 @@ export default function LocalLimitIncreaseScreen() {
         expectedMonthlyUsd: expected.replace(',', '.'),
         sourceOfFunds: source,
       });
-      // Left while the session was being created: never open Didit over another screen.
-      if (!navigation.isFocused()) return;
+      // Left while the session was being created (even if back by now): never
+      // open Didit over another screen, nor unasked after a return.
+      if (!stayed()) return;
       const sdk = await startDiditVerification(session.sessionToken);
       if (sdk?.type === 'cancelled') {
         Alert.alert('Verificación pausada', 'Puedes continuar cuando quieras desde aquí.');
