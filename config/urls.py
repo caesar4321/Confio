@@ -31,6 +31,7 @@ from django.conf import settings
 from django.conf.urls.static import static
 from two_factor.urls import urlpatterns as tf_urls
 import json
+import re
 import logging
 
 # Customize admin site
@@ -80,7 +81,7 @@ class LoggingGraphQLView(GraphQLView):
         if _should_log_graphql_request_details():
             logger.info(
                 "GraphQL Context - User: %s, Account Type: %s, Account Index: %s",
-                context.user,
+                getattr(context.user, 'id', None),
                 context.active_account_type,
                 context.active_account_index,
             )
@@ -112,6 +113,8 @@ class LoggingGraphQLView(GraphQLView):
                 sensitive = membership_claim or any(field in routed_query for field in (
                     'reportWalletRecoveryDiagnostic', 'analyzeAssistantCalendar',
                     'AssistantMail', 'assistantMail',
+                    # Sign-in, session and push tokens.
+                    'refreshToken', 'firebaseIdToken', 'registerFcmToken', 'verificationCode',
                     # A store's sign-in and one-time code (agent_tasks): never in a log.
                     'signInAgentStore', 'giveAgentCode',
                     # The person's WhatsApp: phone, pairing code, chats, messages (whatsapp_link).
@@ -122,9 +125,16 @@ class LoggingGraphQLView(GraphQLView):
                     'unifiedTransactionsWithFriend', 'checkUsersByPhones', 'inviteContactsToTeam',
                     'preparePaymentIntent', 'createVePagomovilSend', 'createVePagomovilTopUp',
                     'saveVePagomovilAgendaEntry', 'saveSmartAccountPagoMovilDestination'))
+                # No values: any of them can be a token, a code or personal data.
+                # Variables by name, and quoted text inside the query blanked
+                # (closed or not: this runs before GraphQL validates it).
+                shown_query = re.sub(r'"""[\s\S]*?(?:"""|$)|"(?:\\.|[^"\\\n])*(?:"|$|\n)', '"..."',
+                                     str(query)) if settings.DEBUG else ''
+                variables = body.get('variables')
+                variable_names = sorted(variables) if isinstance(variables, dict) else []
                 if _should_log_graphql_request_details():
-                    logger.info("GraphQL Query: %s", '[redacted]' if sensitive else query)
-                    logger.info("GraphQL Variables: %s", '[redacted]' if sensitive else body.get('variables', {}))
+                    logger.info("GraphQL Query: %s", '[redacted]' if sensitive else shown_query)
+                    logger.info("GraphQL Variables: %s", '[redacted]' if sensitive else variable_names)
 
                 # Derive and align request account context from JWT prior to logging
                 try:
@@ -155,7 +165,7 @@ class LoggingGraphQLView(GraphQLView):
                 if settings.DEBUG and 'accountBalance' in query:
                     logger.info(
                         "BALANCE QUERY DETECTED - User: %s, Authenticated: %s",
-                        request.user,
+                        getattr(request.user, 'id', None),
                         request.user.is_authenticated,
                     )
                 
@@ -165,8 +175,8 @@ class LoggingGraphQLView(GraphQLView):
                 ):
                     logger.info(
                         "CONVERSION MUTATION DETECTED - Query: %s, Variables: %s",
-                        '[redacted]' if sensitive else query[:200],
-                        '[redacted]' if sensitive else body.get('variables', {}),
+                        '[redacted]' if sensitive else shown_query[:200],
+                        '[redacted]' if sensitive else variable_names,
                     )
             except Exception as e:
                 logger.error("Error parsing GraphQL request: %s", str(e))

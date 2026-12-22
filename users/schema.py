@@ -35,6 +35,7 @@ from .phone_utils import phone_lookup_key
 from .review_numbers import is_review_test_phone_key
 from graphql_jwt.utils import jwt_encode, jwt_decode
 from graphql_jwt.shortcuts import create_refresh_token
+from users.jwt import loggable
 from graphql_jwt.decorators import login_required
 from datetime import datetime, timedelta
 from django.utils import timezone
@@ -4083,8 +4084,8 @@ class SwitchAccountToken(graphene.Mutation):
 		if not (user and getattr(user, 'is_authenticated', False)):
 			raise Exception("Authentication required")
 		
-		logger.info(f"SwitchAccountToken - Received parameters: account_type={account_type}, account_index={account_index}, business_id={business_id}")
-		logger.info(f"SwitchAccountToken - User: {user.username} (id={user.id})")
+		logger.info(f"SwitchAccountToken - Received parameters: account_type={loggable(account_type)}, account_index={loggable(account_index)}, business_id={loggable(business_id)}")
+		logger.info(f"SwitchAccountToken - User: id={user.id}")
 		
 		try:
 			from .models import Account
@@ -4147,7 +4148,7 @@ class SwitchAccountToken(graphene.Mutation):
 				# If it's a business account and no business_id was provided, get it from the account
 				if account_type == 'business' and not business_id and hasattr(account, 'business') and account.business:
 					business_id = str(account.business.id)
-					logger.info(f"SwitchAccountToken - Retrieved business_id from owned account: {business_id}")
+					logger.info(f"SwitchAccountToken - Retrieved business_id from owned account: {loggable(business_id)}")
 			
 			# Initialize opt-in transaction list
 			opt_in_transactions = []
@@ -4251,7 +4252,7 @@ class SwitchAccountToken(graphene.Mutation):
 				'business_id': business_id  # Will be set for BOTH owned and employee business accounts
 			}
 			
-			logger.info(f"SwitchAccountToken - Generated payload with: account_type={account_type}, account_index={account_index}, business_id={business_id}")
+			logger.info(f"SwitchAccountToken - Generated payload with: account_type={loggable(account_type)}, account_index={loggable(account_index)}, business_id={loggable(business_id)}")
 			
 			# Encode the token manually to ensure our payload is used
 			new_token = jwt.encode(
@@ -4291,11 +4292,12 @@ class RefreshToken(graphene.Mutation):
 	def mutate(cls, root, info, refreshToken, account_type=None, account_index=None, business_id=None):
 		logger.info("RefreshToken mutation called")
 		try:
-			logger.info("Received refreshToken: %s (overrides: type=%s, idx=%s, bid=%s)", 
-				refreshToken, account_type, account_index, business_id)
+			# Never log the token or its decoded payload: a refresh token signs
+			# in as the user for up to a year.
+			logger.info("RefreshToken overrides: type=%s, idx=%s, bid=%s",
+				loggable(account_type), account_index, loggable(business_id))
 			# Verify the refresh token
 			payload = jwt_decode(refreshToken)
-			logger.info("Decoded payload: %s", payload)
 			user_id = payload.get('user_id')
 			token_version = payload.get('auth_token_version')
 			
@@ -4321,7 +4323,7 @@ class RefreshToken(graphene.Mutation):
 			final_business_id = business_id if business_id else payload.get('business_id')
 			
 			logger.info("Final Context for new token: type=%s, idx=%s, bid=%s", 
-				final_account_type, final_account_index, final_business_id)
+				loggable(final_account_type), final_account_index, loggable(final_business_id))
 
 			# Create a mock context object with account info
 			class MockContext:

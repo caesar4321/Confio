@@ -9,7 +9,9 @@ import json
 import logging
 import re
 import secrets
+import traceback
 from datetime import datetime, timedelta
+from .jwt import loggable
 from .models import Account, RetiredWalletAddress, WalletPepper, WalletDerivationPepper
 from .migration_safety import (
     inspect_address_migration_risk,
@@ -602,7 +604,8 @@ class Web3AuthLoginMutation(graphene.Mutation):
             try:
                 decoded_token = auth.verify_id_token(firebase_id_token)
             except Exception as e:
-                logger.error(f"Firebase token verification failed: {e}")
+                # The message can quote the token or its contents: log the type.
+                logger.error("Firebase token verification failed: %s", type(e).__name__)
                 return cls(success=False, error="Invalid Firebase ID token")
             
             # Extract user information from verified token
@@ -645,7 +648,7 @@ class Web3AuthLoginMutation(graphene.Mutation):
                     error="Acceso restringido. Contacta con soporte.",
                 )
             if existing_any_state and existing_any_state.deleted_at:
-                logger.warning("Login blocked for soft-deleted user %s", firebase_uid)
+                logger.warning("Login blocked for soft-deleted user %s", existing_any_state.id)
                 return cls(
                     success=False,
                     error="Tu cuenta fue desactivada por nuestro equipo. Contáctanos si crees que es un error.",
@@ -838,7 +841,7 @@ class Web3AuthLoginMutation(graphene.Mutation):
                     ).first()
                     if existing_account and existing_account.algorand_address:
                         algorand_address = existing_account.algorand_address
-                        logger.info(f"Using stored Algorand address for user {user.email}: {algorand_address}")
+                        logger.info(f"Using stored Algorand address for user {user.id}: {loggable(algorand_address)}")
                 except Exception as e:
                     logger.warning(f"Could not determine Algorand address from account: {e}")
 
@@ -921,7 +924,7 @@ class Web3AuthLoginMutation(graphene.Mutation):
                 
                 # If this is a NEW account creation with a client-supplied address (Native V2)
                 if created and not existing_account:
-                    logger.info(f"Creating Native V2 account for {user.email} with address {algorand_address}")
+                    logger.info(f"Creating Native V2 account for user {user.id} with address {loggable(algorand_address)}")
                     # We pass the address to get_or_create, which will create the Account object
                 
                 # Check and perform/create account
@@ -941,9 +944,9 @@ class Web3AuthLoginMutation(graphene.Mutation):
                 opt_in_errors = result.get('errors', [])
                 
                 if opted_in_assets:
-                    logger.info(f"Auto-opted user {user.email} into assets: {opted_in_assets}")
+                    logger.info(f"Auto-opted user {user.id} into assets: {opted_in_assets}")
                 if opt_in_errors:
-                    logger.warning(f"Opt-in errors for {user.email}: {opt_in_errors}")
+                    logger.warning(f"Opt-in errors for user {user.id}: {opt_in_errors}")
                 
                 # Update last login timestamp for the account
                 account.last_login_at = timezone.now()
@@ -957,7 +960,7 @@ class Web3AuthLoginMutation(graphene.Mutation):
                 opt_in_transactions = []
                 if not algorand_onboarding_enabled():
                     assets_to_opt_in = []
-                    logger.info(f"Algorand onboarding disabled: skipping funding/opt-ins for {algorand_address}")
+                    logger.info(f"Algorand onboarding disabled: skipping funding/opt-ins for {loggable(algorand_address)}")
                 else:
                     # Check balance and auto-fund if needed
                     try:
@@ -971,7 +974,7 @@ class Web3AuthLoginMutation(graphene.Mutation):
                             current_assets = account_info.get('assets', [])
                         except Exception as e:
                             # Account doesn't exist on chain yet - treat as 0 balance, 0 assets
-                            logger.info(f"Account {algorand_address} not on chain yet: {e}")
+                            logger.info(f"Account {loggable(algorand_address)} not on chain yet: {e}")
                             balance = 0
                             current_assets = []
                             account_info = {}
@@ -995,7 +998,7 @@ class Web3AuthLoginMutation(graphene.Mutation):
                             assets_to_opt_in.append(AlgorandAccountManager.USDC_ASSET_ID)
                             logger.info(f"User needs to opt into USDC: {AlgorandAccountManager.USDC_ASSET_ID}")
 
-                        logger.info(f"Account {algorand_address}: balance={balance}, current_assets={num_assets}, need_opt_in={len(assets_to_opt_in)}")
+                        logger.info(f"Account {loggable(algorand_address)}: balance={balance}, current_assets={num_assets}, need_opt_in={len(assets_to_opt_in)}")
 
                         # Get the current minimum balance from Algorand
                         current_min_balance = account_info.get('min-balance', 0)
@@ -1032,7 +1035,7 @@ class Web3AuthLoginMutation(graphene.Mutation):
                         # Fund EXACTLY what's needed
                         if balance < new_min_balance:
                             funding_amount = new_min_balance - balance
-                            logger.info(f"Auto-funding Web3Auth user {algorand_address} with {funding_amount} microAlgos ({funding_amount/1000000} ALGO)")
+                            logger.info(f"Auto-funding Web3Auth user {loggable(algorand_address)} with {funding_amount} microAlgos ({funding_amount/1000000} ALGO)")
 
                             # Use AlgorandAccountManager's funding logic
                             from algosdk import mnemonic
@@ -1051,7 +1054,7 @@ class Web3AuthLoginMutation(graphene.Mutation):
                             signed_txn = fund_txn.sign(sponsor_private_key)
                             tx_id = algod_client.send_transaction(signed_txn)
                             wait_for_confirmation(algod_client, tx_id, 4)
-                            logger.info(f"Successfully funded {algorand_address} with {funding_amount} microAlgos. TX: {tx_id}")
+                            logger.info(f"Successfully funded {loggable(algorand_address)} with {funding_amount} microAlgos. TX: {tx_id}")
 
                     except Exception as e:
                         logger.warning(f"Could not check/fund account balance: {e}")
@@ -1103,7 +1106,7 @@ class Web3AuthLoginMutation(graphene.Mutation):
             from users.activity_tracking import touch_last_activity
             touch_last_activity(user)
 
-            logger.info(f'Web3Auth user {"created" if created else "updated"} for {email} ({provider})')
+            logger.info(f'Web3Auth user {"created" if created else "updated"}: id={user.id} ({loggable(provider)})')
 
             return cls(
                 success=True,
@@ -1123,7 +1126,10 @@ class Web3AuthLoginMutation(graphene.Mutation):
             )
             
         except Exception as e:
-            logger.error(f'Web3Auth login error: {str(e)}')
+            # A database message can quote the username or email: log the type
+            # and the line of this method that failed (the first frame).
+            line = traceback.extract_tb(e.__traceback__)[0].lineno
+            logger.error('Web3Auth login error: %s at line %s', type(e).__name__, line)
             return cls(success=False, error=str(e))
 
 
@@ -1177,15 +1183,15 @@ class AddAlgorandWalletMutation(graphene.Mutation):
             # TODO: Store Web3Auth metadata when needed
             # For now, just log the association
             if web3auth_id or provider:
-                logger.info(f"Web3Auth metadata for user {user.firebase_uid}: id={web3auth_id}, provider={provider}")
+                logger.info(f"Web3Auth metadata for user {user.id}: id={loggable(web3auth_id)}, provider={loggable(provider)}")
             
             logger.info(
-                f'{"Added" if is_new else "Updated"} Algorand wallet for user {user.firebase_uid}: {algorand_address}. '
+                f'{"Added" if is_new else "Updated"} Algorand wallet for user {user.id}: {loggable(algorand_address)}. '
                 f'Opted into assets: {opted_in_assets}'
             )
             
             if opt_in_errors:
-                logger.warning(f'Opt-in errors for {algorand_address}: {opt_in_errors}')
+                logger.warning(f'Opt-in errors for {loggable(algorand_address)}: {opt_in_errors}')
             
             # Check what assets need opt-in from frontend
             from algosdk.v2client import algod
@@ -1691,7 +1697,7 @@ class OptInToUSDCMutation(graphene.Mutation):
             )
             
         except Exception as e:
-            logger.error(f'USDC opt-in error for user {info.context.user.email}: {str(e)}')
+            logger.error(f'USDC opt-in error for user {info.context.user.id}: {str(e)}')
             return cls(success=False, error=str(e))
 
 

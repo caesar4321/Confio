@@ -5,6 +5,9 @@ class UsersConfig(AppConfig):
     name = 'users'
     
     def ready(self):
+        from config.log_redaction import install as redact_jwts_in_logs
+        redact_jwts_in_logs()
+
         import users.signals
         import users.payroll_sync
 

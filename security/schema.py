@@ -202,11 +202,11 @@ class RequestDeviceTrust(graphene.Mutation):
             # Send code based on method
             if method == "sms" and user.phone_number:
                 # TODO: Implement SMS sending
-                logger.info(f"Would send SMS to {user.phone_number}: {code}")
+                logger.info("Device trust code requested: user=%s method=sms (sending not implemented)", user.id)
                 message = f"Code sent to {user.phone_country}{user.phone_number[-4:]}"
             else:
                 # TODO: Implement email sending
-                logger.info(f"Would send email to {user.email}: {code}")
+                logger.info("Device trust code requested: user=%s method=email (sending not implemented)", user.id)
                 message = f"Code sent to {user.email}"
             
             return RequestDeviceTrust(

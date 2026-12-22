@@ -14,6 +14,7 @@ from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
 from achievements.referral_security import get_referral_reward_summary
+from users.jwt import loggable
 from users.models import Account, RetiredWalletAddress
 from .algorand_account_manager import AlgorandAccountManager
 from .algorand_sponsor_service import algorand_sponsor_service
@@ -2451,7 +2452,9 @@ class CheckBusinessOptInMutation(graphene.Mutation):
             else:
                 jwt_claims = jwt_context
             
-            logger.info(f'CheckBusinessOptIn: JWT claims: {jwt_claims}')
+            logger.info(
+                'CheckBusinessOptIn: account_type=%s, business_id=%s',
+                loggable(jwt_claims.get('account_type')), loggable(jwt_claims.get('business_id')))
             
             # Check if this is a business account
             account_type = jwt_claims.get('account_type')

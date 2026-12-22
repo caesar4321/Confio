@@ -201,7 +201,6 @@ def send_user_push(
 
     # Use batch send for all tokens (even if just 1)
     logger.info(f"Sending push notification to {len(token_data)} tokens for notification {notification.id}")
-    logger.info(f"Token data: {token_data}")
 
     send = lambda tokens, badge: send_batch_notifications(  # noqa: E731
         tokens=tokens,
@@ -733,7 +732,7 @@ def register_device_token(
         )
         if deactivated_count:
             logger.info(
-                f"Deactivating {deactivated_count} old tokens for user {user.id} on device {device_id}"
+                f"Deactivating {deactivated_count} old tokens for user {user.id}"
             )
 
         device_token, created = FCMDeviceToken.objects.update_or_create(
@@ -753,7 +752,7 @@ def register_device_token(
             },
         )
     
-    logger.info(f"FCM token {'created' if created else 'updated'} for user {user.id}, device {device_id}, token ends with ...{token[-10:]}")
+    logger.info(f"FCM token {'created' if created else 'updated'} for user {user.id}, token ID {device_token.id}")
     
     # Check if other users are using this token
     other_users_count = FCMDeviceToken.objects.filter(

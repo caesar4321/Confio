@@ -7,6 +7,11 @@ from django.contrib.auth import get_user_model
 
 logger = logging.getLogger(__name__)
 
+def loggable(value):
+    """A client-chosen value for a log line; long ones (a token sent in the wrong field) are withheld."""
+    return value if len(str(value)) <= 64 else '[long value]'
+
+
 def jwt_decode_handler_with_version_check(token, context=None):
     """Custom JWT decode handler that validates token version"""
     # First decode the token normally
@@ -59,7 +64,7 @@ def jwt_payload_handler(*args, **kwargs):
         context = args[1]
     else:
         raise ValueError("jwt_payload_handler expects 1 or 2 positional arguments")
-    logger.info(f"jwt_payload_handler called with user: id={user.id}, username={user.username}, auth_token_version={getattr(user, 'auth_token_version', None)}")
+    logger.info(f"jwt_payload_handler called with user: id={user.id}, auth_token_version={getattr(user, 'auth_token_version', None)}")
     
     # Ensure user has auth_token_version
     if not hasattr(user, 'auth_token_version'):
@@ -84,7 +89,7 @@ def jwt_payload_handler(*args, **kwargs):
         # Check if business_id is directly provided in context (for employee access)
         if hasattr(context, 'active_business_id') and context.active_business_id:
             business_id = str(context.active_business_id)
-            logger.info(f"Using business_id from context: {business_id}")
+            logger.info(f"Using business_id from context: {loggable(business_id)}")
         # If it's a business account and no business_id provided, get it from the account
         elif account_type == 'business':
             try:
@@ -113,8 +118,7 @@ def jwt_payload_handler(*args, **kwargs):
         if owned is None:
             account_type, account_index = 'personal', 0
 
-    logger.info(f"User details - id: {user_id}, username: {username}, auth_token_version: {auth_token_version}")
-    logger.info(f"Account context - type: {account_type}, index: {account_index}, business_id: {business_id}")
+    logger.info(f"Account context - type: {loggable(account_type)}, index: {account_index}, business_id: {loggable(business_id)}")
     
     # Get current timestamp
     now = datetime.utcnow()
@@ -132,7 +136,6 @@ def jwt_payload_handler(*args, **kwargs):
         'account_index': account_index,
         'business_id': business_id  # Will be None for personal accounts
     }
-    logger.info(f"Generated JWT payload: {payload}")
     return payload
 
 
