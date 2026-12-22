@@ -134,11 +134,28 @@ def _android(meta) -> bool:
             and version is not None and version >= AGENT_KEY_MIN_ANDROID_VERSION)
 
 
+# Part of Confío IA+ too, said only while mail can leave, to a build with the mailbox. Anyone can have the address,
+# with no invitation (docs/designs/agent-mailbox-send.md): the line offers the writing and says so of the address.
+MAIL_CLAUSE = (' También envía correos por ti desde tu dirección @{domain}, y tú apruebas el primero. La dirección la puedes '
+               'tener sin abrir esta cuenta.')
+
+
+def mail_domain(meta) -> str:
+    """The domain of the addresses Confío IA sends from, or '' where it cannot send for this build yet."""
+    try:
+        from agent_mail import conf
+        return conf.domain() if conf.sending() and conf.capable(meta) else ''
+    except Exception:  # noqa: BLE001 — an unread switch says only what is true today
+        return ''
+
+
 def benefit(key: str, *, crypto: bool = True, meta=None) -> tuple[str, str]:
     """(title, body) of one benefit line, as true for this build today."""
     title, body = BENEFITS[key]
     if key == 'assistant' and hands_off_live():
         body = ASSISTANT_HANDS_OFF.format(crypto=', oro y bitcoin' if crypto else '')
+    if key == 'assistant' and mail_domain(meta):
+        body += MAIL_CLAUSE.format(domain=mail_domain(meta))
     if key == 'investing' and _android(meta) and hands_off_live():
         body = INVESTING_WITH_BOT if crypto else STOCKS_ONLY_WITH_BOT
     return title, body

@@ -197,7 +197,9 @@ def mailbox_note(belt):
     prompt alone would send others to look for a screen they do not have."""
     if not belt.confio_mail_ready():
         return ''
-    return ('\nPara su correo existe su dirección propia de Confío IA, que elige una sola vez en «WhatsApp, correo y '
+    from agent_mail import conf
+    return ('\nPara su correo existe su dirección propia de Confío IA, que cualquiera puede tener sin invitación ni Cuenta inteligente: termina '
+            f'en @{conf.domain()} y ella elige la primera parte, una sola vez, en «WhatsApp, correo y '
             'calendario»: a ella puede reenviar los correos que quiera que le revises, y tú los lees con '
             '`ask_my_confio_mail`. ' + FORWARDING_HELP + '\n')
 
@@ -4965,6 +4967,11 @@ def _app_versions(viewer):
         return None
 
 
+def _mail_domain(viewer) -> str:
+    from smart_account import offer
+    return offer.mail_domain(viewer.request_meta)
+
+
 def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, country):
     from users import paid_offers
 
@@ -4995,6 +5002,7 @@ def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, 
         local_account_topup=_local_account_topup(viewer, country),
         bo_withdraw=_bo_withdraw(viewer, country),
         smart_account_ops=belt.smart_ops(),
+        mail_domain=_mail_domain(viewer),
     )
     from .guide import rejected_order_note
     from .rails import colombia_pause_note

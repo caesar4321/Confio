@@ -25,6 +25,9 @@ next release, with its own audit loop.
   still needs to open it (invitation, identity) and «¿Te dejo el botón para abrirla?» instead of «¿Lo hago?».
   A yes gives the button that opens it and sends nothing. Once it is open she asks again and sees the mail again.
 - A tarea already running when the account closes goes on to its end: she approved it.
+- The offer (`smart_account.offer.MAIL_CLAUSE`, inside Confío IA+) and the assistant name it only while mail can
+  leave, and always say anyone can have the address, with no
+  invitation. There is no paid plan: the account is free by invitation.
 - Later, maybe: the few replies a free booking needs, for everyone. Not built. Decide when bookings really stop there.
 - The 1 GB is a limit, never a selling point. The offer is an assistant with its own email.
 

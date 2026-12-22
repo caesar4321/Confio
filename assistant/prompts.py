@@ -315,6 +315,14 @@ IA_PLUS_IN_SMART_ACCOUNT = (
     'dilo así y abre `cuenta_inteligente`.')
 
 
+# With the above, only while mail can leave (smart_account.offer.mail_domain).
+MAIL_IN_SMART_ACCOUNT = (
+    ' Con Cuenta inteligente también escribes correos por la persona desde su dirección propia de Confío IA '
+    '(termina en @{domain}: ella elige la primera parte) y sigues la conversación con quien responde; ella aprueba el '
+    'primer correo antes de que salga. La dirección la puede tener cualquiera, sin invitación ni Cuenta inteligente, y '
+    'sirve para recibir correos: solo enviar necesita Cuenta inteligente.')
+
+
 # For a Cuenta inteligente subscriber whose IA+ is current (engine
 # Toolbelt.smart_ops): the assistant operates the account, within limits.
 SMART_ACCOUNT_OPS_SECTION = """
@@ -343,7 +351,7 @@ def _smart_account_rails():
 
 
 def _paid_offer_sections(destinations, ia_plus_bundled=False, smart_account_open=False, smart_account_real=False,
-                         smart_account_needs_identity=False):
+                         smart_account_needs_identity=False, mail_domain=''):
     from users import paid_offers
 
     from .destinations import PAID_OFFERS
@@ -369,7 +377,8 @@ def _paid_offer_sections(destinations, ia_plus_bundled=False, smart_account_open
                                           else 'cuenta_inteligente_real' if smart_account_real else key]
             bundled = (smart_account_open or smart_account_real or ia_plus_bundled) and 'ia_plus' not in destinations
             out += section.format(price=price, rails=_smart_account_rails(),
-                                  ia_plus=IA_PLUS_IN_SMART_ACCOUNT if bundled else '',
+                                  ia_plus=((IA_PLUS_IN_SMART_ACCOUNT + (MAIL_IN_SMART_ACCOUNT.format(domain=mail_domain)
+                                                                        if mail_domain else '')) if bundled else ''),
                                   kind=FREE_KIND if free else PAID_KIND,
                                   billing=FREE_BILLING.format(per_person=_invites_per_person()) if free else PAID_BILLING)
             if (smart_account_real and not smart_account_open and smart_account_needs_identity
@@ -603,14 +612,15 @@ def build_system_prompt(*, first_name, account_label, country, screen, local_now
                         ia_plus_bundled=False, identity=None, ve_topup=None, ve_send=None, dex=True,
                         local_account_topup='', bo_withdraw=None, smart_account_open=False,
                         smart_account_real=False, smart_account_ops=False, conversation=False,
-                        smart_account_needs_identity=False, app_versions=None, identity_countries=None):
+                        smart_account_needs_identity=False, app_versions=None, identity_countries=None,
+                        mail_domain=''):
     described = {**DESTINATIONS, **CONVERSATION_DESTINATIONS} if conversation else DESTINATIONS
     lines = '\n'.join(f'- `{key}`: {described[key]}' for key in destinations)
     prompt = (SYSTEM_PROMPT.replace('{identity}', IDENTITY[bool(conversation)])
               .replace('{invest_rules}', INVEST_RULES_GUIDANCE)
               .replace('{faq}', faq_text(dex=dex, conversation=conversation))
               + _paid_offer_sections(destinations, ia_plus_bundled, smart_account_open, smart_account_real,
-                                     smart_account_needs_identity)
+                                     smart_account_needs_identity, mail_domain)
               + (SMART_ACCOUNT_OPS_SECTION if smart_account_ops else '')
               + DESTINATIONS_SECTION.format(destinations=lines))
     if conversation and can_navigate:

@@ -120,6 +120,12 @@ class SmartAccountIdentityNoteTests(SimpleTestCase):
         out = self.sections(smart_account_real=True, smart_account_needs_identity=True)
         self.assertIn('tarjeta de `verification`', out)
 
+    def test_mail_is_part_of_the_account_only_while_it_can_leave(self):
+        said = self.sections(smart_account_real=True, mail_domain='ia.example.lat')
+        self.assertIn('termina en @ia.example.lat', said)
+        self.assertIn('La dirección la puede tener cualquiera, sin invitación', said)
+        self.assertNotIn('correos', self.sections(smart_account_real=True))
+
     def test_not_for_anyone_else(self):
         for kw in ({'smart_account_real': True}, {'smart_account_real': True, 'smart_account_open': True,
                                                   'smart_account_needs_identity': True},

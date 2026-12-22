@@ -224,6 +224,21 @@ class ShoppingBenefitTests(SmartAccountTestCase):
                 mock.patch('smart_account.offer.crypto_investing_enabled', return_value=True):
             self.assertIn('oro y bitcoin', self.ia_plus(self.offer()).body)
 
+    def test_mail_is_named_only_where_it_can_be_sent(self):
+        from django.test import override_settings
+        on = dict(AGENT_MAIL_ENABLED=True, AGENT_MAIL_DOMAIN='ia.example.lat', AGENT_MAIL_BUCKET='b', AGENT_MAIL_KEY='k',
+                  AGENT_MAIL_SEND_ENABLED=True, AGENT_MAIL_CONFIGURATION_SET='c', AGENT_MAIL_EVENTS_QUEUE='q')
+        build = {'HTTP_X_CONFIO_MAILBOX': '1'}
+        with override_settings(**on):
+            for live in (True, False):
+                with mock.patch('smart_account.offer.hands_off_live', return_value=live):
+                    body = self.ia_plus(self.offer(meta=build)).body
+                    self.assertIn('envía correos por ti desde tu dirección @ia.example.lat, y tú apruebas', body)
+                    self.assertIn('La dirección la puedes tener sin abrir esta cuenta.', body)
+            self.assertNotIn('correos', self.ia_plus(self.offer()).body, 'a build without the mailbox')
+        with override_settings(**{**on, 'AGENT_MAIL_CONFIGURATION_SET': ''}):
+            self.assertNotIn('correos', self.ia_plus(self.offer(meta=build)).body, 'nothing can leave yet')
+
     def test_an_unreadable_switch_says_only_what_is_true_today(self):
         with mock.patch('smart_account.hands_off.enabled', side_effect=RuntimeError('db')):
             self.assertFalse(offer.hands_off_live())
