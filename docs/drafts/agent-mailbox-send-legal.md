@@ -1,4 +1,8 @@
-# Legal changes for sending from the Confío IA mailbox (draft, not published)
+# Legal changes for sending from the Confío IA mailbox
+
+**Published 2026-12-24** in `users/legal/documents.py` (Terms 1.14.0, Privacy 1.28.0, Deletion 1.5.0), corrected against
+the code. The published text rules; what follows is the earlier draft. Numeric sending limits are left out on purpose,
+as the storage limit is, so they can change without a new version.
 
 Publish together with the deploy that turns sending on (`AGENT_MAIL_CONFIGURATION_SET` set on prod). Until then
 the live texts (Terms 1.13.0, Privacy 1.27.0, Deletion 1.4.0) stay accurate, because nothing is sent.
