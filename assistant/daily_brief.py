@@ -80,9 +80,13 @@ INSTRUCTIONS = (
     'y no lo cuentes como pendiente. Un movimiento con "estado" completado (una recarga, un retiro o un envío por '
     'Pago Móvil) ya se pagó: su fecha es cuando la hizo, y ese "estado" vale más que cualquier respuesta anterior '
     'sobre esa orden; nunca digas que falta reenviarla ni que alguien le avisará. '
+    '"retiros_a_banco" es cómo está AHORA cada retiro suyo a un banco (monto, banco, estado y, si falló, la '
+    'devolución): vale más que cualquier respuesta sobre ese retiro, también una "del_equipo". Uno con "devolucion" ya no '
+    'está en proceso ni en revisión: es el mismo dinero que en "lo_que_hizo" entró como devolución. Si "ultimo_resumen" o '
+    'el equipo dijo otra cosa de él, corrígelo en una frase. '
     'Una respuesta con "del_equipo" la escribió el equipo de Confío: vale más que las respuestas de Confío IA de '
     'antes de su hora y que "ultimo_resumen" sobre lo mismo; nunca la contradigas ni la pongas en duda con lo que '
-    'esas decían. Solo un movimiento de "lo_que_hizo" posterior a ella vale más. '
+    'esas decían. Solo un movimiento de "lo_que_hizo" posterior a ella vale más, y "retiros_a_banco" sobre ese retiro. '
     'Nunca digas que el equipo de Confío hará algo o le escribirá. '
     'Una respuesta con "ya_en_el_hilo" es un mensaje del equipo que ella todavía no contestó y que ya está en su hilo: '
     'no lo repitas, no lo resumas ni hables de él; si solo hay eso para contar, contar: false. '
@@ -451,6 +455,27 @@ def _done_items(user, now, local):
     return items
 
 
+def _withdrawals(user, now, local):
+    """How each bank withdrawal of the last days stands now. A failed one is no movement and its refund carries no
+    link to it: «Tu día» repeated the team's older "sigue en proceso" after the refund it had already told. Unknown:
+    nothing."""
+    from .engine import Viewer, topup_status_data
+    try:
+        account = _account(user)
+        if account is None:
+            return []
+        viewer = Viewer(user=user, account=account, account_type='personal', business_id=None,
+                        is_business_owner=False, tz=local.tzinfo)
+        rows = topup_status_data(viewer, days=CONTEXT_DAYS).get('movimientos') or []
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the brief without them, by type only
+        logger.warning('Daily brief withdrawals failed: %s', type(exc).__name__)
+        return []
+    return [{key: row[key] for key in ('pedida', 'monto', 'banco', 'estado', 'devolucion') if row.get(key)}
+            for row in rows if row['tipo'] == 'retiro']
+
+
 def _thread_words(user, now, local, sender_type, limit, chars, since=None, stamps=None):
     """Recent words of the personal Confío IA thread, oldest first, codes covered: {'cuando', 'texto'}. `since`
     narrows the window further; `stamps`, a list, gets each kept word's time (oldest first)."""
@@ -742,6 +767,9 @@ def gather(user, now, local):
         done = _done_items(user, now, local)
         if done:
             bundle['lo_que_hizo'] = done
+        withdrawals = _withdrawals(user, now, local)
+        if withdrawals:
+            bundle['retiros_a_banco'] = withdrawals
     money = _investments(user, local)
     if money:
         bundle['inversiones'] = money

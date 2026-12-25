@@ -317,10 +317,11 @@ _NOT_WORDS = re.compile(r'[\x00-\x1f\x7f\u200b\u200c\u200e\u200f\u2028-\u202e\u2
 _NUMBER = re.compile(r'\d(?:[\d .,\-–—/_]*\d)?')
 _AMOUNT = re.compile(r'\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?')
 _MIXED = re.compile(r'(?<![^\W_])(?=[^\W_]*\d)(?=[^\W_]*[^\W\d_])[^\W_]{6,12}(?![^\W_])')
-# Only marks that are not also words ("ves", "sol", "real", "pen" are).
+# Only marks that are not also words ("ves", "sol", "real", "pen" are); written as a currency code, in capitals, they
+# are money: a team note's "120.55 BOB" reached «Tu día» as "•••• BOB".
 _MONEY_BEFORE = re.compile(r'(?:[$€]|\b(?:bs|s/|usd|usdt|mxn|brl|clp)\.?)\s?$', re.I)
-_MONEY_AFTER = re.compile(r'\s?(?:[$€]|(?:bs|bolivianos?|pesos?|soles|reales|bol[ií]vares|d[oó]lares|usd|usdt|mxn|brl|clp)\b)',
-                          re.I)
+_MONEY_AFTER = re.compile(r'\s?(?:[$€]|(?:bs|bolivianos?|pesos?|soles|reales|bol[ií]vares|d[oó]lares|usd|usdt|mxn|brl|clp)\b'
+                          r'|(?-i:BOB|VES|PEN|COP|ARS|PYG|UYU|EUR)\b)', re.I)
 PUSH_QUIET = 'Te escribió algo importante. Te lo cuento en Confío IA.'
 NO_NAME = 'Alguien'
 _FILLERS = 'ᅟᅠㅤﾠ'  # letters by category, blank to the eye

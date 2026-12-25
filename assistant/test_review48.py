@@ -62,6 +62,7 @@ class VesTopUpQuoteTests(SimpleTestCase):
         self.assertEqual(q['tipo_de_cambio_del_proveedor'], '1 dólar = 500,00 bolívares venezolanos')
         self.assertIn('comision_de_confio', q)
         self.assertNotIn('_recibe', q)
+        self.assertIn('0,5% más', q['margen_en_bolivares'])
         self.assertNotIn('antes_de_recargar', q)
         # The provider is never named: the app calls it Pago Móvil.
         self.assertNotIn('vexpay', json.dumps(out).lower())

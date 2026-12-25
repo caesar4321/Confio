@@ -1107,6 +1107,7 @@ def portfolio_data(viewer: Viewer):
     result.update(_legacy_cusd(viewer.account) or {})
     result.update(_confio_holdings(viewer))
     result.update(_smart_account_holdings(viewer))
+    result.update(_recent_sales(viewer))
     # Only full months the account existed: a month before it opened is not
     # a month of $0 spending.
     opened = getattr(viewer.account, 'created_at', None)
@@ -1142,6 +1143,31 @@ def portfolio_data(viewer: Viewer):
         result['nota'] += (' Todavía no tiene un mes completo de gastos: no menciones sus gastos ni cuánto '
                            'dejar disponible; explica sus opciones.')
     return result
+
+
+RECENT_SALES_DAYS = 14
+
+
+def _recent_sales(viewer) -> dict:
+    """What they sold lately: someone asking where an investment was, right after selling it, heard only that it had
+    moved to the personal account, where it no longer was."""
+    try:
+        now = timezone.now().astimezone(viewer.tz)
+        since = (now - timedelta(days=RECENT_SALES_DAYS)).strftime('%Y-%m-%d %H:%M')
+        rows = []
+        for back in ([0, 1] if now.day <= RECENT_SALES_DAYS else [0]):
+            rows += movements_data(viewer, back, 'own_money', '', 50).get('movimientos', [])
+        sold = [{'fecha': r['fecha'], 'que': r['tipo'], 'recibio_usd': r['monto_usd'],
+                 **({'activo': r['activo']} if r.get('activo') else {})}
+                for r in rows if r['fecha'] >= since and r['tipo'].startswith(('venta ', 'cierre '))]
+    except Exception:  # noqa: BLE001 - the balances stand without it
+        logger.warning('Confio Assistant: recent sales unavailable', exc_info=True)
+        return {}
+    if not sold:
+        return {}
+    return {'ventas_recientes': sold[:8],
+            'nota_ventas': ('Si pregunta dónde está su dinero o una inversión que ya no aparece, dile que la vendió, '
+                            'cuándo y cuánto recibió. Si no pregunta por eso, no las menciones.')}
 
 
 def _smart_account_holdings(viewer):
@@ -1470,6 +1496,28 @@ def next_order_step(row, user):
     return 'puede crear una orden nueva y no usar el QR o enlace anterior.'
 
 
+def _withdraw_bank(row) -> dict:
+    """Which bank a withdrawal went to, from the provider's own record: someone with accounts at two banks,
+    asking whether the money had reached one of them, was told the bank's name was not visible."""
+    if row.direction != 'off_ramp':
+        return {}
+    try:
+        meta = row.metadata or {}
+        code = str(((meta.get('payment_details') or {}).get('bankAccount') or {}).get('bankCode') or '').strip()
+        if not code:
+            return {}
+        from ramps.models import KoyweBankInfo
+        # A code two countries share under different names is said by the code itself.
+        names = set(KoyweBankInfo.objects.filter(bank_code=code).exclude(name='').values_list('name', flat=True))
+        name = names.pop() if len(names) == 1 else ''
+        if not name and re.fullmatch(r'[A-Za-z_]+', code):
+            name = re.sub(r'^co_', '', code).replace('_', ' ').title()
+        return {'banco': ' '.join(str(name).split())[:60]} if name else {}
+    except Exception:  # noqa: BLE001 - the withdrawal is told without it
+        logger.warning('Confio Assistant: withdrawal bank unavailable', exc_info=True)
+        return {}
+
+
 def topup_status_data(viewer: Viewer, days=30):
     """This account's own top-ups and withdrawals (never another account's)."""
     if viewer.is_employee:
@@ -1498,6 +1546,7 @@ def topup_status_data(viewer: Viewer, days=30):
         }
         if _koywe_rejected(row):
             item['que_hacer'] = _rejected_order_step(row, viewer.user)
+        item.update(_withdraw_bank(row))
         item.update(_withdraw_refund(row, viewer.tz))
         refused = _refused_send_step(row)
         if refused:
@@ -3756,6 +3805,9 @@ class Toolbelt:
     def smart_account_review(self, months_back=0):
         from smart_account import assistant_ops
         data = assistant_ops.review(self.viewer.user, months_back=months_back, tz=self.viewer.tz)
+        if isinstance(data, dict) and data.get('disponible', True):
+            data['nota_salidas'] = ('Lo que salió hacia su cuenta personal pudo venderse después: no digas que sigue '
+                                    'ahí sin verlo en get_portfolio (saldos y «ventas_recientes»).')
         target = data.get('objetivo_de_inversion')
         if isinstance(target, dict) and target.get('fuera_de_objetivo'):
             data['nota'] = ('Sus inversiones se alejaron de su objetivo: puedes ofrecer repartir las próximas compras '

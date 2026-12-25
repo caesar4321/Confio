@@ -321,7 +321,7 @@ def _vexpay(viewer, ves=None, usd=None):
     dollars, the amount typed on the screen, or of `ves` bolívares, turned into the dollars to type at the quote's
     rate and never asking more bolívares than she has."""
     from ramps import ve_pagomovil, vexpay
-    from ramps.vexpay_topup import _client, quote
+    from ramps.vexpay_topup import PAGO_MOVIL_CUSHION, _client, quote
     from security.identity_status import is_identity_verified
 
     refusal = _ve_gate(viewer)
@@ -362,6 +362,9 @@ def _vexpay(viewer, ves=None, usd=None):
            'comision_del_proveedor': _usd(terms['processor_fee_usd']), 'nota_pantalla': VES_SCREEN_NOTE}
     if terms.get('rate'):
         out['tipo_de_cambio_del_proveedor'] = _rate(terms['rate'], 'VES')
+        margin = _money((PAGO_MOVIL_CUSHION - 1) * 100, 1).removesuffix(',0')
+        out['margen_en_bolivares'] = (f'Los bolívares a pagar ya incluyen un {margin}% más que ese tipo de cambio, por '
+                                      'si la tasa se mueve antes de confirmar: dilo si das el desglose.')
     if Decimal(terms['confio_fee_usd']) > 0:
         out['comision_de_confio'] = _usd(terms['confio_fee_usd'])
     if paid > 0 and received > 0:
