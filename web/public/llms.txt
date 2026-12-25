@@ -4,6 +4,7 @@
 
 ## What Confío is
 - Confío is an AI assistant app for Latin America. A person writes what they need in a chat (send money to family, buy U.S. stocks, shop online, pay a QR, check WhatsApp, email or calendar) and Confío prepares it; the person approves every payment or investment before anything moves.
+- Each person can pick their own free address @ia.confio.lat. The bookings, purchases and sign-ups Confío does for them arrive there, they can forward Gmail or iCloud to it, and Confío reads and answers questions about that mail. Sending mail on the person's behalf is part of Cuenta inteligente (free, by invitation) and needs their approval first.
 - It works with the person's digital dollars, held in a self-custodial wallet in their own name. Confío is not a bank.
 - Operated by CONFÍO GLOBAL, S.A. (Republic of Panama, commercial folio 155793807). Apps: App Store and Google Play ("Confío").
 - Product availability depends on the user's country.

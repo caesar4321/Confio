@@ -410,7 +410,7 @@ def index(request):
 		# HTML comments from the template, so they come from here.
 		'email_off': '<!--email_off-->',
 		'email_off_end': '<!--/email_off-->',
-		'year': timezone.now().year,
+		'year': max(2027, timezone.now().year),  # as web/src/copyrightYear.js
 	}))
 
 

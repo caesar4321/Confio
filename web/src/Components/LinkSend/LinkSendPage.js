@@ -3,6 +3,7 @@ import { useLocation, useParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet';
 import { useLanguage } from '../../contexts/LanguageContext';
 import '../Verification/Verification.css';
+import { copyrightYear } from '../../copyrightYear';
 
 const APP_STORE = 'https://apps.apple.com/app/id6472662314';
 const PLAY_STORE = 'https://play.google.com/store/apps/details?id=com.Confio.Confio';
@@ -133,7 +134,7 @@ const LinkSendPage = () => {
           </>
         )}
         <div className="verification-footer">
-          <p>Confío &copy; {new Date().getFullYear()}</p>
+          <p>Confío &copy; {copyrightYear()}</p>
         </div>
       </div>
     </div>

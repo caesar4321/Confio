@@ -60,7 +60,7 @@ aesthetics (no dark-noir, no neon, no monospace money, no terminal vibes).
 - **Approach:** Hybrid — disciplined grid, hero is product-forward (headline left, real app screenshot right in a device frame).
 - **Grid:** 12-col desktop, single column <760px. Max content width 1160px.
 - **Border radius:** app scale — sm 8, md 12, lg 16, xl 24, pill 999 (buttons are pills, like app quick actions). Phone frame 44/32.
-- **Sections mirror the app's IA:** since 5.4.0 the app's Inicio is the conversation, so each section is one thing you can ask for (Remesas · Acciones · Compras en línea · WhatsApp, correo y agenda · QR · Tu firma), shown with its chat and the request as the app's own outgoing bubble (`#047857`, white text). Never an icon in a colored circle.
+- **Sections mirror the app's IA:** since 5.4.0 the app's Inicio is the conversation, so each section is one thing you can ask for (Remesas · Acciones · Compras en línea · WhatsApp y agenda · Correo @ia.confio.lat · QR · Tu firma), shown with its chat and the request as the app's own outgoing bubble (`#047857`, white text). Never an icon in a colored circle.
 - **Hero rule:** the app's screen is the hero image. No illustrations, no stock photos, no 3D renders. Keep screens current with the shipped app. The chat screens are drawn from the app's own styles and the server's real wording (`~/Downloads/store_listing/v3/render.py`, the same source as the store screenshots), with example names and amounts.
 
 ## Motion
@@ -90,5 +90,6 @@ aesthetics (no dark-noir, no neon, no monospace money, no terminal vibes).
 | 2026-10-04 | Tu mes + Home month card refreshed (founder pick, design-shotgun variant A): white card on the mint hero, emerald in / sky-blue out | Dark-on-mint text and slate bars read heavy next to the bright hero; white card + mint/sky is the fresh young-fintech look and keeps full contrast |
 | 2026-11-25 | Assistant-first landing (founder decision, with the 5.4.0 store listing): «Pedíselo y listo.» leads; sections are things you can ask for; chat screens drawn from the app's styles | The app's Inicio became the conversation; site, store listing and the assistant's own description say the same thing. Oro y Bitcoin and Futuros are not on the landing, as in the unified store listing |
 | 2026-11-25 | Fee section («Tarifas») removed from the landing (founder decision: "People won't care") | The app shows the exact fee before every confirmation; the landing sells what you can ask for. The Business-card violet exception above no longer has a surface |
+| 2026-12-25 | «Tu propia dirección @ia.confio.lat» gets its own row (founder request); the WhatsApp row no longer promises Gmail linking | Gmail linking is closed; the Confío IA mailbox, with forwarding, took its place. The storage size is never a selling point |
 
 Preview artifact: `~/.gstack/projects/caesar4321-Confio/designs/design-system-20260707/radicalmente-normal-preview.html`

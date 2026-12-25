@@ -7,6 +7,7 @@ import remesasShot from '../../images/screens/remesas.jpg';
 import accionesShot from '../../images/screens/acciones.jpg';
 import comprasShot from '../../images/screens/compras.jpg';
 import whatsappShot from '../../images/screens/whatsapp.jpg';
+import correoShot from '../../images/screens/correo.jpg';
 import qrShot from '../../images/screens/qr.jpg';
 import firmaShot from '../../images/screens/firma.jpg';
 
@@ -139,8 +140,8 @@ const FriendlyProducts = () => {
     },
     {
       id: 'mensajes',
-      kicker: t('WHATSAPP, CORREO Y AGENDA', 'WHATSAPP, EMAIL AND CALENDAR', 'WHATSAPP, 메일, 일정'),
-      title: t('Tu WhatsApp, tu correo y tu agenda, al día', 'Your WhatsApp, email and calendar, up to date', 'WhatsApp, 메일, 일정을 한눈에'),
+      kicker: t('WHATSAPP Y AGENDA', 'WHATSAPP AND CALENDAR', 'WHATSAPP, 일정'),
+      title: t('Tu WhatsApp y tu agenda, al día', 'Your WhatsApp and calendar, up to date', 'WhatsApp과 일정을 한눈에'),
       ask: t('«¿Algo importante en mi WhatsApp?»', '“Anything important on my WhatsApp?”', '“내 WhatsApp에 중요한 거 있어?”'),
       body: t(
         'Vinculá tu WhatsApp con un código: Confío revisa tus mensajes, te avisa de lo importante y escribe por vos. Antes de enviar algo, te lo muestra.',
@@ -148,11 +149,45 @@ const FriendlyProducts = () => {
         '코드로 WhatsApp을 연결하면 Confío가 메시지를 확인해 중요한 것을 알려 주고 대신 작성합니다. 보내기 전에는 항상 먼저 보여 줍니다.'
       ),
       points: [
-        t('Lo mismo con tu Gmail y tu calendario: te resume tus correos y te recuerda lo que viene', 'The same with your Gmail and calendar: it sums up your email and reminds you of what’s coming', 'Gmail과 캘린더도 마찬가지: 메일을 요약하고 다가오는 일정을 알려 줍니다'),
+        t('También con el calendario de tu teléfono: te recuerda lo que viene', 'Your phone’s calendar too: it reminds you of what’s coming', '휴대폰 캘린더도 연결하면 다가오는 일정을 알려 줍니다'),
         t('Vos decidís qué conectás y podés desconectarlo cuando quieras', 'You decide what to connect and can disconnect it whenever you want', '무엇을 연결할지는 당신이 정하고, 언제든 연결을 끊을 수 있습니다'),
       ],
       shot: whatsappShot,
       alt: t('App Confío — resumen de WhatsApp y una respuesta lista para enviar', 'Confío app — a WhatsApp summary and a reply ready to send', 'Confío 앱 — WhatsApp 요약과 전송 대기 중인 답장'),
+    },
+    {
+      id: 'correo',
+      kicker: t('TU CORREO DE CONFÍO IA', 'YOUR CONFÍO IA EMAIL', 'CONFÍO IA 메일'),
+      title: t('Tu propia dirección @ia.confio.lat', 'Your own @ia.confio.lat address', '나만의 @ia.confio.lat 주소'),
+      ask: t('«¿Llegó la reserva del hotel?»', '“Did the hotel booking arrive?”', '“호텔 예약 확인 메일 왔어?”'),
+      body: t(
+        'Elegí el nombre que quieras en la app. Ahí llegan las reservas, compras y registros que Confío hace por vos. Te avisa de lo importante y te responde lo que preguntes sobre tus correos.',
+        'Pick the name you want in the app. The bookings, purchases and sign-ups Confío does for you arrive there: it tells you what matters and answers what you ask about your email.',
+        '앱에서 원하는 이름을 고르세요. Confío가 대신 하는 예약, 구매, 가입 메일이 이곳으로 옵니다. 중요한 메일은 알려 주고, 메일에 대해 물어보면 답합니다.'
+      ),
+      points: [
+        t(
+          'Reenviá ahí tu Gmail o tu iCloud y preguntale también por esos correos',
+          'Forward your Gmail or iCloud there and ask about those emails too',
+          'Gmail이나 iCloud 메일을 전달해 두면 그 메일도 물어볼 수 있습니다'
+        ),
+        t(
+          'Confío también escribe por vos: te muestra el primer correo completo, lo envía si lo aprobás y te trae la respuesta',
+          'Confío writes for you too: it shows you the full first email, sends it if you approve and brings you the answer',
+          '대신 메일도 씁니다: 첫 메일 전문을 보여 주고, 승인하면 보낸 뒤 답장을 전해 줍니다'
+        ),
+      ],
+      note: t(
+        'Tu dirección es gratis y no se puede cambiar después de elegirla. Para que Confío envíe correos por vos necesitás una Cuenta inteligente, que es gratis con invitación.',
+        'Your address is free and can’t be changed once you pick it. For Confío to send emails for you, you need a Cuenta inteligente, which is free with an invitation.',
+        '주소는 무료이며, 한번 정하면 바꿀 수 없습니다. Confío가 대신 메일을 보내려면 Cuenta inteligente가 필요하며, 초대를 받으면 무료입니다.'
+      ),
+      shot: correoShot,
+      alt: t(
+        'App Confío — una reserva en el correo de Confío IA y una respuesta lista para aprobar',
+        'Confío app — a booking in the Confío IA mailbox and a reply ready to approve',
+        'Confío 앱 — Confío IA 메일의 예약과 승인 대기 중인 답장'
+      ),
     },
     {
       id: 'pagar',

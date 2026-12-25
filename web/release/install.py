@@ -23,6 +23,8 @@ for name, digest in json.loads((release / "manifest.json").read_text()).items():
         raise RuntimeError(f"Unexpected existing asset: {name}")
     if name.startswith("media/fio-social."):
         data = (web / "src/images/fio-social.png").read_bytes()
+    elif name.startswith("media/correo."):
+        data = (web / "src/images/screens/correo.jpg").read_bytes()
     elif name.endswith(".js"):
         template = (release / (target.name + ".in")).read_text()
         data = re.sub(r'"__(REACT_APP_FIREBASE_[A-Z_]+)__"',

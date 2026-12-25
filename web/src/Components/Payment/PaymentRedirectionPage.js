@@ -5,6 +5,7 @@ import { Helmet } from 'react-helmet';
 import { QRCodeCanvas } from 'qrcode.react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import '../Verification/Verification.css';
+import { copyrightYear } from '../../copyrightYear';
 
 const GET_INVOICE_PUBLIC = gql`
   query GetPublicInvoice($id: String!) {
@@ -144,7 +145,7 @@ const PaymentRedirectionPage = () => {
                 )}
 
                 <div className="verification-footer">
-                    <p>Confío &copy; {new Date().getFullYear()}</p>
+                    <p>Confío &copy; {copyrightYear()}</p>
                 </div>
             </div>
         </div>

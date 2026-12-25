@@ -4,6 +4,7 @@ import { useQuery, gql } from '@apollo/client';
 import { Helmet } from 'react-helmet';
 import { useLanguage } from '../../contexts/LanguageContext';
 import './Verification.css';
+import { copyrightYear } from '../../copyrightYear';
 
 const VERIFY_TRANSACTION = gql`
   query VerifyTransaction($transactionHash: String!) {
@@ -195,7 +196,7 @@ const TransactionVerificationPage = () => {
                 )}
 
                 <div className="verification-footer">
-                    <p>Confío &copy; {new Date().getFullYear()}</p>
+                    <p>Confío &copy; {copyrightYear()}</p>
                 </div>
             </div>
         </div>

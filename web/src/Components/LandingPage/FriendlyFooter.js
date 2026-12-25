@@ -4,6 +4,7 @@ import tiktok from '../../images/TikTok.png';
 import { Link } from 'react-router-dom';
 import { useLanguage } from '../../contexts/LanguageContext';
 import styles from '../../styles/FriendlyFooter.module.css';
+import { copyrightYear } from '../../copyrightYear';
 
 export function OfficialChannels() {
   const { language, t } = useLanguage();
@@ -101,7 +102,7 @@ const FriendlyFooter = () => {
             PH Neo Plaza, tercer piso, oficina 304, Calle Eusebio A. Morales, El Cangrejo, Panamá, República de Panamá
           </p>
           <p className={styles.copyright}>
-            © {new Date().getFullYear()} CONFÍO GLOBAL, S.A. {t('Todos los derechos reservados', 'All rights reserved', '모든 권리 보유')}
+            © {copyrightYear()} CONFÍO GLOBAL, S.A. {t('Todos los derechos reservados', 'All rights reserved', '모든 권리 보유')}
           </p>
         </div>
       </div>
