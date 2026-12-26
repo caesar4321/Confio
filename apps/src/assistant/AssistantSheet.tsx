@@ -4,6 +4,7 @@ import { gql } from '@apollo/client';
 import FioScene from './FioScene';
 import { FioDock } from './FioArrival';
 import FioCompanion from './FioCompanion';
+import {shoppingDraft} from './fioShopping';
 import FioWorkPanel, {type ChatTask} from './FioWorkPanel';
 // The Confio Assistant chat: typed text or voice notes in, answers plus screen
 // actions out. The same thread the team answers in after a handoff.
@@ -674,6 +675,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const [mode, setMode] = useState<'AI' | 'HUMAN'>('AI');
   const [draft, setDraft] = useState('');
   const [chatTask, setChatTask] = useState<ChatTask>();
+  const shopping = chatTask === 'shopping' ? shoppingDraft(draft, fioBr) : null;
   const readingDocument = chatTask === 'split' || chatTask === 'screen';
   const [thinking, setThinking] = useState(false);
   // True while «Volver a Confio Assistant» waits for the server (see backToAi).
@@ -1108,6 +1110,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   }, [isOpen, openSeq]);
 
   const submitDraft = () => {
+    if (shopping && (!shopping.product.trim() || draft.trim().length > 400)) return;
     const body = draft;
     const attached = photo;
     setDraft('');
@@ -1704,6 +1707,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} foreground={appActive} accountKey={String(activeAccount?.id)} resume={resumeChat} br={fioBr} lastId={lastMessageId}
         inline={!draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
         recommendations={canOfferTasks ? starters.map(item => ({id:item.id, label:item.text, run:()=>void send({body:item.prompt || item.text})})) : undefined}
+        showShopping={personalViewer}
         showStocks={!!activeAccount && !activeAccount.isEmployee}
         connect={embedded && fioProfile?.id ? () => require('./connections/store').openConnections(String(fioProfile.id),'home') : undefined}
         lastBody={reversed[0]?.role === 'assistant' ? reversed[0].body : undefined}
@@ -1807,12 +1811,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     const notice = home?.notice ?? null;
     const typed = draft.trim().length > 0;
     // Something to send: words, a photo, or both.
-    const ready = typed || !!photo;
+    const ready = shopping ? !!shopping.product.trim() && draft.trim().length <= 400 : typed || !!photo;
     const empty = !firstLoad && !messages.length && !thinking;
     // Whether people or the assistant answer is known once the thread is.
     const answeredByAi = mode === 'AI' && (data?.assistantThread ? !!data.assistantThread.enabled : aiEnabled);
     // Photos are for the assistant: the team cannot open them (they are not kept).
-    const canAttach = answeredByAi;
+    const canAttach = answeredByAi && !shopping;
     return (
       <View style={styles.home}>
         {smartContext ? (
@@ -1941,7 +1945,36 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 </Pressable>
               </View>
             )}
-            {!!workPanel && !readingDocument && !guideStep && !recordingMs && (!canOfferTasks || resumeChat) &&
+            {shopping && recordingMs === null && (
+              <View style={{marginBottom: 6}}>
+                <View style={{flexDirection: 'row', alignItems: 'center'}}>
+                <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{paddingHorizontal: 12, gap: 6}}>
+                  {shopping.options.map(option => {
+                    const selected = shopping.selected === option;
+                    return (
+                      <Pressable key={option.label} accessibilityRole="button" accessibilityState={{selected}}
+                        onPress={() => setDraft(option.prefix + shopping.product)}
+                        style={[styles.documentAction, {flexShrink: 0, backgroundColor: selected ? EMERALD_DARK : '#CFF5E6'}]}>
+                        <Text style={[styles.documentLabel, selected && {color: 'white'}]}>{option.label}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+                <Pressable style={styles.homeIcon} accessibilityRole="button"
+                  accessibilityLabel={fioBr ? 'Sair das compras' : 'Salir de compras en línea'}
+                  onPress={() => {setDraft(shopping.product); setChatTask(undefined);}}>
+                  <Icon name="x" size={18} color={EMERALD_DARK}/>
+                </Pressable>
+                </View>
+                <Text style={{marginHorizontal: 18, marginTop: 4, fontSize: 13, color: EMERALD_DARK}}>
+                  {draft.trim().length > 400 ? (fioBr ? 'Use até 400 caracteres.' : 'Usa hasta 400 caracteres.')
+                    : (fioBr ? 'Digite o produto ou cole o link. Você aprova o pedido e o pagamento.'
+                      : 'Escribe el producto o pega el enlace. Tú apruebas el pedido y el pago.')}
+                </Text>
+              </View>
+            )}
+            {!!workPanel && !shopping && !readingDocument && !guideStep && !recordingMs && (!canOfferTasks || resumeChat) &&
               <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}>
               <Pressable accessibilityRole="button" onPress={()=>{Keyboard.dismiss();setWorkSeq(n=>n+1);}}
                 style={{alignSelf:'flex-start',flexDirection:'row',alignItems:'center',gap:7,paddingHorizontal:18,minHeight:44}}>
@@ -1996,14 +2029,14 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                       maxLength={2000}
                       editable={!thinking}
                     />
-                    {isVoiceNoteAvailable && !ready ? (
+                    {isVoiceNoteAvailable && !shopping && !ready ? (
                       <Pressable onPress={() => void toggleRecording()} style={[styles.homeMic, thinking && styles.disabled]}
                         disabled={thinking} accessibilityRole="button" accessibilityLabel="Grabar audio">
                         <Icon name="mic" size={20} color="#374151" />
                       </Pressable>
                     ) : null}
                   </View>
-                  {ready || !primary ? (
+                  {shopping || ready || !primary ? (
                     <Pressable onPress={submitDraft} style={[styles.homeSend, (!ready || thinking) && styles.disabled]}
                       disabled={!ready || thinking} accessibilityRole="button" accessibilityLabel="Enviar">
                       <Icon name="send" size={20} color="#FFFFFF" />

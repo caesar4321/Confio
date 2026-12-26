@@ -2,6 +2,7 @@ import React from 'react';
 import {Modal, Pressable, ScrollView, StyleSheet, Text, TextInput} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 import FioWorkPanel from '../FioWorkPanel';
+import {shoppingDraft} from '../fioShopping';
 import {offerImport} from '../fioImport';
 const mockShare = jest.fn().mockResolvedValue({});
 const mockBoard = {
@@ -163,6 +164,7 @@ it.each([false, true])('keeps tasks reachable and lets Fío play without startin
         recommendations={[]}
         onDraft={draft}
         showStocks
+        showShopping
         connect={connect}
       />,
     );
@@ -205,6 +207,28 @@ it.each([false, true])('keeps tasks reachable and lets Fío play without startin
       expect(draft).toHaveBeenLastCalledWith(expect.stringContaining('Fío'), undefined, key);
     }
     expect(draft).toHaveBeenCalledTimes(4);
+    press(br ? '+ Mais tarefas' : '+ Más tareas');
+    expect(tree.root.findAllByType(Text).map(t => t.props.children)).toContain(
+      br ? 'Pedir orçamentos pelo WhatsApp' : 'Pedir cotizaciones por WhatsApp',
+    );
+    press(br ? 'Comparar preços e comprar online' : 'Comparar precios y comprar en línea');
+    act(() => tree.root.findByType(Modal).props.onDismiss());
+    expect(draft).toHaveBeenCalledTimes(5);
+    const [prefix, image, task] = draft.mock.calls[4];
+    expect(task).toBe('shopping');
+    expect(image).toBeUndefined();
+    expect(connect).not.toHaveBeenCalled();
+    expect(prefix).not.toMatch(/Amazon|Mercado|Temu|WhatsApp/);
+    const web = shoppingDraft(prefix, br)!;
+    expect(web.product).toBe('');
+    expect(web.options.slice(1).map(o => o.label)).toEqual([br ? 'Mercado Livre' : 'Mercado Libre', 'Amazon', 'Temu']);
+    for (const store of web.options.slice(1)) {
+      const switched = shoppingDraft(store.prefix + 'Sony WH-1000XM5', br)!;
+      expect(switched.product).toBe('Sony WH-1000XM5');
+      expect(switched.selected.label).toBe(store.label);
+      expect(switched.selected.prefix).toContain(store.label);
+    }
+    expect(shoppingDraft('Hola', br)).toBeNull();
   } finally {
     await act(async () => tree.unmount());
   }

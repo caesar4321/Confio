@@ -1,3 +1,4 @@
+import {shoppingOptions} from './fioShopping';
 import FioSources, {ConnectedTask} from './FioSources';
 import {listenDoor} from './fioDoors';
 import {JobList, ResultDetail, type Job} from './FioDesk';
@@ -152,13 +153,14 @@ type Preview = {
   detail: string;
 };
 type Choice = {id?: string; label: string; run: () => void};
-export type ChatTask = 'split' | 'stocks' | 'trip' | 'screen';
+export type ChatTask = 'split' | 'stocks' | 'trip' | 'screen' | 'shopping';
 type Props = {
   accountKey?: string;
   resume?: boolean;
   recommendations?: Choice[];
   connect?: () => void;
   showStocks?: boolean;
+  showShopping?: boolean;
   example?: 'reply' | 'trip' | 'split';
   dismiss?: () => void;
   onComplete?: () => void;
@@ -266,6 +268,7 @@ export default function FioWorkPanel({
   recommendations,
   connect,
   showStocks,
+  showShopping,
   br,
   lastId,
   lastBody,
@@ -528,6 +531,11 @@ export default function FioWorkPanel({
     {name: l('Dinero y compras', 'Dinheiro e compras'), keys: ['split', 'rate', 'quote', 'month']},
     {name: l('Planes y viajes', 'Planos e viagens'), keys: ['brief', 'trip']},
   ];
+  const taskLabel = (key: string) => key === 'quote'
+    ? showShopping && embedded
+      ? l('Comparar precios y comprar en línea', 'Comparar preços e comprar online')
+      : l('Pedir cotizaciones por WhatsApp', 'Pedir orçamentos pelo WhatsApp')
+    : copy[key].title;
   const featured = suggested && copy[suggested] ? suggested : undefined;
   const count = board.week.reduce((n, v) => n + v.count, 0);
   const weekly = board.week.map(v => v.count + ' × ' + copy[v.kind]?.title).join('\n');
@@ -678,6 +686,7 @@ export default function FioWorkPanel({
   };
   function startChat(task: ChatTask, image?: string) {
     const prompts = {
+      shopping: shoppingOptions(br)[0].prefix,
       split: l('Fío, ayúdame a dividir la cuenta. Pregúntame quién pidió qué y revisemos el total antes de repartirlo.',
         'Fío, me ajude a dividir a conta. Pergunte quem pediu o quê e vamos conferir o total antes de dividir.'),
       stocks: l('Fío, ¿cómo funcionan las acciones de EE.UU. en Confío y qué costos y riesgos tienen?',
@@ -692,6 +701,7 @@ export default function FioWorkPanel({
     else fill();
   }
   const action = (key: string) => {
+    if (embedded && showShopping && key === 'quote') return startChat('shopping');
     if (!example && (key === 'split' || key === 'stocks' || key === 'trip' || key === 'screen'))
       return startChat(key);
     if (embedded && ['group', 'search', 'quote', 'mail'].includes(key)) return go(key);
@@ -1256,7 +1266,7 @@ export default function FioWorkPanel({
                           <View style={s.card}>
                             <TaskRow
                               icon={taskIcons[featured] || 'star'}
-                              label={copy[featured].title}
+                              label={taskLabel(featured)}
                               run={() => action(featured)}
                             />
                           </View>
@@ -1272,10 +1282,17 @@ export default function FioWorkPanel({
                                 <TaskRow
                                   key={k}
                                   icon={taskIcons[k]}
-                                  label={copy[k].title}
+                                  label={taskLabel(k)}
                                   run={() => action(k)}
                                 />
                               ))}
+                            {embedded && showShopping && group.keys.includes('split') && (
+                              <TaskRow
+                                icon="message-circle"
+                                label={l('Pedir cotizaciones por WhatsApp', 'Pedir orçamentos pelo WhatsApp')}
+                                run={() => go('quote')}
+                              />
+                            )}
                             {showStocks && group.keys.includes('split') && (
                               <TaskRow
                                 icon="trending-up"
