@@ -1,5 +1,5 @@
 import React from 'react';
-import {Pressable, Text} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, Text, TextInput} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 import FioWorkPanel from '../FioWorkPanel';
 const mockShare = jest.fn().mockResolvedValue({});
@@ -27,6 +27,7 @@ jest.mock('react-native-share', () => ({open: (opts: any) => mockShare(opts)}));
 jest.mock('react-native-get-random-values', () => ({}));
 jest.mock('react-native-qrcode-svg', () => 'QRCode');
 jest.mock('../FioScene', () => 'FioScene');
+jest.mock('react-native-vector-icons/Feather', () => 'Icon');
 jest.mock('react-native-view-shot', () => {
   const R = require('react');
   return R.forwardRef((p: any, r: any) => {
@@ -137,4 +138,57 @@ it('shows a real completed task and keeps group text out of the default share', 
   expect(message).toContain('/invite/ANA?utm_medium=fio');
   expect(message).toContain('utm_term=abc');
   await act(async () => tree.unmount());
+});
+
+it.each([false, true])('keeps tasks reachable and lets Fío play without starting work, pt=%s', async br => {
+  const draft = jest.fn();
+  const connect = jest.fn();
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => {
+    tree = renderer.create(
+      <FioWorkPanel
+        embedded
+        inline
+        br={br}
+        openSeq={0}
+        recommendations={[]}
+        onDraft={draft}
+        connect={connect}
+      />,
+    );
+  });
+  try {
+    const press = (text: string) => {
+      const button = tree.root
+        .findAllByType(Pressable)
+        .find(b => b.findAllByType(Text).some(t => t.props.children === text));
+      expect(button).toBeDefined();
+      act(() => button!.props.onPress());
+    };
+    press(br ? '+ Mais tarefas' : '+ Más tareas');
+    const scroll = tree.root.findByType(ScrollView);
+    expect(StyleSheet.flatten(scroll.props.style).flex).toBe(1);
+    expect(scroll.props.automaticallyAdjustKeyboardInsets).toBe(true);
+    expect(scroll.props.nestedScrollEnabled).toBe(true);
+    const labels = scroll.findAllByType(Text).map(t => t.props.children);
+    expect(labels).toContain(br ? 'Resultados recentes' : 'Resultados recientes');
+    expect(labels).toContain(br ? 'WhatsApp, e-mail e calendário' : 'WhatsApp, correo y calendario');
+    const tap = () => act(() => tree.root.findByProps({testID: 'fio-task-mascot'}).props.onPress());
+    tap();
+    expect(tree.root.findByProps({scene: 'deal'})).toBeTruthy();
+    tap();
+    expect(tree.root.findByProps({scene: 'listen'})).toBeTruthy();
+    expect(draft).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+    press(br ? 'Dividir a conta' : 'Dividir la cuenta');
+    const amount = tree.root.findByProps({placeholder: '100,00'});
+    act(() => amount.props.onChangeText('125'));
+    tap();
+    expect(tree.root.findAllByType(TextInput)[0].props.value).toBe('125');
+    press(br ? 'Voltar' : 'Volver');
+    press(br ? 'Montar um roteiro' : 'Armar un itinerario');
+    expect(tree.root.findAllByType(TextInput)[1].props.value).toBe('09:00');
+  } finally {
+    await act(async () => tree.unmount());
+  }
 });

@@ -3,7 +3,8 @@ import {
   ActivityIndicator,
   Image,
   Alert,
-  KeyboardAvoidingView,
+  Keyboard,
+  useWindowDimensions,
   Modal,
   Platform,
   Pressable,
@@ -13,6 +14,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Icon from 'react-native-vector-icons/Feather';
+import {colors as c} from '../config/theme';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {gql, useMutation, useQuery} from '@apollo/client';
 import QRCode from 'react-native-qrcode-svg';
@@ -135,6 +138,72 @@ const nonce = () =>
     b.toString(16).padStart(2, '0'),
   ).join('');
 
+const taskIcons: Record<string, string> = {
+  reply: 'message-circle',
+  screen: 'image',
+  audio: 'mic',
+  group: 'users',
+  mail: 'mail',
+  search: 'search',
+  split: 'divide',
+  rate: 'repeat',
+  quote: 'tag',
+  month: 'pie-chart',
+  trip: 'map-pin',
+  brief: 'sun',
+};
+
+function TaskRow({icon, label, run}: Choice & {icon: string}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={run}
+      style={({pressed}) => [s.taskRow, pressed && s.pressed]}>
+      <View style={s.icon}>
+        <Icon name={icon} size={19} color={c.primaryDeep} />
+      </View>
+      <Text style={s.taskName}>{label}</Text>
+      <Icon name="chevron-right" size={18} color={c.textSecondary} />
+    </Pressable>
+  );
+}
+
+function Field(props: React.ComponentProps<typeof TextInput>) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <TextInput
+      {...props}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      placeholderTextColor={c.textSecondary}
+      selectionColor={c.primaryDark}
+      style={[s.input, props.multiline && s.multiline, focused && s.focused]}
+    />
+  );
+}
+
+// A tap replays a real scene without sending a request or simulating a payment.
+function TaskFio({scene, br, compact = false}: {scene: Scene; br: boolean; compact?: boolean}) {
+  const {width, fontScale} = useWindowDimensions();
+  const [tap, setTap] = useState(0);
+  const reactions: Scene[] = ['deal', 'listen', 'search', 'welcome'];
+  const pose = tap ? reactions[(tap - 1) % reactions.length] : scene;
+  const size = compact ? 76 : width < 370 || fontScale > 1.25 ? 100 : 132;
+  return (
+    <Pressable
+      testID="fio-task-mascot"
+      accessibilityRole="button"
+      accessibilityLabel={br ? 'Brincar com o Fío' : 'Jugar con Fío'}
+      onPress={() => setTap(n => n + 1)}
+      style={({pressed}) => [s.mascot, pressed && {opacity: 0.75}]}>
+      <FioScene key={tap} scene={pose} size={size} slideIn={false} />
+      <View style={[s.badge, !!tap && {backgroundColor: c.mint}]}>
+        <Icon name="heart" size={15} color={c.primaryDeep} />
+      </View>
+    </Pressable>
+  );
+}
+
 function Button({label, run, light = false}: {label: string; run: () => void; light?: boolean}) {
   return (
     <Pressable
@@ -223,6 +292,7 @@ export default function FioWorkPanel({
           accessibilityRole="button"
           style={[s.quick, s.more]}
           onPress={() => {
+            Keyboard.dismiss();
             setPage('home');
             if (!board) void refetch?.().catch(() => {});
           }}>
@@ -291,23 +361,15 @@ export default function FioWorkPanel({
   const newest = recent.find(x => x.messageId && x.messageId === lastId);
   const suggested =
     board.suggested === 'deal' ? 'quote' : board.suggested === 'week' ? 'split' : board.suggested;
-  const tasks = Array.from(
-    new Set([
-      suggested,
-      'split',
-      'reply',
-      'screen',
-      'audio',
-      'trip',
-      'group',
-      'quote',
-      'mail',
-      'rate',
-      'month',
-      'brief',
-      'search',
-    ]),
-  ).filter((k): k is string => !!k && !!copy[k]);
+  const groups = [
+    {
+      name: l('Mensajes y correo', 'Mensagens e e-mail'),
+      keys: ['reply', 'audio', 'screen', 'group', 'search', 'mail'],
+    },
+    {name: l('Dinero y compras', 'Dinheiro e compras'), keys: ['split', 'rate', 'quote', 'month']},
+    {name: l('Planes y viajes', 'Planos e viagens'), keys: ['brief', 'trip']},
+  ];
+  const featured = suggested && copy[suggested] ? suggested : undefined;
   const count = board.week.reduce((n, v) => n + v.count, 0);
   const weekly = board.week.map(v => v.count + ' × ' + copy[v.kind]?.title).join('\n');
   const trip = page === 'trip';
@@ -508,6 +570,16 @@ export default function FioWorkPanel({
   const headline = l('Lo que hizo Fío', 'O que o Fío fez');
   const previewText = l('Vista previa', 'Prévia');
   const empty = l('¿Qué hacemos juntos?', 'O que vamos fazer juntos?');
+  const hints: Record<string, string> = {
+    split: l('Mándame una foto del recibo o escribe el total.', 'Mande uma foto da conta ou digite o total.'),
+    trip: l('Dime adónde vas y te armo el horario.', 'Me diga aonde você vai e eu monto os horários.'),
+    reply: l('Pega el mensaje. Tú decides qué responder.', 'Cole a mensagem. Você decide o que responder.'),
+    screen: l(
+      'Muéstrame la captura y te explico lo importante.',
+      'Me mostre o print e eu explico o que importa.',
+    ),
+    audio: l('Te cuento lo esencial del audio.', 'Eu te conto o essencial do áudio.'),
+  };
   const shareLabel = l('Preparar para compartir', 'Preparar para compartilhar');
   const date = (v: Work) => new Date(v.createdAt).toLocaleDateString(br ? 'pt-BR' : 'es-MX');
   return (
@@ -582,16 +654,32 @@ export default function FioWorkPanel({
               <Text style={s.kicker}>{page === 'home' ? l('Cerrar', 'Fechar') : l('Volver', 'Voltar')}</Text>
             </Pressable>
           </View>
-          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.flex}>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.pad}>
+          <ScrollView
+            key={page + (answer || calculation ? '-result' : '')}
+            testID="fio-task-scroll"
+            style={s.viewport}
+            contentContainerStyle={s.pad}
+            nestedScrollEnabled
+            automaticallyAdjustKeyboardInsets
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            keyboardShouldPersistTaps="handled">
+            <View style={s.content}>
+              {!!hints[page] && !answer && !calculation && (
+                <View style={s.formIntro}>
+                  <TaskFio compact br={br} scene={page === 'audio' ? 'listen' : trip ? 'welcome' : 'brief'} />
+                  <View style={s.flex}>
+                    <Text style={s.kicker}>Fío</Text>
+                    <Text style={s.text}>{hints[page]}</Text>
+                  </View>
+                </View>
+              )}
               {page === 'paste' && <Button label={l('Pegar y revisar', 'Colar e revisar')} run={paste} />}
               {['reply', 'screen', 'audio', 'split'].includes(page) && !answer && !calculation && (
                 <>
                   {page === 'reply' && (
-                    <TextInput
+                    <Field
                       multiline
                       maxLength={4000}
-                      style={s.input}
                       value={input}
                       onChangeText={setInput}
                       placeholder={l('Pega el mensaje aquí', 'Cole a mensagem aqui')}
@@ -644,23 +732,12 @@ export default function FioWorkPanel({
                       />
                     </>
                   )}
-                  {receipt && (
-                    <Button
-                      light
-                      run={() => setReviewed(true)}
-                      label={
-                        reviewed
-                          ? l('Total confirmado ✓', 'Total confirmado ✓')
-                          : l('Revisé el total de abajo · Confirmar', 'Conferi o total abaixo · Confirmar')
-                      }
-                    />
-                  )}
                 </>
               )}
               {answer && (
                 <>
                   <Text style={s.kicker}>{l('Revisa antes de usar', 'Confira antes de usar')}</Text>
-                  <Text style={s.text} selectable>
+                  <Text style={s.result} selectable>
                     {answer.result}
                   </Text>
                   <Button
@@ -673,16 +750,21 @@ export default function FioWorkPanel({
               )}
               {page === 'home' && (
                 <>
-                  <View style={s.hero}>
-                    <FioScene
+                  <View style={s.taskHero}>
+                    <TaskFio
+                      br={br}
                       scene={board.pending.length ? 'negotiate' : count ? 'brief' : 'welcome'}
-                      size={132}
                     />
                     <View style={s.flex}>
-                      <Text style={s.kicker}>{l('ÚLTIMOS 7 DÍAS', 'ÚLTIMOS 7 DIAS')}</Text>
-                      <Text style={s.big}>{count || '🐾'}</Text>
-                      <Text style={s.text}>
-                        {count ? l('resultados de Fío', 'resultados do Fío') : empty}
+                      <Text style={s.heroTitle}>{empty}</Text>
+                      <Text style={s.heroCaption}>
+                        {count
+                          ? count +
+                            ' ' +
+                            (count === 1
+                              ? l('tarea en 7 días', 'tarefa em 7 dias')
+                              : l('tareas en 7 días', 'tarefas em 7 dias'))
+                          : l('Toca a Fío para jugar', 'Toque no Fío para brincar')}
                       </Text>
                     </View>
                   </View>
@@ -694,33 +776,58 @@ export default function FioWorkPanel({
                   {count >= 3 && (
                     <Button label={copy.week.title + '  ↗'} run={() => share('week', weekly)} />
                   )}
-                  <Text style={s.title}>{empty}</Text>
-                  <View style={s.wrap}>
-                    {tasks.map(k => (
-                      <Button key={k} light={k !== tasks[0]} label={copy[k].title} run={() => action(k)} />
-                    ))}
-                  </View>
-                  {embedded && (
-                    <Button
-                      light
-                      label={l('Enviar dinero', 'Enviar dinheiro')}
-                      run={() => {
-                        go('');
-                        onDraft(l('Quiero enviar dinero', 'Quero enviar dinheiro'));
-                      }}
-                    />
+                  {featured && (
+                    <View style={s.group}>
+                      <Text style={s.sectionTitle}>{l('Fío te recomienda', 'O Fío recomenda')}</Text>
+                      <View style={s.card}>
+                        <TaskRow
+                          icon={taskIcons[featured] || 'star'}
+                          label={copy[featured].title}
+                          run={() => action(featured)}
+                        />
+                      </View>
+                    </View>
                   )}
+                  {groups.map(group => (
+                    <View key={group.name} style={s.group}>
+                      <Text style={s.sectionTitle}>{group.name}</Text>
+                      <View style={s.card}>
+                        {group.keys
+                          .filter(k => k !== featured)
+                          .map(k => (
+                            <TaskRow
+                              key={k}
+                              icon={taskIcons[k]}
+                              label={copy[k].title}
+                              run={() => action(k)}
+                            />
+                          ))}
+                        {embedded && group.keys.includes('split') && (
+                          <TaskRow
+                            icon="send"
+                            label={l('Enviar dinero', 'Enviar dinheiro')}
+                            run={() => {
+                              go('');
+                              onDraft(l('Quiero enviar dinero', 'Quero enviar dinheiro'));
+                            }}
+                          />
+                        )}
+                      </View>
+                    </View>
+                  ))}
                   {connect && (
-                    <Button
-                      light
-                      label={l('WhatsApp, correo y calendario', 'WhatsApp, e-mail e calendário')}
-                      run={() => {
-                        if (busy) return;
-                        connectAfterDismiss.current = Platform.OS === 'ios';
-                        go('');
-                        if (Platform.OS !== 'ios') connect();
-                      }}
-                    />
+                    <View style={s.card}>
+                      <TaskRow
+                        icon="link"
+                        label={l('WhatsApp, correo y calendario', 'WhatsApp, e-mail e calendário')}
+                        run={() => {
+                          if (busy) return;
+                          connectAfterDismiss.current = Platform.OS === 'ios';
+                          go('');
+                          if (Platform.OS !== 'ios') connect();
+                        }}
+                      />
+                    </View>
                   )}
                   {!!recent.length && (
                     <Text style={s.title}>{l('Resultados recientes', 'Resultados recentes')}</Text>
@@ -746,7 +853,7 @@ export default function FioWorkPanel({
               {(trip || page === 'split') &&
                 (!calculation ? (
                   <>
-                    <Text style={s.text}>
+                    <Text style={s.fieldLabel}>
                       {trip
                         ? l(
                             'Paradas en orden, una por línea (2–12).',
@@ -755,36 +862,48 @@ export default function FioWorkPanel({
                         : l('Total de la cuenta · misma moneda', 'Total da conta · mesma moeda')}
                     </Text>
                     {trip ? (
-                      <TextInput
+                      <Field
                         multiline
-                        style={s.input}
                         value={names}
                         onChangeText={setNames}
                         maxLength={320}
-                        placeholder={'Centro\nMuseo\nCafé'}
+                        placeholder={l('Centro\nMuseo\nCafé', 'Centro\nMuseu\nCafé')}
                       />
                     ) : (
-                      <TextInput
-                        style={s.input}
+                      <Field
                         value={total}
                         onChangeText={v => {
                           setTotal(v);
                           setReviewed(false);
                         }}
+                        accessibilityLabel={l('Total de la cuenta', 'Total da conta')}
                         placeholder="100,00"
                         keyboardType="decimal-pad"
                       />
                     )}
-                    <Text style={s.text}>
+                    {receipt && (
+                      <Button
+                        light
+                        run={() => setReviewed(true)}
+                        label={
+                          reviewed
+                            ? l('Total confirmado ✓', 'Total confirmado ✓')
+                            : l('Confirmar el total', 'Confirmar o total')
+                        }
+                      />
+                    )}
+                    <Text style={s.fieldLabel}>
                       {trip ? l('Salida (HH:MM)', 'Saída (HH:MM)') : l('Personas (2–30)', 'Pessoas (2–30)')}
                     </Text>
-                    <TextInput
-                      style={s.input}
+                    <Field
+                      accessibilityLabel={
+                        trip ? l('Hora de salida', 'Hora de saída') : l('Personas', 'Pessoas')
+                      }
                       keyboardType={trip ? 'default' : 'number-pad'}
                       value={trip ? total : people}
                       onChangeText={trip ? setTotal : setPeople}
                     />
-                    <Text style={s.text}>
+                    <Text style={s.fieldLabel}>
                       {trip
                         ? l('Minutos entre paradas', 'Minutos entre paradas')
                         : l(
@@ -792,22 +911,28 @@ export default function FioWorkPanel({
                             'Do total, quanto a primeira pessoa NÃO divide?',
                           )}
                     </Text>
-                    <TextInput
-                      style={s.input}
-                      keyboardType="decimal-pad"
+                    <Field
+                      accessibilityLabel={
+                        trip
+                          ? l('Minutos entre paradas', 'Minutos entre paradas')
+                          : l('Importe individual', 'Valor individual')
+                      }
+                      keyboardType={trip ? 'number-pad' : 'decimal-pad'}
                       value={extra}
                       onChangeText={setExtra}
                       placeholder="0"
                     />
                     {!trip && (
-                      <TextInput
-                        style={s.input}
-                        value={names}
-                        onChangeText={setNames}
-                        multiline
-                        maxLength={320}
-                        placeholder={l('Nombres opcionales, uno por línea', 'Nomes opcionais, um por linha')}
-                      />
+                      <>
+                        <Text style={s.fieldLabel}>{l('Nombres (opcional)', 'Nomes (opcional)')}</Text>
+                        <Field
+                          value={names}
+                          onChangeText={setNames}
+                          multiline
+                          maxLength={320}
+                          placeholder={l('Un nombre por línea', 'Um nome por linha')}
+                        />
+                      </>
                     )}
                     <Button
                       run={calc}
@@ -816,9 +941,9 @@ export default function FioWorkPanel({
                   </>
                 ) : (
                   <>
-                    <FioScene scene={trip ? 'welcome' : 'brief'} size={142} />
+                    <TaskFio br={br} scene={trip ? 'welcome' : 'brief'} />
                     <Text style={s.title}>{copy[page].lead}</Text>
-                    <Text selectable style={s.text}>
+                    <Text selectable style={s.result}>
                       {calculation.lines}
                     </Text>
                     <Text style={s.small}>
@@ -867,10 +992,9 @@ export default function FioWorkPanel({
                           'Revise o resumo privado e remova nomes ou dados sensíveis. Só será compartilhado se você incluir.',
                         )}
                       </Text>
-                      <TextInput
+                      <Field
                         multiline
                         maxLength={440}
-                        style={s.input}
                         value={preview.detail}
                         onChangeText={detail => setPreview({...preview, detail})}
                       />
@@ -887,8 +1011,7 @@ export default function FioWorkPanel({
                       }
                     />
                   )}
-                  <TextInput
-                    style={s.input}
+                  <Field
                     multiline
                     maxLength={440}
                     value={details}
@@ -902,17 +1025,81 @@ export default function FioWorkPanel({
                 </>
               )}
               {busy && <ActivityIndicator color="#086655" />}
-            </ScrollView>
-          </KeyboardAvoidingView>
+            </View>
+          </ScrollView>
         </SafeAreaView>
       </Modal>
     </>
   );
 }
 const s = StyleSheet.create({
-  screen: {flex: 1, backgroundColor: '#FAFCF9'},
+  screen: {flex: 1, backgroundColor: c.surface},
   flex: {flex: 1},
-  pad: {padding: 20, gap: 15, paddingBottom: 60},
+  viewport: {flex: 1, minHeight: 0},
+  pad: {flexGrow: 1, padding: 16, paddingBottom: 48},
+  content: {width: '100%', maxWidth: 560, alignSelf: 'center', flexShrink: 0, gap: 16},
+  group: {gap: 8},
+  card: {
+    backgroundColor: c.white,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: c.border,
+    overflow: 'hidden',
+  },
+  taskRow: {flexDirection: 'row', alignItems: 'center', padding: 12, gap: 12, minHeight: 60},
+  icon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: c.mint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  taskName: {flex: 1, color: c.textFlat, fontWeight: '600', fontSize: 16, lineHeight: 22},
+  sectionTitle: {color: c.gray700, fontWeight: '700', fontSize: 15, marginLeft: 4},
+  pressed: {backgroundColor: c.neutralDark},
+  taskHero: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    gap: 14,
+    borderRadius: 26,
+    backgroundColor: c.heroField,
+  },
+  heroTitle: {color: c.onHeroField, fontSize: 23, fontWeight: '800', letterSpacing: -0.5},
+  heroCaption: {color: c.dark, fontSize: 14, fontWeight: '500', marginTop: 8},
+  mascot: {alignSelf: 'center'},
+  badge: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: c.white,
+  },
+  formIntro: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    gap: 14,
+    borderRadius: 22,
+    backgroundColor: c.mint,
+  },
+  fieldLabel: {color: c.gray700, fontSize: 15, fontWeight: '600', marginBottom: -8},
+  result: {
+    fontSize: 17,
+    lineHeight: 26,
+    padding: 18,
+    backgroundColor: c.white,
+    color: c.textFlat,
+    borderRadius: 20,
+  },
+  multiline: {minHeight: 116, textAlignVertical: 'top'},
+  focused: {borderColor: c.primaryDeep},
+
   quick: {
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -920,15 +1107,16 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: c.border,
     backgroundColor: '#FFFFFF',
   },
-  choice: {color: '#123B39', fontSize: 15},
-  more: {borderColor: '#D1FAE5', backgroundColor: '#ECFDF5'},
+  choice: {color: c.textFlat, fontSize: 15},
+  more: {borderColor: c.mint, backgroundColor: '#ECFDF5'},
   entry: {marginVertical: 6, gap: 6, alignSelf: 'stretch'},
   row: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
     paddingVertical: 12,
     borderBottomWidth: 1,
     borderColor: '#DCEAE5',
@@ -937,10 +1125,15 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 20,
+    gap: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    backgroundColor: c.white,
+    borderBottomColor: c.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   hero: {
-    backgroundColor: '#DFF8EE',
+    backgroundColor: c.mint,
     borderRadius: 24,
     padding: 12,
     flexDirection: 'row',
@@ -954,29 +1147,29 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 14,
   },
-  big: {fontSize: 38, fontWeight: '800', color: '#103A36'},
-  title: {fontSize: 19, fontWeight: '700', color: '#123B39', flexShrink: 1},
-  kicker: {fontSize: 14, fontWeight: '700', color: '#106654'},
-  text: {fontSize: 16, lineHeight: 23, color: '#153F3C'},
-  small: {fontSize: 13, lineHeight: 19, color: '#45655F'},
+  title: {fontSize: 19, fontWeight: '700', color: c.textFlat, flexShrink: 1},
+  kicker: {fontSize: 14, fontWeight: '700', color: c.primaryDeep},
+  text: {fontSize: 16, lineHeight: 23, color: c.gray700},
+  small: {fontSize: 13, lineHeight: 19, color: c.gray600},
   wrap: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
   btn: {
     borderRadius: 18,
     paddingHorizontal: 16,
     paddingVertical: 13,
     alignItems: 'center',
-    backgroundColor: '#05614F',
+    backgroundColor: c.primaryDeep,
   },
-  light: {backgroundColor: '#DEF4EA'},
-  ink: {color: '#10534B'},
+  light: {backgroundColor: c.mint},
+  ink: {color: c.primaryDeep},
   btnText: {fontSize: 15, color: '#FFF', fontWeight: '600'},
   input: {
     borderWidth: 1,
-    borderColor: '#9EBEB4',
+    borderColor: c.border,
     backgroundColor: '#fff',
     borderRadius: 14,
     padding: 14,
+    minHeight: 52,
     fontSize: 16,
-    color: '#103A36',
+    color: c.textFlat,
   },
 });
