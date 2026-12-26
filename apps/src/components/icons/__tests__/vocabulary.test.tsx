@@ -9,6 +9,7 @@ jest.mock('react-native-vector-icons/Feather', () => 'Icon');
 jest.mock('../../../config/theme', () => ({
   colors: {
     primaryDark: '#10B981',
+    primaryDeep: '#064E3B',
     primaryLight: '#D1FAE5',
     primarySoft: '#ECFDF5',
     offRampIcon: '#F59E0B',
@@ -58,6 +59,37 @@ const everyVisual = () => [
     [true, false].map(incoming => localTransferVisual(stage, incoming))),
   ...TRANSACTION_KINDS.flatMap(kind => [true, false].map(incoming => transactionVisual(kind, incoming))),
 ];
+
+describe('Fío notifications', () => {
+  it.each([
+    ['whatsapp_link', 'messages', 'message-circle'],
+    ['whatsapp_link', undefined, 'link'],
+    ['assistant_daily', undefined, 'sunrise'],
+    ['agent_mail', undefined, 'mail'],
+    ['assistant_mail', undefined, 'mail'],
+    ['agent_task', undefined, 'clipboard'],
+    ['assistant_connections', undefined, 'link-2'],
+    ['assistant_topic', undefined, 'radio'],
+    ['pay_later', undefined, 'clock'],
+  ] as const)('distinguishes %s (%s) from a generic system notice', (source, kind, glyph) => {
+    const shown = notificationVisual('SYSTEM', { source, kind });
+    expect(shown.glyph).toBe(glyph);
+    expect(shown.glyph in FeatherGlyphs).toBe(true);
+    expect(shown.badge).toBe('fio');
+    expect(shown.color).toBeTruthy();
+    expect(shown.bg).not.toBe(TONES.neutral.bg);
+  });
+
+  it('preserves security, smart account, payment and unrelated system visuals', () => {
+    for (const type of ['SECURITY_ALERT', 'PAYMENT_RECEIVED', 'SEND_SENT']) {
+      expect(notificationVisual(type, { source: 'agent_mail' })).toEqual(notificationVisual(type));
+    }
+    expect(notificationVisual('SYSTEM', { source: 'agent_task', smartEvent: 'rule_failed' }).badge).toBe('failed');
+    for (const source of [undefined, '__proto__', {}, 'other']) {
+      expect(notificationVisual('SYSTEM', { source })).toEqual(notificationVisual('SYSTEM'));
+    }
+  });
+});
 
 describe('the icon vocabulary', () => {
   it('only names glyphs that exist — a typo would render an empty chip', () => {
@@ -149,6 +181,16 @@ describe('IconChip', () => {
     return root!.toJSON() as any;
   };
   const styleOf = (node: any) => Object.assign({}, ...[].concat(node?.props?.style || []));
+
+  it('renders the Fío badge on both read and unread message rows', () => {
+    const visual = notificationVisual('SYSTEM', { source: 'whatsapp_link', kind: 'messages' });
+    for (const ringColor of ['#FFFFFF', '#ECFDF5']) {
+      const tree = render(<IconChip visual={visual} ringColor={ringColor} />);
+      expect(tree.children.map(styleOf)).toContainEqual(expect.objectContaining({
+        borderColor: ringColor, backgroundColor: '#064E3B',
+      }));
+    }
+  });
 
   it('rings the badge in the row color it sits on', () => {
     const tree = render(<IconChip visual={localTransferVisual('completed')} ringColor="#ECFDF5" />);

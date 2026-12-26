@@ -37,6 +37,7 @@ export const TONES: Record<string, Tone> = {
   reward: { color: '#D97706', bg: colors.warningLight },
   promo: { color: '#EC4899', bg: '#FCE7F3' },
   care: { color: '#E11D48', bg: '#FFE4E6' },
+  assistant: { color: colors.primaryDeep, bg: colors.primaryLight },
   neutral: { color: colors.text.secondary, bg: colors.neutralDark },
 };
 
@@ -224,14 +225,38 @@ const NOTIFICATIONS: Record<string, IconVisual> = {
   P2P_DISPUTE_RESOLVED: visual('users', 'info', 'done'),
 };
 
+// The same SYSTEM envelope carries every language and both mail generations.
+// Identify the source by the stored payload, never by the translated title.
+const assistantVisual = (type: unknown, kind: unknown): IconVisual | undefined => {
+  switch (type) {
+    case 'whatsapp_link':
+      return visual(kind === 'messages' ? 'message-circle' : 'link', 'assistant', 'fio');
+    case 'assistant_daily': return visual('sunrise', 'reward', 'fio');
+    case 'agent_mail':
+    case 'assistant_mail': return visual('mail', 'info', 'fio');
+    case 'agent_task': return visual('clipboard', 'social', 'fio');
+    case 'assistant_connections': return visual('link-2', 'info', 'fio');
+    case 'assistant_topic': return visual('radio', 'invest', 'fio');
+    case 'pay_later': return visual('clock', 'pending', 'fio');
+    default: return undefined;
+  }
+};
+
 export const notificationVisual = (
   type: string,
-  data?: { stage?: string | null; incoming?: boolean; status?: unknown; role?: unknown; smartEvent?: unknown },
+  data?: {
+    stage?: string | null; incoming?: boolean; status?: unknown; role?: unknown;
+    smartEvent?: unknown; source?: unknown; kind?: unknown;
+  },
 ): IconVisual => {
   if (type === 'LOCAL_TRANSFER_UPDATED') return localTransferVisual(data?.stage, data?.incoming);
+  if (type === 'MARKETPLACE_ORDER_UPDATED') return comprarOrderVisual(data?.status, data?.role);
   const smart = smartAccountVisual(data?.smartEvent);
   if (smart) return smart;
-  if (type === 'MARKETPLACE_ORDER_UPDATED') return comprarOrderVisual(data?.status, data?.role);
+  if (type === 'SYSTEM') {
+    const assistant = assistantVisual(data?.source, data?.kind);
+    if (assistant) return assistant;
+  }
   return NOTIFICATIONS[type] || visual('bell', 'neutral');
 };
 

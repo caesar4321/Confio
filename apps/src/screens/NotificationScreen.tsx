@@ -1093,26 +1093,17 @@ export const NotificationScreen = () => {
 
   const renderNotification = ({ item }: { item: Notification }) => {
     try {
-      if (item.notificationType === 'PAYROLL_RECEIVED') {
-      }
-
-      const localData = item.notificationType === 'LOCAL_TRANSFER_UPDATED'
-        ? parseNotificationData(item.data)
-        : null;
-      // Comprar notices carry the order's new state and the reader's side.
-      const orderData = item.notificationType === 'MARKETPLACE_ORDER_UPDATED'
-        ? parseNotificationData(item.data)
-        : null;
-      // Cuenta inteligente notices say their event in the data (each its own icon, not the SYSTEM default).
-      const smartEvent = localData || orderData ? undefined : parseNotificationData(item.data)?.smart_account_event;
-      const visual = notificationVisual(item.notificationType, smartEvent ? { smartEvent } : localData ? {
-        stage: localData.stage,
-        // Notices stored before the payload carried a direction still have the
-        // title the server built from that same direction.
-        incoming: localData.direction
-          ? localData.direction === 'to_wallet'
-          : item.title === 'Ingreso por cuenta local',
-      } : orderData ? { status: orderData.status, role: orderData.role } : undefined);
+      const payload = parseNotificationData(item.data);
+      const visual = notificationVisual(item.notificationType, {
+        source: payload.type,
+        kind: payload.kind,
+        smartEvent: payload.smart_account_event,
+        stage: payload.stage,
+        // Older local transfer notices predate the direction field.
+        incoming: payload.direction ? payload.direction === 'to_wallet' : item.title === 'Ingreso por cuenta local',
+        status: payload.status,
+        role: payload.role,
+      });
 
       // Process title and message to replace with contact names
       const processedTitle = replaceWithContactNames(item.title, item.data);

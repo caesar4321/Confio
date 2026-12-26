@@ -36,9 +36,14 @@ export const CUSTOM_GLYPHS: Record<string, GlyphPaths> = {
 
 // State marks for the corner badge. Drawn heavier than the main glyph because
 // they render at 10px inside a 17px circle.
-export type BadgeName = 'pending' | 'done' | 'returned' | 'failed' | 'review' | 'incoming';
+export type BadgeName = 'pending' | 'done' | 'returned' | 'failed' | 'review' | 'incoming' | 'fio';
 
 export const BADGE_GLYPHS: Record<BadgeName, GlyphPaths> = {
+  // Fío's paw. Short round-capped strokes keep the toes distinct at badge size.
+  fio: [
+    'M3.4 9.5l.5 1.5M8.5 4.2l.2 2M15.5 4.2l-.2 2M20.6 9.5l-.5 1.5',
+    'M6 18Q12 5 18 18Q18 21 12 19Q6 21 6 18ZM9 17H15M11 15h2',
+  ],
   pending: ['M12 7v5l3 2'],
   done: ['M5 12.5 10 17.5 19 7.5'],
   returned: ['M4 8h9a6 6 0 0 1 0 12H7', 'M8 4 4 8l4 4'],
