@@ -20,12 +20,13 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         from assistant.models import AssistantNeed, ProbeAnswer
         from assistant.needs import tag_recent
+        from assistant.fio_work import real_people
 
         days = opts['days']
         if opts['tag_now']:
             self.stdout.write(f'tagged {tag_recent(hours=days * 24)} new messages')
         since = timezone.now() - timedelta(days=days)
-        needs = AssistantNeed.objects.filter(message_at__gte=since)
+        needs = AssistantNeed.objects.filter(message_at__gte=since, user__in=real_people())
         total = needs.count()
         self.stdout.write(f'\nNeeds in the last {days} days: {total} messages, '
                           f'{needs.values("user").distinct().count()} people\n')
@@ -38,10 +39,10 @@ class Command(BaseCommand):
             self.stdout.write(f'  {category:<20} {n:>4} msgs  {people:>4} people  ({unfunded} never funded)  {top}')
         unmet = needs.filter(met_by_confio=False)
         if unmet.exists():
-            self.stdout.write('\nUnmet needs (examples):')
+            self.stdout.write('\nUnsupported categories (catalog availability only, not task outcomes):')
             for row in unmet.order_by('-message_at')[:10]:
                 self.stdout.write(f'  [{row.category}/{row.phone_country or "?"}] {row.paraphrase}')
-        answers = ProbeAnswer.objects.filter(created_at__gte=since)
+        answers = ProbeAnswer.objects.filter(created_at__gte=since, user__in=real_people())
         if answers.exists():
             self.stdout.write('\nProbe "¿Para qué te gustaría usar Confío?":')
             for answer, n in Counter(answers.values_list('answer', flat=True)).most_common():

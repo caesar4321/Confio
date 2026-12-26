@@ -599,6 +599,8 @@ const FIO_ACTIVITY = gql`
 `;
 
 export type AssistantHomeProps = {
+  onMoney?: () => void;
+  onMovements?: () => void;
   /** Inicio is focused and nothing covers the conversation. */
   active: boolean;
   /** First name for the greeting of an empty thread. */
@@ -1488,7 +1490,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const starters: AssistantSuggestion[] = serverStarters?.length
     ? serverStarters
     : (embedded ? HOME_STARTERS : STARTERS).map((text) => ({ id: text, text, prompt: text, kind: 'prompt' }));
-  const probe: AssistantProbe | null = suggestionData?.assistantSuggestions?.probe ?? null;
+  const probe: AssistantProbe | null = personalViewer ? null : suggestionData?.assistantSuggestions?.probe ?? null;
   const [answerProbeMutation] = useMutation(ANSWER_ASSISTANT_PROBE);
   const answeringProbe = useRef(false);
   const answerProbe = async (current: AssistantProbe, key: string) => {
@@ -1713,12 +1715,19 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const lastAnswer=reversed[0];
   const resumeChat=!!(lastAnswer?.role==='assistant' && !lastAnswer.dailyBrief && !lastAnswer.actions?.length
     && reversed.slice(1,4).some(m=>m.role==='user') && Date.now()-Date.parse(lastAnswer.createdAt)<24*3600000);
-  const canOfferTasks = !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type)) && embedded && showStarters && !probe && !draft.trim() && !photo && recordingMs === null;
+  const choiceTarget = lastAnswer?.role === 'assistant'
+    ? lastAnswer.actions?.find(a => a.type === 'fio_choices')?.target : undefined;
+  const choiceMode = choiceTarget === 'credit' || choiceTarget === 'discovery' ? choiceTarget : undefined;
+  const contextual = lastAnswer?.role === 'assistant' && !lastAnswer.actions?.length &&
+    reversed[1]?.role === 'user' && !lastAnswer.dailyBrief && resumeChat ? reversed[1].body : '';
+  const canOfferTasks = !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type)) && embedded && (showStarters || (!!choiceMode && !guideStep && !homeGuide.pending && mode === 'AI')) && !probe && !draft.trim() && !photo && recordingMs === null;
   const workPanel = fioAvailable && (embedded || (!guideStep && !homeGuide.pending)) && !awaitingWhatsApp && !thinking
     && !error && !recordingMs
     ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} foreground={appActive} accountKey={String(activeAccount?.id)} resume={resumeChat} br={fioBr} lastId={lastMessageId}
         inline={!draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
         recommendations={canOfferTasks ? starters.map(item => ({id:item.id, label:item.text, run:()=>void send({body:item.prompt || item.text})})) : undefined}
+        choiceMode={choiceMode} onMoney={home?.onMoney} onMovements={home?.onMovements}
+        contextRequest={!draft.trim() && !photo && recordingMs === null && !guideStep ? contextual : ''}
         showShopping={personalViewer}
         showStocks={!!activeAccount && !activeAccount.isEmployee}
         connect={embedded && fioProfile?.id ? () => require('./connections/store').openConnections(String(fioProfile.id),'home') : undefined}
@@ -1807,7 +1816,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                     </View>
                   </View>
                 ) : aiEnabled && mode === 'AI' && !awaitingWhatsApp ? (
-                  <ConnectionsPrompt where={embedded ? 'home' : 'box'} starters={false} messages={sentThisOpen ? messages : undefined} />
+                  !(workPanel && /\b(whatsapp|wsp|whats|correos?|e-?mails?|buzón|caixa de entrada)\b/i.test(contextual)) && <ConnectionsPrompt where={embedded ? 'home' : 'box'} starters={false} messages={sentThisOpen ? messages : undefined} />
                 ) : null}</>
               }
               ListFooterComponent={

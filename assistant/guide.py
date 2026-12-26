@@ -531,7 +531,14 @@ def current_key(viewer, request_meta):
     rows = {r.step: r for r in AssistantGuideStep.objects.filter(user=viewer.user)}
     answer = ProbeAnswer.objects.filter(user=viewer.user, probe_id=PROBE_ID).values_list('answer', flat=True).first()
     conversation = conversation_home(request_meta)
-    if conversation and _meet_due(viewer, rows.get('meet'), now):
+    choices = (request_meta or {}).get('HTTP_X_FIO_ONBOARDING') == '2'
+    if choices:
+        if not answer:
+            return None
+        from .models import FioEntry
+        if not FioEntry.objects.filter(user=viewer.user, kind='welcome_v2').exists():
+            return None
+    if conversation and not choices and _meet_due(viewer, rows.get('meet'), now):
         return 'meet'
     # On chat home let the user choose a money goal before offering an investment tour.
     if state.funded and conversation and not answer and (request_meta or {}).get('HTTP_X_FIO_DESK') == '1':

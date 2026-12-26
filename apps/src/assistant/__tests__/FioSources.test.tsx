@@ -1,7 +1,7 @@
 import React from 'react';
 import {Pressable, Text, TextInput} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
-import FioSources, {ConnectedTask} from '../FioSources';
+import FioSources, {ConnectedTask, ConnectionHint} from '../FioSources';
 const mockRun = jest.fn();
 const mockQueries = jest.fn();
 jest.mock('@apollo/client', () => ({
@@ -92,4 +92,21 @@ it('hides stale previews when WhatsApp requires consent again', () => {
   const labels = tree.root.findAllByType(Text).map(t => t.props.children);
   expect(labels).not.toContain('Hotel');
   expect(labels).toContain('Renueva el permiso de WhatsApp.');
+});
+
+it('offers permission review only for a relevant disconnected service and keeps paste optional', async () => {
+  const connect = jest.fn();
+  const paste = jest.fn();
+  const show = (request: string) => <ConnectionHint request={request} br={false} connect={connect} paste={paste}/>;
+  act(() => { tree = renderer.create(show('Busca en mi WhatsApp')); });
+  expect(tree.root.findAllByType(Pressable)).toHaveLength(0);
+  mockQueries.mockReturnValue({data: {whatsAppLink: {state: 'gone'}}});
+  act(() => tree.update(show('No quiero conectar WhatsApp')));
+  expect(tree.root.findAllByType(Pressable)).toHaveLength(0);
+  act(() => tree.update(show('Lee mis mensajes de WhatsApp')));
+  await press('Pegar para responder');
+  expect(paste).toHaveBeenCalledTimes(1);
+  expect(connect).not.toHaveBeenCalled();
+  await press('Revisar permisos');
+  expect(connect).toHaveBeenCalledTimes(1);
 });

@@ -628,6 +628,7 @@ def _actions(state, desk=False):
 
 def build(viewer, screen: str = '', request_meta=None) -> Suggestions:
     state = _state(viewer, request_meta)
+    show_probe = (request_meta or {}).get('HTTP_X_FIO_ONBOARDING') != '2' and wants_probe(state)
     asked = _recently_asked(viewer)
     # A Portuguese chip tapped is that chip asked: it makes room as the Spanish one does.
     asked |= {es for es in map(_spanish_of, asked) if es}
@@ -651,7 +652,7 @@ def build(viewer, screen: str = '', request_meta=None) -> Suggestions:
         starters = [_s('emp.charge', '¿Cómo cobro a un cliente?'), _s('emp.charge_qr', '¿Cómo genero un QR para cobrar?'),
                     _s('app.what', '¿Qué es Confío y para qué sirve?')]
     elif not state.funded and state.country in RAIL_COUNTRIES:
-        if wants_probe(state):
+        if show_probe:
             situation.append(_s('probe.first_use', PROBE_QUESTION, '', kind='probe'))
         situation.append(_s('first.how', '¿Cómo pongo mis primeros dólares?',
                             '¿Cómo pongo mis primeros dólares en Confío?'))
@@ -723,7 +724,7 @@ def build(viewer, screen: str = '', request_meta=None) -> Suggestions:
         starters = _without_same(list({s.id: s for s in lead + feature + doing + rest}.values()))[:MAX_STARTERS]
     lang = _chip_language(viewer, state)
     return Suggestions(hints=_translated(hints, lang), starters=_translated(starters, lang),
-                       probe=probe_payload() if wants_probe(state) else None)
+                       probe=probe_payload() if show_probe else None)
 
 
 def record_probe_answer(user, probe_id, answer, *, funded):

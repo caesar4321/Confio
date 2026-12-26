@@ -269,6 +269,33 @@ const MAIL_STATE = gql`
     }
   }
 `;
+// Check only connection state, never fetch private content for a contextual hint.
+export function ConnectionHint({request, br, connect, paste}: {
+  request: string; br: boolean; connect: () => void; paste: () => void;
+}) {
+  const wa = /\b(whatsapp|wsp|whats)\b/i.test(request);
+  const mail = !wa && /\b(correos?|e-?mails?|buzón|caixa de entrada)\b/i.test(request);
+  const intent = /\b(lee|leer|busca|revisa|resume|responde|responder|env[ií]a|conecta[r]?|vincula[r]?|leia|ler|procure|resuma|envie|mensajes|mensagens|recib[ií]|recebi)\b/i.test(request)
+    && !/\b(no|não)\s+(quiero|conect|leas|busques|quero|leia)/i.test(request);
+  const {data, loading, error} = useQuery(mail ? MAIL_STATE : WA_STATE, {
+    skip: !intent || (!wa && !mail), fetchPolicy: 'no-cache',
+  });
+  if (!intent || loading || error || (!wa && !mail)) return null;
+  if (wa ? !data?.whatsAppLink || (data.whatsAppLink.state === 'linked' && !data.whatsAppLink.consentOutdated)
+    : !data?.agentMailbox?.available || data.agentMailbox.address) return null;
+  return <View style={s.row}>
+    <Text style={s.label}>{mail ? 'Confío Mail' : 'WhatsApp'}</Text>
+    <Text style={s.note}>{br ? 'Para essa tarefa, conecte sua conta ou cole só a mensagem.'
+      : 'Para esta tarea, conecta tu cuenta o pega solo el mensaje.'}</Text>
+    <Pressable accessibilityRole="button" style={s.cta} onPress={connect}>
+      <Text style={{color:'#FFF',fontWeight:'700'}}>{br ? 'Revisar permissões' : 'Revisar permisos'}</Text>
+    </Pressable>
+    <Pressable accessibilityRole="button" style={s.tab} onPress={paste}>
+      <Text style={s.label}>{br ? 'Colar para responder' : 'Pegar para responder'}</Text>
+    </Pressable>
+  </View>;
+}
+
 export function ConnectedTask({
   br,
   task,

@@ -346,3 +346,44 @@ it('keeps a recent result without duplicating the task launcher on resume', () =
   expect(labels).not.toContain('Pagar');
   act(() => tree.unmount());
 });
+
+it.each([false, true])('offers independent first tasks and existing wallet shortcuts, br=%s', async br => {
+  const money = jest.fn(), movements = jest.fn(), draft = jest.fn();
+  Object.assign(mockBoard, {entryPath: 'returning', welcome: true});
+  let tree!: renderer.ReactTestRenderer;
+  try {
+    await act(async () => {
+      tree = renderer.create(<FioWorkPanel embedded inline br={br} openSeq={0} recommendations={[]}
+        showShopping onMoney={money} onMovements={movements} onDraft={draft} />);
+    });
+    function press(text: string) {
+      const button = tree.root.findAllByType(Pressable)
+        .find(b => b.findAllByType(Text).some(t => t.props.children === text));
+      if (!button) throw Error(text);
+      act(() => button.props.onPress());
+    }
+    press(br ? 'Meu dinheiro' : 'Mi dinero');
+    press(br ? 'Movimentações' : 'Mis movimientos');
+    expect(money).toHaveBeenCalledTimes(1);
+    expect(movements).toHaveBeenCalledTimes(1);
+    press(br ? 'Preparar uma resposta' : 'Preparar una respuesta');
+    expect(tree.root.findByType(TextInput).props.placeholder).toBe(br ? 'Cole a mensagem aqui' : 'Pega el mensaje aquí');
+    expect(draft).not.toHaveBeenCalled();
+  } finally {
+    Object.assign(mockBoard, {entryPath: undefined, welcome: undefined});
+    act(() => tree?.unmount());
+  }
+});
+it.each(['discovery','credit'] as const)('presents three usable choices for %s', choiceMode => {
+  let tree!: renderer.ReactTestRenderer;
+  const draft = jest.fn();
+  act(() => {
+    tree = renderer.create(<FioWorkPanel embedded inline br={false} openSeq={0} recommendations={[]}
+      showShopping choiceMode={choiceMode} onDraft={draft} />);
+  });
+  const choices = tree.root.findByProps({testID:'fio-home-menu'}).findAllByType(Pressable);
+  expect(choices).toHaveLength(4);
+  act(() => choices[1].props.onPress());
+  expect(draft).toHaveBeenCalledWith(expect.any(String), undefined, choiceMode === 'credit' ? 'money' : 'shopping');
+  act(() => tree.unmount());
+});

@@ -4966,6 +4966,9 @@ def run_turn(viewer: Viewer, history, *, first_name, account_label, country, ana
 
     `context` (assistant/context.py) changes only what the model is shown.
     Every guard below reads `history`."""
+    from .fio_choices import guidance
+    if not waiting_for_team and history and getattr(history[-1], 'sender_type', None) == 'USER':
+        guide_note = (guide_note or '') + guidance(history[-1].body or '')
     result = TurnResult(reply='')
     belt = Toolbelt(viewer, result, analyses_left=analyses_left, can_navigate=can_navigate,
                     reserve_analysis=reserve_analysis, reserve_news=reserve_news, reserve_web=reserve_web)
@@ -5327,6 +5330,23 @@ def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, 
     return _finish(result)
 
 
+def verified_result(name, data):
+    # A normal HTTP response or an accepted background job is not a delivered result.
+    if data.get('_denied') or data.get('error') or data.get('ok') is False or data.get('disponible') is False:
+        return ''
+    if name == 'get_exchange_rate' and data.get('disponible') and data.get('un_dolar_son'):
+        return 'rate'
+    if name == 'get_month_summary' and data.get('disponible') and data.get('actual'):
+        return 'month'
+    if name == 'get_transactions' and data.get('disponible') and data.get('movimientos'):
+        return 'movements'
+    if name == 'get_recurring_payments' and data.get('disponible') and 'total' in data:
+        return 'recurring'
+    if name == 'start_store_task' and data.get('estado') == 'ofertas' and data.get('ofertas'):
+        return 'comparison'
+    return ''
+
+
 def _run_tool(belt, result, name, args):
     """Run one model tool call and return its output as the JSON text the model reads."""
     started = time.monotonic()
@@ -5346,7 +5366,9 @@ def _run_tool(belt, result, name, args):
         # Nor what she asked her mail, nor a mail to be sent: that is kept sealed, and goes with her mailbox.
         'args': {} if name in ('search_whatsapp_messages', 'summarize_whatsapp_groups', 'ask_my_mail',
                                'ask_my_confio_mail', 'start_mail_errand', 'answer_mail_errand') else args,
-        'ok': 'error' not in tool_output,
+        'ok': 'error' not in tool_output and not denied and tool_output.get('ok') is not False
+              and tool_output.get('disponible') is not False,
+        'fio_result': verified_result(name, tool_output),
         'ms': int((time.monotonic() - started) * 1000),
     })
     context_rules.after_tool(belt, result)

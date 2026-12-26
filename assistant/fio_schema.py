@@ -187,6 +187,12 @@ class Board(graphene.ObjectType):
         return live_jobs(*personal(info))
 
     entry_path = graphene.String()
+    welcome = graphene.Boolean()
+
+    def resolve_welcome(self, info):
+        from .models import FioEntry
+        user, _ = personal(info)
+        return not FioEntry.objects.filter(user=user, kind='welcome_v2').exists()
 
     recent = graphene.List(Item, required=True)
     week = graphene.List(Total, required=True)
@@ -405,14 +411,21 @@ class Tap(graphene.Mutation):
 
 
 class Start(graphene.Mutation):
+    class Arguments:
+        welcome = graphene.Boolean(default_value=False)
+
     ok = graphene.Boolean()
 
     @classmethod
     @login_required
-    def mutate(cls, root, info):
+    def mutate(cls, root, info, welcome=False):
         from .fio_intake import shown
+        from .models import FioEntry
         user, _ = personal(info)
         shown(user)
+        if welcome:
+            from datetime import date
+            FioEntry.objects.get_or_create(user=user, slot=user.pk, day=date(1970, 1, 1), kind='welcome_v2')
         return cls(ok=True)
 
 

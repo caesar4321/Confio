@@ -23,6 +23,7 @@ def due(viewer) -> bool:
     """A person, in their own personal account, on a build whose Inicio is
     the chat, who has not said it yet."""
     if (getattr(viewer, 'user', None) is None or viewer.account_type != 'personal' or viewer.is_employee
+            or (viewer.request_meta or {}).get('HTTP_X_FIO_ONBOARDING') == '2'
             or not conversation_home(viewer.request_meta)):
         return False
     try:

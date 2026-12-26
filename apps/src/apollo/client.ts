@@ -451,6 +451,7 @@ const authLink = setContext(async (operation, previousContext) => {
     ...sanitizeHeaders(headers),
     'Content-Type': 'application/json',
     ...mobileClientHeaders(),
+    'X-Fio-Onboarding': '2',
     // Capability, not authorization. Legacy builds omit it and remain
     // operational with their old gross-output withdrawal semantics.
     'X-Confio-Fee-Capable': '1',

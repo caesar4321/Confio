@@ -80,6 +80,11 @@ def tag_needs():
         sweep()
     except Exception as exc:  # noqa: BLE001 - the tagger still runs
         logging.getLogger(__name__).warning('assistant memory sweep failed (%s)', type(exc).__name__)
+    try:
+        from .fio_metrics import activation
+        logging.getLogger(__name__).info('Fio activation %s', activation())
+    except Exception as exc:
+        logging.getLogger(__name__).warning('Fio report unavailable: %s', type(exc).__name__)
     return tag_recent()
 
 

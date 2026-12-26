@@ -23,7 +23,7 @@ import { HEADER_HEIGHT } from '../navigation/Header';
 import { HomeScreen } from '../screens/HomeScreen';
 import { formatUsd } from '../utils/monthSummary';
 import { useAppDrawer } from './AppDrawer';
-import { useHomeMoney } from './homeMoneyStore';
+import { requestHomeTile, useHomeMoney } from './homeMoneyStore';
 import { usePrimaryAction } from './usePrimaryAction';
 import { logHomeNav } from '../services/homeNavAnalytics';
 
@@ -51,7 +51,9 @@ function HomeHeader() {
   // Never under a total that is not there yet.
   const flows = accountLine || !money.ready ? null : month;
   const whole = (value: string) => formatUsd(value, { whole: true }).replace('US$', '');
-  const moneyLabel = !money.ready
+  const moneyLabel = br
+    ? !money.ready ? 'Meu dinheiro. Abrir menu' : money.masked ? 'Meu dinheiro, saldo oculto. Abrir menu' : 'Meu dinheiro: '+money.total+'. Abrir menu'
+    : !money.ready
     ? 'Mi dinero. Abrir menú'
     : money.masked
       ? 'Mi dinero, saldo oculto. Abrir menú'
@@ -65,7 +67,7 @@ function HomeHeader() {
           style={styles.menu}
           hitSlop={4}
           accessibilityRole="button"
-          accessibilityLabel={drawer.hasNews ? 'Menú, hay novedades' : 'Menú'}
+          accessibilityLabel={br ? (drawer.hasNews ? 'Menu, há novidades' : 'Menu') : drawer.hasNews ? 'Menú, hay novedades' : 'Menú'}
         >
           <Icon name="menu" size={24} color={INK} />
           {drawer.hasNews ? <View style={styles.menuDot} /> : null}
@@ -97,7 +99,7 @@ function HomeHeader() {
               style={styles.flows}
               hitSlop={{ bottom: 10, left: 4, right: 16 }}
               accessibilityRole="button"
-              accessibilityLabel={`Tu mes: entraron ${whole(flows.incomeUsd)} dólares y salieron ${whole(flows.spendingUsd)}. Abrir tu mes`}
+              accessibilityLabel={br ? 'Seu mês: entraram '+whole(flows.incomeUsd)+' dólares e saíram '+whole(flows.spendingUsd)+'. Abrir seu mês' : `Tu mes: entraron ${whole(flows.incomeUsd)} dólares y salieron ${whole(flows.spendingUsd)}. Abrir tu mes`}
             >
               {/* With the currency, like every other amount here: a bare
                   number beside a dollar total reads as something else. */}
@@ -183,6 +185,8 @@ export function ConversationHomeScreen() {
             name: userProfile?.firstName?.trim() || undefined,
             primary: composerPrimary,
             notice: money.notice,
+            onMoney: () => drawer.open(),
+            onMovements: () => { if (!requestHomeTile('dollar')) drawer.open(); },
           }}
         />
       </KeyboardAvoidingView>

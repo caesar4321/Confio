@@ -69,6 +69,17 @@ def report(now):
 class Command(BaseCommand):
     help = 'Fío first tasks. Before = onboarding, after = first exposure. No historical work backfill.'
 
+    def add_arguments(self, parser):
+        parser.add_argument('--start-tracking', action='store_true')
+        parser.add_argument('--activation-only', action='store_true')
+
     def handle(self, *args, **kwargs):
+        import json
+        from assistant.fio_metrics import activation, begin
+        if kwargs.get('start_tracking'):
+            begin()
+        self.stdout.write(json.dumps(activation(), sort_keys=True))
+        if kwargs.get('activation_only'):
+            return
         for name, values in report(timezone.now()):
             self.stdout.write(f'{name}: {values}')

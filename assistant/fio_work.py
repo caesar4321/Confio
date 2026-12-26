@@ -49,7 +49,8 @@ def capture(sender, instance, created, raw=False, **kwargs):
             if instance.error or not instance.reply_message_id:
                 return
             kinds = [TOOLS[t['name']] for t in instance.tools or []
-                     if isinstance(t, dict) and t.get('ok') is True and t.get('name') in TOOLS]
+                     if isinstance(t, dict) and t.get('ok') is True and t.get('name') in TOOLS
+                     and (TOOLS[t['name']] in ('search', 'group') or t.get('fio_result') == TOOLS[t['name']])]
             if not kinds:
                 return
             kind, message = kinds[0], instance.reply_message

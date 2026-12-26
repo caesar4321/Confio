@@ -96,6 +96,7 @@ export function useHomeGuide(enabled: boolean, contextKey: string): HomeGuide {
   enabledRef.current = enabled;
 
   const { data, loading, refetch } = useQuery(GET_ASSISTANT_GUIDE, {
+    context: {headers: {'X-Fio-Onboarding': '2', 'X-Fio-Desk': '1'}},
     variables: { screen: HOME_ROUTE, contextKey },
     skip: !enabled,
     fetchPolicy: 'network-only',

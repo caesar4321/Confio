@@ -686,7 +686,11 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
     # The photo sent just now is seen even if the cache lost it.
     seen_photos = {**photos.for_history(history), **({user_message.id: photo_url} if photo_url else {})}
     try:
-        result = run_turn(
+        from .fio_choices import choice
+        from .engine import TurnResult
+        quick = choice(clean) if (not waiting and not business and not photo_url and not guide_step
+                                  and not mail_unsent and not viewer.is_employee) else None
+        result = TurnResult(reply=quick[1], actions=[{'type': 'fio_choices', 'target': quick[0]}]) if quick else run_turn(
             viewer, history,
             first_name=user.first_name,
             account_label=_account_label(viewer, business),
@@ -825,7 +829,7 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
     from_memory = bool(turn_context is not None and turn_context.used_data)
     # A WhatsApp reply card (whatsapp_link/chat.py, posted by its tool) is a card too: no offer beside it.
     whatsapp_card = bool(getattr(result, 'whatsapp_card', False))
-    if waiting or from_memory or result.rule_proposal or result.payment_intent or whatsapp_card:
+    if quick or waiting or from_memory or result.rule_proposal or result.payment_intent or whatsapp_card:
         # No offers while a person is handling their case, and none beside a
         # Cuenta inteligente proposal (its chip is the reply's one chip). The
         # proposal chip targets 'smart_account_rule', so it stays.
@@ -833,7 +837,7 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
     try:
         from . import paid_chips
         from .engine import allowed_destinations
-        if (not waiting and not from_memory and not result.rule_proposal and not result.payment_intent
+        if (not quick and not waiting and not from_memory and not result.rule_proposal and not result.payment_intent
                 and not result.pending_action and not result.declined and not whatsapp_card):
             earlier = ' · '.join(m.body or '' for m in [m for m in history if m.sender_type == 'USER'][-3:-1])
             paid_chip = paid_chips.choose(viewer, clean, result, set(allowed_destinations(viewer)), earlier)

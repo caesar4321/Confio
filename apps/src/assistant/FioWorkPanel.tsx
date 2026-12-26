@@ -1,7 +1,7 @@
 import {moneyMenu} from './fioMoney';
 import PriceWatches from './PriceWatches';
 import {shoppingOptions} from './fioShopping';
-import FioSources, {ConnectedTask} from './FioSources';
+import FioSources, {ConnectedTask, ConnectionHint} from './FioSources';
 import {listenDoor} from './fioDoors';
 import {JobList, ResultDetail, type Job} from './FioDesk';
 import React, {useEffect, useRef, useState} from 'react';
@@ -34,8 +34,8 @@ import {buildInviteLink} from '../utils/inviteLinks';
 
 import {listenImport, unpack, type Incoming} from './fioImport';
 const START = gql`
-  mutation FioStart {
-    fioStart {
+  mutation FioStart($welcome: Boolean!) {
+    fioStart(welcome: $welcome) {
       ok
     }
   }
@@ -57,6 +57,7 @@ const BOARD = gql`
     fioBoard {
       username
       entryPath
+      welcome
       pending
       jobs {
         key
@@ -141,6 +142,7 @@ const poses: Record<string, Scene> = {
 type Board = {
   jobs?: Job[];
   entryPath?: string;
+  welcome?: boolean;
   recent: Work[];
   pending: string[];
   suggested?: string;
@@ -158,6 +160,10 @@ type Choice = {id?: string; label: string; run: () => void};
 export type ChatTask = 'split' | 'stocks' | 'trip' | 'screen' | 'shopping' | 'money';
 type Props = {
   accountKey?: string;
+  onMoney?: () => void;
+  onMovements?: () => void;
+  choiceMode?: 'discovery' | 'credit';
+  contextRequest?: string;
   resume?: boolean;
   recommendations?: Choice[];
   connect?: () => void;
@@ -266,6 +272,10 @@ export default function FioWorkPanel({
   embedded,
   foreground = true,
   accountKey,
+  onMoney,
+  onMovements,
+  choiceMode,
+  contextRequest,
   resume,
   recommendations,
   connect,
@@ -338,6 +348,10 @@ export default function FioWorkPanel({
   const [issue] = useMutation(PREVIEW, {fetchPolicy: 'no-cache'});
   const [tap] = useMutation(TAP, {fetchPolicy: 'no-cache'});
   const board = data?.fioBoard;
+  const [welcomed, setWelcomed] = useState(false);
+  const welcome = !!board?.welcome && !welcomed && !!recommendations && !resume && !choiceMode &&
+    !board.jobs?.some(j => !j.later && j.state !== 'stopped') &&
+    !recommendations.some(item => item.id?.startsWith('attention.'));
   const newest = board?.recent.find(x => x.messageId && x.messageId === lastId);
   const afterDismiss = useRef<(() => void) | undefined>(undefined);
   const jobs = board?.jobs || [];
@@ -485,12 +499,13 @@ export default function FioWorkPanel({
   }, [openSeq, refetch]);
   const logged = useRef(false);
   useEffect(() => {
-    if (!embedded || !board?.entryPath || !inline || logged.current) return;
+    if (!foreground || page || !embedded || !board?.entryPath || !inline || logged.current || !recommendations ||
+        (board.welcome && !welcome)) return;
     logged.current = true;
-    void start().catch(() => {
+    void start({variables: {welcome}}).catch(() => {
       logged.current = false;
     });
-  }, [embedded, board?.entryPath, inline, start]);
+  }, [foreground, page, embedded, board?.entryPath, board?.welcome, recommendations, welcome, inline, start]);
   useEffect(() => {
     if (embedded && board && !page && !busy) return listenImport(importTask);
   }, [embedded, !!board, page, busy]);
@@ -879,20 +894,60 @@ export default function FioWorkPanel({
       ],
     );
   };
+  function pasteReply() {
+    go('reply');
+    setSource('paste');
+  }
+  const quickChoice = (key: string): Choice => {
+    if (key === 'paste') return {label: l('Preparar una respuesta', 'Preparar uma resposta'), run: pasteReply};
+    if (key === 'quote') return {label: shoppingOptions(br)[0].label, run: () => action(key)};
+    return {label: money.tasks[key]?.label || copy[key]?.title || key, run: () => action(key)};
+  };
+  const preferred = board.recent.find(v => ['month','rate','reply','split','screen','group','search','mail','quote'].includes(v.kind));
+  const choices = choiceMode === 'credit'
+    ? ['month','recurring','organize'].map(quickChoice)
+    : choiceMode === 'discovery' || welcome
+      ? ['paste','quote',welcome && board.entryPath !== 'returning' ? 'split' : 'month'].map(quickChoice)
+      : board.entryPath && !preferred
+        ? ['reply','split'].map(quickChoice)
+        : preferred && personalMoney
+          ? [quickChoice(preferred.kind), quickChoice(preferred.kind === 'month' ? 'recurring' : 'month')]
+          : [];
   const shareLabel = l('Preparar para compartir', 'Preparar para compartilhar');
   const date = (v: Work) => new Date(v.createdAt).toLocaleDateString(br ? 'pt-BR' : 'es-MX');
   return (
     <>
+      {!!contextRequest && !!connect && !page && !activeJob && (
+        <ConnectionHint request={contextRequest} br={br} connect={connect} paste={pasteReply} />
+      )}
       {inline && (!embedded || recommendations || (newest && copy[newest.kind])) && (
         <View style={s.entry}>
-          {menu(
-            board.entryPath && !board.week.some(v => v.kind !== 'brief' && v.count > 0)
-              ? ['reply', 'split'].map(k => ({
-                  label: copy[k].title,
-                  run: () => action(k),
-                }))
-              : [],
+          {welcome && (
+            <View style={s.welcome}>
+              <View style={s.welcomeRow}>
+                <FioScene size={72} scene="welcome" />
+                <View style={s.flex}>
+                  <Text style={s.welcomeTitle}>{board.entryPath === 'returning'
+                    ? l('Tu dinero sigue aquí', 'Seu dinheiro continua aqui')
+                    : l('Empecemos juntos', 'Vamos começar juntos')}</Text>
+                  <Text style={s.welcomeBody}>{board.entryPath === 'returning'
+                    ? l('Soy Fío. Ahora también puedo ayudarte con mensajes y compras.',
+                        'Sou o Fío. Agora também posso ajudar com mensagens e compras.')
+                    : l('Pega un mensaje y te preparo una respuesta. No necesitas conectar nada.',
+                        'Cole uma mensagem e eu preparo uma resposta. Não precisa conectar nada.')}</Text>
+                </View>
+                <Pressable accessibilityRole="button" accessibilityLabel={l('Cerrar', 'Fechar')}
+                  style={s.skip} onPress={() => setWelcomed(true)}><Icon name="x" size={19} color="#D3F6EB" /></Pressable>
+              </View>
+              {board.entryPath === 'returning' && <View style={s.welcomeRow}>
+                {onMoney && <Pressable accessibilityRole="button" style={s.walletLink} onPress={onMoney}>
+                  <Text style={s.linkLabel}>{l('Mi dinero','Meu dinheiro')}</Text></Pressable>}
+                {onMovements && <Pressable accessibilityRole="button" style={s.walletLink} onPress={onMovements}>
+                  <Text style={s.linkLabel}>{l('Mis movimientos','Movimentações')}</Text></Pressable>}
+              </View>}
+            </View>
           )}
+          {menu(choices)}
           {newest && copy[newest.kind] && !recommendations ? (
             <Pressable accessibilityRole="button" onPress={() => go('home')} style={s.hero}>
               <FioScene size={122} scene={poses[newest.kind] || 'brief'} />
@@ -1585,6 +1640,13 @@ export default function FioWorkPanel({
   );
 }
 const s = StyleSheet.create({
+  welcome: {backgroundColor:'#073F3B', borderRadius:22, padding:14, gap:10},
+  welcomeRow: {flexDirection:'row', alignItems:'center', gap:10},
+  welcomeTitle: {fontSize:18, fontWeight:'800', color:'#FFFFFF'},
+  welcomeBody: {fontSize:14, lineHeight:20, color:'#D3F6EB', marginTop:4},
+  skip: {width:36, height:44, alignSelf:'flex-start', alignItems:'center', justifyContent:'center'},
+  walletLink: {flex:1, minHeight:44, borderRadius:14, backgroundColor:'#10564B', justifyContent:'center', alignItems:'center'},
+  linkLabel: {fontWeight:'700', color:'#CFF5E6', textAlign:'center'},
   screen: {flex: 1, backgroundColor: c.surface},
   flex: {flex: 1},
   viewport: {flex: 1, minHeight: 0},

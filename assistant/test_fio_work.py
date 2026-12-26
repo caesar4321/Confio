@@ -80,6 +80,19 @@ class WorkTests(TestCase):
             self.assertFalse(r.errors,r.errors)
             self.assertEqual(r.data['fioBoard']['recent'],[{'kind':'split'}])
 
+    def test_welcome_exposure_is_one_time_and_legacy_start_is_compatible(self):
+        from config.schema import schema
+        ctx = SimpleNamespace(user=self.u)
+        with patch('inbox.schema.get_context_models', return_value=(self.u,self.a,None,{})):
+            for query, expected in [('mutation {fioStart{ok}}', True),
+                                    ('mutation {fioStart(welcome:true){ok}}', False),
+                                    ('mutation {fioStart(welcome:true){ok}}', False)]:
+                result = schema.execute(query, context_value=ctx)
+                self.assertFalse(result.errors, result.errors)
+                board = schema.execute('{fioBoard {welcome}}',context_value=ctx)
+                self.assertFalse(board.errors,board.errors)
+                self.assertEqual(board.data['fioBoard']['welcome'],expected)
+
     def test_split_in_thread(self):
         from config.schema import schema
         ctx = SimpleNamespace(user=self.u)
