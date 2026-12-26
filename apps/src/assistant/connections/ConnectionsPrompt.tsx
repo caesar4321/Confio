@@ -18,6 +18,7 @@ import { REFRESH_WHATSAPP } from '../whatsapp/api';
 import { useWhatsApp } from '../whatsapp/useWhatsApp';
 
 type Props = {
+  compact?: boolean;
   where: Where;
   /** The opening (chips) is showing. */
   starters: boolean;
@@ -26,16 +27,16 @@ type Props = {
 };
 
 // This remounts with every turn of the chat, so it decides before asking the server anything.
-export default function ConnectionsPrompt({ where, starters, messages }: Props) {
-  return starters || (messages && mentionsConnections(messages)) ? <Viewer where={where} starters={starters} /> : null;
+export default function ConnectionsPrompt({ where, starters, messages, compact }: Props) {
+  return starters || (messages && mentionsConnections(messages)) ? <Viewer where={where} starters={starters} compact={compact} /> : null;
 }
 
-function Viewer({ where, starters }: { where: Where; starters: boolean }) {
+function Viewer({ where, starters, compact }: Props) {
   const userId = useViewer();
-  return userId ? <Prompt key={userId} userId={userId} where={where} starters={starters} /> : null;
+  return userId ? <Prompt compact={compact} key={userId} userId={userId} where={where} starters={starters} /> : null;
 }
 
-function Prompt({ userId, where, starters }: { userId: string; where: Where; starters: boolean }) {
+function Prompt({ userId, where, starters, compact }: Props & { userId: string }) {
   const { connections, build, refetch } = useConnections(userId, starters ? 'cache-and-network' : 'cache-first');
   const { link } = useWhatsApp(userId, starters ? 'cache-and-network' : 'cache-first');
   const whatsApp = offersWhatsApp(link);
@@ -116,6 +117,7 @@ function Prompt({ userId, where, starters }: { userId: string; where: Where; sta
   const offerWhatsApp = whatsApp && (untilWhatsApp ?? 0) <= now;
   const kind = promptKind({ data: connections, build, starters, snoozedUntil: until ?? 0, now, whatsApp: offerWhatsApp });
   const open = () => openConnections(userId, where);
+  if (compact && (kind === 'chip' || (link?.state !== 'gone' && connections.gmail !== 'reconnect'))) return null;
   if (kind === 'chip') {
     return (
       <Pressable style={styles.chip} onPress={open} accessibilityRole="button">

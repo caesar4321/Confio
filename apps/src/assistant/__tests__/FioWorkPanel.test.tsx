@@ -34,6 +34,76 @@ jest.mock('react-native-view-shot', () => {
     return p.children;
   });
 });
+it.each(['new', 'returning'])('keeps the %s onboarding examples in the same menu', async entryPath => {
+  const saved = {...mockBoard};
+  Object.assign(mockBoard, {entryPath, week: [], recent: []});
+  let tree!: renderer.ReactTestRenderer;
+  try {
+    await act(async () => {
+      tree = renderer.create(
+        <FioWorkPanel
+          embedded
+          inline
+          br={false}
+          openSeq={0}
+          onDraft={jest.fn()}
+          recommendations={[{label: 'Pagar un QR', run: jest.fn()}]}
+        />,
+      );
+    });
+    const labels = tree.root
+      .findByProps({testID: 'fio-home-menu'})
+      .findAllByType(Text)
+      .map(t => t.props.children);
+    expect(labels).toEqual([
+      entryPath === 'new' ? 'Ayúdame a responder' : 'Consultar el cambio',
+      'Dividir la cuenta',
+      'Pagar un QR',
+      '+ Más tareas',
+    ]);
+    expect(
+      tree.root.findAllByType(Text).some(t => String(t.props.children).includes('Tu dinero y tu día')),
+    ).toBe(false);
+  } finally {
+    await act(async () => tree?.unmount());
+    Object.assign(mockBoard, saved, {entryPath: undefined});
+  }
+});
+it.each([false, true])('limits the home to three unique recommendations and one menu, pt=%s', async br => {
+  const run = jest.fn();
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => {
+    tree = renderer.create(
+      <FioWorkPanel
+        embedded
+        inline
+        br={br}
+        openSeq={0}
+        onDraft={jest.fn()}
+        recommendations={['A', 'a', 'B', 'C', 'D'].map(label => ({label, run}))}
+      />,
+    );
+  });
+  const menu = tree.root.findByProps({testID: 'fio-home-menu'});
+  expect(menu.findAllByType(Text).map(t => t.props.children)).toEqual([
+    'A',
+    'B',
+    'C',
+    br ? '+ Mais tarefas' : '+ Más tareas',
+  ]);
+  expect(tree.root.findAllByType(Text).some(t => String(t.props.children).includes('Probar una tarea'))).toBe(
+    false,
+  );
+  act(() => menu.findAllByType(Pressable)[3].props.onPress());
+  expect(run).not.toHaveBeenCalled();
+  expect(
+    tree.root
+      .findAllByType(Text)
+      .some(t => t.props.children === (br ? 'Resultados recentes' : 'Resultados recientes')),
+  ).toBe(true);
+  await act(async () => tree.unmount());
+});
+
 it('shows a real completed task and keeps group text out of the default share', async () => {
   let tree!: renderer.ReactTestRenderer;
   await act(async () => {

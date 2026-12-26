@@ -115,7 +115,10 @@ type Preview = {
   body: string;
   detail: string;
 };
+type Choice = {label: string; run: () => void};
 type Props = {
+  recommendations?: Choice[];
+  connect?: () => void;
   example?: 'reply' | 'trip' | 'split';
   dismiss?: () => void;
   onComplete?: () => void;
@@ -145,6 +148,8 @@ function Button({label, run, light = false}: {label: string; run: () => void; li
 
 export default function FioWorkPanel({
   embedded,
+  recommendations,
+  connect,
   br,
   lastId,
   lastBody,
@@ -199,6 +204,33 @@ export default function FioWorkPanel({
   const [issue] = useMutation(PREVIEW, {fetchPolicy: 'no-cache'});
   const [tap] = useMutation(TAP, {fetchPolicy: 'no-cache'});
   const board = data?.fioBoard;
+  const connectAfterDismiss = useRef(false);
+  const menu = (local: Choice[] = []) => {
+    if (!recommendations) return null;
+    const options = [...local, ...recommendations];
+    const unique = options.filter(
+      (option, i) =>
+        options.findIndex(o => o.label.trim().toLowerCase() === option.label.trim().toLowerCase()) === i,
+    );
+    return (
+      <View style={s.wrap} testID="fio-home-menu">
+        {unique.slice(0, 3).map(item => (
+          <Pressable key={item.label} accessibilityRole="button" style={s.quick} onPress={item.run}>
+            <Text style={s.choice}>{item.label}</Text>
+          </Pressable>
+        ))}
+        <Pressable
+          accessibilityRole="button"
+          style={[s.quick, s.more]}
+          onPress={() => {
+            setPage('home');
+            if (!board) void refetch?.().catch(() => {});
+          }}>
+          <Text style={s.kicker}>{l('+ Más tareas', '+ Mais tarefas')}</Text>
+        </Pressable>
+      </View>
+    );
+  };
   const first = useRef(true);
   useEffect(() => {
     if (first.current) {
@@ -228,6 +260,22 @@ export default function FioWorkPanel({
   useEffect(() => {
     if (embedded && board && !page && !busy) return listenImport(importTask);
   }, [embedded, !!board, page, busy]);
+  if (!board && embedded)
+    return (
+      <>
+        {menu()}
+        {!!page &&
+          (boardLoading ? (
+            <ActivityIndicator />
+          ) : (
+            <Button
+              light
+              label={l('Reintentar', 'Tentar de novo')}
+              run={() => void refetch?.().catch(() => {})}
+            />
+          ))}
+      </>
+    );
   if (!board)
     return example && dismiss ? (
       <View style={{padding: 12}}>
@@ -464,39 +512,17 @@ export default function FioWorkPanel({
   const date = (v: Work) => new Date(v.createdAt).toLocaleDateString(br ? 'pt-BR' : 'es-MX');
   return (
     <>
-      {inline && (
+      {inline && (!embedded || recommendations || (newest && copy[newest.kind])) && (
         <View style={s.entry}>
-          {embedded && board.entryPath && !board.week.some(v => v.kind !== 'brief' && v.count > 0) && (
-            <>
-              <Text style={s.kicker}>
-                {board.entryPath === 'new'
-                  ? l('Prueba algo en un minuto', 'Experimente em um minuto')
-                  : l('Tu dinero y tu día con Fío', 'Seu dinheiro e seu dia com o Fío')}
-              </Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled">
-                {(board.entryPath === 'new'
-                  ? ['reply', 'split', 'audio', 'screen', 'rate', 'money']
-                  : ['rate', 'money', 'split', 'reply', 'audio', 'screen']
-                ).map(k => (
-                  <Pressable
-                    key={k}
-                    accessibilityRole="button"
-                    style={s.quick}
-                    onPress={() =>
-                      k === 'money' ? onDraft(l('Quiero enviar dinero', 'Quero enviar dinheiro')) : action(k)
-                    }>
-                    <Text style={s.kicker}>
-                      {k === 'money' ? l('Enviar dinero', 'Enviar dinheiro') : copy[k].title}
-                    </Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            </>
+          {menu(
+            board.entryPath && !board.week.some(v => v.kind !== 'brief' && v.count > 0)
+              ? (board.entryPath === 'new' ? ['reply', 'split'] : ['rate', 'split']).map(k => ({
+                  label: copy[k].title,
+                  run: () => action(k),
+                }))
+              : [],
           )}
-          {newest && copy[newest.kind] ? (
+          {newest && copy[newest.kind] && !recommendations ? (
             <Pressable accessibilityRole="button" onPress={() => go('home')} style={s.hero}>
               <FioScene size={122} scene={poses[newest.kind] || 'brief'} />
               <View style={s.flex}>
@@ -506,20 +532,22 @@ export default function FioWorkPanel({
               </View>
             </Pressable>
           ) : (
-            <Button
-              light
-              run={() => go('home')}
-              label={
-                (count
-                  ? headline + '  ·  ' + count
-                  : l('Probar una tarea con Fío', 'Testar uma tarefa com o Fío')) + '  ›'
-              }
-            />
+            !embedded && (
+              <Button
+                light
+                run={() => go('home')}
+                label={
+                  (count
+                    ? headline + '  ·  ' + count
+                    : l('Probar una tarea con Fío', 'Testar uma tarefa com o Fío')) + '  ›'
+                }
+              />
+            )
           )}
-          {count >= 3 && new Date().getDay() === 0 && !newest && (
+          {!embedded && count >= 3 && new Date().getDay() === 0 && !newest && (
             <Button label={copy.week.title + '  ↗'} run={() => share('week', weekly)} />
           )}
-          {suggested && copy[suggested] && !recent.length && (
+          {!embedded && suggested && copy[suggested] && !recent.length && (
             <Button
               label={l('Probar ahora', 'Experimentar agora') + ' · ' + copy[suggested].title}
               run={() => action(suggested)}
@@ -527,12 +555,23 @@ export default function FioWorkPanel({
           )}
         </View>
       )}
-      <Modal visible={!!page} animationType="slide" onRequestClose={back}>
+      <Modal
+        visible={!!page}
+        animationType="slide"
+        onRequestClose={back}
+        onDismiss={() => {
+          if (connectAfterDismiss.current) {
+            connectAfterDismiss.current = false;
+            connect?.();
+          }
+        }}>
         <SafeAreaView style={s.screen}>
           <View style={s.nav}>
             <Text style={s.title}>
               {page === 'home'
-                ? headline
+                ? embedded
+                  ? l('Más tareas', 'Mais tarefas')
+                  : headline
                 : page === 'paste'
                   ? 'Fío'
                   : page === 'preview'
@@ -661,6 +700,28 @@ export default function FioWorkPanel({
                       <Button key={k} light={k !== tasks[0]} label={copy[k].title} run={() => action(k)} />
                     ))}
                   </View>
+                  {embedded && (
+                    <Button
+                      light
+                      label={l('Enviar dinero', 'Enviar dinheiro')}
+                      run={() => {
+                        go('');
+                        onDraft(l('Quiero enviar dinero', 'Quero enviar dinheiro'));
+                      }}
+                    />
+                  )}
+                  {connect && (
+                    <Button
+                      light
+                      label={l('WhatsApp, correo y calendario', 'WhatsApp, e-mail e calendário')}
+                      run={() => {
+                        if (busy) return;
+                        connectAfterDismiss.current = Platform.OS === 'ios';
+                        go('');
+                        if (Platform.OS !== 'ios') connect();
+                      }}
+                    />
+                  )}
                   {!!recent.length && (
                     <Text style={s.title}>{l('Resultados recientes', 'Resultados recentes')}</Text>
                   )}
@@ -853,11 +914,17 @@ const s = StyleSheet.create({
   flex: {flex: 1},
   pad: {padding: 20, gap: 15, paddingBottom: 60},
   quick: {
-    padding: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: 'center',
     borderRadius: 22,
-    backgroundColor: '#D1FAE5',
-    marginRight: 8,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#FFFFFF',
   },
+  choice: {color: '#123B39', fontSize: 15},
+  more: {borderColor: '#D1FAE5', backgroundColor: '#ECFDF5'},
   entry: {marginVertical: 6, gap: 6, alignSelf: 'stretch'},
   row: {
     flexDirection: 'row',

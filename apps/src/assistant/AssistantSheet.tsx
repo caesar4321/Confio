@@ -1550,7 +1550,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   }, [petLine, thinking, speaking, composing, scene, lastMessageId]);
   const [workSeq, setWorkSeq] = useState(0);
   const onPet = () => {
-    if (fioActive && !thinking && !guideStep && !error && !reversed[0]?.actions?.length) setWorkSeq(n => n + 1);
+    if (fioActive && !thinking && !guideStep && !error && !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type))) setWorkSeq(n => n + 1);
     if (Date.now() < petUntil.current || !present || guideStep || error) return;
     petUntil.current = Date.now() + 20000;
     petMessage.current = lastMessageId;
@@ -1613,10 +1613,13 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             </View>
           ) : null;
 
+  const canOfferTasks = embedded && showStarters && !probe && !draft.trim() && !photo && recordingMs === null;
   const workPanel = fioActive && (embedded || (!guideStep && !homeGuide.pending)) && !awaitingWhatsApp && !thinking
     && !error && !recordingMs && !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type))
     ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} br={fioBr} lastId={lastMessageId}
-        inline={!draft.trim() && (Boolean(guideStep) || showStarters || !messages.length || reversed[0]?.role === 'assistant')}
+        inline={!draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
+        recommendations={canOfferTasks ? starters.map(item => ({label:item.text, run:()=>void send({body:item.prompt || item.text})})) : undefined}
+        connect={embedded && fioProfile?.id ? () => require('./connections/store').openConnections(String(fioProfile.id),'home') : undefined}
         lastBody={reversed[0]?.role === 'assistant' ? reversed[0].body : undefined}
         openSeq={workSeq} onDraft={text => setDraft(old => old.trim() ? old + '\n' + text : text)} /> : null;
   const listEl = (
@@ -1641,12 +1644,14 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               ListHeaderComponent={
                 // The chips sit under the last message (the list is inverted)
                 // and scroll with it, so they never cover the conversation.
-                <>{workPanel}{guideEl ? guideEl : showStarters && !awaitingWhatsApp ? (
+                <>{embedded && workPanel && canOfferTasks && !awaitingWhatsApp ?
+                  <Text style={styles.homeAskInThread}>{fioBr ? 'O que você quer que eu faça hoje?' : HOME_ASK}</Text> : null}
+                {workPanel}{guideEl ? guideEl : showStarters && !awaitingWhatsApp ? (
                   <View style={styles.starters}>
                     {/* The start of a visit on Inicio: the same open question
                         as an empty thread, over this person's own chips. */}
-                    {embedded ? <Text style={styles.homeAskInThread}>{HOME_ASK}</Text> : null}
-                    <ConnectionsPrompt where={embedded ? 'home' : 'box'} starters />
+                    {embedded && !workPanel && !probe ? <Text style={styles.homeAskInThread}>{fioBr ? 'O que você quer que eu faça hoje?' : HOME_ASK}</Text> : null}
+                    <ConnectionsPrompt where={embedded ? 'home' : 'box'} starters compact={embedded && !!workPanel} />
                   {probe ? (
                     <View style={styles.probe}>
                       <Text style={styles.probeQuestion}>{probe.question}</Text>
@@ -1659,7 +1664,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                         ))}
                       </View>
                     </View>
-                  ) : starters.map((s) => (
+                  ) : embedded && workPanel ? null : (embedded ? starters.slice(0,3) : starters).map((s) => (
                       <Pressable key={s.id} style={starterStyle} accessibilityRole="button"
                         onPress={() => void send({ body: s.prompt || s.text })}>
                         <Text style={starterTextStyle}>{s.text}</Text>
@@ -1720,7 +1725,9 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             {humanBannerEl}
             {firstLoad ? (
               <View style={styles.homeCenter}>
-                <FioScene scene="welcome" size={124} active={isOpen && appActive} slideIn={false} />
+                <FioDock key="waiting" waiting size={124} active={isOpen && appActive}>
+                  <View style={styles.homeCenter}><ActivityIndicator color={EMERALD_DARK} /></View>
+                </FioDock>
                 <Text style={styles.fioName}>Fío</Text>
               </View>
             ) : empty && threadError ? (
@@ -1767,7 +1774,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 {workPanel}
                 {showStarters ? (
                   <View style={styles.homeStarters}>
-                    <ConnectionsPrompt where="home" starters />
+                    <ConnectionsPrompt where="home" starters compact={!!workPanel} />
                     {probe ? (
                       <View style={styles.probe}>
                         <Text style={styles.probeQuestion}>{probe.question}</Text>
@@ -1780,7 +1787,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                           ))}
                         </View>
                       </View>
-                    ) : starters.map((item) => (
+                    ) : workPanel ? null : starters.slice(0,3).map((item) => (
                       <Pressable key={item.id} style={starterStyle} accessibilityRole="button"
                         onPress={() => void send({ body: item.prompt || item.text })}>
                         <Text style={starterTextStyle}>{item.text}</Text>
