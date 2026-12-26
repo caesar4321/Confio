@@ -177,6 +177,7 @@ jest.mock('@apollo/client', () => ({
   },
 }));
 
+import {openFioDoor} from '../fioDoors';
 import AssistantSheet, { type AssistantHomeProps } from '../AssistantSheet';
 
 const PROFILE = { mascot: 'CAT', mascotName: '', mascotColor: '#10B981', customPetUrl: null };
@@ -415,6 +416,32 @@ describe('a thread with history', () => {
     tree = await mountThenLoad(thread(history, { mode: 'HUMAN' }));
     expect(texts(tree)).not.toContain('Fío');
     expect(texts(tree)).not.toContain('Asistente de IA');
+    await act(async () => tree.unmount());
+  });
+
+  it.each(['whatsapp_reply', 'whatsapp_other', 'mail_reply', 'mail_draft', 'whatsapp_draft'])(
+    'opens Mis tareas from the avatar and drawer during %s without sending', async kind => {
+      const tree = await mountThenLoad(thread([message('1','assistant','¿Qué le respondo?', [{type:kind, target:'123', label:'Cuéntame algo de ti.'}])]));
+      const visible = () => tree.root.findAllByType(Modal).find(m => m.props.visible);
+      expect(texts(tree)).not.toContain('+ Más tareas');
+      await act(async () => tree.root.findAllByProps({testID:'fio-companion'})[0].props.onPress());
+      expect(visible()).toBeTruthy();
+      expect(texts(tree)).toContain('Mis tareas');
+      await act(async () => visible()!.props.onRequestClose());
+      expect(visible()).toBeUndefined();
+      await act(async () => openFioDoor('personal_0','desk'));
+      expect(visible()).toBeTruthy();
+      expect(texts(tree)).toContain('¿Qué le respondo?');
+      expect(mockAsk).not.toHaveBeenCalled();
+      await act(async () => tree.unmount());
+    },
+  );
+
+  it('keeps the payment avatar replay-only', async () => {
+    const tree = await mountThenLoad(thread([message('1','assistant','Revisa el pago.', [{type:'payment'}])]));
+    await act(async () => tree.root.findAllByProps({testID:'fio-companion'})[0].props.onPress());
+    expect(tree.root.findAllByType(Modal).some(m => m.props.visible)).toBe(false);
+    expect(mockAsk).not.toHaveBeenCalled();
     await act(async () => tree.unmount());
   });
 

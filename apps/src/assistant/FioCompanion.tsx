@@ -14,6 +14,7 @@ type Props = {
   composing?: boolean;
   protectedTurn?: boolean;
   onPet?: () => void;
+  onOpenTasks?: () => void;
   portuguese?: boolean;
 };
 
@@ -27,6 +28,7 @@ export default function FioCompanion({
   composing,
   protectedTurn,
   onPet,
+  onOpenTasks,
   portuguese,
 }: Props) {
   const [tap, setTap] = useState(0);
@@ -88,7 +90,7 @@ export default function FioCompanion({
       accessibilityRole="button"
       accessibilityLabel={body && cueLabel[body] ? 'Fío · ' + cueLabel[body] : 'Fío'}
       accessibilityHint={
-        portuguese
+        onOpenTasks ? (portuguese ? 'Abrir minhas tarefas' : 'Abrir mis tareas') : portuguese
           ? busy
             ? 'Repetir o gesto'
             : 'Abrir minhas tarefas'
@@ -98,6 +100,10 @@ export default function FioCompanion({
       }
       disabled={!active}
       onPress={() => {
+        if (onOpenTasks) {
+          onOpenTasks();
+          return;
+        }
         if (!busy && !composing && onPet) {
           onPet();
           return;

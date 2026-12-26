@@ -513,16 +513,25 @@ export default function FioWorkPanel({
     return (
       <>
         {menu()}
-        {!!page &&
-          (boardLoading ? (
-            <ActivityIndicator />
-          ) : (
-            <Button
-              light
-              label={l('Reintentar', 'Tentar de novo')}
-              run={() => void refetch?.().catch(() => {})}
-            />
-          ))}
+        {!!page && (
+          <Modal visible animationType="fade" onRequestClose={() => setPage('')}>
+            <SafeAreaProvider>
+              <SafeAreaView style={s.screen}>
+                <View style={{padding: 20, gap: 12}}>
+                  <Text style={s.title}>{l('Mis tareas', 'Minhas tarefas')}</Text>
+                  {boardLoading ? <ActivityIndicator /> : (
+                    <>
+                      <Text>{l('No pude cargar tus tareas.', 'Não consegui carregar suas tarefas.')}</Text>
+                      <Button light label={l('Reintentar', 'Tentar de novo')}
+                        run={() => void refetch?.().catch(() => {})} />
+                    </>
+                  )}
+                  <Button light label={l('Cerrar', 'Fechar')} run={() => setPage('')} />
+                </View>
+              </SafeAreaView>
+            </SafeAreaProvider>
+          </Modal>
+        )}
       </>
     );
   if (!board)

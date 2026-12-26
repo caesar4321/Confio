@@ -349,7 +349,9 @@ function TypingDots() {
   );
 }
 
-function Bubble({ grouped, message, onAction, onWalk, roomy, onPrepared, companion, status }: {
+function Bubble({ grouped, message, onAction, onWalk, roomy, onPrepared, companion, status, openTasks, taskLabel }: {
+  openTasks?: () => void;
+  taskLabel?: string;
   grouped?: boolean;
   companion?: React.ReactNode;
   status?: string;
@@ -484,11 +486,16 @@ function Bubble({ grouped, message, onAction, onWalk, roomy, onPrepared, compani
     // beside its words and the cards are not squeezed into the bubble's column.
     <View>
     <View style={[styles.messageRow, mine && styles.messageRowMine]}>
-      {ai ? companion ?? (
+      {ai ? companion ?? (openTasks && !grouped ? (
+        <Pressable style={styles.msgAvatar} hitSlop={8} accessibilityRole="button"
+          accessibilityLabel={taskLabel} onPress={openTasks}>
+          <AssistantMascot size={26} animated={false} />
+        </Pressable>
+      ) : (
         <View style={styles.msgAvatar}>
           {!grouped && <AssistantMascot size={26} animated={false} />}
         </View>
-      ) : null}
+      )) : null}
     <View style={[styles.row, mine ? styles.rowMine : styles.rowTheirs, companion ? {flexShrink: 1} : null]}>
       {companion ? <Text style={styles.replyName} accessibilityLiveRegion="polite">
         {status ? 'Fío · ' + status : 'Fío'}
@@ -1614,8 +1621,13 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const chatInput = useRef<TextInput>(null);
   const [workSeq, setWorkSeq] = useState(0);
   const [newSeq,setNewSeq] = useState(0);
+  // A pending reply hides suggestions, but must not disable explicit task navigation.
+  const protectedPayment = reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type));
+  const openTasks = embedded && fioActive && !thinking && !guideStep && !error && !protectedPayment
+    && recordingMs === null && !speaking
+    ? () => { Keyboard.dismiss(); setWorkSeq(n => n + 1); } : undefined;
   const onPet = () => {
-    if (embedded && fioActive && !thinking && !guideStep && !error && !awaitingWhatsApp) {Keyboard.dismiss();setWorkSeq(n => n + 1);return;}
+    if (embedded && fioActive) return;
     if (Date.now() < petUntil.current || !present || guideStep || error) return;
     petUntil.current = Date.now() + 20000;
     petMessage.current = lastMessageId;
@@ -1625,7 +1637,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const companion = (size = 48) => {
     const avatar = (
       <FioCompanion key={lastMessageId || 'greeting'} active={present} size={size}
-        onPet={onPet} portuguese={fioBr}
+        onPet={onPet} onOpenTasks={openTasks} portuguese={fioBr}
         mood={homeGuide.pending && mood === 'idle' ? 'thinking' : mood}
         scene={scene} entering={!embedded && entering} composing={composing} reaction={reaction}
         protectedTurn={!thinking && !!reversed[0]?.actions?.length} />
@@ -1720,11 +1732,11 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const choiceMode = choiceTarget === 'credit' || choiceTarget === 'discovery' ? choiceTarget : undefined;
   const contextual = lastAnswer?.role === 'assistant' && !lastAnswer.actions?.length &&
     reversed[1]?.role === 'user' && !lastAnswer.dailyBrief && resumeChat ? reversed[1].body : '';
-  const canOfferTasks = !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type)) && embedded && (showStarters || (!!choiceMode && !guideStep && !homeGuide.pending && mode === 'AI')) && !probe && !draft.trim() && !photo && recordingMs === null;
-  const workPanel = fioAvailable && (embedded || (!guideStep && !homeGuide.pending)) && !awaitingWhatsApp && !thinking
-    && !error && !recordingMs
+  const canOfferTasks = !awaitingWhatsApp && !protectedPayment && embedded && (showStarters || (!!choiceMode && !guideStep && !homeGuide.pending && mode === 'AI')) && !probe && !draft.trim() && !photo && recordingMs === null;
+  const workPanel = fioAvailable && (embedded || (!guideStep && !homeGuide.pending && !awaitingWhatsApp)) && !thinking
+    && !error && recordingMs === null
     ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} foreground={appActive} accountKey={String(activeAccount?.id)} resume={resumeChat} br={fioBr} lastId={lastMessageId}
-        inline={!draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
+        inline={!awaitingWhatsApp && !draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
         recommendations={canOfferTasks ? starters.map(item => ({id:item.id, label:item.text, run:()=>void send({body:item.prompt || item.text})})) : undefined}
         choiceMode={choiceMode} onMoney={home?.onMoney} onMovements={home?.onMovements}
         contextRequest={!draft.trim() && !photo && recordingMs === null && !guideStep ? contextual : ''}
@@ -1766,6 +1778,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               renderItem={({ item, index }) => (
                 <View style={focusId===item.id?{backgroundColor:'#D9F7EA',borderRadius:18,paddingVertical:6}:undefined}>
                 <Bubble message={item} grouped={reversed[index-1]?.role==='assistant' && !item.actions?.length} status={inlineStatus}
+                  openTasks={openTasks} taskLabel={fioBr ? 'Fío · Minhas tarefas' : 'Fío · Mis tareas'}
                   companion={present && index === 0 && item.role === 'assistant' && !thinking
                     && !(guideStep && !homeGuide.replied) && !homeGuide.pending ? companion() : undefined}
                   onAction={runAction} onWalk={close} roomy={embedded}
@@ -1782,7 +1795,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 // The chips sit under the last message (the list is inverted)
                 // and scroll with it, so they never cover the conversation.
                 <>
-                {workPanel}{guideEl ? guideEl : showStarters && !awaitingWhatsApp ? (
+                {(!embedded || !awaitingWhatsApp) && workPanel}{guideEl ? guideEl : showStarters && !awaitingWhatsApp ? (
                   <View style={styles.starters}>
                     {/* The start of a visit on Inicio: the same open question
                         as an empty thread, over this person's own chips. */}
@@ -1840,6 +1853,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     const canAttach = answeredByAi && !shopping;
     return (
       <View style={styles.home}>
+        {awaitingWhatsApp && workPanel}
         {smartContext ? (
           <View style={styles.channelBody}>
             <SmartContextAssistantNotice />
@@ -1995,7 +2009,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 </Text>
               </View>
             )}
-            {!!workPanel && !shopping && !readingDocument && !guideStep && !recordingMs && (!canOfferTasks || resumeChat) &&
+            {!!workPanel && !awaitingWhatsApp && !shopping && !readingDocument && !guideStep && !recordingMs && (!canOfferTasks || resumeChat) &&
               <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}>
               <Pressable accessibilityRole="button" onPress={()=>{Keyboard.dismiss();setWorkSeq(n=>n+1);}}
                 style={{alignSelf:'flex-start',flexDirection:'row',alignItems:'center',gap:7,paddingHorizontal:18,minHeight:44}}>
