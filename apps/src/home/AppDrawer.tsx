@@ -54,6 +54,13 @@ const PULL_TIMEOUT_MS = 12_000;
 const INK = '#111827';
 const MUTED = '#4B5563';
 
+const FIO_DRAWER_COUNT = gql`
+  query FioDrawerCount {
+    fioBoard { jobs { state later } }
+  }
+`;
+type ReviewJob = { state: string; later?: boolean | null };
+
 type DrawerState = {
   isOpen: boolean;
   open: () => void;
@@ -303,13 +310,24 @@ function DrawerPanel({
   }, [isOpen, mounted]);
 
   const language = useAppLanguage();
-  if (!mounted) {
-    return null;
-  }
-
   const type = (activeAccount?.type || 'personal').toLowerCase();
   const isBusiness = type === 'business';
   const isEmployee = !!activeAccount?.isEmployee;
+  const personal = type === 'personal' && !isEmployee && !!activeAccount?.id && assistant?.aiEnabled;
+  // Keep the hook mounted even when the panel is closed. Only the request is conditional.
+  const { data: deskData } = useQuery<{ fioBoard?: { jobs?: (ReviewJob | null)[] | null } | null }>(
+    FIO_DRAWER_COUNT,
+    {
+      skip: !mounted || !isOpen || !personal,
+      fetchPolicy: 'no-cache',
+      context: { queryDeduplication: false },
+    },
+  );
+  if (!mounted) return null;
+
+  const due = personal && isOpen
+    ? deskData?.fioBoard?.jobs?.filter(job => job?.state === 'review' && !job.later).length ?? 0
+    : 0;
   // Every door of the menu: log which one, close, then act.
   const leave = (target: string, go: () => void) => () => {
     logHomeNav('drawer', target);
@@ -318,11 +336,6 @@ function DrawerPanel({
   };
   // The same words the header uses for the account on screen.
   const br=language==='pt';
-  const personal=type==='personal' && !isEmployee && !!activeAccount?.id && assistant?.aiEnabled;
-  const {data:deskData}=useQuery(gql`query FioDrawerCount { fioBoard { jobs { state later } } }`,{
-    skip:!personal||!isOpen,fetchPolicy:'no-cache',context:{queryDeduplication:false},
-  });
-  const due=personal&&isOpen?deskData?.fioBoard?.jobs?.filter((job:{state:string;later:boolean})=>job.state==='review'&&!job.later).length:0;
   const door=(target:'desk'|'day'|'connections')=>leave(target,()=>{
     onGoHome();
     if(target==='connections' && userProfile?.id){

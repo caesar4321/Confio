@@ -10,6 +10,7 @@ const mockNavigate = jest.fn();
 const mockOpenAssistant = jest.fn();
 const mockLogHomeNav = jest.fn();
 let mockAccount: any = { id: 'personal_0', type: 'personal' };
+let mockDeskJobs = false;
 let mockPeekBadge: string | null = null;
 let mockUnread = { inbox: 0, direct: 0, requests: 0 };
 
@@ -33,9 +34,16 @@ jest.mock('../../services/communityPeek', () => ({
 jest.mock('../../apollo/queries', () => ({ GET_MESSAGE_INBOX_UNREAD_COUNT: 'inbox', GET_DIRECT_UNREAD_SUMMARY: 'direct' }));
 jest.mock('@apollo/client', () => ({
   gql: (parts:string[])=>parts[0],
-  useQuery: (query: string) => (query === 'inbox'
-    ? { data: { messageInboxUnreadCount: mockUnread.inbox } }
-    : { data: { directUnreadSummary: { unreadMessages: mockUnread.direct, requests: mockUnread.requests } } }),
+  useQuery: (query: string) => {
+    // Apollo uses React hooks. A stateless stub masks conditional calls on open/close.
+    require('react').useRef(null);
+    if (query.includes('FioDrawerCount')) return {data: {fioBoard: {jobs: mockDeskJobs ? [
+      {state: 'review', later: false}, {state: 'review', later: true}, {state: 'running'},
+    ] : []}}};
+    return query === 'inbox'
+      ? {data: {messageInboxUnreadCount: mockUnread.inbox}}
+      : {data: {directUnreadSummary: {unreadMessages: mockUnread.direct, requests: mockUnread.requests}}};
+  },
 }));
 
 import { AppDrawerProvider, useAppDrawer } from '../AppDrawer';
@@ -127,12 +135,28 @@ async function openDrawer(tree: renderer.ReactTestRenderer) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockAccount = { id: 'personal_0', type: 'personal' };
+  mockDeskJobs = false;
   mockPeekBadge = null;
   mockUnread = { inbox: 0, direct: 0, requests: 0 };
   published = null;
 });
 
 describe('opening', () => {
+  it('reopens with only outstanding Fío reviews counted', async () => {
+    mockDeskJobs = true;
+    publishHomeMoney(money());
+    const tree = await mount();
+    try {
+      await openDrawer(tree);
+      expect(texts(tree)).toContain('Mis tareas · 1');
+      await act(async () => { drawer.close(); });
+      await openDrawer(tree);
+      expect(texts(tree)).toContain('Mis tareas · 1');
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
   it('draws nothing until it is opened', async () => {
     const tree = await mount();
     expect(texts(tree)).toEqual([]);
