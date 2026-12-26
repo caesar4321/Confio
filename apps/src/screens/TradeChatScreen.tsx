@@ -80,6 +80,13 @@ export const TradeChatScreen: React.FC = () => {
   // Feature flags
   const ENABLE_AUTO_ESCROW = false;
 
+  // Fetch trade details
+  const { data: tradeDetailsData, loading: tradeLoading, refetch: refetchTradeDetails } = useQuery(GET_P2P_TRADE, {
+    variables: { id: tradeId },
+    skip: !tradeId,
+    fetchPolicy: 'cache-and-network',
+  });
+
   // Get the current active account context
   const [currentAccountContext, setCurrentAccountContext] = useState<any>(null);
   // Busy overlay for critical actions
@@ -122,7 +129,7 @@ export const TradeChatScreen: React.FC = () => {
       return;
     }
     // Respect navigation source: only allow auto-switch when explicitly enabled (e.g., push notification deep link)
-    const allowAccountSwitch = (route.params as any)?.allowAccountSwitch === true;
+    const allowAccountSwitch = route.params.allowAccountSwitch === true;
     if (!allowAccountSwitch) {
       setContextEnsured(true);
       return;
@@ -200,7 +207,7 @@ export const TradeChatScreen: React.FC = () => {
 
     // Fallback to offer's country if trade data not loaded yet
     const offerCountryCode = offer.countryCode;
-    const tradeCountry = ['', '', offerCountryCode, ''];
+    const tradeCountry = ['', '', offerCountryCode ?? '', ''];
     const currencyCode = getCurrencyForCountry(tradeCountry);
     const currencySymbol = getCurrencySymbol(currencyCode);
 
@@ -213,17 +220,8 @@ export const TradeChatScreen: React.FC = () => {
 
   const { currencyCode, currencySymbol } = getCurrencyInfo;
 
-  // Fetch trade details
-  const { data: tradeDetailsData, loading: tradeLoading, refetch: refetchTradeDetails } = useQuery(GET_P2P_TRADE, {
-    variables: { id: tradeId },
-    skip: !tradeId,
-    fetchPolicy: 'cache-and-network',
-    onCompleted: (data) => {
-    }
-  });
-
   // Fetch user's bank accounts - server determines context from JWT
-  const { data: bankAccountsData, loading: bankAccountsLoading, error: bankAccountsError } = useQuery(GET_USER_BANK_ACCOUNTS, {
+  const { data: bankAccountsData } = useQuery(GET_USER_BANK_ACCOUNTS, {
     fetchPolicy: 'network-only', // Force fresh data
     onCompleted: (data) => {
       if (data?.userBankAccounts) {
@@ -233,17 +231,6 @@ export const TradeChatScreen: React.FC = () => {
     },
     onError: (error) => {    }
   });
-
-  // Log query state
-  useEffect(() => {
-  }, [bankAccountsLoading, bankAccountsError, bankAccountsData]);
-
-  // Log the active account being used
-
-  // Debug logs moved to useEffect to avoid render issues
-  useEffect(() => {
-    if (!DEBUG) return;
-  }, [currentTradeStep, computedTradeType, tradeType, hasSharedPaymentDetails, tradeDetailsData?.p2pTrade?.status, forceUpdate]);
 
   // Helper function to get step from trade status
   const getStepFromStatus = (status: string) => {
@@ -305,7 +292,7 @@ export const TradeChatScreen: React.FC = () => {
     // Get all my business IDs from all accounts
     const myBusinessIds = accounts
       ?.filter(acc => acc.type === 'business' && acc.business?.id)
-      .map(acc => String(acc.business.id)) || [];
+      .flatMap(acc => acc.business ? [String(acc.business.id)] : []) || [];
 
     // Check if I'm the buyer
     let iAmBuyer = false;
@@ -378,7 +365,7 @@ export const TradeChatScreen: React.FC = () => {
   const [availablePaymentAccounts, setAvailablePaymentAccounts] = useState<any[]>([]);
 
   const messagesListRef = useRef<FlatList>(null);
-  const messageHandlerRef = useRef<(data: any) => void>();
+  const messageHandlerRef = useRef<((data: any) => void) | undefined>(undefined);
 
   // GraphQL mutation for sending messages
   const [sendMessage, { loading: sendingMessage }] = useMutation(SEND_P2P_MESSAGE);
@@ -1047,7 +1034,7 @@ export const TradeChatScreen: React.FC = () => {
   const getCounterpartyStats = () => {
     if (!tradeDetailsData?.p2pTrade) {
       return {
-        isVerified: offer.userStats?.isVerified || false,
+        verified: offer.userStats?.isVerified || false,
         isOnline: offer.isOnline,
         lastSeen: offer.lastSeen,
         responseTime: offer.responseTime
@@ -1074,7 +1061,7 @@ export const TradeChatScreen: React.FC = () => {
       : (sameBusiness ? trade.sellerStats : trade.buyerStats);
 
     return {
-      isVerified: stats?.isVerified || false,
+      verified: stats?.isVerified || false,
       isOnline: stats?.isOnline || offer.isOnline,
       lastSeen: stats?.lastSeen || offer.lastSeen,
       responseTime: stats?.responseTime || offer.responseTime
@@ -1090,7 +1077,7 @@ export const TradeChatScreen: React.FC = () => {
   // Trade data calculated from route params
   const fiatAmount = parseFloat(amount) * parseFloat(offer.rate);
   // Fix crypto display format
-  const displayCrypto = crypto === 'CUSD' ? 'cUSD' : crypto;
+  const displayCrypto = crypto;
 
   // Get payment method name from route params
   // Handle both object and string formats for payment methods

@@ -1,6 +1,6 @@
 import * as Keychain from 'react-native-keychain';
 import { getApiUrl } from '../config/env';
-import { AUTH_KEYCHAIN_SERVICE, AUTH_KEYCHAIN_USERNAME } from '../apollo/client';
+import { AUTH_KEYCHAIN_SERVICE } from '../apollo/client';
 import appCheckService from './appCheckService';
 import { mobileClientHeaders } from './mobileClientHeaders';
 import { ensureFaceCheck, FaceCheckError, isFaceStepUpRequired, FACE_STEP_UP_MESSAGE } from './faceStepUp';
@@ -61,7 +61,6 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
     // 1. JWT Authorization
     const credentials = await Keychain.getGenericPassword({
       service: AUTH_KEYCHAIN_SERVICE,
-      username: AUTH_KEYCHAIN_USERNAME,
     });
     if (credentials && credentials.password) {
       const parsed = JSON.parse(credentials.password);

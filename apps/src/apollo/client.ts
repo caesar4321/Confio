@@ -172,7 +172,6 @@ async function performRefreshWithFetch(tokens: SessionTokens): Promise<string> {
     JSON.stringify({ accessToken: newAccess, refreshToken: tokens.refreshToken }),
     {
       service: AUTH_KEYCHAIN_SERVICE,
-      username: AUTH_KEYCHAIN_USERNAME,
       accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK
     }
   );

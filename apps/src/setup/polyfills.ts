@@ -12,7 +12,7 @@ if (!(global as any).TextDecoder) {
   (global as any).TextDecoder = class TextDecoder {
     decode(bytes: any) {
       if (!bytes) return '';
-      return String.fromCharCode.apply(null, new Uint8Array(bytes));
+      return String.fromCharCode(...new Uint8Array(bytes));
     }
   };
 }

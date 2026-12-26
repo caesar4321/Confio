@@ -169,7 +169,6 @@ async function verifiedTokenForContext(ctx: AccountContext): Promise<string | nu
   try {
     const creds = await Keychain.getGenericPassword({
       service: AUTH_KEYCHAIN_SERVICE,
-      username: AUTH_KEYCHAIN_USERNAME,
     });
     if (!creds || !creds.password) return null;
     const accessToken = JSON.parse(creds.password)?.accessToken;
@@ -1905,7 +1904,6 @@ export class AuthService {
     try {
       cleared = await Keychain.resetGenericPassword({
         service: AUTH_KEYCHAIN_SERVICE,
-        username: AUTH_KEYCHAIN_USERNAME,
       });
     } catch (clearError) {
       console.error(`[AuthService] Failed to clear session ${reason}:`, clearError);
@@ -1918,7 +1916,6 @@ export class AuthService {
         JSON.stringify({ accessToken: '', refreshToken: '' }),
         {
           service: AUTH_KEYCHAIN_SERVICE,
-          username: AUTH_KEYCHAIN_USERNAME,
           accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK,
         },
       );
@@ -2542,7 +2539,6 @@ export class AuthService {
         }
         const creds = await Keychain.getGenericPassword({
           service: AUTH_KEYCHAIN_SERVICE,
-          username: AUTH_KEYCHAIN_USERNAME
         });
         if (!creds || !creds.password) {
           console.log('No JWT found in Keychain; skipping wallet derivation until after login');
@@ -2852,7 +2848,6 @@ export class AuthService {
         // Check tokens before clearing
         const preReset = await Keychain.getGenericPassword({
           service: AUTH_KEYCHAIN_SERVICE,
-          username: AUTH_KEYCHAIN_USERNAME
         });
         if (preReset === false) {
           console.log('JWT before reset: No credentials');
@@ -2870,7 +2865,6 @@ export class AuthService {
         try {
           await Keychain.resetGenericPassword({
             service: AUTH_KEYCHAIN_SERVICE,
-            username: AUTH_KEYCHAIN_USERNAME
           });
           console.log('Cleared auth tokens with service+username');
         } catch (e) {
@@ -2888,7 +2882,6 @@ export class AuthService {
         // Verify tokens are cleared
         const postReset = await Keychain.getGenericPassword({
           service: AUTH_KEYCHAIN_SERVICE,
-          username: AUTH_KEYCHAIN_USERNAME
         });
         if (postReset === false) {
           console.log('JWT after reset: No credentials');
@@ -2907,13 +2900,11 @@ export class AuthService {
                 '',
                 {
                   service: AUTH_KEYCHAIN_SERVICE,
-                  username: AUTH_KEYCHAIN_USERNAME,
                   accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK
                 }
               );
               await Keychain.resetGenericPassword({
                 service: AUTH_KEYCHAIN_SERVICE,
-                username: AUTH_KEYCHAIN_USERNAME
               });
               console.log('Successfully overwrote and cleared lingering tokens');
             } catch (overwriteError) {
@@ -3032,7 +3023,6 @@ export class AuthService {
         JSON.stringify(tokens),
         {
           service: AUTH_KEYCHAIN_SERVICE,
-          username: AUTH_KEYCHAIN_USERNAME,
           accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK
         }
       );
@@ -3042,7 +3032,6 @@ export class AuthService {
       // Verify the tokens were stored correctly
       const stored = await Keychain.getGenericPassword({
         service: AUTH_KEYCHAIN_SERVICE,
-        username: AUTH_KEYCHAIN_USERNAME
       });
 
       if (stored === false) {
@@ -3074,7 +3063,6 @@ export class AuthService {
 
       const credentials = await Keychain.getGenericPassword({
         service: AUTH_KEYCHAIN_SERVICE,
-        username: AUTH_KEYCHAIN_USERNAME
       });
 
       if (credentials === false) {
@@ -3131,7 +3119,6 @@ export class AuthService {
     try {
       const credentials = await Keychain.getGenericPassword({
         service: AUTH_KEYCHAIN_SERVICE,
-        username: AUTH_KEYCHAIN_USERNAME
       });
 
       if (credentials === false) {
@@ -3347,7 +3334,6 @@ export class AuthService {
           // Get existing refresh token
           const credentials = await Keychain.getGenericPassword({
             service: AUTH_KEYCHAIN_SERVICE,
-            username: AUTH_KEYCHAIN_USERNAME
           });
 
           let refreshToken = '';
@@ -3369,7 +3355,6 @@ export class AuthService {
             }),
             {
               service: AUTH_KEYCHAIN_SERVICE,
-              username: AUTH_KEYCHAIN_USERNAME,
               accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK
             }
           );
@@ -3455,7 +3440,6 @@ export class AuthService {
       }
       const creds = await Keychain.getGenericPassword({
         service: AUTH_KEYCHAIN_SERVICE,
-        username: AUTH_KEYCHAIN_USERNAME
       });
       const refreshToken = creds && creds.password ? JSON.parse(creds.password)?.refreshToken : undefined;
       if (!refreshToken) return undefined;
@@ -3776,7 +3760,6 @@ export class AuthService {
 
       const credentials = await Keychain.getGenericPassword({
         service: AUTH_KEYCHAIN_SERVICE,
-        username: AUTH_KEYCHAIN_USERNAME,
       });
       let refreshToken = '';
       if (credentials && credentials.password) {
@@ -3791,7 +3774,6 @@ export class AuthService {
         JSON.stringify({ accessToken: token, refreshToken }),
         {
           service: AUTH_KEYCHAIN_SERVICE,
-          username: AUTH_KEYCHAIN_USERNAME,
           accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK,
         },
       );
@@ -3822,7 +3804,6 @@ export class AuthService {
     try {
       const creds = await Keychain.getGenericPassword({
         service: AUTH_KEYCHAIN_SERVICE,
-        username: AUTH_KEYCHAIN_USERNAME,
       });
       const accessToken = creds && creds.password ? JSON.parse(creds.password)?.accessToken : null;
       if (accessToken) {

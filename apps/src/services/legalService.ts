@@ -1,5 +1,5 @@
 import { gql } from '@apollo/client';
-import { client } from '../apollo/client';
+import client from '../apollo/client';
 
 const GET_LEGAL_DOCUMENT = gql`
   query GetLegalDocument($docType: String!, $language: String) {

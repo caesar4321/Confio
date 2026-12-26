@@ -80,7 +80,7 @@ export const PayrollRunScreen = () => {
           netAmount: parsed > 0 ? parsed.toString() : null, // Convert back to string for backend
         };
       })
-      .filter((i) => i.netAmount !== null);
+      .filter((i: { netAmount: string | null }) => i.netAmount !== null);
 
     if (!items.length) {
       setBanner({ variant: 'error', message: 'Ingresa al menos un monto para pagar.' });

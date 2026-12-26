@@ -36,7 +36,7 @@ export const SHARE_LINKS = {
 };
 
 // Helper function to get the appropriate share link based on context
-export const getShareLink = (context: 'beta' | 'referral' | 'tiktok' | 'tiktokCreator' | 'telegram' | 'general' = 'beta') => {
+export const getShareLink = (context: 'beta' | 'referral' | 'tiktok' | 'tiktokCreator' | 'telegram' | 'general' | 'achievement' | 'transaction' = 'beta') => {
   switch (context) {
     case 'referral':
       return SHARE_LINKS.campaigns.referral;

@@ -71,19 +71,6 @@ export const PayrollRecipientModal: React.FC<Props> = ({ visible, onClose, onCha
     }
   };
 
-  const handleDelete = async (id: string) => {
-    try {
-      const res = await deleteRecipient({ variables: { recipientId: id } });
-      if (!res.data?.deletePayrollRecipient?.success) {
-        Alert.alert('Error', res.data?.deletePayrollRecipient?.errors?.[0] || 'No se pudo eliminar', [{ text: 'Entendido' }]);
-      } else {
-        onChanged?.();
-      }
-    } catch (e) {
-      Alert.alert('Error', 'Ocurrió un error al eliminar', [{ text: 'Entendido' }]);
-    }
-  };
-
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.overlay}>

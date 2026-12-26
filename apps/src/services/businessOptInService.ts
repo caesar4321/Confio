@@ -37,7 +37,6 @@ class BusinessOptInService {
     try {
       const credentials = await Keychain.getGenericPassword({
         service: this.KEYCHAIN_SERVICE,
-        username: this.KEYCHAIN_USERNAME
       });
 
       if (credentials && credentials.password) {
@@ -60,7 +59,6 @@ class BusinessOptInService {
         JSON.stringify(statuses),
         {
           service: this.KEYCHAIN_SERVICE,
-          username: this.KEYCHAIN_USERNAME,
           accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK
         }
       );    } catch (error) {
@@ -456,7 +454,6 @@ class BusinessOptInService {
         // Clear all
         await Keychain.resetGenericPassword({
           service: this.KEYCHAIN_SERVICE,
-          username: this.KEYCHAIN_USERNAME
         });      }
     } catch (error) {
       console.error('Error clearing opt-in status:', error);

@@ -9,14 +9,14 @@ import DeviceInfo from 'react-native-device-info';
 import { apolloClient } from '../apollo/client';
 import { REGISTER_FCM_TOKEN, UNREGISTER_FCM_TOKEN } from '../graphql/mutations/notifications';
 import { getLanguage } from '../i18n/language';
-import { navigationRef } from '../navigation/RootNavigation';
+import { navigate, navigationRef } from '../navigation/RootNavigation';
 import notificationDedup from './notificationDeduplication';
 import {
   hasUsableInternetCredentials,
   softClearInternetCredentials,
 } from '../utils/keychainInternetCredentials';
 import { describeTypes, logBreadcrumb, recordCrashError } from './crashLog';
-import { extractFcmTransactionData } from '../utils/fcmData';
+import { extractFcmTransactionData, fcmText } from '../utils/fcmData';
 import { smartNotificationRoute, smartNotificationSwitchTarget } from '../utils/smartAccountNotificationRoute';
 import { inviteRouteForNotificationType, inviteRouteForScreen, inviteRouteForUrl } from '../utils/inviteRoutes';
 import { agentTaskNotificationRoute } from '../agentTasks/helpers';
@@ -191,14 +191,11 @@ class MessagingService {
     }
 
     if (this.isMainRouteActive()) {
-      navigationRef.current.navigate(name as never, params as never);
+      navigate(name, params);
       return;
     }
 
-    navigationRef.current.navigate('Main' as never, {
-      screen: name,
-      params,
-    } as never);
+    navigate('Main', { screen: name, params });
   }
 
   private async getOrCreateDeviceId(): Promise<string> {
@@ -462,8 +459,8 @@ class MessagingService {
     // Handle messages when app is in foreground
     const unsubscribeOnMessage = onMessage(getMessaging(), async remoteMessage => {
       const timestamp = new Date().toISOString();
-      const messageId = remoteMessage.data?.message_id;
-      const notificationId = remoteMessage.data?.notification_id;
+      const messageId = fcmText(remoteMessage.data?.message_id);
+      const notificationId = fcmText(remoteMessage.data?.notification_id);
       const firebaseMessageId = remoteMessage.messageId; // This is the unique ID from Firebase
 
       console.log(`[${timestamp}] [${this.instanceId}] Foreground message received:`, {
@@ -585,8 +582,8 @@ class MessagingService {
 
   private async displayNotification(remoteMessage: any) {
     const timestamp = new Date().toISOString();
-    const messageId = remoteMessage.data?.message_id;
-    const notificationId = remoteMessage.data?.notification_id || messageId || `notif_${Date.now()}`;
+    const messageId = fcmText(remoteMessage.data?.message_id);
+    const notificationId = fcmText(remoteMessage.data?.notification_id) || messageId || `notif_${Date.now()}`;
 
     console.log(`[${timestamp}] displayNotification called with:`, {
       notificationId,
@@ -608,11 +605,10 @@ class MessagingService {
     // every string-typed field — some Android builds raise ReadableNativeMap→
     // String during bridge arg extraction if any of these is unexpectedly an
     // object.
-    const safeId = typeof notificationId === 'string' ? notificationId : String(notificationId);
     const safeTitle = String(remoteMessage.notification?.title || 'Confío');
     const safeBody = String(remoteMessage.notification?.body || '');
     const notificationConfig: any = {
-      id: safeId,
+      id: notificationId,
       title: safeTitle,
       body: safeBody,
       data: remoteMessage.data || {}, // Ensure data is an object
@@ -620,7 +616,7 @@ class MessagingService {
 
     logBreadcrumb(
       `displayNotification | ${describeTypes({
-        id: safeId,
+        id: notificationId,
         title: safeTitle,
         body: safeBody,
         hasData: remoteMessage.data != null,
@@ -639,7 +635,7 @@ class MessagingService {
         },
         groupId: 'confio_notifications',
         groupSummary: false,
-        tag: safeId,
+        tag: notificationId,
       };
     } else {
       notificationConfig.ios = {
@@ -741,7 +737,7 @@ class MessagingService {
         // Import AuthService to check current context
         const { AuthService } = await import('./authService');
         const { PushNotificationService } = await import('./pushNotificationService');
-        const authService = new AuthService();
+        const authService = AuthService.getInstance();
 
         // Get current active account context
         const currentContext = await authService.getActiveAccountContext();
@@ -791,24 +787,21 @@ class MessagingService {
             targetAccountId,
             needSwitch
           });
-          PushNotificationService.pendingAccountSwitchGlobal = targetAccountId;
-
-          // Store the navigation to execute after account switch
-          PushNotificationService.pendingNavigationAfterSwitch = () => {
+          PushNotificationService.deferSwitchThenNavigate(targetAccountId, () => {
             console.log('[MessagingService] Executing deferred navigation after account switch');
             // Re-process the notification data for navigation, skipping account check
             this.handleNotificationData(data, true);
-          };
+          });
 
           // Navigate to HomeScreen first to trigger account switch
           console.log('[MessagingService] Navigating to HomeScreen for account switch');
           if (navigationRef.current && navigationRef.current.isReady()) {
-            navigationRef.current.navigate('Main' as never, {
+            navigationRef.current.navigate('Main', {
               screen: 'BottomTabs',
               params: {
                 screen: 'Home'
               }
-            } as never);
+            });
           }
 
           // Don't continue with normal navigation
@@ -931,9 +924,9 @@ class MessagingService {
         this.navigateToRelatedObject(related_type, related_id, transactionData);
       } else if (notification_type) {
         // Navigate to notifications screen using nested navigation
-        navigationRef.current?.navigate('Main' as never, {
-          screen: 'Notifications'
-        } as never);
+        navigationRef.current?.navigate('Main', {
+          screen: 'Notification'
+        });
       }
     };
 
@@ -1029,12 +1022,12 @@ class MessagingService {
         transactionData?.data_pending_auto_swap === 'true';
 
       if (pendingAutoSwap) {
-        navigationRef.current?.navigate('Main' as never, {
+        navigationRef.current?.navigate('Main', {
           screen: 'BottomTabs',
           params: {
             screen: 'Home'
           }
-        } as never);
+        });
         return;
       }
 
@@ -1046,9 +1039,9 @@ class MessagingService {
           break;
         case 'verification':
           // Navigate to Verification explanation screen
-          navigationRef.current?.navigate('Main' as never, {
+          navigationRef.current?.navigate('Main', {
             screen: 'Verification'
-          } as never);
+          });
           break;
         case 'transaction':
           if (parts[1]) {
@@ -1085,18 +1078,18 @@ class MessagingService {
             });
 
             // Use nested navigation for TransactionDetail
-            navigationRef.current?.navigate('Main' as never, {
+            navigationRef.current?.navigate('Main', {
               screen: 'TransactionDetail',
               params: transactionDetailRoute({
                 transactionType,
                 transactionData: navData
               })
-            } as never);
+            });
           }
           break;
         case 'p2p':
           if (parts[1] === 'trade' && parts[2]) {
-            navigationRef.current?.navigate('Main' as never, {
+            navigationRef.current?.navigate('Main', {
               screen: 'ActiveTrade',
               params: {
                 trade: {
@@ -1105,23 +1098,23 @@ class MessagingService {
                 // Allow TradeChatScreen to auto-switch context only for push-origin navigation
                 allowAccountSwitch: true
               }
-            } as never);
+            });
           } else if (parts[1] === 'offer' && parts[2]) {
             // Exchange is not exposed in the app shell; fall back to Discover.
-            navigationRef.current?.navigate('Main' as never, {
+            navigationRef.current?.navigate('Main', {
               screen: 'Discover',
-            } as never);
+            });
           }
           break;
         case 'business':
           if (parts[1]) {
-            // Navigate to Business tab for business-related notifications
-            navigationRef.current?.navigate('Main' as never, {
+            // Navigate to active account home for business-related notifications
+            navigationRef.current?.navigate('Main', {
               screen: 'BottomTabs',
               params: {
-                screen: 'Business'
+                screen: 'Home'
               }
-            } as never);
+            });
           }
           break;
         case 'messages':
@@ -1168,19 +1161,19 @@ class MessagingService {
           break;
         case 'settings':
           if (parts[1] === 'security') {
-            // Navigate to Settings tab
-            navigationRef.current?.navigate('Main' as never, {
+            // Navigate to Profile tab
+            navigationRef.current?.navigate('Main', {
               screen: 'BottomTabs',
               params: {
-                screen: 'Settings'
+                screen: 'Profile'
               }
-            } as never);
+            });
           }
           break;
         default:
-          navigationRef.current?.navigate('Main' as never, {
-            screen: 'Notifications'
-          } as never);
+          navigationRef.current?.navigate('Main', {
+            screen: 'Notification'
+          });
       }
     }
   }
@@ -1224,43 +1217,43 @@ class MessagingService {
           Object.assign(navData, normalizeRampNotificationPayload(navData, notifType, id));
         }
 
-        navigationRef.current?.navigate('Main' as never, {
+        navigationRef.current?.navigate('Main', {
           screen: 'TransactionDetail',
           params: transactionDetailRoute({
             transactionType,
             transactionData: navData
           })
-        } as never);
+        });
         break;
       case 'P2PTrade':
-        navigationRef.current?.navigate('Main' as never, {
+        navigationRef.current?.navigate('Main', {
           screen: 'ActiveTrade',
           params: {
             trade: {
               id: id
             }
           }
-        } as never);
+        });
         break;
       case 'P2POffer':
         // Exchange is not exposed in the app shell; fall back to Discover.
-        navigationRef.current?.navigate('Main' as never, {
+        navigationRef.current?.navigate('Main', {
           screen: 'Discover',
-        } as never);
+        });
         break;
       case 'Business':
-        // Navigate to Business tab
-        navigationRef.current?.navigate('Main' as never, {
+        // Navigate to active account home
+        navigationRef.current?.navigate('Main', {
           screen: 'BottomTabs',
           params: {
-            screen: 'Business'
+            screen: 'Home'
           }
-        } as never);
+        });
         break;
       default:
-        navigationRef.current?.navigate('Main' as never, {
-          screen: 'Notifications'
-        } as never);
+        navigationRef.current?.navigate('Main', {
+          screen: 'Notification'
+        });
     }
   }
 

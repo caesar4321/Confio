@@ -108,7 +108,7 @@ describe('googleDriveAuthPolicy', () => {
       'stale-token',
       async () => { throw rejected; },
       async () => null,
-    )).rejects.toMatchObject<GoogleDriveReauthorizationCancelledError>({
+    )).rejects.toMatchObject<Partial<GoogleDriveReauthorizationCancelledError>>({
       name: 'GoogleDriveReauthorizationCancelledError',
       supportCode: 'DRIVE-401-AUTHERROR',
     });

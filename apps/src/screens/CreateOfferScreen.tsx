@@ -33,6 +33,7 @@ import { parseAmountInput, sanitizeAmountInput } from '../utils/numberLocale';
 
 // Colors from the design
 type PaymentMethod = {
+  providerType?: string;
   id: string;
   name: string;
   displayName: string;
@@ -560,7 +561,7 @@ export const CreateOfferScreen = () => {
               {/* No registered methods message */}
               {registeredPaymentMethods.length === 0 && (
                 <View style={styles.noMethodsContainer}>
-                  <Icon name="alert-circle" size={48} color={colors.warning} />
+                  <Icon name="alert-circle" size={48} color={colors.warning.icon} />
                   <Text style={styles.noMethodsTitle}>No tienes cuentas registradas</Text>
                   <Text style={styles.noMethodsText}>
                     Debes registrar al menos una cuenta antes de crear una oferta.
@@ -703,7 +704,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 14,
   },
-  warning: '#f59e0b',
   container: {
     flex: 1,
     backgroundColor: '#fff',

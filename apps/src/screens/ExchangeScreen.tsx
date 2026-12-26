@@ -20,7 +20,7 @@ import { useNavigation, useRoute, RouteProp, useFocusEffect } from '@react-navig
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Icon from 'react-native-vector-icons/Feather';
 import { useQuery, useMutation, gql } from '@apollo/client';
-import { MainStackParamList } from '../types/navigation';
+import { MainStackParamList, BottomTabParamList, P2POffer } from '../types/navigation';
 import { countries, Country } from '../utils/countries';
 import { useCountrySelection } from '../hooks/useCountrySelection';
 import { useCurrency } from '../hooks/useCurrency';
@@ -310,7 +310,15 @@ type Offer = typeof mockOffers.cUSD[0];
 // Define the trade type based on the GraphQL schema
 interface ActiveTrade {
   id: string;
+  createdAt?: string;
+  completedAt?: string;
   trader: {
+    id: string;
+    userId?: string;
+    businessId?: string;
+    completedTrades: number;
+    successRate: number;
+    avgRating?: number;
     name: string;
     isOnline: boolean;
     verified: boolean;
@@ -896,7 +904,7 @@ export const ExchangeScreen = () => {
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
   const [activeList, setActiveList] = useState<'offers' | 'trades' | 'myOffers'>('offers');
   const navigation = useNavigation<NativeStackNavigationProp<MainStackParamList>>();
-  const route = useRoute<RouteProp<MainStackParamList, 'Exchange'>>();
+  const route = useRoute<RouteProp<BottomTabParamList, 'Exchange'>>();
 
   // Header height never changes with filters - keeps it stable
   const headerHeight = activeList === 'offers' ? HEADER_HEIGHT_OFFERS : HEADER_HEIGHT_OTHER;
@@ -1311,6 +1319,7 @@ export const ExchangeScreen = () => {
 
       navigation.navigate('TraderProfile', {
         trader: traderData,
+        tradeType: activeTab,
         crypto: selectedCrypto,
         offer: { ...offer, isFavorite: offer.isFavorite }
       });
@@ -1319,7 +1328,7 @@ export const ExchangeScreen = () => {
       navigation.navigate('TradeConfirm', {
         offer: mappedOffer,
         crypto: selectedCrypto,
-        tradeType: activeTab as 'buy' | 'sell'
+        tradeType: activeTab
       });
     }
   };
@@ -1858,7 +1867,7 @@ export const ExchangeScreen = () => {
             <View style={styles.myOfferPaymentList}>
               {isExpanded ? (
                 <>
-                  {offer.paymentMethods.map((method) => (
+                  {offer.paymentMethods.map((method: P2POffer['paymentMethods'][number]) => (
                     <View key={method.id} style={styles.myOfferPaymentTag}>
                       <Text style={styles.myOfferPaymentTagText} numberOfLines={1}>{method.displayName}</Text>
                       <CountryFlag emoji={method.bank?.country?.flagEmoji} size={12} style={styles.myOfferPaymentTagFlag} />
@@ -1867,7 +1876,7 @@ export const ExchangeScreen = () => {
                 </>
               ) : (
                 <>
-                  {offer.paymentMethods.slice(0, 2).map((method) => (
+                  {offer.paymentMethods.slice(0, 2).map((method: P2POffer['paymentMethods'][number]) => (
                     <View key={method.id} style={styles.myOfferPaymentTag}>
                       <Text style={styles.myOfferPaymentTagText} numberOfLines={1}>{method.displayName}</Text>
                       <CountryFlag emoji={method.bank?.country?.flagEmoji} size={12} style={styles.myOfferPaymentTagFlag} />
@@ -2110,7 +2119,7 @@ export const ExchangeScreen = () => {
               </View>
               <View style={styles.completedTradeInfo}>
                 <Text style={styles.completedDateText}>
-                  {formatLocalDateTime(trade.completedAt || trade.createdAt)}
+                  {trade.completedAt || trade.createdAt ? formatLocalDateTime(trade.completedAt ?? trade.createdAt ?? '') : '—'}
                 </Text>
               </View>
               <View style={styles.viewDetailsRow}>
@@ -2272,7 +2281,7 @@ export const ExchangeScreen = () => {
   }>(({ placeholder, value, onChangeText }, ref) => {
     const [localValue, setLocalValue] = useState(value);
     const inputRef = useRef<TextInputType>(null);
-    const debounceTimer = useRef<NodeJS.Timeout | null>(null);
+    const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     // Use forwarded ref if provided, otherwise use internal ref
     const actualRef = ref || inputRef;
@@ -2615,8 +2624,9 @@ export const ExchangeScreen = () => {
                   style={styles.refreshButton}
                   onPress={() => {
                     // Trigger refresh animation
+                    refreshRotation.setValue(0);
                     Animated.timing(refreshRotation, {
-                      toValue: refreshRotation._value + 1,
+                      toValue: 1,
                       duration: 500,
                       useNativeDriver: true,
                     }).start();
@@ -2635,10 +2645,6 @@ export const ExchangeScreen = () => {
                       countryCode: selectedCountry?.[2],
                       favoritesOnly: filterFavorites
                     });
-                    // Also refresh trades if viewing trades tab
-                    if (activeList === 'trades' && refetchTrades) {
-                      refetchTrades();
-                    }
                   }}
                   disabled={offersLoading}
                 >
@@ -2841,7 +2847,7 @@ export const ExchangeScreen = () => {
                     maxRateInputRef.current?.clear();
                   } else {
                     // Toggle on - find best rate from current offers
-                    const rates = filteredOffers.map(offer => parseFloat(offer.rate)).filter(rate => !isNaN(rate));
+                    const rates = filteredOffers.map((offer: P2POffer) => parseFloat(offer.rate)).filter((rate: number) => !isNaN(rate));
                     if (rates.length > 0) {
                       if (activeTab === 'buy') {
                         // For buying, we want the lowest rate
@@ -3063,7 +3069,7 @@ export const ExchangeScreen = () => {
         <View style={[styles.offersList, { padding: 16 }]}>
           {myOffers.length > 0 ? (
             <>
-              {myOffers.map((offer) => (
+              {myOffers.map((offer: { id: string }) => (
                 <MyOfferCard key={offer.id} offer={offer} onRefresh={refetchMyOffers} />
               ))}
             </>
@@ -3671,20 +3677,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
     marginLeft: 4,
   },
-  favoriteButton: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    zIndex: 10,
-    padding: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
-    borderRadius: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
   favoriteButtonInline: {
     padding: 8,
     marginLeft: 8,
@@ -3957,23 +3949,6 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 4,
     maxWidth: '100%',
-  },
-  paymentMethodIcon: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  paymentMethodIconText: {
-    color: '#fff',
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  paymentMethodName: {
-    fontSize: 12,
-    color: '#4B5563',
   },
   paymentMethodMore: {
     fontSize: 12,
@@ -4350,11 +4325,6 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     marginLeft: 8,
   },
-  completedDateText: {
-    color: '#6B7280',
-    fontSize: 12,
-    fontWeight: '600',
-  },
   completedTradeContent: {
     paddingTop: 8,
     borderTopWidth: 1,
@@ -4670,12 +4640,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#6B7280',
     marginRight: 8,
-  },
-  loadingText: {
-    fontSize: 16,
-    color: '#6B7280',
-    textAlign: 'center',
-    marginTop: 32,
   },
   errorText: {
     fontSize: 16,

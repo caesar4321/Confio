@@ -118,7 +118,7 @@ export const VerifyTransactionScreen = () => {
             <View style={styles.container}>
                 <View style={styles.header}>
                     <TouchableOpacity onPress={handleClose} style={styles.closeButton} accessibilityRole="button" accessibilityLabel="Cerrar">
-                        <Icon name="x" size={24} color={colors.text} />
+                        <Icon name="x" size={24} color={colors.text.primary} />
                     </TouchableOpacity>
                     <Text style={styles.headerTitle}>Verificación</Text>
                     <View style={{ width: 40 }} />
@@ -144,7 +144,7 @@ export const VerifyTransactionScreen = () => {
         <View style={styles.container}>
             <View style={styles.header}>
                 <TouchableOpacity onPress={handleClose} style={styles.closeButton} accessibilityRole="button" accessibilityLabel="Cerrar">
-                    <Icon name="x" size={24} color={colors.text} />
+                    <Icon name="x" size={24} color={colors.text.primary} />
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Resultado de Verificación</Text>
                 <View style={{ width: 40 }} />
@@ -241,7 +241,7 @@ const styles = StyleSheet.create({
     headerTitle: {
         fontSize: 18,
         fontWeight: '600',
-        color: colors.text,
+        color: colors.text.primary,
     },
     scrollContent: {
         padding: 16,
@@ -271,20 +271,20 @@ const styles = StyleSheet.create({
     statusTitle: {
         fontSize: 22,
         fontWeight: 'bold',
-        color: colors.text,
+        color: colors.text.primary,
         marginTop: 16,
         marginBottom: 8,
         textAlign: 'center',
     },
     verificationMessage: {
         fontSize: 15,
-        color: colors.text,
+        color: colors.text.primary,
         textAlign: 'center',
         lineHeight: 22,
     },
     message: {
         fontSize: 15,
-        color: colors.text,
+        color: colors.text.primary,
         textAlign: 'center',
         marginBottom: 24,
     },
@@ -305,7 +305,7 @@ const styles = StyleSheet.create({
     amountValue: {
         fontSize: 32,
         fontWeight: 'bold',
-        color: colors.text,
+        color: colors.text.primary,
     },
     currency: {
         fontSize: 20,
@@ -323,7 +323,7 @@ const styles = StyleSheet.create({
     sectionTitle: {
         fontSize: 15,
         fontWeight: '600',
-        color: colors.text,
+        color: colors.text.primary,
         marginBottom: 12,
     },
     detailRow: {
@@ -336,7 +336,7 @@ const styles = StyleSheet.create({
     },
     detailValue: {
         fontSize: 16,
-        color: colors.text,
+        color: colors.text.primary,
         fontWeight: '500',
     },
     detailSubValue: {
@@ -362,7 +362,7 @@ const styles = StyleSheet.create({
     hashText: {
         fontSize: 13,
         fontFamily: technicalFontFamily,
-        color: colors.text,
+        color: colors.text.primary,
     },
     hashRow: {
         flexDirection: 'row',

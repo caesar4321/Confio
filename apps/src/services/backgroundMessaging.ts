@@ -1,3 +1,4 @@
+import { fcmText } from '../utils/fcmData';
 import { getMessaging, setBackgroundMessageHandler } from '@react-native-firebase/messaging';
 import notifee, { AndroidImportance, EventType } from '@notifee/react-native';
 import notificationDedup from './notificationDeduplication';
@@ -9,8 +10,8 @@ import { isCalendarNudge } from '../assistant/calendar/nudge';
 // Register background handler
 setBackgroundMessageHandler(getMessaging(), async remoteMessage => {
   // Check for duplicates using global deduplication
-  const messageId = remoteMessage.data?.message_id;
-  const notificationId = remoteMessage.data?.notification_id;
+  const messageId = fcmText(remoteMessage.data?.message_id);
+  const notificationId = fcmText(remoteMessage.data?.notification_id);
   const firebaseMessageId = remoteMessage.messageId;
 
   if (notificationDedup.isDuplicate(messageId || firebaseMessageId, notificationId)) {

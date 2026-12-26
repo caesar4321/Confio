@@ -96,7 +96,6 @@ class BiometricAuthService {
     try {
       const pref = await Keychain.getGenericPassword({
         service: BIOMETRIC_PREFS_SERVICE,
-        username: BIOMETRIC_PREFS_USERNAME,
       });
       return !!pref && pref.password.startsWith('enabled');
     } catch (error) {
@@ -133,7 +132,6 @@ class BiometricAuthService {
     try {
       const pref = await Keychain.getGenericPassword({
         service: BIOMETRIC_PREFS_SERVICE,
-        username: BIOMETRIC_PREFS_USERNAME,
       });
       if (pref && pref.password === 'enabled:passcode') {
         return Keychain.ACCESS_CONTROL.DEVICE_PASSCODE;
@@ -171,9 +169,7 @@ class BiometricAuthService {
           service: BIOMETRIC_SECRET_SERVICE,
           accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK,
           accessControl,
-          authenticationType: Keychain.AUTHENTICATION_TYPE.DEVICE_PASSCODE_OR_BIOMETRICS,
           securityLevel: Keychain.SECURITY_LEVEL.SECURE_SOFTWARE,
-          storage: Keychain.STORAGE_TYPE.AUTOMATIC,
         }
       );
       return true;
@@ -321,8 +317,6 @@ class BiometricAuthService {
           description: 'Protege tus fondos',
         },
         accessControl,
-        authenticationType: Keychain.AUTHENTICATION_TYPE.DEVICE_PASSCODE_OR_BIOMETRICS,
-        storage: Keychain.STORAGE_TYPE.AUTOMATIC,
       }));
 
       const success = !!authResult && authResult.username === BIOMETRIC_SECRET_USERNAME;

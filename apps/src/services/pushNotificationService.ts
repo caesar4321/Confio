@@ -9,7 +9,7 @@ import {
   clearPendingNotificationOpen,
   loadPendingNotificationOpen,
 } from './notificationOpenStore';
-import { confirmedReceiptContext, extractFcmTransactionData } from '../utils/fcmData';
+import { confirmedReceiptContext, extractFcmTransactionData, fcmText } from '../utils/fcmData';
 import { smartNotificationRoute, smartNotificationSwitchTarget } from '../utils/smartAccountNotificationRoute';
 import { isCalendarNudge } from '../assistant/calendar/nudge';
 import { agentTaskNotificationRoute } from '../agentTasks/helpers';
@@ -162,7 +162,7 @@ export class PushNotificationService {
       try {
         // Import AuthService to check current context
         const { AuthService } = await import('./authService');
-        const authService = new AuthService();
+        const authService = AuthService.getInstance();
         
         // Get current active account context
         const currentContext = await authService.getActiveAccountContext();
@@ -225,12 +225,12 @@ export class PushNotificationService {
           // Navigate to HomeScreen first to trigger account switch
           console.log('[PushNotificationService] Navigating to HomeScreen for account switch');
           if (RootNavigation.navigationRef.isReady()) {
-            RootNavigation.navigationRef.navigate('Main' as never, {
+            RootNavigation.navigationRef.navigate('Main', {
               screen: 'BottomTabs',
               params: {
                 screen: 'Home'
               }
-            } as never);
+            });
           }
           
           // Don't continue with normal navigation
@@ -250,7 +250,12 @@ export class PushNotificationService {
    * Perform the actual navigation
    */
   private performDeferredNavigation(remoteMessage: FirebaseMessagingTypes.RemoteMessage): void {
-    const { action_url, extra_type, extra_transactionType, notification_type } = remoteMessage.data;
+    if (!remoteMessage.data) return;
+    const { data } = remoteMessage;
+    const action_url = fcmText(data.action_url);
+    const extra_type = fcmText(data.extra_type);
+    const extra_transactionType = fcmText(data.extra_transactionType);
+    const notification_type = fcmText(data.notification_type);
     
     // Wait for navigation to be ready
     const attemptNavigation = () => {
@@ -259,9 +264,7 @@ export class PushNotificationService {
         setTimeout(attemptNavigation, 100);
         return;
       }
-      
-      const { action_url, extra_type, extra_transactionType, notification_type } = remoteMessage.data;
-      
+
       console.log('[PushNotificationService] Processing notification navigation:', {
         action_url,
         extra_type,
@@ -313,12 +316,12 @@ export class PushNotificationService {
           remoteMessage.data?.data_pending_auto_swap === 'True';
 
         if (pendingAutoSwap) {
-          RootNavigation.navigationRef.navigate('Main' as never, {
+          RootNavigation.navigationRef.navigate('Main', {
             screen: 'BottomTabs',
             params: {
               screen: 'Home',
             },
-          } as never);
+          });
           return;
         }
 
@@ -327,7 +330,7 @@ export class PushNotificationService {
           console.log('[PushNotificationService] Navigating to ActiveTrade:', tradeId);
           // Use the navigation ref directly for nested navigation
           if (RootNavigation.navigationRef.isReady()) {
-            RootNavigation.navigationRef.navigate('Main' as never, {
+            RootNavigation.navigationRef.navigate('Main', {
               screen: 'ActiveTrade',
               params: { 
                 trade: { 
@@ -336,17 +339,17 @@ export class PushNotificationService {
                 // Allow TradeChatScreen to auto-switch context only for push-origin navigation
                 allowAccountSwitch: true
               }
-            } as never);
+            });
           } else {
             console.log('[PushNotificationService] Navigation not ready, will retry...');
             // Retry after a delay
             setTimeout(() => {
-              RootNavigation.navigate('ActiveTrade' as never, { 
+              RootNavigation.navigate('ActiveTrade', {
                 trade: { 
                   id: tradeId 
                 },
                 allowAccountSwitch: true
-              } as never);
+              });
             }, 1000);
           }
         } else if (action_url.includes('transaction/') || action_url.includes('send/')) {
@@ -359,7 +362,7 @@ export class PushNotificationService {
           // Shared with messagingService so both delivery paths unpack an FCM
           // payload by the same rules — they used to differ, and a boolean
           // flag meant opposite things depending on which one ran.
-          const transactionData: any = extractFcmTransactionData(remoteMessage.data);
+          const transactionData: any = extractFcmTransactionData(remoteMessage.data ?? {});
 
           // Determine transaction type
           let transactionType = extra_transactionType || extra_type || 'send';
@@ -451,19 +454,19 @@ export class PushNotificationService {
                 : null;
 
               if (target) {
-                target.navigate('Main' as never, {
+                target.navigate('Main', {
                   screen: 'TransactionReceipt',
                   params: transactionReceiptRoute({
                     transaction: receiptTransaction,
                     type: receiptType,
                   }),
-                } as never);
+                });
               } else {
                 setTimeout(() => {
-                  RootNavigation.navigate('TransactionReceipt' as never, transactionReceiptRoute({
+                  RootNavigation.navigate('TransactionReceipt', transactionReceiptRoute({
                     transaction: receiptTransaction,
                     type: receiptType,
-                  }) as never);
+                  }));
                 }, 1000);
               }
             };
@@ -479,7 +482,7 @@ export class PushNotificationService {
             });
 
             if (RootNavigation.navigationRef.isReady()) {
-              RootNavigation.navigationRef.navigate('Main' as never, {
+              RootNavigation.navigationRef.navigate('Main', {
                 screen: 'TransactionDetail',
                 params: transactionDetailRoute({
                   transactionType,
@@ -489,18 +492,18 @@ export class PushNotificationService {
                     transaction_type: transactionType
                   }
                 })
-              } as never);
+              });
             } else {
               console.log('[PushNotificationService] Navigation not ready for transaction, will retry...');
               setTimeout(() => {
-                RootNavigation.navigate('TransactionDetail' as never, transactionDetailRoute({
+                RootNavigation.navigate('TransactionDetail', transactionDetailRoute({
                   transactionType,
                   transactionData: {
                     ...transactionData,
                     id: transactionId,
                     transaction_type: transactionType
                   }
-                }) as never);
+                }));
               }, 1000);
             }
           }
@@ -508,12 +511,12 @@ export class PushNotificationService {
           console.log('[PushNotificationService] Unknown action URL format:', action_url);
           // Fallback to NotificationScreen
           if (RootNavigation.navigationRef.isReady()) {
-            RootNavigation.navigationRef.navigate('Main' as never, {
-              screen: 'Notifications'
-            } as never);
+            RootNavigation.navigationRef.navigate('Main', {
+              screen: 'Notification'
+            });
           } else {
             setTimeout(() => {
-              RootNavigation.navigate('Notifications' as never);
+              RootNavigation.navigate('Notification');
             }, 1000);
           }
         }
@@ -521,12 +524,12 @@ export class PushNotificationService {
         console.log('[PushNotificationService] No action URL, navigating to NotificationScreen');
         // Fallback to NotificationScreen if no specific action
         if (RootNavigation.navigationRef.isReady()) {
-          RootNavigation.navigationRef.navigate('Main' as never, {
-            screen: 'Notifications'
-          } as never);
+          RootNavigation.navigationRef.navigate('Main', {
+            screen: 'Notification'
+          });
         } else {
           setTimeout(() => {
-            RootNavigation.navigate('Notifications' as never);
+            RootNavigation.navigate('Notification');
           }, 1000);
         }
       }

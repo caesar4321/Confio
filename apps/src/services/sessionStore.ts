@@ -145,7 +145,6 @@ async function readFromKeychain(): Promise<SessionCredentials> {
   try {
     credentials = await Keychain.getGenericPassword({
       service: AUTH_KEYCHAIN_SERVICE,
-      username: AUTH_KEYCHAIN_USERNAME,
     });
   } catch (error) {
     // A keystore that stalls and then refuses is exactly the phone this

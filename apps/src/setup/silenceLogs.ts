@@ -30,7 +30,7 @@
     };
 
     // Allow enabling verbose logs via env or a global runtime flag
-    const env = (typeof process !== 'undefined' ? (process as any).env : undefined) || {};
+    const env = (globalThis as typeof globalThis & { process?: { env?: Record<string, string> } }).process?.env || {};
     const verboseEnv = String(env.EXPO_PUBLIC_VERBOSE_LOGS || env.VERBOSE_LOGS || '')
       .toLowerCase();
     const verboseFlag = (global as any).__CONFIO_VERBOSE_LOGS__ === true;

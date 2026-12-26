@@ -3,7 +3,6 @@
  */
 import { AccountManager } from './accountManager';
 import { AuthService } from '../services/authService';
-import * as Keychain from 'react-native-keychain';
 
 export async function debugAccountIds() {
   const accountManager = AccountManager.getInstance();
@@ -16,25 +15,7 @@ export async function debugAccountIds() {
     for (const account of accounts) {
       // Parse the account ID to check format
       try {
-        const parsed = accountManager.parseAccountId(account.id);
-        
-        // Check what cache key would be generated for this account
-        let algoAddressCacheKey: string;
-        if (parsed.type === 'business' && parsed.businessId) {
-          algoAddressCacheKey = `algo_address_business_${parsed.businessId}_${parsed.index}`;
-        } else {
-          algoAddressCacheKey = `algo_address_${parsed.type}_${parsed.index}`;
-        }
-        
-        // Check if an address exists with this key
-        try {
-          const credentials = await Keychain.getGenericPassword({
-            service: 'com.confio.algorand.addresses',
-            username: algoAddressCacheKey
-          });
-        } catch (e) {
-        }
-        
+        accountManager.parseAccountId(account.id);
       } catch (parseError) {
         console.error(`❌ Failed to parse account ID: ${parseError}`);
       }

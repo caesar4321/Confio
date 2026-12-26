@@ -39,7 +39,7 @@ class AlgorandService {
     }
   }
 
-  private async ensureInitialized() {
+  async ensureInitialized() {
     if (!this.algosdk) {
       try {
         // Lazy load the libraries (polyfills are already loaded in index.js)        const algosdk = await import('algosdk');
@@ -154,21 +154,6 @@ class AlgorandService {
     } catch (error) {
       console.error('Error creating/restoring Algorand wallet:', error);
       throw error;
-    }
-  }
-
-  /**
-   * Get the current wallet address, attempting to load stored address if not in memory.
-   */
-  async getCurrentAddress(): Promise<string | null> {
-    try {
-      await this.ensureInitialized();
-      if (this.currentAccount?.addr) return this.currentAccount.addr;
-      const loaded = await this.loadStoredWallet();
-      return loaded && this.currentAccount ? this.currentAccount.addr : null;
-    } catch (e) {
-      console.error('[AlgorandService] getCurrentAddress error:', e);
-      return null;
     }
   }
 
@@ -500,7 +485,7 @@ class AlgorandService {
       // Ensure a wallet is available for the active account context (personal/business)
       if (!this.currentAccount) {
         // Calling ensureWalletRestored above should have fixed this, but double check
-        // If still null, we iterate the logic again (or just rely on signTransactionBytes later)        return false;
+        return false;
       }
 
       // Check if we received an array of transactions from backend
@@ -623,7 +608,7 @@ class AlgorandService {
           } catch (apolloError) {
             console.error(`[AlgorandService] Apollo error during submission:`, apolloError);
             // Check if it's an authentication error
-            if (apolloError.message && apolloError.message.includes('permission')) {
+            if (apolloError instanceof Error && apolloError.message.includes('permission')) {
               console.error(`[AlgorandService] Authentication issue - user may need to re-login`);
             }
             return false;
@@ -637,7 +622,7 @@ class AlgorandService {
         return false;
       }
 
-      // Single-asset fallback is no longer supported (backend sends arrays)      return false;
+      return false; // Backend only supports transaction arrays.
 
     } catch (error) {
       console.error('[AlgorandService] Error processing sponsored opt-in:', error);

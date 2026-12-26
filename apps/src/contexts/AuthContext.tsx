@@ -583,7 +583,6 @@ export const AuthProvider = ({ children, navigationRef }: AuthProviderProps) => 
                     }),
                     {
                       service: AUTH_KEYCHAIN_SERVICE,
-                      username: AUTH_KEYCHAIN_USERNAME,
                       accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK
                     }
                   );
@@ -1224,7 +1223,6 @@ export const AuthProvider = ({ children, navigationRef }: AuthProviderProps) => 
                       JSON.stringify({ accessToken, refreshToken }),
                       {
                         service: 'com.confio.auth',
-                        username: 'auth_tokens',
                         accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK,
                       }
                     );
@@ -1285,7 +1283,6 @@ export const AuthProvider = ({ children, navigationRef }: AuthProviderProps) => 
                     JSON.stringify({ accessToken: data.switchAccountToken.token, refreshToken }),
                     {
                       service: 'com.confio.auth',
-                      username: 'auth_tokens',
                       accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK,
                     }
                   );

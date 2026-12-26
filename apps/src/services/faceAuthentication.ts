@@ -4,7 +4,7 @@ import {
 
 /** No device-auth fallback, cached approval, or inference from a failed query.
  * A server-confirmed non-KYC user needs no additional authentication.
- * Unlock approvals have their own purpose and cannot authorize money out.
+ * Each protected operation requests its own approval.
  */
 let active = 0;
 export const isFaceAuthenticating = () => active > 0 || isFaceCheckActive();

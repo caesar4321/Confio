@@ -35,6 +35,7 @@ import {
   COMING_SOON_NOTE,
 } from '../config/localRails';
 import { useApolloClient, useMutation, gql, useQuery } from '@apollo/client';
+import { useAuth } from '../contexts/AuthContext';
 import { useAccount } from '../contexts/AccountContext';
 import { GET_MY_BALANCES, INVITE_EMPLOYEE, GET_CURRENT_BUSINESS_EMPLOYEES, GET_CURRENT_BUSINESS_INVITATIONS, CANCEL_INVITATION, GET_PENDING_PAYROLL_ITEMS } from '../apollo/queries';
 import { getCountryByIso } from '../utils/countries';
@@ -61,6 +62,40 @@ type TransferScreenNavigationProp = NativeStackNavigationProp<MainStackParamList
 
 
 // Memoized ContactCard component moved outside to prevent recreation
+type EmployeeRow = {
+  id: string;
+  user: { id: string; username: string; firstName?: string; lastName?: string; phoneNumber?: string; phoneCountry?: string };
+  role: string;
+  isActive: boolean;
+  effectivePermissions: Record<string, boolean>;
+};
+
+type InvitationRow = {
+  id: string;
+  role: string;
+  displayInvitee?: string;
+  employeeUsername?: string;
+  employeeName?: string;
+  employeePhone?: string;
+  employeePhoneCountry?: string;
+};
+
+type TransferItem =
+  | { id: string; kind: 'username'; username: string }
+  | { id: string; kind: 'number'; phone: string }
+  | { id: string; kind: 'recent' }
+  | { id: string; kind?: undefined; normalizedPhones?: string[] };
+
+type TransferSection = {
+  title: string;
+  count: number;
+  data: TransferItem[];
+  isEmployees?: boolean;
+  isLoading?: boolean;
+  isSearch?: boolean;
+  showInfo?: boolean;
+};
+
 interface ContactCardProps {
   contact: any;
   /** This sender confirmed the account behind the number (SavedRecipient). */
@@ -332,7 +367,7 @@ const SearchInput = React.memo(({
   isBusinessAccount: boolean;
 }) => {
   const [localValue, setLocalValue] = useState('');
-  const debounceTimer = useRef<NodeJS.Timeout | null>(null);
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Update local state when typing
   const handleLocalChange = useCallback((text: string) => {
@@ -383,14 +418,21 @@ export const TransferScreen = () => {
   // Test users mutation
 
   // Import useAccount to check account type
-  const { activeAccount, user } = useAccount();
+  const { activeAccount } = useAccount();
+  const { userProfile: user } = useAuth();
 
   // Check if this is a business account or confirmed personal account
   const isBusinessAccount = activeAccount?.type === 'business';
   const isPersonalAccount = activeAccount?.type === 'personal';
 
   // State for employee pagination
-  const [employeesState, setEmployeesState] = useState({
+  const [employeesState, setEmployeesState] = useState<{
+    employees: EmployeeRow[];
+    cursor: string | null;
+    hasNextPage: boolean;
+    loading: boolean;
+    refreshing: boolean;
+  }>({
     employees: [],
     hasNextPage: true,
     cursor: null,
@@ -1486,7 +1528,7 @@ export const TransferScreen = () => {
         }];
       }
       const employees = employeesState.employees || [];
-      const invitations = invitationsData?.currentBusinessInvitations || [];
+      const invitations: InvitationRow[] = invitationsData?.currentBusinessInvitations || [];
 
       // Format employees for display - exclude the business owner
       const employeeContacts = employees
@@ -1533,7 +1575,7 @@ export const TransferScreen = () => {
         )
         : invitationContacts;
 
-      const sections: any[] = [];
+      const sections: TransferSection[] = [];
       // A business pays @usuarios too (the old "A alguien en Confío" card).
       if (searchUsername) {
         sections.push({ title: 'Usuario', count: 1, isSearch: true,
@@ -1552,7 +1594,7 @@ export const TransferScreen = () => {
       return sections;
     }
 
-    const sectionData: any[] = [];
+    const sectionData: TransferSection[] = [];
 
     // What the search typed, when it is a handle or a number.
     if (searchUsername) {
@@ -1580,9 +1622,9 @@ export const TransferScreen = () => {
     }
 
     return sectionData;
-  }, [filteredContacts, recentPeople, searchUsername, searchNumber, isBusinessAccount, activeAccount, employeesLoading, invitationsLoading, employeesData, invitationsData, searchTerm]);
+  }, [filteredContacts, recentPeople, searchUsername, searchNumber, isBusinessAccount, activeAccount, employeesLoading, invitationsLoading, employeesState.employees, user?.id, invitationsData, searchTerm]);
 
-  const renderSectionHeader = useCallback(({ section }) => (
+  const renderSectionHeader = useCallback(({ section }: { section: TransferSection }) => (
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
         <Text style={[styles.sectionTitle, section.isEmployees && styles.employeeSectionTitle]}>{section.title}</Text>
@@ -1654,7 +1696,7 @@ export const TransferScreen = () => {
     </View>
   ), []);
 
-  const renderItem = useCallback(({ item, section }) => {
+  const renderItem = useCallback(({ item, section }: { item: TransferItem; section: TransferSection }) => {
     // For business accounts showing employees
     if (section.isEmployees) {
       return (
@@ -2401,15 +2443,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
-  },
-  cancelButton: {
-    padding: 8,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.error.background,
-    minWidth: 36,
-    minHeight: 36,
   },
   moreButton: {
     padding: 8,

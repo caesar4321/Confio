@@ -39,7 +39,7 @@ const poll = {
 const voted = { ...poll, totalVotes: 1, viewerOptionId: 'a', options: [{ ...poll.options[0], count: 1 }, poll.options[1]] };
 const flush = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); }); };
 
-function mount(value = poll, mocks: any[] = [], copies = 1) {
+function mount(value: typeof poll | typeof voted = poll, mocks: any[] = [], copies = 1) {
   const cache = new InMemoryCache({ typePolicies: { ContentPollOptionType: { keyFields: false } } });
   cache.writeFragment({ id: `ContentPollType:${value.id}`, fragment, data: value });
   let tree!: renderer.ReactTestRenderer;

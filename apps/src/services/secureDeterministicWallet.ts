@@ -19,7 +19,7 @@ import { jwtDecode } from 'jwt-decode';
 import * as Keychain from 'react-native-keychain';
 import { NativeModules, Platform } from 'react-native';
 import DeviceInfo from 'react-native-device-info';
-import { apolloClient, AUTH_KEYCHAIN_SERVICE, AUTH_KEYCHAIN_USERNAME } from '../apollo/client';
+import { apolloClient, AUTH_KEYCHAIN_SERVICE } from '../apollo/client';
 import { REPORT_BACKUP_STATUS, REPORT_WALLET_RECOVERY_DIAGNOSTIC } from '../apollo/queries';
 import { gql } from '@apollo/client';
 import { secureRandomBytes } from '../setup/entropyGuard';
@@ -3882,7 +3882,6 @@ export class SecureDeterministicWalletService {
         try {
           const creds = await Keychain.getGenericPassword({
             service: AUTH_KEYCHAIN_SERVICE,
-            username: AUTH_KEYCHAIN_USERNAME
           });
           if (!creds) {
             return { pepper: undefined };
@@ -3936,7 +3935,6 @@ export class SecureDeterministicWalletService {
         try {
           const creds = await Keychain.getGenericPassword({
             service: AUTH_KEYCHAIN_SERVICE,
-            username: AUTH_KEYCHAIN_USERNAME
           });
           if (!creds) {
             return { pepper: undefined, version: 1 };

@@ -95,7 +95,7 @@ describe('DeepLinkHandler referral attribution', () => {
     await handler.init();
 
     linkListener?.({ url: 'https://confio.lat/invite/WILBERHL?channel=whatsapp' });
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise<void>(resolve => setImmediate(() => resolve()));
 
     expect(listener).toHaveBeenCalledTimes(1);
     expect(JSON.parse(mockSetInternetCredentials.mock.calls[0][2])).toMatchObject({

@@ -32,7 +32,7 @@ export class SecureStorageReadError extends Error {
 }
 
 /**
- * Interface for platform-agnostic secure storage with cloud sync capabilities.
+ * Interface for platform-agnostic secure storage.
  */
 export interface SecureStorageInterface {
     storeSecret(key: string, secret: Uint8Array): Promise<void>;
@@ -43,7 +43,7 @@ export interface SecureStorageInterface {
 
 class CredentialStorageService implements SecureStorageInterface {
     /**
-     * Store a secret securely with cloud sync enabled.
+     * Store a secret securely in device storage.
      * @param key Identifies the secret (e.g., 'confio_v2_secret')
      * @param secret The raw bytes to store
      */
@@ -51,8 +51,7 @@ class CredentialStorageService implements SecureStorageInterface {
         const base64Secret = bytesToBase64(secret);
 
         if (Platform.OS === 'ios') {
-            // iOS: Use Keychain with iCloud Sync
-            // Spec: kSecAttrSynchronizable: true, kSecAttrAccessibleAfterFirstUnlock
+            // iOS: Keep the existing device keychain namespace
             // 
             // NOTE: We do NOT use ACCESS_CONTROL.USER_PRESENCE here.
             // Reason: App-level biometric auth (on foreground) already protects the user.
@@ -60,7 +59,6 @@ class CredentialStorageService implements SecureStorageInterface {
             // (every transaction signing), which is redundant and annoying UX.
             await Keychain.setGenericPassword(key, base64Secret, {
                 service: key,
-                synchronizable: true,
                 // Rule: Accessible after device first unlock (works in background)
                 accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK,
                 // NO accessControl - let app-level bio auth handle security
@@ -84,7 +82,6 @@ class CredentialStorageService implements SecureStorageInterface {
             try {
                 const credentials = await Keychain.getGenericPassword({
                     service: key,
-                    synchronizable: true, // Look in iCloud Keychain too
                     authenticationPrompt: {
                         title: 'Autenticación requerida',
                         subtitle: 'Confirma tu identidad para acceder a tu billetera',
@@ -131,10 +128,9 @@ class CredentialStorageService implements SecureStorageInterface {
      * the top of a funded wallet or fell back to a V1 address.
      */
     async retrieveSecretStrict(key: string): Promise<Uint8Array | null> {
-        const options: any = Platform.OS === 'ios'
+        const options = Platform.OS === 'ios'
             ? {
                 service: key,
-                synchronizable: true,
                 authenticationPrompt: {
                     title: 'Autenticación requerida',
                     subtitle: 'Confirma tu identidad para acceder a tu billetera',
@@ -171,11 +167,7 @@ class CredentialStorageService implements SecureStorageInterface {
     }
 
     async deleteSecret(key: string): Promise<void> {
-        if (Platform.OS === 'ios') {
-            await Keychain.resetGenericPassword({ service: key, synchronizable: true });
-        } else {
-            await Keychain.resetGenericPassword({ service: key });
-        }
+        await Keychain.resetGenericPassword({ service: key });
     }
 }
 

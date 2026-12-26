@@ -13,7 +13,7 @@ jest.mock('../../navigation/RootNavigation', () => ({
 }));
 const mockContext = jest.fn();
 jest.mock('../authService', () => ({
-  AuthService: jest.fn().mockImplementation(() => ({ getActiveAccountContext: () => mockContext() })),
+  AuthService: { getInstance: () => ({ getActiveAccountContext: () => mockContext() }) },
 }));
 
 import { PushNotificationService } from '../pushNotificationService';

@@ -76,6 +76,7 @@ jest.mock('../../apollo/client', () => ({
 
 const mockNavigate = jest.fn();
 jest.mock('../../navigation/RootNavigation', () => ({
+  navigate: (...args: unknown[]) => mockNavigate(...args),
   navigationRef: {
     current: {
       isReady: () => true,
@@ -87,10 +88,17 @@ jest.mock('../../navigation/RootNavigation', () => ({
 }));
 const mockContext = jest.fn();
 jest.mock('../authService', () => ({
-  AuthService: jest.fn().mockImplementation(() => ({ getActiveAccountContext: () => mockContext() })),
+  AuthService: { getInstance: () => ({ getActiveAccountContext: () => mockContext() }) },
 }));
 jest.mock('../pushNotificationService', () => ({
-  PushNotificationService: { pendingAccountSwitchGlobal: null, pendingNavigationAfterSwitch: null },
+  PushNotificationService: {
+    pendingAccountSwitchGlobal: null as string | null,
+    pendingNavigationAfterSwitch: null as (() => void) | null,
+    deferSwitchThenNavigate(id: string, navigate: () => void) {
+      this.pendingAccountSwitchGlobal = id;
+      this.pendingNavigationAfterSwitch = navigate;
+    },
+  },
 }));
 jest.mock('../notificationDeduplication', () => ({
   __esModule: true,

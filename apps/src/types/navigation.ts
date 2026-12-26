@@ -31,6 +31,74 @@ export type BottomTabParamList = {
   Profile: undefined;
 };
 
+type OfferUser = { id: string; firstName?: string; lastName?: string };
+export type P2POffer = {
+  id: string;
+  name: string;
+  rate: string;
+  limit: string;
+  available?: string;
+  paymentMethods: Array<{
+    id: string;
+    name: string;
+    displayName: string;
+    icon?: string;
+    providerType?: string;
+    bank?: { country?: { flagEmoji?: string; name?: string } };
+  }>;
+  responseTime: string;
+  completedTrades: number;
+  successRate: number;
+  verified: boolean;
+  isOnline: boolean;
+  lastSeen: string;
+  terms?: string;
+  countryCode?: string;
+  isFavorite?: boolean;
+  offerBusiness?: { id: string; name: string };
+  offerUser?: OfferUser;
+  user?: OfferUser;
+  userStats?: {
+    id?: string;
+    successRate?: number | string;
+    avgRating?: number | string;
+    completedTrades?: number;
+    totalTrades?: number;
+    avgResponseTime?: number;
+    isVerified?: boolean;
+  };
+};
+
+export type ActiveTradeDetails = {
+  id: string;
+  internalId?: string;
+  internal_id?: string;
+  createdAt?: string;
+  completedAt?: string;
+  trader: {
+    name: string;
+    isOnline: boolean;
+    verified: boolean;
+    lastSeen: string;
+    responseTime: string;
+    completedTrades?: number;
+    successRate?: number;
+    avgRating?: number;
+  };
+  amount: string;
+  crypto: string;
+  totalBs: string;
+  paymentMethod: string;
+  rate: string;
+  step: number;
+  timeRemaining: number;
+  tradeType: 'buy' | 'sell';
+  countryCode?: string;
+  currencyCode?: string;
+  status?: string;
+  hasRating?: boolean;
+};
+
 // Main Stack - Handles main app navigation including modals
 export type MainStackParamList = {
   Employees: undefined;
@@ -93,22 +161,8 @@ export type MainStackParamList = {
   EditProfile: undefined;
   UpdateUsername: undefined;
   TraderProfile: {
-    offer?: {
-      id: string;
-      name: string;
-      rate: string;
-      limit: string;
-      available: string;
-      paymentMethods: Array<{ id: string; name: string; displayName: string; icon?: string }>;
-      responseTime: string;
-      completedTrades: number;
-      successRate: number;
-      verified: boolean;
-      isOnline: boolean;
-      lastSeen: string;
-      terms?: string;
-      countryCode?: string;
-    };
+    offer?: P2POffer;
+    tradeType?: 'buy' | 'sell';
     trader?: {
       id: string;
       name: string;
@@ -125,40 +179,13 @@ export type MainStackParamList = {
     crypto?: 'cUSD' | 'CONFIO';
   };
   TradeConfirm: {
-    offer: {
-      id: string;
-      name: string;
-      rate: string;
-      limit: string;
-      available: string;
-      paymentMethods: Array<{ id: string; name: string; displayName: string; icon?: string }>;
-      responseTime: string;
-      completedTrades: number;
-      successRate: number;
-      verified: boolean;
-      isOnline: boolean;
-      lastSeen: string;
-      countryCode?: string;
-    };
+    offer: P2POffer;
     crypto: 'cUSD' | 'CONFIO';
     tradeType: 'buy' | 'sell';
   };
   TradeChat: {
-    offer: {
-      id: string;
-      name: string;
-      rate: string;
-      limit: string;
-      available: string;
-      paymentMethods: Array<{ id: string; name: string; displayName: string; icon?: string }>;
-      responseTime: string;
-      completedTrades: number;
-      successRate: number;
-      verified: boolean;
-      isOnline: boolean;
-      lastSeen: string;
-      countryCode?: string;
-    };
+    allowAccountSwitch?: boolean;
+    offer: P2POffer;
     crypto: 'cUSD' | 'CONFIO';
     amount: string;
     tradeType: 'buy' | 'sell';
@@ -170,31 +197,9 @@ export type MainStackParamList = {
     tradeStatus?: string;
   };
   ActiveTrade: {
-    trade: {
-      id: string;
-      trader: {
-        name: string;
-        isOnline: boolean;
-        verified: boolean;
-        lastSeen: string;
-        responseTime: string;
-        completedTrades?: number;
-        successRate?: number;
-        avgRating?: number;
-      };
-      amount: string;
-      crypto: string;
-      totalBs: string;
-      paymentMethod: string;
-      rate: string;
-      step: number;
-      timeRemaining: number;
-      tradeType: 'buy' | 'sell';
-      countryCode?: string;
-      currencyCode?: string;
-      status?: string;
-      hasRating?: boolean;
-    };
+    allowAccountSwitch?: boolean;
+    // Push notifications carry only the identifier. The screen fetches the rest.
+    trade: ActiveTradeDetails | Pick<ActiveTradeDetails, 'id' | 'internalId' | 'internal_id'>;
   };
   AccountDetail: {
     accountType: 'cusd' | 'confio' | 'usdc' | 'cusd_plus';
@@ -202,6 +207,7 @@ export type MainStackParamList = {
     accountSymbol: string;
     accountBalance: string;
     accountAddress?: string;
+    refreshTimestamp?: number;
   };
   // amount + amountCurrency: a top-up started from the chat, with the amount
   // the person wrote (filled in only when the screen is in that currency).
@@ -575,7 +581,7 @@ export type MainStackParamList = {
     offerId?: string;
     offerData?: {
       exchangeType: 'BUY' | 'SELL';
-      tokenType: string;
+      tokenType: 'CUSD' | 'cUSD' | 'CONFIO';
       rate: number;
       minAmount: number;
       maxAmount: number;

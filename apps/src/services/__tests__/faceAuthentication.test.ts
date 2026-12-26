@@ -14,13 +14,13 @@ it.each([null, {enabled: false, required: false}, {enabled: true, required: null
   expect(await authenticateWithFace()).toBe(false);
   expect(face).not.toHaveBeenCalled();
 });
-it('keeps app unlocking separate and never caches a transaction approval', async () => {
+it('keeps on-ramp checks separate and never caches a transaction approval', async () => {
   status.mockResolvedValue({ enabled: true, required: true });
   face.mockImplementation(async () => { expect(isFaceAuthenticating()).toBe(true); return true; });
-  await authenticateWithFace('app_unlock');
+  await authenticateWithFace('on_ramp');
   await authenticateWithFace();
   await authenticateWithFace();
-  expect(face.mock.calls).toEqual([['app_unlock'], ['withdrawal'], ['withdrawal']]);
+  expect(face.mock.calls).toEqual([['on_ramp', undefined], ['withdrawal', undefined], ['withdrawal', undefined]]);
   expect(isFaceAuthenticating()).toBe(false);
 });
 it('does not treat cancellation or failure as authorization', async () => {
@@ -28,6 +28,6 @@ it('does not treat cancellation or failure as authorization', async () => {
   face.mockResolvedValue(false);
   expect(await authenticateWithFace()).toBe(false);
   face.mockRejectedValue(new Error('offline'));
-  expect(await authenticateWithFace('app_unlock')).toBe(false);
+  expect(await authenticateWithFace('on_ramp')).toBe(false);
   expect(isFaceAuthenticating()).toBe(false);
 });

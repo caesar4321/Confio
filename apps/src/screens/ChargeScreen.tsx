@@ -303,7 +303,7 @@ const ChargeScreen = () => {
 
   const handleDownloadQR = async () => {
     try {
-      if (!viewShotRef.current) return;
+      if (!viewShotRef.current?.capture) return;
       const uri = await viewShotRef.current.capture();
       if (!uri) return;
 
@@ -316,7 +316,7 @@ const ChargeScreen = () => {
 
   const handleShareQR = async () => {
     try {
-      if (!viewShotRef.current) return;
+      if (!viewShotRef.current?.capture) return;
       const uri = await viewShotRef.current.capture();
       if (!uri) return;
 

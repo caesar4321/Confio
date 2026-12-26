@@ -3,7 +3,7 @@ import { View, Animated, StyleSheet, ViewStyle } from 'react-native';
 import Svg, { Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
 
 interface SkeletonLoaderProps {
-  width?: number | string;
+  width?: NonNullable<ViewStyle['width']>;
   height?: number;
   borderRadius?: number;
   style?: ViewStyle;

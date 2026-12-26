@@ -221,7 +221,6 @@ export const MainNavigator = () => {
         screenOptions={{
           headerShown: false,
           animation: 'none',
-          detachInactiveScreens: true,
         }}
       >
         <Stack.Screen name="BottomTabs" component={BottomTabNavigator} />

@@ -14,6 +14,11 @@
  * one of them. Both paths share this module now so they cannot drift again.
  */
 
+// Firebase also permits object values. Only scalar text can identify a message or route.
+export function fcmText(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
 /** Booleans the server sends as strings; truthy-testing these inverts them. */
 const BOOLEAN_STRINGS: Record<string, boolean> = {
   true: true,

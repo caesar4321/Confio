@@ -171,8 +171,8 @@ export const TraderProfileScreen: React.FC = () => {
   };
 
   const handleStartTrade = () => {
-    if (offer) {
-      navigation.navigate('TradeConfirm', { offer, crypto: crypto || 'cUSD' });
+    if (offer && route.params.tradeType) {
+      navigation.navigate('TradeConfirm', { offer, tradeType: route.params.tradeType, crypto: crypto || 'cUSD' });
     }
   };
 
@@ -236,7 +236,7 @@ export const TraderProfileScreen: React.FC = () => {
     
     const isBusinessAccount = activeAccount.type === 'business';
     const currentBusinessId = isBusinessAccount ? activeAccount.business?.id : null;
-    const currentUserId = userProfile?.id;
+    const currentUserId = user?.id;
     
     if (isBusinessAccount) {
       // Business account viewing - only own if offer is from same business

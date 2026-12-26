@@ -9,10 +9,10 @@ const ASSETS = [
   { name: 'Tether Gold', category: 'metal' },
 ];
 const btc = (valueUsd: number | null, units = '1000') => ({
-  symbol: 'BTCB', ticker: 'BTC', name: 'Bitcoin', category: 'crypto', units, decimals: 18, valueUsd, dayChangePct: 1,
+  address: '0xbtc', custody: 'binance_peg', listed: true, symbol: 'BTCB', ticker: 'BTC', name: 'Bitcoin', category: 'crypto', units, decimals: 18, valueUsd, dayChangePct: 1,
 });
 const gold = (valueUsd: number | null) => ({
-  symbol: 'XAUT', ticker: 'XAUT', name: 'Tether Gold', category: 'metal', units: '5', decimals: 6, valueUsd, dayChangePct: 0,
+  address: '0xgold', custody: 'token', listed: true, symbol: 'XAUT', ticker: 'XAUT', name: 'Tether Gold', category: 'metal', units: '5', decimals: 6, valueUsd, dayChangePct: 0,
 });
 
 const base: InvestmentsSummaryInput = {

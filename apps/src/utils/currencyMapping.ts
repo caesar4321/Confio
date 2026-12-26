@@ -157,7 +157,7 @@ export type Country = [string, string, string, string]; // [name, phone_code, is
  * @param country Country array [name, phone_code, iso_code, flag] or null
  * @returns Currency code (e.g., 'VES', 'USD', 'EUR')
  */
-export function getCurrencyForCountry(country: Country | null): string {
+export function getCurrencyForCountry(country: readonly string[] | null): string {
   if (!country) return 'USD'; // Default fallback
   
   const countryCode = country[2]; // ISO code is at index 2

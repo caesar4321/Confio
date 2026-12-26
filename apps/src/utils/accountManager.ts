@@ -52,6 +52,7 @@ export interface StoredAccount {
   isEmployee?: boolean;
   employeeRole?: 'cashier' | 'manager' | 'admin';
   employeePermissions?: {
+    manageP2p?: boolean;
     acceptPayments: boolean;
     viewTransactions: boolean;
     viewBalance: boolean;

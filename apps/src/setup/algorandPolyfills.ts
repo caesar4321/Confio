@@ -85,12 +85,12 @@ if (!globalThis.crypto.getRandomValues) {
 
 // Add subtle crypto if missing
 if (!globalThis.crypto.subtle) {
-  globalThis.crypto.subtle = {
-    digest: async (algorithm: string, data: ArrayBuffer) => {
+  const subtle = {
+    digest: async (algorithm: string | {name: string}, data: ArrayBuffer | Uint8Array) => {
       const { sha256 } = require('@noble/hashes/sha256');
       const { sha512 } = require('@noble/hashes/sha512');
       
-      const algo = typeof algorithm === 'string' ? algorithm : (algorithm as any).name;
+      const algo = typeof algorithm === 'string' ? algorithm : algorithm.name;
       const normalizedAlgo = algo.toLowerCase().replace('-', '');
       
       let dataBytes;
@@ -129,7 +129,8 @@ if (!globalThis.crypto.subtle) {
     verify: async () => {
       throw new Error('Verify not implemented in polyfill');
     }
-  } as any;
+  };
+  Object.assign(globalThis.crypto, { subtle });
 }
 
 // Add TextEncoder/TextDecoder if missing

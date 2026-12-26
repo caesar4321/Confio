@@ -153,7 +153,7 @@ class CUSDAppOptInService {
       console.error('[CUSDAppOptInService] Error during app opt-in:', error);
       return {
         success: false,
-        error: error.message || 'Failed to opt into cUSD application'
+        error: (error instanceof Error && error.message) || 'Failed to opt into cUSD application'
       };
     }
   }

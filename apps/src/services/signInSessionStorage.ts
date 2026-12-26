@@ -10,7 +10,6 @@ export async function persistSignInSession(accessToken: string, refreshToken?: s
     JSON.stringify({ accessToken, refreshToken }),
     {
       service: AUTH_KEYCHAIN_SERVICE,
-      username: AUTH_KEYCHAIN_USERNAME,
       accessible: Keychain.ACCESSIBLE.AFTER_FIRST_UNLOCK,
     },
   );

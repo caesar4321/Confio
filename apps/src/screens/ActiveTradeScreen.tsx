@@ -25,7 +25,7 @@ import Icon from 'react-native-vector-icons/Feather';
 import { colors } from '../config/theme';
 import { InlineBanner } from '../components/common/InlineBanner';
 import { Header } from '../navigation/Header';
-import { MainStackParamList } from '../types/navigation';
+import { MainStackParamList, ActiveTradeDetails } from '../types/navigation';
 import { getPaymentMethodIcon } from '../utils/paymentMethodIcons';
 import { FlagLabel } from '../components/CountryFlag';
 import { useQuery } from '@apollo/client';
@@ -47,33 +47,6 @@ type ActiveTradeNavigationProp = NativeStackNavigationProp<MainStackParamList, '
 
 const MODAL_MAX_HEIGHT = Math.floor(Dimensions.get('window').height * 0.85);
 const SCROLL_MAX_HEIGHT = Math.min(Math.floor(Dimensions.get('window').height * 0.6), 420);
-
-interface ActiveTrade {
-  id: string;
-  internalId?: string;
-  trader: {
-    name: string;
-    isOnline: boolean;
-    verified: boolean;
-    lastSeen: string;
-    responseTime: string;
-  };
-  amount: string;
-  crypto: string;
-  totalBs: string;
-  countryCode: string;
-  currencyCode: string;
-  paymentMethod: string;
-  rate: string;
-  step: number;
-  timeRemaining: number;
-  tradeType: 'buy' | 'sell';
-  status?: string;
-  hasRating?: boolean;
-  createdAt?: string;
-  completedAt?: string;
-}
-
 
 export const ActiveTradeScreen: React.FC = () => {
   const navigation = useNavigation<ActiveTradeNavigationProp>();
@@ -115,7 +88,7 @@ export const ActiveTradeScreen: React.FC = () => {
   // Get all my business IDs from all accounts
   const myBusinessIds = accounts
     ?.filter(acc => acc.type === 'business' && acc.business?.id)
-    .map(acc => String(acc.business.id)) || [];
+    .flatMap(acc => acc.business ? [String(acc.business.id)] : []) || [];
 
   // Determine if current user is buyer or seller using strict ID comparisons against the active account context
   const iAmBuyer = fullTradeData ? (
@@ -130,7 +103,7 @@ export const ActiveTradeScreen: React.FC = () => {
     (currentBusinessId && fullTradeData.sellerBusiness?.id && String(fullTradeData.sellerBusiness.id) === String(currentBusinessId))
   ) : false;
 
-  const trade = fullTradeData ? {
+  const trade: ActiveTradeDetails | undefined = fullTradeData ? {
     id: fullTradeData.id,
     internalId: fullTradeData.internalId || routeTrade?.internalId || routeTrade?.internal_id,
     step: fullTradeData.step || 1,
@@ -176,7 +149,7 @@ export const ActiveTradeScreen: React.FC = () => {
     timeRemaining: 900, // Default 15 minutes
     createdAt: fullTradeData.createdAt,
     completedAt: fullTradeData.completedAt,
-  } : routeTrade;
+  } : 'step' in routeTrade ? routeTrade : undefined;
 
   // Compute current account's own evidence count safely (GraphQL may return JSON string for evidenceUrls)
   const ownEvidenceCount = (() => {
@@ -266,7 +239,7 @@ export const ActiveTradeScreen: React.FC = () => {
   };
 
   // Show loading state while fetching full trade details
-  if (tradeDetailsLoading && !routeTrade?.step) {
+  if (tradeDetailsLoading && !trade) {
     return (
       <SafeAreaView style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#fff" />
@@ -290,7 +263,7 @@ export const ActiveTradeScreen: React.FC = () => {
   }
 
   // Show error if trade data couldn't be loaded
-  if (tradeDetailsError || (!trade && !tradeDetailsLoading)) {
+  if (tradeDetailsError || !trade) {
     return (
       <SafeAreaView style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#fff" />
@@ -378,7 +351,6 @@ export const ActiveTradeScreen: React.FC = () => {
   };
 
   const handleSelectVideo = async (uri: string, name?: string) => {
-    setShowVideoGallery(false);
     setIsUploadingEvidence(true);
     try {
       const lower = (name || uri || '').toLowerCase();
@@ -437,19 +409,20 @@ export const ActiveTradeScreen: React.FC = () => {
     }
 
     navigation.navigate('TradeChat', {
+      allowAccountSwitch: route.params.allowAccountSwitch,
       offer: {
         id: trade.id,
         name: chatName,
         rate: (trade.rate || '0') + ' ' + (trade.currencyCode || 'VES'),
         limit: '1000',
         available: '500',
-        paymentMethods: [trade.paymentMethod],
+        paymentMethods: [{ id: fullTradeData?.paymentMethod?.id ?? '', name: trade.paymentMethod, displayName: trade.paymentMethod }],
         responseTime: trade.trader?.responseTime || 'N/A',
         completedTrades: trade.trader?.completedTrades || 0,
         successRate: trade.trader?.successRate || 0,
         verified: trade.trader?.verified || false,
         isOnline: trade.trader?.isOnline || false,
-        lastSeen: trade.trader?.lastSeen || null,
+        lastSeen: trade.trader?.lastSeen || '',
         countryCode: trade.countryCode,
       },
       crypto: formatCrypto(trade.crypto || 'cUSD') as 'cUSD' | 'CONFIO',

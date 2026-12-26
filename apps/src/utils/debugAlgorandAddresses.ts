@@ -32,10 +32,9 @@ export async function debugListAllStoredAddresses() {
       try {
         const credentials = await Keychain.getGenericPassword({
           service: 'com.confio.algorand.addresses',
-          username: pattern.key
         });
         
-        if (credentials && credentials.password) {
+        if (credentials && credentials.username === pattern.key && credentials.password) {
           foundCount++;
           const address = credentials.password;
           foundAddresses.push({
@@ -87,10 +86,11 @@ export async function debugListAllStoredAddresses() {
 
 export async function debugClearSpecificAddress(cacheKey: string) {
   try {
-    await Keychain.resetGenericPassword({
-      service: 'com.confio.algorand.addresses',
-      username: cacheKey
-    });
+    const service = 'com.confio.algorand.addresses';
+    const current = await Keychain.getGenericPassword({ service });
+    if (current && current.username === cacheKey) {
+      await Keychain.resetGenericPassword({ service });
+    }
   } catch (error) {
     console.error('Error clearing address:', error);
   }
@@ -110,9 +110,10 @@ export async function debugStoreTestAddress(cacheKey: string, address: string) {
     // Verify it was stored
     const credentials = await Keychain.getGenericPassword({
       service: 'com.confio.algorand.addresses',
-      username: cacheKey
     });
-    void credentials;
+    if (!credentials || credentials.username !== cacheKey || credentials.password !== address) {
+      throw new Error('Stored test address did not match the requested account');
+    }
   } catch (error) {
     console.error('Error storing test address:', error);
   }

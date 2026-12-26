@@ -310,7 +310,7 @@ export const EmployeesScreen = () => {
       <InviteEmployeeModal
         visible={showInviteModal}
         onClose={() => setShowInviteModal(false)}
-        onEmployeeAdded={() => {
+        onSuccess={() => {
           setShowInviteModal(false);
           refetchEmployees();
           refetchInvitations();

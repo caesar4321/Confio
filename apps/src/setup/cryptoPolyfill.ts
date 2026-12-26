@@ -50,8 +50,8 @@ if (Platform.OS === 'android') {
 }
 
 // Ensure webcrypto property exists
-if (global.crypto && !global.crypto.webcrypto) {
-  (global.crypto as any).webcrypto = global.crypto;
+if (global.crypto && !Reflect.get(global.crypto, 'webcrypto')) {
+  Object.assign(global.crypto, { webcrypto: global.crypto });
 }
 
 export default cryptoShim;

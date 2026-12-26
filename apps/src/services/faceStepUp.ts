@@ -277,10 +277,10 @@ export const runFaceCapture = async (
     try {
       const result = await withTimeout(backend.complete(sessionId), COMPLETE_TIMEOUT_MS);
       if (result?.success) {
-        return result.passed ? { outcome: 'passed' } : { outcome: 'failed', message: result.error };
+        return result.passed ? { outcome: 'passed' } : { outcome: 'failed', message: result.error ?? undefined };
       }
       if (result?.error !== PENDING_MESSAGE) {
-        return { outcome: 'failed', message: result?.error };
+        return { outcome: 'failed', message: result?.error ?? undefined };
       }
     } catch {
       // Network blip or timeout: retry below.

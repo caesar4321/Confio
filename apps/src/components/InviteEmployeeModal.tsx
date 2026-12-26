@@ -529,11 +529,6 @@ const styles = StyleSheet.create({
     color: '#1a1a1a',
     fontWeight: '500',
   },
-  helperText: {
-    marginTop: 8,
-    fontSize: 12,
-    color: '#6b7280',
-  },
   atInputContainer: {
     flexDirection: 'row',
     alignItems: 'center',

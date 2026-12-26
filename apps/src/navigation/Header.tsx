@@ -3,8 +3,6 @@ import { View, TouchableOpacity, Platform } from 'react-native';
 import { Text } from '../components/common/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Feather';
-import { NavigationProp } from '@react-navigation/native';
-import { RootStackParamList } from '../types/navigation';
 
 import { APP_LAYOUT } from '../config/layout';
 import { colors } from '../config/theme';
@@ -18,7 +16,7 @@ interface HeaderProps {
   subtitle?: string;
   /** Optional node rendered before the title (e.g. a token/ticker logo). */
   titleAccessory?: React.ReactNode;
-  navigation: NavigationProp<RootStackParamList>;
+  navigation: { goBack(): void };
   isHomeScreen?: boolean;
   onProfilePress?: () => void;
   onNotificationPress?: () => void;
