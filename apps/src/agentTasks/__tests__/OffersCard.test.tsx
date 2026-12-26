@@ -3,6 +3,7 @@ import React from 'react';
 import { Text as RNText } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 
+jest.mock('../../i18n/useAppLanguage', () => ({useAppLanguage: () => 'es'}));
 const ID = '7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d';
 let mockOffers: any;
 let mockFails = false;
@@ -117,4 +118,20 @@ test('a message without offers draws nothing and asks nothing', async () => {
   const tree = await mount([{ type: 'navigate', target: 'home' }]);
   expect(tree.toJSON()).toBeNull();
   expect(mockQuery).not.toHaveBeenCalled();
+});
+
+test('following a price requires a second tap and sends only the source reference', async () => {
+  mockMutate.mockResolvedValue({data:{fioFollowPrice:{id:'8'}}});
+  const tree = await mount();
+  async function tap(text:string) {
+    const label = tree.root.findAllByType(RNText).find(n => n.props.children === text)!;
+    let button = label.parent;
+    while (button && !button.props.onPress) button = button.parent;
+    await act(async () => {await button!.props.onPress();});
+  }
+  await tap('Seguir precio');
+  expect(mockMutate).not.toHaveBeenCalled();
+  await tap('Activar alerta');
+  expect(mockMutate.mock.calls[0][0].variables).toEqual({offersId:ID, index:0, pt:false});
+  expect(texts(tree).join(' ')).toContain('Alerta creada');
 });

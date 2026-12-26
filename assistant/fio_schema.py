@@ -193,7 +193,62 @@ class Board(graphene.ObjectType):
     username = graphene.String()
 
 
+class PriceWatch(graphene.ObjectType):
+    id = graphene.ID(required=True)
+    title = graphene.String(required=True)
+    store = graphene.String(required=True)
+    price = graphene.String(required=True)
+    checked = graphene.DateTime()
+    expires = graphene.DateTime(required=True)
+
+
+class FollowPrice(graphene.Mutation):
+    class Arguments:
+        offers_id = graphene.UUID(required=True)
+        index = graphene.Int(required=True)
+        pt = graphene.Boolean(required=True)
+
+    id = graphene.ID(required=True)
+
+    @classmethod
+    @login_required
+    def mutate(cls, root, info, offers_id, index, pt):
+        from .fio_prices import follow
+        return cls(id=follow(*personal(info), offers_id, index, pt).pk)
+
+
+class StopPrice(graphene.Mutation):
+    class Arguments:
+        id = graphene.ID(required=True)
+
+    ok = graphene.Boolean(required=True)
+
+    @classmethod
+    @login_required
+    def mutate(cls, root, info, id):
+        from .models import FioPriceWatch
+        user, account = personal(info)
+        if not id.isascii() or not id.isdigit() or len(id) > 18:
+            raise GraphQLError('WATCH_INVALID')
+        FioPriceWatch.objects.filter(account=account, pk=id).delete()
+        return cls(ok=True)
+
+
 class Query(graphene.ObjectType):
+    fio_price_watches = graphene.List(graphene.NonNull(PriceWatch), required=True)
+
+    @login_required
+    def resolve_fio_price_watches(self, info):
+        from .fio_prices import Watch, original
+        user, account = personal(info)
+        rows = Watch.objects.filter(account=account, source__conversation__user=user,
+                                    expires__gt=timezone.now()).select_related('source').order_by('pk')
+        for row in rows:
+            _, item = original(row)
+            yield PriceWatch(id=row.pk, title=item['title'], store=item['store'], price=row.last_price,
+                             checked=row.checked, expires=row.expires)
+
+
     fio_events = graphene.List(FioEvent)
 
     @login_required
@@ -420,6 +475,8 @@ class MailReplyPreview(graphene.Mutation):
 
 
 class Mutation(graphene.ObjectType):
+    fio_follow_price = FollowPrice.Field()
+    fio_stop_price = StopPrice.Field()
     fio_later = FioLater.Field()
     fio_mail_reply_preview = MailReplyPreview.Field()
     fio_start = Start.Field()

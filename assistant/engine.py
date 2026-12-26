@@ -2075,6 +2075,14 @@ class Toolbelt:
                 },
                 {
                     'type': 'function',
+                    'name': 'get_recurring_payments',
+                    'description': ('Detecta pagos o gastos recurrentes o posibles suscripciones con evidencia '
+                                    'de los tres meses completos anteriores. No confirma contratos ni cancela pagos.'),
+                    'parameters': {'type': 'object', 'properties': {}, 'required': [], 'additionalProperties': False},
+                    'strict': True,
+                },
+                {
+                    'type': 'function',
                     'name': 'get_transactions',
                     'description': (
                         'Movimientos de la cuenta activa en un mes (fecha, tipo, monto, contraparte, '
@@ -2581,6 +2589,7 @@ class Toolbelt:
             'show_steps': self.show_steps,
             'get_month_summary': self.get_month_summary,
             'get_transactions': self.get_transactions,
+            'get_recurring_payments': self.get_recurring_payments,
             'categorize_transactions': self.categorize_transactions,
             'analyze_finances': self.analyze_finances,
             'get_stock_quote': self.get_stock_quote,
@@ -2777,6 +2786,32 @@ class Toolbelt:
             return {'disponible': False, 'motivo': 'Solo el dueño del negocio ve el resumen del mes.'}
         months_back = max(0, min(int(months_back or 0), 5))
         return month_summary_data(self.viewer, months_back)
+
+    def get_recurring_payments(self):
+        from users.cashflow import month_insights, SummaryUnavailable
+        v = self.viewer
+        if v.is_employee:
+            return {'disponible': False}
+        if hasattr(self, '_recurring'):
+            return self._recurring
+        local = timezone.now().astimezone(v.tz)
+        try:
+            items = month_insights(v.user, v.account, v.account_type, v.business_id,
+                                   local.year, local.month, v.tz).recurring
+        except SummaryUnavailable:
+            return {'disponible': False, 'motivo': 'No pude verificar los movimientos.'}
+        self._recurring = {
+            'disponible': True, 'total': len(items),
+            'criterio': 'Al menos dos de los tres meses completos anteriores, días y montos similares. '
+                        'Son estimaciones, no prueban una suscripción ni un cobro futuro. No canceles nada.',
+            'posibles_pagos': [
+                {'contraparte': third_party_text(item.name), 'dia_estimado': item.expected_day,
+                 'mensual_usd': _usd(item.expected_amount),
+                 'evidencia': [{'primer_pago': day, 'total_mes_usd': _usd(total)}
+                               for day, total in item.observations]}
+                for item in items[:20]],
+        }
+        return self._recurring
 
     def get_transactions(self, months_back=0, group='all', search='', limit=30):
         months_back = max(0, min(int(months_back or 0), 11))
@@ -2979,7 +3014,7 @@ class Toolbelt:
     # Tools that read the person's own money: after one of them, this turn's
     # model has account data in context, so no free-text web query leaves.
     PERSONAL_DATA_TOOLS = frozenset({
-        'get_month_summary', 'get_transactions', 'get_portfolio', 'get_futures', 'analyze_finances',
+        'get_month_summary', 'get_recurring_payments', 'get_transactions', 'get_portfolio', 'get_futures', 'analyze_finances',
         'get_topup_status', 'categorize_transactions', 'smart_account_rules', 'smart_account_review', 'propose_smart_account_rule',
         'propose_target_allocation', 'smart_account_alerts', 'prepare_payment',
         'start_store_task', 'withdraw_payment_card', 'prepare_whatsapp_reply', 'start_whatsapp_errand',

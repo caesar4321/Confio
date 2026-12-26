@@ -1,0 +1,51 @@
+// Editable first messages only. No store, counterparty or payment is selected here.
+export function moneyMenu(br: boolean) {
+  const l = (es: string, pt: string) => br ? pt : es;
+  const row = (icon: string, label: string, prompt: string) => ({icon, label, prompt});
+  const tasks: Record<string, ReturnType<typeof row>> = {
+    negotiate: row('message-circle', l('Negociar por mí', 'Negociar por mim'),
+      l('Fío, busca opciones y negocia por WhatsApp. Pregúntame qué necesito, dónde y mi presupuesto. Antes de contactar a alguien, muéstrame el mensaje para aprobarlo.',
+        'Fío, procure opções e negocie pelo WhatsApp. Pergunte o que preciso, onde e meu orçamento. Mostre a mensagem para eu aprovar antes de falar com alguém.')),
+    order: row('package', l('Rastrear o devolver un pedido', 'Rastrear ou devolver um pedido'),
+      l('Fío, ¿dónde está mi pedido? Pregúntame la tienda y qué pedido revisar. Si quiero devolverlo, explícame las opciones y espera mi aprobación.',
+        'Fío, onde está meu pedido? Pergunte a loja e qual pedido verificar. Se eu quiser devolver, explique as opções e espere minha aprovação.')),
+    watches: row('bell', l('Seguir precios', 'Acompanhar preços'), ''),
+    pay: row('credit-card', l('Pagar con Fío', 'Pagar com Fío'),
+      l('Fío, quiero pagar. Pregúntame a quién y cuánto. Muéstrame las opciones disponibles y el total antes de confirmar.',
+        'Fío, quero pagar. Pergunte a quem e quanto. Mostre as opções disponíveis e o total antes de confirmar.')),
+    send: row('send', l('Enviar dinero', 'Enviar dinheiro'),
+      l('Fío, quiero enviar dinero. Pregúntame el destinatario y el monto. Déjame revisar antes de enviar.',
+        'Fío, quero enviar dinheiro. Pergunte o destinatário e o valor. Quero conferir antes de enviar.')),
+    collect: row('download', l('Cobrar a alguien', 'Cobrar alguém'),
+      l('Fío, ayúdame a cobrar. Pregúntame el monto y prepara un mensaje de cobro para revisar. No lo envíes.',
+        'Fío, me ajude a cobrar. Pergunte o valor e prepare uma mensagem de cobrança para eu revisar. Não envie.')),
+    trace: row('search', l('Rastrear una transferencia', 'Rastrear uma transferência'),
+      l('Fío, no llegó mi envío o recarga. Pregúntame cuál y verifica su estado en mis movimientos. No repitas la operación.',
+        'Fío, minha transferência ou recarga não chegou. Pergunte qual e verifique o status nas movimentações. Não repita a operação.')),
+    rate: row('repeat', l('Consultar el cambio', 'Ver o câmbio'),
+      l('Fío, ¿cuál es el tipo de cambio del dólar en mi país hoy?', 'Fío, qual é o câmbio do dólar no meu país hoje?')),
+    month: row('pie-chart', l('Analizar mis gastos', 'Analisar meus gastos'),
+      l('Fío, analiza mis gastos de este mes. Compara con el mismo período anterior si hay datos y explica qué cambió.',
+        'Fío, analise meus gastos deste mês. Compare com o mesmo período anterior se houver dados e explique o que mudou.')),
+    organize: row('layers', l('Organizar mis gastos', 'Organizar meus gastos'),
+      l('Fío, revisa mis gastos sin categoría y propón cómo clasificarlos. Espera mi confirmación antes de guardar.',
+        'Fío, revise meus gastos sem categoria e sugira como classificá-los. Espere minha confirmação antes de salvar.')),
+    recurring: row('calendar', l('Detectar pagos recurrentes', 'Identificar pagamentos recorrentes'),
+      l('Fío, detecta posibles pagos recurrentes en mis últimos tres meses completos. Muéstrame fechas, importes y a quién pagué. No canceles nada.',
+        'Fío, identifique possíveis pagamentos recorrentes nos últimos três meses completos. Mostre as datas, os valores e a quem paguei. Não cancele nada.')),
+    portfolio: row('briefcase', l('Revisar mis inversiones', 'Revisar meus investimentos'),
+      l('Fío, revisa mi portafolio actual. Explícame la distribución y los riesgos de concentración. No operes.',
+        'Fío, revise minha carteira atual. Explique a distribuição e os riscos de concentração. Não faça operações.')),
+    analyze: row('bar-chart-2', l('Analizar una inversión', 'Analisar um investimento'),
+      l('Fío, pregúntame qué acción o ETF investigar. Contrasta su cotización, noticias y documentos públicos con fechas y fuentes. No compres nada.',
+        'Fío, pergunte qual ação ou ETF pesquisar. Compare cotação, notícias e documentos públicos com datas e fontes. Não compre nada.')),
+    automate: row('zap', l('Automatizar mi dinero', 'Automatizar meu dinheiro'),
+      l('Fío, ¿qué puedo automatizar con mi Cuenta inteligente? Revisa mi acceso y mis reglas. Pregunta mi objetivo y propón una regla para aprobar, sin activarla.',
+        'Fío, o que posso automatizar com minha Conta inteligente? Confira meu acesso e minhas regras. Pergunte meu objetivo e proponha uma regra para aprovação, sem ativá-la.')),
+  };
+  return {tasks, groups: [
+    {name: l('Compras y negociaciones', 'Compras e negociações'), keys: ['quote', 'negotiate', 'order', 'watches', 'split']},
+    {name: l('Pagos y dinero', 'Pagamentos e dinheiro'), keys: ['pay', 'send', 'collect', 'rate', 'trace']},
+    {name: l('Finanzas personales', 'Finanças pessoais'), keys: ['month', 'organize', 'recurring', 'portfolio', 'analyze', 'stocks', 'automate']},
+  ]};
+}

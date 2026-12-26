@@ -406,3 +406,20 @@ class FioEntry(models.Model):
             models.UniqueConstraint(fields=['day', 'user'], condition=models.Q(kind='audio'), name='fio_audio_once'),
             models.UniqueConstraint(fields=['user'], condition=models.Q(kind__in=['new','returning']), name='fio_first_seen'),
         ]
+
+
+class FioPriceWatch(models.Model):
+    # No URLs, search terms or product descriptions copied from the private chat.
+    account = models.ForeignKey('users.Account', on_delete=models.CASCADE)
+    source = models.ForeignKey('inbox.SupportMessage', on_delete=models.CASCADE)
+    position = models.PositiveSmallIntegerField()
+    product = models.CharField(max_length=64)
+    pt = models.BooleanField(default=False)
+    next_check = models.DateTimeField(db_index=True)
+    expires = models.DateTimeField()
+    best = models.DecimalField(max_digits=20, decimal_places=4)
+    last_price = models.CharField(max_length=40, blank=True)
+    checked = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['account', 'product'], name='fio_watch_product')]

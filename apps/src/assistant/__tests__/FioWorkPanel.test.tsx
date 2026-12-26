@@ -2,6 +2,7 @@ import React from 'react';
 import {Modal, Pressable, ScrollView, StyleSheet, Text, TextInput} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 import FioWorkPanel from '../FioWorkPanel';
+import {moneyMenu} from '../fioMoney';
 import {shoppingDraft} from '../fioShopping';
 import {offerImport} from '../fioImport';
 const mockShare = jest.fn().mockResolvedValue({});
@@ -211,6 +212,10 @@ it.each([false, true])('keeps tasks reachable and lets Fío play without startin
     expect(tree.root.findAllByType(Text).map(t => t.props.children)).toContain(
       br ? 'Pedir orçamentos pelo WhatsApp' : 'Pedir cotizaciones por WhatsApp',
     );
+    expect(tree.root.findAllByType(Text).map(t => t.props.children)).toEqual(expect.arrayContaining(
+      br ? ['Compras e negociações', 'Pagamentos e dinheiro', 'Finanças pessoais']
+         : ['Compras y negociaciones', 'Pagos y dinero', 'Finanzas personales'],
+    ));
     press(br ? 'Comparar preços e comprar online' : 'Comparar precios y comprar en línea');
     act(() => tree.root.findByType(Modal).props.onDismiss());
     expect(draft).toHaveBeenCalledTimes(5);
@@ -229,6 +234,14 @@ it.each([false, true])('keeps tasks reachable and lets Fío play without startin
       expect(switched.selected.prefix).toContain(store.label);
     }
     expect(shoppingDraft('Hola', br)).toBeNull();
+    for (const [key, item] of Object.entries(moneyMenu(br).tasks)) {
+      if (key === 'watches') continue;
+      press(br ? '+ Mais tarefas' : '+ Más tareas');
+      press(item.label);
+      act(() => tree.root.findByType(Modal).props.onDismiss());
+      expect(draft).toHaveBeenLastCalledWith(item.prompt, undefined, 'money');
+      expect(item.prompt).toMatch(/^Fío/);
+    }
   } finally {
     await act(async () => tree.unmount());
   }

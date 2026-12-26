@@ -129,3 +129,9 @@ def gmail_first_look(connection_id, grant):
         except Exception as again:  # noqa: BLE001
             logger.warning('Gmail first look failure not told: %s', type(again).__name__)
         return 'failed'
+
+
+@shared_task(name='assistant.price_checks', ignore_result=True, soft_time_limit=90, time_limit=105)
+def price_checks():
+    from .fio_prices import sweep
+    return sweep()

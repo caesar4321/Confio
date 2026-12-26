@@ -761,6 +761,7 @@ class RecurringPayment:
     expected_day: int              # clamped to the viewed month's length
     expected_amount: Decimal       # median monthly sum
     category: str | None = None    # the counterparty rule, when the user set one
+    observations: tuple = ()  # first day and monthly sum, scoped to this account
 
 
 @dataclass
@@ -866,6 +867,8 @@ def month_insights(user, account, account_type, business_id, year, month, tz) ->
         recurring.append(RecurringPayment(
             counterparty_key=key, name=names.get(key, ''),
             expected_day=min(_circular_median(days), month_length),
-            expected_amount=median_sum, category=ctx.category_rules.get(key)))
+            expected_amount=median_sum, category=ctx.category_rules.get(key),
+            observations=tuple((f'{months[i][0]}-{months[i][1]:02}-{day:02}', amount)
+                               for i, (day, amount) in sorted(per_month.items()))))
     recurring.sort(key=lambda r: (r.expected_day, r.name))
     return MonthInsights(recurring=recurring, previous_month_spending=previous_full.spending)

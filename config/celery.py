@@ -260,3 +260,9 @@ try:
 except Exception:
     # If imports fail during early startup, skip signals (app will still run)
     pass
+
+
+app.conf.beat_schedule.setdefault('fio-price-checks', {
+    'task': 'assistant.price_checks', 'schedule': 300.0,
+    'options': {'queue': 'analytics', 'expires': 240},
+})

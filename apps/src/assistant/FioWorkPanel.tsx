@@ -1,3 +1,5 @@
+import {moneyMenu} from './fioMoney';
+import PriceWatches from './PriceWatches';
 import {shoppingOptions} from './fioShopping';
 import FioSources, {ConnectedTask} from './FioSources';
 import {listenDoor} from './fioDoors';
@@ -153,7 +155,7 @@ type Preview = {
   detail: string;
 };
 type Choice = {id?: string; label: string; run: () => void};
-export type ChatTask = 'split' | 'stocks' | 'trip' | 'screen' | 'shopping';
+export type ChatTask = 'split' | 'stocks' | 'trip' | 'screen' | 'shopping' | 'money';
 type Props = {
   accountKey?: string;
   resume?: boolean;
@@ -523,15 +525,21 @@ export default function FioWorkPanel({
 
   const suggested =
     board.suggested === 'deal' ? 'quote' : board.suggested === 'week' ? 'split' : board.suggested;
+  const money = moneyMenu(br);
+  const personalMoney = embedded && showShopping;
   const groups = [
     {
       name: l('Mensajes y correo', 'Mensagens e e-mail'),
       keys: ['reply', 'audio', 'screen', 'group', 'search', 'mail'],
     },
-    {name: l('Dinero y compras', 'Dinheiro e compras'), keys: ['split', 'rate', 'quote', 'month']},
+    ...(personalMoney ? money.groups : [
+      {name: l('Pagos y dinero', 'Pagamentos e dinheiro'), keys: ['split', 'rate', 'quote', 'month']},
+    ]),
     {name: l('Planes y viajes', 'Planos e viagens'), keys: ['brief', 'trip']},
   ];
-  const taskLabel = (key: string) => key === 'quote'
+  const taskLabel = (key: string) => key === 'stocks' ? l('Acciones de EE.UU.', 'Ações dos EUA')
+    : personalMoney && money.tasks[key] ? money.tasks[key].label
+    : key === 'quote'
     ? showShopping && embedded
       ? l('Comparar precios y comprar en línea', 'Comparar preços e comprar online')
       : l('Pedir cotizaciones por WhatsApp', 'Pedir orçamentos pelo WhatsApp')
@@ -684,7 +692,7 @@ export default function FioWorkPanel({
     if (job.messageId && onJump) return leaveFor(() => onJump(job.messageId!));
     go('');
   };
-  function startChat(task: ChatTask, image?: string) {
+  function startChat(task: Exclude<ChatTask, 'money'>, image?: string) {
     const prompts = {
       shopping: shoppingOptions(br)[0].prefix,
       split: l('Fío, ayúdame a dividir la cuenta. Pregúntame quién pidió qué y revisemos el total antes de repartirlo.',
@@ -701,6 +709,11 @@ export default function FioWorkPanel({
     else fill();
   }
   const action = (key: string) => {
+    if (personalMoney && key === 'watches') return go(key);
+    if (personalMoney && money.tasks[key]) {
+      const fill = () => onDraft(money.tasks[key].prompt, undefined, 'money');
+      return page ? leaveFor(fill) : fill();
+    }
     if (embedded && showShopping && key === 'quote') return startChat('shopping');
     if (!example && (key === 'split' || key === 'stocks' || key === 'trip' || key === 'screen'))
       return startChat(key);
@@ -938,7 +951,7 @@ export default function FioWorkPanel({
                     ? 'Fío'
                     : page === 'preview'
                       ? previewText
-                      : copy[page]?.title}
+                      : page === 'watches' ? money.tasks.watches.label : copy[page]?.title}
             </Text>
             <Pressable accessibilityRole="button" disabled={busy} onPress={back} hitSlop={12}>
               <Text style={s.kicker}>{page === 'home' ? l('Cerrar', 'Fechar') : l('Volver', 'Voltar')}</Text>
@@ -1155,6 +1168,9 @@ export default function FioWorkPanel({
                   <Button label={shareLabel} run={() => share(answer.item.id, answer.result)} />
                 </>
               )}
+              {page === 'watches' && personalMoney && (
+                <PriceWatches br={br} shop={() => startChat('shopping')} />
+              )}
               {page === 'result' && selected && (
                 <ResultDetail
                   item={selected}
@@ -1277,11 +1293,11 @@ export default function FioWorkPanel({
                           <Text style={s.sectionTitle}>{group.name}</Text>
                           <View style={s.card}>
                             {group.keys
-                              .filter(k => k !== featured)
+                              .filter(k => k !== featured && (k !== 'stocks' || showStocks))
                               .map(k => (
                                 <TaskRow
                                   key={k}
-                                  icon={taskIcons[k]}
+                                  icon={money.tasks[k]?.icon || (k === 'stocks' ? 'trending-up' : taskIcons[k])}
                                   label={taskLabel(k)}
                                   run={() => action(k)}
                                 />
@@ -1293,14 +1309,14 @@ export default function FioWorkPanel({
                                 run={() => go('quote')}
                               />
                             )}
-                            {showStocks && group.keys.includes('split') && (
+                            {!personalMoney && showStocks && group.keys.includes('split') && (
                               <TaskRow
                                 icon="trending-up"
                                 label={l('Acciones de EE.UU.', 'Ações dos EUA')}
                                 run={() => action('stocks')}
                               />
                             )}
-                            {embedded && group.keys.includes('split') && (
+                            {!personalMoney && embedded && group.keys.includes('split') && (
                               <TaskRow
                                 icon="send"
                                 label={l('Enviar dinero', 'Enviar dinheiro')}

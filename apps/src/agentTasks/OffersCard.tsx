@@ -3,12 +3,17 @@
 // store (its own card follows in the chat). The words and pictures are the web's, never Confío's.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
-import { useApolloClient } from '@apollo/client';
+import { useAppLanguage } from '../i18n/useAppLanguage';
+import { gql, useApolloClient } from '@apollo/client';
 import Icon from 'react-native-vector-icons/Feather';
 
 import { Text } from '../components/common/AppText';
 import { colors } from '../config/theme';
 import { AgentOffer, AgentOffers, BUY_AGENT_OFFER, GET_AGENT_OFFERS } from './api';
+
+const FOLLOW = gql`mutation FioFollowPrice($offersId: UUID!, $index: Int!, $pt: Boolean!) {
+  fioFollowPrice(offersId: $offersId, index: $index, pt: $pt) { id }
+}`;
 
 const https = (uri: string) => (/^https:\/\//.test(uri) ? uri : '');
 // Confío pays it, or the person can still pay it themselves: drawn as good news. Anything else is said plainly.
@@ -99,7 +104,7 @@ export function OffersCard({ offersId }: { offersId: string }) {
         windowSize={5}
         contentContainerStyle={styles.offers}
         renderItem={({ item, index }) => (
-          <Offer offer={item} busy={buying !== null} buying={buying === index} started={started === index}
+          <Offer offersId={offersId} index={index} offer={item} busy={buying !== null} buying={buying === index} started={started === index}
             onBuy={() => buy(index)} />
         )}
       />
@@ -113,10 +118,22 @@ export function OffersCard({ offersId }: { offersId: string }) {
   );
 }
 
-function Offer({ offer, busy, buying, started, onBuy }: {
+function Offer({ offersId, index, offer, busy, buying, started, onBuy }: {
+  offersId: string; index: number;
   offer: AgentOffer; busy: boolean; buying: boolean; started: boolean; onBuy: () => void;
 }) {
   const pays = PAYS.has(offer.pay);
+  const pt = useAppLanguage() === 'pt';
+  const client = useApolloClient();
+  const [status, setStatus] = useState<'idle'|'review'|'saving'|'done'|'error'>('idle');
+  const watch = async () => {
+    if (status !== 'review') {setStatus('review');return;}
+    setStatus('saving');
+    try {
+      const result = await client.mutate({mutation: FOLLOW, variables: {offersId, index, pt}, fetchPolicy:'no-cache'});
+      setStatus(result.data?.fioFollowPrice?.id ? 'done' : 'error');
+    } catch {setStatus('error');}
+  };
   return (
     <View style={[styles.offer, started ? styles.offerStarted : null]}>
       <Photo uri={offer.image} />
@@ -139,6 +156,22 @@ function Offer({ offer, busy, buying, started, onBuy }: {
         style={[styles.buy, busy && !buying ? styles.buyIdle : null]}>
         <Text style={styles.buyText}>{started ? 'Comprando aquí' : buying ? 'Empezando…' : 'Comprar aquí'}</Text>
       </Pressable>
+      {status === 'review' && <Text style={styles.cap}>{pt
+        ? 'Verificar diariamente por 30 dias e avisar se baixar? Sem comprar.'
+        : '¿Revisar a diario durante 30 días y avisarte si baja? Sin comprar.'}</Text>}
+      {status === 'error' && <Text style={styles.cap}>{pt
+        ? 'Confira se a oferta é recente e se tem menos de 3 alertas.'
+        : 'Revisa que la oferta sea reciente y tengas menos de 3 alertas.'}</Text>}
+      {status === 'done' ? <Text style={styles.cap}>{pt
+        ? 'Alerta criado. Gerencie em Mais tarefas → Acompanhar preços.'
+        : 'Alerta creada. Gestiona en Más tareas → Seguir precios.'}</Text> :
+        <Pressable accessibilityRole="button" disabled={busy || status === 'saving'} onPress={watch}
+          style={{flexDirection:'row', alignItems:'center', justifyContent:'center', gap:6, minHeight:44}}>
+          <Icon name="bell" size={16} color={colors.primaryDark}/>
+          <Text style={{color:colors.primaryDark, fontWeight:'700'}}>
+            {status === 'review' ? (pt?'Ativar alerta':'Activar alerta') : status === 'saving' ? '…' : (pt?'Seguir preço':'Seguir precio')}
+          </Text>
+        </Pressable>}
     </View>
   );
 }
