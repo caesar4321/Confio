@@ -543,9 +543,6 @@ function DrawerPanel({
               onPress={leave('messages', () => assistant?.open({ channel: 'mensajes' }))}
               badge={directUnread > 0 ? (directUnread > 9 ? '9+' : String(directUnread)) : undefined}
             />
-            <Row icon="radio" label={br?'Canal do Julian':'Canal de Julian'}
-              onPress={leave('julian',()=>assistant?.open({channel:'julian'}))} dot={unreadMessages>directUnread}
-            />
           </View>
 
           {/* ── Apart from the product screens above: inviting (a business
@@ -558,6 +555,12 @@ function DrawerPanel({
                 onPress={leave('invite', () => (navigationRef as any).navigate('Main', { screen: 'Invite' }))}
               />
             ) : null}
+            <Row
+              icon="heart"
+              label={br ? 'O fundador' : 'El fundador'}
+              dot={unreadMessages > directUnread}
+              onPress={leave('founder', () => (navigationRef as any).navigate('Main', { screen: 'Founder' }))}
+            />
             <Row
               mark={<FioFace size={24} mood="idle" />}
               label={br ? 'Confío nas redes' : 'Confío en redes'}

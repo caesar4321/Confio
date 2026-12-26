@@ -451,7 +451,9 @@ describe('the screens', () => {
     const rows = texts(tree);
     expect(rows.indexOf('Invitar')).toBeGreaterThan(rows.indexOf('Mensajes'));
     expect(rows.indexOf('Confío en redes')).toBeGreaterThan(rows.indexOf('Invitar'));
-    expect(rows).not.toContain('El fundador');
+    expect(rows.indexOf('El fundador')).toBeGreaterThan(rows.indexOf('Invitar'));
+    expect(rows.indexOf('Confío en redes')).toBeGreaterThan(rows.indexOf('El fundador'));
+    expect(rows).not.toContain('Canal de Julian');
     await press(tree, 'Invitar');
     expect(lastNavigation()).toEqual(['Main', { screen: 'Invite' }]);
     expect(drawer.isOpen).toBe(false);
@@ -477,8 +479,8 @@ describe('the screens', () => {
 
     mockUnread = { inbox: 2, direct: 0, requests: 0 };
     await openDrawer(tree);
-    await press(tree, 'Canal de Julian, hay novedades');
-    expect(mockOpenAssistant).toHaveBeenLastCalledWith({ channel: 'julian' });
+    await press(tree, 'El fundador, hay novedades');
+    expect(lastNavigation()).toEqual(['Main', { screen: 'Founder' }]);
     await act(async () => tree.unmount());
   });
 

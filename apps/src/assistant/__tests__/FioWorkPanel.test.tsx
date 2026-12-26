@@ -1,7 +1,8 @@
 import React from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, TextInput} from 'react-native';
+import {Modal, Pressable, ScrollView, StyleSheet, Text, TextInput} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 import FioWorkPanel from '../FioWorkPanel';
+import {offerImport} from '../fioImport';
 const mockShare = jest.fn().mockResolvedValue({});
 const mockBoard = {
   username: 'ana',
@@ -85,7 +86,7 @@ it.each([false, true])('limits the home to three unique recommendations and one 
         br={br}
         openSeq={0}
         onDraft={jest.fn()}
-        openStocks={run}
+        showStocks
         recommendations={['A', 'a', 'B', 'C', 'D'].map(label => ({label, run}))}
       />,
     );
@@ -161,6 +162,7 @@ it.each([false, true])('keeps tasks reachable and lets Fío play without startin
         openSeq={0}
         recommendations={[]}
         onDraft={draft}
+        showStocks
         connect={connect}
       />,
     );
@@ -189,26 +191,33 @@ it.each([false, true])('keeps tasks reachable and lets Fío play without startin
     expect(draft).not.toHaveBeenCalled();
     expect(connect).not.toHaveBeenCalled();
     press(br ? 'Dividir a conta' : 'Dividir la cuenta');
-    const amount = tree.root.findByProps({placeholder: '100,00'});
-    act(() => amount.props.onChangeText('125'));
-    tap();
-    expect(tree.root.findAllByType(TextInput)[0].props.value).toBe('125');
-    press(br ? 'Voltar' : 'Volver');
-    press(br ? 'Montar um roteiro' : 'Armar un itinerario');
-    expect(tree.root.findAllByType(TextInput)[1].props.value).toBe('09:00');
+    expect(tree.root.findAllByType(TextInput)).toHaveLength(0);
+    act(() => tree.root.findByType(Modal).props.onDismiss());
+    expect(draft).toHaveBeenCalledWith(expect.stringContaining(br ? 'dividir a conta' : 'dividir la cuenta'), undefined, 'split');
+    for (const [key, label] of [
+      ['trip', br ? 'Montar um roteiro' : 'Armar un itinerario'],
+      ['stocks', br ? 'Ações dos EUA' : 'Acciones de EE.UU.'],
+      ['screen', br ? 'Explique este print' : 'Explica esta captura'],
+    ]) {
+      press(br ? '+ Mais tarefas' : '+ Más tareas');
+      press(label);
+      act(() => tree.root.findByType(Modal).props.onDismiss());
+      expect(draft).toHaveBeenLastCalledWith(expect.stringContaining('Fío'), undefined, key);
+    }
+    expect(draft).toHaveBeenCalledTimes(4);
   } finally {
     await act(async () => tree.unmount());
   }
 });
 
-it('reads a receipt, checks the total, and sends only numeric parts to the thread',async()=>{
+it('keeps numeric calculations available in the explicit example only',async()=>{
   const original=Object.getOwnPropertyDescriptor(globalThis,'crypto');
   Object.defineProperty(globalThis,'crypto',{configurable:true,value:{getRandomValues:(bytes:Uint8Array)=>bytes}});
   mockPhoto.mockResolvedValueOnce({assets:[{base64:'receiptBytes'}]});
   mockMutation.mockResolvedValueOnce({data:{fioReadShared:{result:'34.50'}}})
-   .mockResolvedValueOnce({data:{fioPrepare:{parts:[1725,1725],item:{id:'1',messageId:'2'}}}});
+   .mockResolvedValueOnce({data:{fioPrepare:{parts:[1150,1150,1150],item:{id:'1',messageId:'2'}}}});
   let tree!:renderer.ReactTestRenderer;
-  const render=(foreground:boolean)=><FioWorkPanel embedded inline br={false} foreground={foreground} openSeq={0} onDraft={jest.fn()} recommendations={[]}/>;
+  const render=(foreground:boolean)=><FioWorkPanel example="split" embedded inline br={false} foreground={foreground} openSeq={0} onDraft={jest.fn()} recommendations={[]}/>;
   const press=async(label:string)=>{
     const button=tree.root.findAllByType(Pressable).find(b=>b.findAllByType(Text).some(t=>t.props.children===label));
     if(!button)throw new Error(label);
@@ -216,8 +225,6 @@ it('reads a receipt, checks the total, and sends only numeric parts to the threa
   };
   try{
    await act(async()=>{tree=renderer.create(render(true))});
-   await press('+ Más tareas');
-   await press('Dividir la cuenta');
    await press('Elegir recibo de la galería');
    act(()=>tree.update(render(false)));
    act(()=>tree.update(render(true)));
@@ -226,9 +233,22 @@ it('reads a receipt, checks the total, and sends only numeric parts to the threa
    expect(mockMutation.mock.calls[0][0].variables).toEqual({kind:'receipt',value:'receiptBytes',pt:false});
    await press('Confirmar el total');
    await press('Dividir con Fío en el chat');
-   expect(mockMutation.mock.calls[1][0]).toEqual({refetchQueries:['GetAssistantThread'], variables:{nonce:expect.any(String),people:2,total:3450,excluded:0,inChat:true,pt:false,trip:false}});
+   expect(mockMutation.mock.calls[1][0]).toEqual({refetchQueries:['GetAssistantThread'], variables:{nonce:expect.any(String),people:3,total:3450,excluded:0,inChat:true,pt:false,trip:false}});
   }finally{
    act(()=>tree?.unmount());
    if(original)Object.defineProperty(globalThis,'crypto',original);else Reflect.deleteProperty(globalThis,'crypto');
   }
+});
+
+it('stages a shared receipt in chat without sending or calculating', async () => {
+  const draft = jest.fn();
+  mockMutation.mockClear();
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => {
+    tree = renderer.create(<FioWorkPanel embedded inline br={false} openSeq={0} onDraft={draft} />);
+  });
+  act(() => offerImport({kind: 'receipt', value: 'receiptBytes'}));
+  expect(draft).toHaveBeenCalledWith(expect.stringContaining('dividir la cuenta'), 'receiptBytes', 'split');
+  expect(mockMutation).not.toHaveBeenCalled();
+  await act(async () => tree.unmount());
 });

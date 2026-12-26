@@ -4,7 +4,7 @@ import { gql } from '@apollo/client';
 import FioScene from './FioScene';
 import { FioDock } from './FioArrival';
 import FioCompanion from './FioCompanion';
-import FioWorkPanel from './FioWorkPanel';
+import FioWorkPanel, {type ChatTask} from './FioWorkPanel';
 // The Confio Assistant chat: typed text or voice notes in, answers plus screen
 // actions out. The same thread the team answers in after a handoff.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,6 +21,7 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
+  PermissionsAndroid,
   Pressable,
   StatusBar,
   StyleSheet,
@@ -81,7 +82,8 @@ import { PaymentIntentCard } from './PaymentIntentCard';
 import { HereForm, resolveForm } from './HereForm';
 import { PaymentIntentError, preparePaymentInChat } from '../services/paymentIntent';
 import { paymentCodeInImage } from '../services/qrFromImage';
-import { pickFromLibrary } from '../services/systemPicker';
+import { launchCamera } from 'react-native-image-picker';
+import { pickFromLibrary, withSystemPicker } from '../services/systemPicker';
 import { useHomeGuide } from './useHomeGuide';
 import AssistantPlusPanel from './AssistantPlusPanel';
 import VoiceCallPanel from './VoiceCallPanel';
@@ -671,6 +673,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const [askOther, setAskOther] = useState(false);
   const [mode, setMode] = useState<'AI' | 'HUMAN'>('AI');
   const [draft, setDraft] = useState('');
+  const [chatTask, setChatTask] = useState<ChatTask>();
+  const readingDocument = chatTask === 'split' || chatTask === 'screen';
   const [thinking, setThinking] = useState(false);
   // True while «Volver a Confio Assistant» waits for the server (see backToAi).
   const returningRef = useRef(false);
@@ -888,6 +892,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     // Anything still in flight belongs to the previous account: drop it,
     // including a voice note being recorded.
     accountGen.current += 1;
+    setChatTask(undefined);
+    setDraft('');
     stopRecordingNow();
     queuedVoice.current = null;
     setPhoto(null);
@@ -954,6 +960,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       body?: string;
       voice?: { base64: string; mimeType: string; durationMs: number };
       photo?: PickedPhoto;
+      task?: ChatTask;
     }) => {
       const body = input.body?.trim();
       if ((!body && !input.voice && !input.photo) || thinking || smartContext) {
@@ -966,6 +973,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         if (input.photo && gen === accountGen.current) {
           const lost = input.photo;
           setPhoto((current) => current ?? lost);
+          if (input.task) setChatTask(current => current ?? input.task);
           setDraft((current) => current || body || '');
         }
       };
@@ -992,6 +1000,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       const guideReply = homeGuide.beginReply();
       try {
         const { data: result } = input.photo ? await askWithPhoto({
+          context: { headers: { 'X-Fio-Chat': '1' } },
           variables: {
             body: body || null,
             photoBase64: input.photo.base64,
@@ -1052,7 +1061,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
           .filter((a) => a.type === 'navigate' && a.target !== PAYMENT_TARGET)
           .map(resolveNavigate)
           .find((t) => t !== null && !TAP_ONLY_KEYS.has(t.key));
-        if (navigateTo) {
+        // Task questions stay in the thread. Navigation chips remain tappable.
+        if (navigateTo && !input.task) {
           setTimeout(() => {
             // Closed, switched channel or reopened since asking: leave the
             // chip in the thread (a tap still works) instead of moving the app.
@@ -1101,17 +1111,31 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     const body = draft;
     const attached = photo;
     setDraft('');
+    setChatTask(undefined);
     setPhoto(null);
-    void send({ body, photo: attached ?? undefined });
+    void send({ body, photo: attached ?? undefined, task: chatTask });
   };
 
   // The phone's own photo picker (no permission to ask for). One photo per
   // message; picking again replaces it.
-  const attachPhoto = async () => {
+  const attachPhoto = async (camera = false) => {
+    const gen = accountGen.current;
+    const active = () => mountedRef.current && isOpenRef.current && gen === accountGen.current && channelRef.current === 'ia';
     setError(null);
     let picked;
     try {
-      picked = await pickFromLibrary({
+      if (camera && Platform.OS === 'android') {
+        const permission = PermissionsAndroid.PERMISSIONS.CAMERA;
+        if (!(await PermissionsAndroid.check(permission)) &&
+            await PermissionsAndroid.request(permission) !== PermissionsAndroid.RESULTS.GRANTED) {
+          if (active()) Alert.alert(fioBr ? 'Permita o uso da câmera ou escolha uma foto.' : 'Activa la cámara o elige una foto.');
+          return;
+        }
+      }
+      if (!active()) return;
+      picked = camera ? await withSystemPicker(() => launchCamera({
+        mediaType: 'photo', includeBase64: true, maxWidth: 1600, maxHeight: 1600, quality: 0.8,
+      })) : await pickFromLibrary({
         mediaType: 'photo',
         selectionLimit: 1,
         includeBase64: true,
@@ -1123,7 +1147,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       setError('No pude abrir tus fotos. Inténtalo de nuevo.');
       return;
     }
-    if (picked.didCancel) {
+    if (!active() || picked.didCancel) {
       return;
     }
     const asset = picked.assets?.[0];
@@ -1138,7 +1162,9 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     // A payment QR is not a picture for the assistant to look at: the phone
     // reads the code and the server prepares the payment, which arrives in
     // the conversation as a card to review and approve.
-    const code = await paymentCodeInImage(asset.uri);
+    // A QR printed on a receipt or screenshot is part of the document.
+    const code = readingDocument ? null : await paymentCodeInImage(asset.uri);
+    if (!active()) return;
     if (code) {
       setThinking(true);
       try {
@@ -1678,14 +1704,15 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} foreground={appActive} accountKey={String(activeAccount?.id)} resume={resumeChat} br={fioBr} lastId={lastMessageId}
         inline={!draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
         recommendations={canOfferTasks ? starters.map(item => ({id:item.id, label:item.text, run:()=>void send({body:item.prompt || item.text})})) : undefined}
-        openStocks={activeAccount && !activeAccount.isEmployee ? () => runAction({key: 'stocks'}) : undefined}
+        showStocks={!!activeAccount && !activeAccount.isEmployee}
         connect={embedded && fioProfile?.id ? () => require('./connections/store').openConnections(String(fioProfile.id),'home') : undefined}
         lastBody={reversed[0]?.role === 'assistant' ? reversed[0].body : undefined}
-        openSeq={workSeq} newSeq={newSeq} onJump={jumpToMessage} onDraft={(text,image) => {
+        openSeq={workSeq} newSeq={newSeq} onJump={jumpToMessage} onDraft={(text,image,task) => {
           const gen = accountGen.current;
           const fill = () => {
             if (!mountedRef.current || gen !== accountGen.current) return;
             setPhoto(image ? {base64:image,type:'image/jpeg',uri:'data:image/jpeg;base64,'+image} : null);
+            setChatTask(task);
             setDraft(text);
             requestAnimationFrame(() => chatInput.current?.focus());
           };
@@ -1899,7 +1926,22 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
 
             {photo && recordingMs === null ? <AttachedPhoto uri={photo.uri} onRemove={() => setPhoto(null)} /> : null}
 
-            {!!workPanel && !guideStep && !recordingMs && (!canOfferTasks || resumeChat) &&
+            {readingDocument && recordingMs === null && !photo && (
+              <View style={styles.documentActions}>
+                <Pressable accessibilityRole="button" disabled={thinking} style={styles.documentAction}
+                  onPress={() => void attachPhoto(true)}>
+                  <Icon name="camera" size={18} color={EMERALD_DARK}/>
+                  <Text style={styles.documentLabel}>{chatTask === 'split'
+                    ? (fioBr ? 'Fotografar conta' : 'Fotografiar recibo') : (fioBr ? 'Câmera' : 'Cámara')}</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" disabled={thinking} style={styles.documentAction}
+                  onPress={() => void attachPhoto()}>
+                  <Icon name="image" size={18} color={EMERALD_DARK}/>
+                  <Text style={styles.documentLabel}>{fioBr ? 'Galeria' : 'Galería'}</Text>
+                </Pressable>
+              </View>
+            )}
+            {!!workPanel && !readingDocument && !guideStep && !recordingMs && (!canOfferTasks || resumeChat) &&
               <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}>
               <Pressable accessibilityRole="button" onPress={()=>{Keyboard.dismiss();setWorkSeq(n=>n+1);}}
                 style={{alignSelf:'flex-start',flexDirection:'row',alignItems:'center',gap:7,paddingHorizontal:18,minHeight:44}}>
@@ -1945,7 +1987,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                       ref={chatInput}
                       style={[styles.homeInput, canAttach && styles.homeInputAfterAttach]}
                       value={draft}
-                      onChangeText={setDraft}
+                      onChangeText={value => {setDraft(value); if (!value && !photo) setChatTask(undefined);}}
                       // Short on purpose: the field shares the row with the main
                       // button, and the mic inside it already says "audio".
                       placeholder={askOther ? '¿Para qué lo usarías?' : photo ? 'Agrega un mensaje' : (fioBr?'Peça algo ao Fío':'Pídele algo a Fío')}
@@ -2165,7 +2207,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               <TextInput
                 style={styles.input}
                 value={draft}
-                onChangeText={setDraft}
+                onChangeText={value => {setDraft(value); if (!value && !photo) setChatTask(undefined);}}
                 placeholder={askOther ? 'Cuéntame para qué te gustaría usarlo'
                   : photo ? 'Agrega un mensaje'
                   : isVoiceNoteAvailable ? 'Escríbeme o mándame un audio' : 'Escríbeme'}
@@ -2565,6 +2607,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#ECFDF5',
   },
   homeNoticeText: { flex: 1, fontSize: 14, fontWeight: '600', color: EMERALD_DARK },
+  documentActions: {flexDirection:'row', marginHorizontal:12, gap:8, marginBottom:6},
+  documentAction: {flexDirection:'row', alignItems:'center', justifyContent:'center', flexShrink:1,
+    backgroundColor:'#CFF5E6', borderRadius:22, minHeight:44, paddingHorizontal:14, gap:7},
+  documentLabel: {color:EMERALD_DARK, flexShrink:1, fontWeight:'700', fontSize:14},
   homeComposer: {
     flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingTop: 8, backgroundColor: '#FFFFFF',
   },
