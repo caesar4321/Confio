@@ -139,6 +139,8 @@ def erase_owner(sender, instance, **kwargs):
     if not instance.deleted_at:
         return
     if instance._meta.model_name == 'user':
+        from .models import FioEntry
+        FioEntry.objects.filter(user=instance).update(user=None)
         FioShare.objects.filter(user=instance).delete()
         FioWork.objects.filter(user=instance).delete()
     elif instance.account_type == 'personal':

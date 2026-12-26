@@ -92,6 +92,9 @@
             <action android:name="android.intent.action.SEND" />
             <category android:name="android.intent.category.DEFAULT" />
             <data android:mimeType="image/*" />
+            <data android:mimeType="text/plain" />
+            <data android:mimeType="audio/*" />
+            <data android:mimeType="application/ogg" />
         </intent-filter>
         <!-- confio:// links (e.g. Didit's redirect to confio://verification). Their
              own filter: <data> in one filter combine, so sharing the oauth2redirect

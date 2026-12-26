@@ -96,22 +96,25 @@ export function FioArrival() {
       if (live) setAllowed(false);
     };
     const app = AppState.addEventListener('change', state => {
-      if (state !== 'active') abort();
+      if (state === 'background') abort();
     });
     const pref = AccessibilityInfo.addEventListener('reduceMotionChanged', reduced => {
       if (reduced) abort();
     });
-    const resize = Dimensions.addEventListener('change', abort);
+    const initialWidth = Dimensions.get('window').width;
+    const resize = Dimensions.addEventListener('change', ({window}) => {
+      if (Math.abs(window.width - initialWidth) > 32) abort();
+    });
     AccessibilityInfo.isReduceMotionEnabled()
       .then(reduced => {
         if (!live) return;
-        if (reduced || AppState.currentState !== 'active') abort();
+        if (reduced || AppState.currentState === 'background') abort();
         else setAllowed(true);
       })
       .catch(() => {
         if (live) abort();
       });
-    const timer = setTimeout(abort, 5500);
+    const timer = setTimeout(abort, 12000);
     return () => {
       live = false;
       clearTimeout(timer);
@@ -133,16 +136,26 @@ function Flight({target}: {target: Dock}) {
   const [showPose, setShowPose] = useState(false);
   useEffect(() => {
     let live = true;
-    const frame = requestAnimationFrame(() => {
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const measure = () => {
+      if (!live) return;
+      if (++tries < 15) timer = setTimeout(measure, 100);
       layer.current?.measureInWindow((...root) => {
-        if (live)
-          target.node.measureInWindow((...avatar) => {
-            if (live) setPoint(landing(root, avatar));
-          });
+        if (live) target.node.measureInWindow((...avatar) => {
+          const next = landing(root, avatar);
+          if (live && next) {
+            live = false;
+            clearTimeout(timer);
+            setPoint(next);
+          }
+        });
       });
-    });
+    };
+    const frame = requestAnimationFrame(measure);
     return () => {
       live = false;
+      clearTimeout(timer);
       cancelAnimationFrame(frame);
     };
   }, [target]);

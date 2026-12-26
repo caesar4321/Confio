@@ -389,3 +389,20 @@ class FioShare(models.Model):
     kind = models.CharField(max_length=24)
     created_at = models.DateTimeField(auto_now_add=True)
     tapped_at = models.DateTimeField(null=True)
+
+
+class FioEntry(models.Model):
+    """First exposure and bounded attempts. Never store the shared material."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    day = models.DateField()
+    kind = models.CharField(max_length=16)
+    slot = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['day', 'kind', 'slot'], name='fio_day_slot'),
+            models.UniqueConstraint(fields=['day', 'user'], condition=models.Q(kind='audio'), name='fio_audio_once'),
+            models.UniqueConstraint(fields=['user'], condition=models.Q(kind__in=['new','returning']), name='fio_first_seen'),
+        ]

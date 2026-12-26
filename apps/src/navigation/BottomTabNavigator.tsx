@@ -104,6 +104,13 @@ export const BottomTabNavigator = () => {
       return;
     }
     navigation.navigate('Scan' as any, { mode: 'pagar', sharedQr: payload, sharedAt: Date.now() } as any);
+  }, () => {
+    if (!conversationHome || isBusinessAccount || isEmployee) {
+      Alert.alert('Fío', 'Abre tu cuenta personal y vuelve a compartir.');
+      return false;
+    }
+    (navigation as any).navigate('BottomTabs', { screen: 'Home', pop: true });
+    return true;
   });
 
   //

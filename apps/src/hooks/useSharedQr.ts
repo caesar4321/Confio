@@ -5,6 +5,7 @@
 //
 // Android: the image arrives through ConfioShareIntent (ACTION_SEND image/*).
 // iOS: the Share Extension reads the QR itself and opens confio://shared-qr?p=…
+import { offerImport, forgetImport, type Incoming } from '../assistant/fioImport';
 import { cancelFioLaunch } from '../assistant/fioLaunchGate';
 import { useEffect, useRef } from 'react';
 import { Alert, AppState, Linking, NativeEventEmitter, NativeModules } from 'react-native';
@@ -37,10 +38,18 @@ export function parseSharedQrUrl(url: string | null | undefined): string | null 
 let pendingLink: string | null = null;
 let linkListener: ((payload: string) => void) | null = null;
 let liveLinkSeen = false;
+let importLink: ((item: Incoming) => void) | undefined;
+let queuedId: string | undefined;
 
 function receiveLink(url?: string | null) {
   // The cold-start entrance must yield to every launch link, not just QR links.
   if (url) cancelFioLaunch();
+  const id = url?.match(/^confio:\/\/fio-import\?id=([a-f0-9-]{36})$/i)?.[1];
+  if (id) {
+    if (importLink) importLink({kind:'paste',value:id});
+    else queuedId = id;
+    return;
+  }
   const payload = parseSharedQrUrl(url);
   if (!payload) return;
   if (linkListener) linkListener(payload);
@@ -52,7 +61,9 @@ Linking.addEventListener('url', event => { liveLinkSeen = true; receiveLink(even
 // never let it replay after a newer share.
 Linking.getInitialURL().then(url => { if (!liveLinkSeen) receiveLink(url); }).catch(cancelFioLaunch);
 
-export function useSharedQr(open: (payload: string) => void) {
+export function useSharedQr(open: (payload: string) => void, home?: () => boolean) {
+  const homeRef = useRef(home);
+  homeRef.current = home;
   const openRef = useRef(open);
   openRef.current = open;
 
@@ -60,17 +71,23 @@ export function useSharedQr(open: (payload: string) => void) {
     let alive = true;
     const native = NativeModules.ConfioShareIntent;
     let draining = false;
+    const receive = (item: Incoming) => {
+      cancelFioLaunch();
+      if (alive && homeRef.current?.()) offerImport(item);
+    };
+    importLink = receive;
+    if (queuedId) {receive({kind:'paste',value:queuedId}); queuedId = undefined;}
 
     const fromImage = async (uri: string) => {
       try {
         // Loaded on use: the tab bar imports this hook, and the decoder is a
         // native module nothing else on that path needs.
         const RNQRGenerator = require('rn-qr-generator').default;
-        const detected = await RNQRGenerator.detect({ uri });
+        const detected = await RNQRGenerator.detect({ uri }).catch(() => null);
         const value = detected?.values?.[0];
         if (!alive) return;
         if (value) openRef.current(value);
-        else Alert.alert('Sin código QR', 'No encontramos un código QR en la imagen que compartiste.', [{ text: 'Entendido' }]);
+        else receive({kind:'receipt',value:await native.receiptImage(uri)});
       } catch {
         if (alive) Alert.alert('Sin código QR', 'No pudimos leer un código QR de esa imagen.', [{ text: 'Entendido' }]);
       } finally {
@@ -82,10 +99,12 @@ export function useSharedQr(open: (payload: string) => void) {
       if (!native?.consumeSharedImage || draining) return;
       draining = true;
       try {
+        const task = await native.consumeFio?.();
+        if (task) { receive(task); return; }
         const uri: string | null = await native.consumeSharedImage();
         if (uri && alive) { cancelFioLaunch(); await fromImage(uri); }
       } catch {
-        if (alive) Alert.alert('No pudimos abrir la imagen', 'Vuelve a compartirla con Confío.', [{ text: 'Entendido' }]);
+        if (alive) Alert.alert('Fío', 'No pudimos abrir el archivo. Máximo 1,5 MB de audio.', [{ text: 'Entendido' }]);
       } finally {
         draining = false;
       }
@@ -104,6 +123,7 @@ export function useSharedQr(open: (payload: string) => void) {
     const appSub = AppState.addEventListener('change', state => { if (state === 'active') void drain(); });
     return () => {
       alive = false;
+      if (importLink === receive) { importLink = undefined; forgetImport(); }
       if (linkListener === listener) linkListener = null;
       shareSub?.remove();
       appSub.remove();

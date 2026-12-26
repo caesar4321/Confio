@@ -680,12 +680,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   // The first steps (verify, top up, first action) are said here, in the
   // home conversation, as the assistant's newest message.
   const homeGuide = useHomeGuide(
-    embedded && isOpen && available && aiEnabled && !isBusiness && !smartContext && mode === 'AI',
+    embedded && !!activeAccount?.id && isOpen && available && aiEnabled && !isBusiness && !smartContext && mode === 'AI',
     contextKey,
   );
   const { data, loading, refetch, error: threadError } = useQuery(GET_ASSISTANT_THREAD, {
     variables: { limit: PAGE_SIZE, contextKey },
-    skip: !isOpen || smartContext,
+    skip: !isOpen || smartContext || (embedded && !activeAccount?.id),
     fetchPolicy: 'network-only',
     notifyOnNetworkStatusChange: true,
     // Team replies arrive by polling while the sheet is open. Inicio stays
@@ -757,7 +757,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     }
   }, [isOpen, channelReady, channel, lastMessageId, markSeen]);
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     const thread = data?.assistantThread;
     if (!thread) {
       return;
@@ -859,8 +859,11 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     });
   };
 
-  // Account switch: each account has its own thread.
-  useEffect(() => {
+  // Clear before painting a different account, never on a balance refresh.
+  const lastContext = useRef(contextKey);
+  React.useLayoutEffect(() => {
+    if (lastContext.current === contextKey) return;
+    lastContext.current = contextKey;
     setMessages([]);
     setHasMore(false);
     olderLoaded.current = false;
@@ -1490,7 +1493,9 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   // Inicio polls for as long as it is on screen, and Apollo reports every
   // poll as loading: there, only a load with no answer yet counts, or an
   // empty thread would lose its greeting and chips every few seconds.
-  const firstLoad = loading && !messages.length && !(embedded && data?.assistantThread);
+  const firstLoad = !messages.length && (embedded
+    ? !activeAccount?.id || (loading && !data?.assistantThread)
+    : loading);
   // ...and until the server has said whether there is one, no greeting or
   // chips either: they would be swapped for the step a moment later.
   const showStarters = aiEnabled && mode === 'AI' && !thinking && !sentThisOpen && !firstLoad
@@ -1563,7 +1568,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     if (!embedded) return avatar;
     return <FioDock key={lastMessageId || 'greeting'} scene={scene} size={size}
       active={fioActive && !thinking && !composing && !speaking && !error && recordingMs === null
-        && !reversed[0]?.actions?.length && !kbUp && !photo}>
+        && !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type)) && !kbUp && !photo}>
       {avatar}
     </FioDock>;
   };
@@ -1608,10 +1613,10 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             </View>
           ) : null;
 
-  const workPanel = fioActive && !guideStep && !homeGuide.pending && !awaitingWhatsApp && !thinking
+  const workPanel = fioActive && (embedded || (!guideStep && !homeGuide.pending)) && !awaitingWhatsApp && !thinking
     && !error && !recordingMs && !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type))
-    ? <FioWorkPanel key={String(activeAccount?.id)} br={fioBr} lastId={lastMessageId}
-        inline={!draft.trim() && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
+    ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} br={fioBr} lastId={lastMessageId}
+        inline={!draft.trim() && (Boolean(guideStep) || showStarters || !messages.length || reversed[0]?.role === 'assistant')}
         lastBody={reversed[0]?.role === 'assistant' ? reversed[0].body : undefined}
         openSeq={workSeq} onDraft={text => setDraft(old => old.trim() ? old + '\n' + text : text)} /> : null;
   const listEl = (
@@ -1715,7 +1720,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             {humanBannerEl}
             {firstLoad ? (
               <View style={styles.homeCenter}>
-                <ActivityIndicator color={EMERALD} />
+                <FioScene scene="welcome" size={124} active={isOpen && appActive} slideIn={false} />
+                <Text style={styles.fioName}>Fío</Text>
               </View>
             ) : empty && threadError ? (
               <View style={styles.homeCenter}>
@@ -1873,7 +1879,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             {/* With the keyboard up the line gives its room to the conversation. */}
             {kbUp ? <View style={styles.homeKeyboardGap} /> : (
               <Text style={[styles.disclaimer, styles.homeDisclaimer]}>
-                {answeredByAi
+                {firstLoad ? '' : answeredByAi
                   ? 'Fío puede equivocarse. Revisa lo importante.'
                   : 'Te responde una persona del equipo de Confío.'}
               </Text>

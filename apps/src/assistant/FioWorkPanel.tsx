@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
   ActivityIndicator,
+  Image,
   Alert,
   KeyboardAvoidingView,
   Modal,
@@ -21,10 +22,31 @@ import FioScene, {type Scene} from './FioScene';
 import {fioCopy, cents, clock, formatParts, type Work} from './fioTasks';
 import {buildInviteLink} from '../utils/inviteLinks';
 
+import {listenImport, unpack, type Incoming} from './fioImport';
+const START = gql`
+  mutation FioStart {
+    fioStart {
+      ok
+    }
+  }
+`;
+const READ = gql`
+  mutation FioReadShared($kind: String!, $value: String!, $pt: Boolean!) {
+    fioReadShared(kind: $kind, value: $value, pt: $pt) {
+      result
+      item {
+        id
+        kind
+        createdAt
+      }
+    }
+  }
+`;
 const BOARD = gql`
   query FioBoard {
     fioBoard {
       username
+      entryPath
       pending
       suggested
       recent {
@@ -79,14 +101,22 @@ const poses: Record<string, Scene> = {
   week: 'sleep',
 };
 type Board = {
+  entryPath?: string;
   recent: Work[];
   pending: string[];
   suggested?: string;
   username: string;
   week: {kind: string; count: number}[];
 };
-type Preview = {token: string; link: string; kind: string; body: string; detail: string};
+type Preview = {
+  token: string;
+  link: string;
+  kind: string;
+  body: string;
+  detail: string;
+};
 type Props = {
+  embedded?: boolean;
   br: boolean;
   lastId?: string;
   openSeq: number;
@@ -110,7 +140,7 @@ function Button({label, run, light = false}: {label: string; run: () => void; li
   );
 }
 
-export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, inline}: Props) {
+export default function FioWorkPanel({embedded, br, lastId, lastBody, openSeq, onDraft, inline}: Props) {
   const l = (es: string, pt: string) => (br ? pt : es);
   const copy = fioCopy(br);
   const [page, setPage] = useState('');
@@ -121,7 +151,10 @@ export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, in
   const [people, setPeople] = useState('2');
   const [details, setDetails] = useState('');
   const [reveal, setReveal] = useState(false);
-  const [calculation, setCalculation] = useState<{item: Work; lines: string} | null>(null);
+  const [calculation, setCalculation] = useState<{
+    item: Work;
+    lines: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const shot = useRef<ViewShot>(null);
@@ -130,6 +163,12 @@ export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, in
     fetchPolicy: 'no-cache',
     pollInterval: page === 'home' ? 30000 : 0,
   });
+  const [start] = useMutation(START, {fetchPolicy: 'no-cache'});
+  const [read] = useMutation(READ, {fetchPolicy: 'no-cache'});
+  const [input, setInput] = useState('');
+  const [answer, setAnswer] = useState<{result: string; item: Work} | null>(null);
+  const [receipt, setReceipt] = useState(false);
+  const [reviewed, setReviewed] = useState(false);
   const [prepare] = useMutation(PREPARE, {fetchPolicy: 'no-cache'});
   const [issue] = useMutation(PREVIEW, {fetchPolicy: 'no-cache'});
   const [tap] = useMutation(TAP, {fetchPolicy: 'no-cache'});
@@ -152,13 +191,38 @@ export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, in
       void refetch?.().catch(() => {});
     }
   }, [openSeq, refetch]);
+  const logged = useRef(false);
+  useEffect(() => {
+    if (!embedded || !board?.entryPath || !inline || logged.current) return;
+    logged.current = true;
+    void start().catch(() => {
+      logged.current = false;
+    });
+  }, [embedded, board?.entryPath, inline, start]);
+  useEffect(() => {
+    if (embedded && board && !page && !busy) return listenImport(importTask);
+  }, [embedded, !!board, page, busy]);
   if (!board) return null;
   const recent = board.recent;
   const newest = recent.find(x => x.messageId && x.messageId === lastId);
   const suggested =
     board.suggested === 'deal' ? 'quote' : board.suggested === 'week' ? 'split' : board.suggested;
   const tasks = Array.from(
-    new Set([suggested, 'split', 'trip', 'group', 'quote', 'mail', 'rate', 'month', 'brief', 'search']),
+    new Set([
+      suggested,
+      'split',
+      'reply',
+      'screen',
+      'audio',
+      'trip',
+      'group',
+      'quote',
+      'mail',
+      'rate',
+      'month',
+      'brief',
+      'search',
+    ]),
   ).filter((k): k is string => !!k && !!copy[k]);
   const count = board.week.reduce((n, v) => n + v.count, 0);
   const weekly = board.week.map(v => v.count + ' × ' + copy[v.kind]?.title).join('\n');
@@ -166,6 +230,10 @@ export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, in
   const go = (next: string) => {
     if (lock.current) return;
     setPage(next);
+    setInput('');
+    setAnswer(null);
+    setReceipt(false);
+    setReviewed(false);
     setPreview(null);
     setReveal(false);
     setDetails('');
@@ -175,6 +243,77 @@ export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, in
     setExtra(next === 'trip' ? '60' : '');
     setPeople('2');
   };
+  function importTask(item: Incoming) {
+    go(item.kind === 'receipt' ? 'split' : item.kind);
+    setInput(item.value);
+  }
+  const paste = async () => {
+    try {
+      const clipboard = require('@react-native-clipboard/clipboard').default;
+      const value = unpack(await clipboard.getString(), input);
+      if (value) {
+        importTask(value);
+        return;
+      }
+    } catch {}
+    Alert.alert(l('Vuelve a compartir el archivo.', 'Compartilhe o arquivo novamente.'));
+  };
+  const pick = async () => {
+    const picker = require('react-native-image-picker');
+    const options = {
+      mediaType: 'photo',
+      includeBase64: true,
+      quality: 0.75,
+      maxWidth: 1440,
+      maxHeight: 1440,
+      selectionLimit: 1,
+    };
+    try {
+      const result = await picker.launchImageLibrary(options);
+      if (result.didCancel) return;
+      const value = result.assets?.[0]?.base64;
+      if (!value || value.length > 2400000) throw new Error();
+      setReceipt(false);
+      setInput(value);
+    } catch {
+      Alert.alert(l('Elige otra imagen.', 'Escolha outra imagem.'));
+    }
+  };
+  const analyze = () =>
+    guarded(async () => {
+      if (!input.trim()) return;
+      try {
+        const r = await read({
+          variables: {
+            kind: page === 'split' ? 'receipt' : page,
+            value: input.trim(),
+            pt: br,
+          },
+        });
+        const value = r.data.fioReadShared;
+        if (page === 'split') {
+          setTotal(value.result);
+          setReceipt(true);
+          setReviewed(false);
+        } else {
+          setAnswer(value);
+          setInput('');
+        }
+        void refetch?.().catch(() => {});
+      } catch (e) {
+        const msg = String(e);
+        Alert.alert(
+          msg.includes('FIO_LIMIT')
+            ? l('Límite diario alcanzado. Prueba mañana.', 'Limite diário atingido. Tente amanhã.')
+            : msg.includes('FIO_DURATION')
+              ? l('El audio debe durar hasta 60 segundos.', 'Use um áudio de até 60 segundos.')
+              : l(
+                  'No pude leerlo. Revisa el archivo o introduce el total a mano.',
+                  'Não consegui ler. Confira o arquivo ou digite o total.',
+                ),
+        );
+      }
+    });
   const back = () => go(page === 'home' ? '' : 'home');
   const action = (key: string) => {
     const prompt = copy[key]?.prompt;
@@ -199,6 +338,10 @@ export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, in
   }
   const calc = () =>
     guarded(async () => {
+      if (receipt && !reviewed) {
+        Alert.alert(l('Confirma el total del recibo.', 'Confirme o total da conta.'));
+        return;
+      }
       const stops = names
         .split('\n')
         .map(x => x.trim())
@@ -222,7 +365,13 @@ export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, in
         return;
       }
       const r = await prepare({
-        variables: {nonce: nonce(), people: n, total: amount, excluded: except, trip},
+        variables: {
+          nonce: nonce(),
+          people: n,
+          total: amount,
+          excluded: except,
+          trip,
+        },
       });
       const {item, parts} = r.data.fioPrepare;
       setCalculation({item, lines: formatParts(parts, stops, trip, br)});
@@ -235,7 +384,12 @@ export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, in
       if (kind === 'group' && newest?.id === id && lastBody) lines = lastBody.slice(0, 440);
       const link = buildInviteLink({
         username,
-        utm: {utm_medium: 'fio', utm_source: 'system', utm_campaign: kind, utm_term: token},
+        utm: {
+          utm_medium: 'fio',
+          utm_source: 'system',
+          utm_campaign: kind,
+          utm_term: token,
+        },
       });
       setPreview({token, kind, link, body: copy[kind].lead, detail: lines});
       setDetails('');
@@ -267,6 +421,36 @@ export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, in
     <>
       {inline && (
         <View style={s.entry}>
+          {embedded && board.entryPath && !board.week.some(v => v.kind !== 'brief' && v.count > 0) && (
+            <>
+              <Text style={s.kicker}>
+                {board.entryPath === 'new'
+                  ? l('Prueba algo en un minuto', 'Experimente em um minuto')
+                  : l('Tu dinero y tu día con Fío', 'Seu dinheiro e seu dia com o Fío')}
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled">
+                {(board.entryPath === 'new'
+                  ? ['reply', 'split', 'audio', 'screen', 'rate', 'money']
+                  : ['rate', 'money', 'split', 'reply', 'audio', 'screen']
+                ).map(k => (
+                  <Pressable
+                    key={k}
+                    accessibilityRole="button"
+                    style={s.quick}
+                    onPress={() =>
+                      k === 'money' ? onDraft(l('Quiero enviar dinero', 'Quero enviar dinheiro')) : action(k)
+                    }>
+                    <Text style={s.kicker}>
+                      {k === 'money' ? l('Enviar dinero', 'Enviar dinheiro') : copy[k].title}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </>
+          )}
           {newest && copy[newest.kind] ? (
             <Pressable accessibilityRole="button" onPress={() => go('home')} style={s.hero}>
               <FioScene size={122} scene={poses[newest.kind] || 'brief'} />
@@ -302,7 +486,13 @@ export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, in
         <SafeAreaView style={s.screen}>
           <View style={s.nav}>
             <Text style={s.title}>
-              {page === 'home' ? headline : page === 'preview' ? previewText : copy[page]?.title}
+              {page === 'home'
+                ? headline
+                : page === 'paste'
+                  ? 'Fío'
+                  : page === 'preview'
+                    ? previewText
+                    : copy[page]?.title}
             </Text>
             <Pressable accessibilityRole="button" disabled={busy} onPress={back} hitSlop={12}>
               <Text style={s.kicker}>{page === 'home' ? l('Cerrar', 'Fechar') : l('Volver', 'Voltar')}</Text>
@@ -310,6 +500,93 @@ export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, in
           </View>
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.flex}>
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.pad}>
+              {page === 'paste' && <Button label={l('Pegar y revisar', 'Colar e revisar')} run={paste} />}
+              {['reply', 'screen', 'audio', 'split'].includes(page) && !answer && !calculation && (
+                <>
+                  {page === 'reply' && (
+                    <TextInput
+                      multiline
+                      maxLength={4000}
+                      style={s.input}
+                      value={input}
+                      onChangeText={setInput}
+                      placeholder={l('Pega el mensaje aquí', 'Cole a mensagem aqui')}
+                    />
+                  )}
+                  {page === 'audio' && (
+                    <Text style={s.text}>
+                      {input
+                        ? l(
+                            'Audio recibido. Un audio de hasta 60 s por día.',
+                            'Áudio recebido. Um áudio de até 60 s por dia.',
+                          )
+                        : l(
+                            'En WhatsApp, selecciona el audio y elige Compartir → Confío. Hasta 60 s y 1,5 MB.',
+                            'No WhatsApp, selecione o áudio e toque em Compartilhar → Confío. Até 60 s e 1,5 MB.',
+                          )}
+                    </Text>
+                  )}
+                  {(page === 'screen' || page === 'split') && (
+                    <>
+                      <Button
+                        light
+                        run={pick}
+                        label={
+                          page === 'split'
+                            ? l('Leer foto del recibo', 'Ler foto da conta')
+                            : l('Elegir captura', 'Escolher print')
+                        }
+                      />
+                      {!!input && (
+                        <Image
+                          style={{height: 160}}
+                          resizeMode="contain"
+                          source={{uri: 'data:image/jpeg;base64,' + input}}
+                        />
+                      )}
+                    </>
+                  )}
+                  {!!input.trim() && !receipt && (
+                    <>
+                      <Text style={s.small}>
+                        {l(
+                          'Se enviará a la IA para analizarlo. Comparte solo lo autorizado, sin claves ni datos sensibles. Nadie recibirá una respuesta automática.',
+                          'Será enviado à IA para análise. Compartilhe só o que for autorizado, sem senhas nem dados sensíveis. Nenhuma resposta será enviada automaticamente.',
+                        )}
+                      </Text>
+                      <Button
+                        run={analyze}
+                        label={l('Enviar a Fío para analizar', 'Enviar ao Fío para analisar')}
+                      />
+                    </>
+                  )}
+                  {receipt && (
+                    <Button
+                      light
+                      run={() => setReviewed(true)}
+                      label={
+                        reviewed
+                          ? l('Total confirmado ✓', 'Total confirmado ✓')
+                          : l('Revisé el total de abajo · Confirmar', 'Conferi o total abaixo · Confirmar')
+                      }
+                    />
+                  )}
+                </>
+              )}
+              {answer && (
+                <>
+                  <Text style={s.kicker}>{l('Revisa antes de usar', 'Confira antes de usar')}</Text>
+                  <Text style={s.text} selectable>
+                    {answer.result}
+                  </Text>
+                  <Button
+                    light
+                    label={l('Copiar solo el texto', 'Copiar só o texto')}
+                    run={() => require('@react-native-clipboard/clipboard').default.setString(answer.result)}
+                  />
+                  <Button label={shareLabel} run={() => share(answer.item.id, answer.result)} />
+                </>
+              )}
               {page === 'home' && (
                 <>
                   <View style={s.hero}>
@@ -384,7 +661,10 @@ export default function FioWorkPanel({br, lastId, lastBody, openSeq, onDraft, in
                       <TextInput
                         style={s.input}
                         value={total}
-                        onChangeText={setTotal}
+                        onChangeText={v => {
+                          setTotal(v);
+                          setReviewed(false);
+                        }}
                         placeholder="100,00"
                         keyboardType="decimal-pad"
                       />
@@ -527,6 +807,12 @@ const s = StyleSheet.create({
   screen: {flex: 1, backgroundColor: '#FAFCF9'},
   flex: {flex: 1},
   pad: {padding: 20, gap: 15, paddingBottom: 60},
+  quick: {
+    padding: 12,
+    borderRadius: 22,
+    backgroundColor: '#D1FAE5',
+    marginRight: 8,
+  },
   entry: {marginVertical: 6, gap: 6, alignSelf: 'stretch'},
   row: {
     flexDirection: 'row',
@@ -535,7 +821,12 @@ const s = StyleSheet.create({
     borderBottomWidth: 1,
     borderColor: '#DCEAE5',
   },
-  nav: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 20},
+  nav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 20,
+  },
   hero: {
     backgroundColor: '#DFF8EE',
     borderRadius: 24,
@@ -544,7 +835,13 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  poster: {backgroundColor: '#E3FAF1', borderRadius: 25, padding: 22, alignItems: 'center', gap: 14},
+  poster: {
+    backgroundColor: '#E3FAF1',
+    borderRadius: 25,
+    padding: 22,
+    alignItems: 'center',
+    gap: 14,
+  },
   big: {fontSize: 38, fontWeight: '800', color: '#103A36'},
   title: {fontSize: 19, fontWeight: '700', color: '#123B39', flexShrink: 1},
   kicker: {fontSize: 14, fontWeight: '700', color: '#106654'},

@@ -86,7 +86,7 @@ const Navigation: React.FC<{ splash: boolean }> = ({ splash }) => {
   console.log('Rendering navigation stack, isAuthenticated:', isAuthenticated, 'isLoading:', isLoading);
 
   return (
-    <View style={{ flex: 1 }} onTouchStart={cancelFioLaunch}>
+    <View style={{ flex: 1 }} onTouchStart={!splash && !isLoading && !lockVisible ? cancelFioLaunch : undefined}>
       <View
         style={{ flex: 1 }}
         accessibilityElementsHidden={lockVisible}

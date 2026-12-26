@@ -1,5 +1,5 @@
 // One JS process, one opportunity. Never replay on a tab switch or a warm resume.
-const deadline = Date.now() + 15000;
+const deadline = Date.now() + 30000;
 let closed = false;
 let claimed = false;
 let interrupt: (() => void) | undefined;

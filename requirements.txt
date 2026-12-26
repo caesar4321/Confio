@@ -53,3 +53,6 @@ timezonefinder==8.2.0
 eth-account>=0.11,<0.14
 msgpack>=1.0,<2  # Hyperliquid action hashing (cusd_plus/hl_signing.py)
 eth-hash[pycryptodome]
+
+# Bounded decoding of shared voice notes (isolated process, no file/network protocols)
+imageio-ffmpeg==0.6.0

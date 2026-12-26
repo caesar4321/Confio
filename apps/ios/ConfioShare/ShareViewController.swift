@@ -19,10 +19,58 @@ final class ShareViewController: UIViewController {
     super.viewDidAppear(animated)
     guard !handled else { return }
     handled = true
+    let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
+    if let provider = providers.first, !provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+      if let type = provider.registeredTypeIdentifiers.first(where: {
+        UTType($0)?.conforms(to: .audio) == true || $0.lowercased().contains("ogg") || $0.lowercased().contains("opus")
+      }) {
+        provider.loadFileRepresentation(forTypeIdentifier: type) { [weak self] url, _ in
+          var value: String?
+          if let url, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+             size > 0, size <= 1500000 {
+            value = (try? Data(contentsOf: url))?.base64EncodedString()
+          }
+          let clip = value
+          DispatchQueue.main.async { self?.offer("audio", clip) }
+        }
+      } else {
+        provider.loadObject(ofClass: NSString.self) { [weak self] object, _ in
+          let text = object as? String
+          DispatchQueue.main.async { self?.offer("reply", text) }
+        }
+      }
+      return
+    }
     loadImage { [weak self] image in
       let payload = image.flatMap(Self.qrPayload)
-      DispatchQueue.main.async { self?.finish(with: payload) }
+      let jpg = payload == nil ? image?.jpegData(compressionQuality: 0.72)?.base64EncodedString() : nil
+      DispatchQueue.main.async {
+        if let payload { self?.finish(with: payload) }
+        else { self?.offer("receipt", jpg) }
+      }
     }
+  }
+
+  // No shared container entitlement. No content or credentials in launch URLs.
+  private func offer(_ kind: String, _ value: String?) {
+    let pt = Locale.preferredLanguages.first?.hasPrefix("pt") == true
+    let ok = value.map { !$0.isEmpty && $0.utf8.count <= (kind == "reply" ? 4000 : 2400000) } ?? false
+    let explanation = pt ? "Copiar para a área de transferência deste aparelho por 2 minutos? Isso substitui a cópia anterior. Confira antes de enviar ao Fío." : "¿Copiar al portapapeles de este dispositivo por 2 minutos? Se reemplazará la copia anterior. Revisa antes de enviar a Fío."
+    let alert = UIAlertController(title: "Fío · Confío", message: ok ? explanation :
+      (pt ? "Arquivo inválido ou grande demais." : "Archivo no compatible o demasiado grande."), preferredStyle: .alert)
+    if ok, let value {
+      alert.addAction(UIAlertAction(title: pt ? "Copiar e abrir" : "Copiar y abrir", style: .default) { _ in
+        let key = UUID().uuidString
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: "FIO1|\(key)|\(kind)|\(value)"]],
+          options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+        self.openContainingApp(URL(string: "confio://fio-import?id=\(key)")!)
+        self.extensionContext?.completeRequest(returningItems: nil)
+      })
+    }
+    alert.addAction(UIAlertAction(title: "Cancelar", style: .cancel) { _ in
+      self.extensionContext?.completeRequest(returningItems: nil)
+    })
+    present(alert, animated: true)
   }
 
   /// A camera photo decoded at full size can exceed a share extension's

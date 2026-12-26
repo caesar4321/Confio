@@ -33,6 +33,8 @@ class Total(graphene.ObjectType):
 
 
 class Board(graphene.ObjectType):
+    entry_path = graphene.String()
+
     recent = graphene.List(Item, required=True)
     week = graphene.List(Total, required=True)
     suggested = graphene.String()
@@ -57,7 +59,8 @@ class Query(graphene.ObjectType):
         if MailErrand.objects.filter(mailbox__user=user, mailbox__status='active', status='running',
                                      expires_at__gt=timezone.now()).exists():
             pending.append('mail')
-        return Board(recent=recent, week=[Total(kind=k, count=v) for k,v in work.week(user, account).items()],
+        from .fio_intake import path
+        return Board(entry_path=path(user), recent=recent, week=[Total(kind=k, count=v) for k,v in work.week(user, account).items()],
                      pending=pending, suggested=invite.kind if invite else None, username=user.username)
 
 
@@ -137,7 +140,44 @@ class Tap(graphene.Mutation):
         return cls(ok=True)
 
 
+class Start(graphene.Mutation):
+    ok = graphene.Boolean()
+
+    @classmethod
+    @login_required
+    def mutate(cls, root, info):
+        from .fio_intake import shown
+        user, _ = personal(info)
+        shown(user)
+        return cls(ok=True)
+
+
+class ReadShared(graphene.Mutation):
+    class Arguments:
+        kind = graphene.String(required=True)
+        value = graphene.String(required=True)
+        pt = graphene.Boolean(default_value=False)
+
+    result = graphene.String()
+    item = graphene.Field(Item)
+
+    @classmethod
+    @login_required
+    def mutate(cls, root, info, kind, value, pt=False):
+        from .fio_intake import run
+        user, account = personal(info)
+        try:
+            result, item = run(user, account, kind, value, pt)
+            return cls(result=result, item=item)
+        except GraphQLError:
+            raise
+        except Exception:
+            raise GraphQLError('FIO_INPUT') from None
+
+
 class Mutation(graphene.ObjectType):
+    fio_start = Start.Field()
+    fio_read_shared = ReadShared.Field()
     fio_prepare = Prepare.Field()
     fio_preview = Preview.Field()
     fio_tap = Tap.Field()

@@ -1,9 +1,29 @@
-export type Work = {id: string; messageId?: string | null; kind: string; createdAt: string};
+export type Work = {
+  id: string;
+  messageId?: string | null;
+  kind: string;
+  createdAt: string;
+};
 export type Copy = {title: string; lead: string; prompt?: string};
 
 export function fioCopy(br: boolean): Record<string, Copy> {
   const l = (es: string, pt: string) => (br ? pt : es);
   return {
+    reply: {
+      title: l('Ayúdame a responder', 'Me ajude a responder'),
+      lead: l(
+        'Fío me ayudó a responder un mensaje.',
+        'O Fío me ajudou a responder uma mensagem.',
+      ),
+    },
+    screen: {
+      title: l('Explica esta captura', 'Explique este print'),
+      lead: l('Fío me explicó una captura.', 'O Fío me explicou um print.'),
+    },
+    audio: {
+      title: l('Resume un audio', 'Resuma um áudio'),
+      lead: l('Fío me resumió un audio.', 'O Fío resumiu um áudio pra mim.'),
+    },
     split: {
       title: l('Dividir la cuenta', 'Dividir a conta'),
       lead: l(
@@ -13,11 +33,17 @@ export function fioCopy(br: boolean): Record<string, Copy> {
     },
     trip: {
       title: l('Armar un itinerario', 'Montar um roteiro'),
-      lead: l('Fío organizó las paradas. Ya hizo su maleta.', 'O Fío organizou as paradas. Já fez a mala.'),
+      lead: l(
+        'Fío organizó las paradas. Ya hizo su maleta.',
+        'O Fío organizou as paradas. Já fez a mala.',
+      ),
     },
     group: {
       title: l('Resumir un grupo', 'Resumir um grupo'),
-      lead: l('Fío me ayudó a ponerme al día con el grupo.', 'O Fío me ajudou a acompanhar o grupo.'),
+      lead: l(
+        'Fío me ayudó a ponerme al día con el grupo.',
+        'O Fío me ajudou a acompanhar o grupo.',
+      ),
       prompt: l(
         'Resume lo acordado en mi grupo de WhatsApp. Pregúntame cuál y prepara una lista de próximos pasos sin datos privados.',
         'Resuma o que combinamos no meu grupo do WhatsApp. Pergunte qual e prepare uma lista de próximos passos sem dados privados.',
@@ -25,7 +51,10 @@ export function fioCopy(br: boolean): Record<string, Copy> {
     },
     search: {
       title: l('Buscar en WhatsApp', 'Buscar no WhatsApp'),
-      lead: l('Mi perro sabe buscar en WhatsApp. 🐾', 'Meu cachorro sabe buscar no WhatsApp. 🐾'),
+      lead: l(
+        'Mi perro sabe buscar en WhatsApp. 🐾',
+        'Meu cachorro sabe buscar no WhatsApp. 🐾',
+      ),
       prompt: l(
         'Ayúdame a encontrar un mensaje en WhatsApp.',
         'Me ajude a encontrar uma mensagem no WhatsApp.',
@@ -33,7 +62,10 @@ export function fioCopy(br: boolean): Record<string, Copy> {
     },
     quote: {
       title: l('Comparar ofertas', 'Comparar orçamentos'),
-      lead: l('Fío consiguió una cotización por WhatsApp.', 'O Fío conseguiu um orçamento pelo WhatsApp.'),
+      lead: l(
+        'Fío consiguió una cotización por WhatsApp.',
+        'O Fío conseguiu um orçamento pelo WhatsApp.',
+      ),
       prompt: l(
         'Ayúdame a pedir cotizaciones por WhatsApp. Pregúntame qué necesito antes de contactar a nadie.',
         'Me ajude a pedir orçamentos pelo WhatsApp. Pergunte o que preciso antes de falar com alguém.',
@@ -41,7 +73,10 @@ export function fioCopy(br: boolean): Record<string, Copy> {
     },
     mail: {
       title: l('Consultar por correo', 'Perguntar por e-mail'),
-      lead: l('Fío consiguió una respuesta por correo.', 'O Fío conseguiu uma resposta por e-mail.'),
+      lead: l(
+        'Fío consiguió una respuesta por correo.',
+        'O Fío conseguiu uma resposta por e-mail.',
+      ),
       prompt: l(
         'Ayúdame a consultar por correo desde mi buzón Confío. Primero revisemos el mensaje.',
         'Me ajude a perguntar por e-mail pela minha caixa Confío. Vamos revisar antes de enviar.',
@@ -49,7 +84,10 @@ export function fioCopy(br: boolean): Record<string, Copy> {
     },
     rate: {
       title: l('Consultar el cambio', 'Ver o câmbio'),
-      lead: l('Fío consultó el tipo de cambio por mí.', 'O Fío consultou o câmbio pra mim.'),
+      lead: l(
+        'Fío consultó el tipo de cambio por mí.',
+        'O Fío consultou o câmbio pra mim.',
+      ),
       prompt: l(
         '¿Cuál es el tipo de cambio del dólar en mi país hoy?',
         'Qual é o câmbio do dólar hoje no Brasil?',
@@ -57,12 +95,21 @@ export function fioCopy(br: boolean): Record<string, Copy> {
     },
     month: {
       title: l('Revisar mi mes', 'Revisar meu mês'),
-      lead: l('Fío me ayudó a revisar mi mes.', 'O Fío me ajudou a revisar meu mês.'),
-      prompt: l('Muéstrame el resumen de mi mes.', 'Mostre o resumo do meu mês.'),
+      lead: l(
+        'Fío me ayudó a revisar mi mes.',
+        'O Fío me ajudou a revisar meu mês.',
+      ),
+      prompt: l(
+        'Muéstrame el resumen de mi mes.',
+        'Mostre o resumo do meu mês.',
+      ),
     },
     brief: {
       title: l('Tu día', 'Seu dia'),
-      lead: l('Mi perro preparó el resumen de mi día.', 'Meu cachorro preparou o resumo do meu dia.'),
+      lead: l(
+        'Mi perro preparó el resumen de mi día.',
+        'Meu cachorro preparou o resumo do meu dia.',
+      ),
       prompt: l('¿Qué tengo pendiente hoy?', 'O que tenho para fazer hoje?'),
     },
     deal: {
@@ -87,15 +134,24 @@ export function clock(raw: string) {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(raw)) return -1;
   return Number(raw.slice(0, 2)) * 60 + Number(raw.slice(3));
 }
-export function formatParts(values: number[], names: string[], trip: boolean, br: boolean) {
+export function formatParts(
+  values: number[],
+  names: string[],
+  trip: boolean,
+  br: boolean,
+) {
   return values
     .map((n, i) => {
       const value = trip
-        ? String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0')
+        ? String(Math.floor(n / 60)).padStart(2, '0') +
+          ':' +
+          String(n % 60).padStart(2, '0')
         : (n / 100).toFixed(2).replace('.', br ? ',' : '.');
       return trip
         ? value + '  ' + names[i]
-        : (names[i] || (br ? 'Pessoa ' : 'Persona ') + (i + 1)) + '  ·  ' + value;
+        : (names[i] || (br ? 'Pessoa ' : 'Persona ') + (i + 1)) +
+            '  ·  ' +
+            value;
     })
     .join('\n');
 }

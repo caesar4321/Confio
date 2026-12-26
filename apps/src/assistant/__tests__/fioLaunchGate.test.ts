@@ -26,7 +26,7 @@ it('cannot replay on a remount, and releases the interruption callback', () => {
 
 it('does not surprise a user who returns later', () => {
   const gate = freshGate();
-  const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 16000);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31000);
   try {
     expect(gate.launchAvailable()).toBe(false);
   } finally {
