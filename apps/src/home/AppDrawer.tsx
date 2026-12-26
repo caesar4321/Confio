@@ -549,7 +549,7 @@ function DrawerPanel({
           </View>
 
           {/* ── Apart from the product screens above: inviting (a business
-              has no invitations of its own) and the person behind Confío. ── */}
+              has no invitations of its own) and official social channels. ── */}
           <View style={[styles.section, styles.sectionApart]}>
             {!isBusiness ? (
               <Row
@@ -558,6 +558,11 @@ function DrawerPanel({
                 onPress={leave('invite', () => (navigationRef as any).navigate('Main', { screen: 'Invite' }))}
               />
             ) : null}
+            <Row
+              mark={<FioFace size={24} mood="idle" />}
+              label={br ? 'Confío nas redes' : 'Confío en redes'}
+              onPress={leave('official_channels', () => (navigationRef as any).navigate('Main', { screen: 'OfficialChannels' }))}
+            />
           </View>
         </ScrollView>
 

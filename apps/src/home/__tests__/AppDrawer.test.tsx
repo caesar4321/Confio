@@ -5,7 +5,8 @@ import { Keyboard, Text as RNText } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 
 jest.mock('../../assistant/FioFace', () => 'FioFace');
-jest.mock('../../i18n/useAppLanguage', () => ({ useAppLanguage: () => 'es' }));
+let mockLanguage = 'es';
+jest.mock('../../i18n/useAppLanguage', () => ({ useAppLanguage: () => mockLanguage }));
 const mockNavigate = jest.fn();
 const mockOpenAssistant = jest.fn();
 const mockLogHomeNav = jest.fn();
@@ -133,6 +134,7 @@ async function openDrawer(tree: renderer.ReactTestRenderer) {
 }
 
 beforeEach(() => {
+  mockLanguage = 'es';
   jest.clearAllMocks();
   mockAccount = { id: 'personal_0', type: 'personal' };
   mockDeskJobs = false;
@@ -432,12 +434,23 @@ describe('the screens', () => {
     await act(async () => tree.unmount());
   });
 
-  it('Invitar stays personal, public channels and founder live in Perfil', async () => {
+  it.each([['es', 'Confío en redes'], ['pt', 'Confío nas redes']])('opens official channels from the %s drawer', async (language, label) => {
+    mockLanguage = language;
+    publishHomeMoney(money());
+    const tree = await openDrawer(await mount());
+    await press(tree, label);
+    expect(lastNavigation()).toEqual(['Main', { screen: 'OfficialChannels' }]);
+    expect(drawer.isOpen).toBe(false);
+    expect(mockLogHomeNav).toHaveBeenLastCalledWith('drawer', 'official_channels');
+    await act(async () => tree.unmount());
+  });
+
+  it('keeps Invitar personal and official channels available to both account types', async () => {
     publishHomeMoney(money());
     let tree = await openDrawer(await mount());
     const rows = texts(tree);
     expect(rows.indexOf('Invitar')).toBeGreaterThan(rows.indexOf('Mensajes'));
-    expect(rows).not.toContain('Confío en redes');
+    expect(rows.indexOf('Confío en redes')).toBeGreaterThan(rows.indexOf('Invitar'));
     expect(rows).not.toContain('El fundador');
     await press(tree, 'Invitar');
     expect(lastNavigation()).toEqual(['Main', { screen: 'Invite' }]);
@@ -447,6 +460,7 @@ describe('the screens', () => {
     mockAccount = { id: 'business_1_0', type: 'business', business: { name: 'Panadería' } };
     const business = await openDrawer(await mount());
     expect(texts(business)).not.toContain('Invitar');
+    expect(texts(business)).toContain('Confío en redes');
     expect(texts(business)).not.toContain('Mis tareas');
     await act(async () => business.unmount());
   });
