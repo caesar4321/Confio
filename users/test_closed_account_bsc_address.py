@@ -12,6 +12,7 @@ from django.apps import apps as global_apps
 from django.test import TestCase
 from django.utils import timezone
 
+from cusd_plus.wallet_signers import address_signer_ids
 from users.models import Account, Business, RetiredWalletAddress, User
 from users.schema import UpdateAccountBscAddress
 
@@ -123,6 +124,17 @@ class ClosedAccountBscAddressTests(TestCase):
         self.assertTrue(RetiredWalletAddress.objects.filter(address=FRESH.lower()).exists())
         self.assertFalse(self.register(FRESH).success)
 
+    def test_close_uses_stored_owner_even_after_purge(self):
+        self.closed.user = self.claimer
+        self.closed.soft_delete()
+        Account.all_objects.filter(pk=self.closed.pk).delete()
+        self.assertEqual(address_signer_ids(CLOSED), {self.owner.pk})
+
+    def test_delete_uses_stored_owner(self):
+        self.closed.user = self.claimer
+        self.closed.delete()
+        self.assertEqual(address_signer_ids(CLOSED), {self.owner.pk})
+
     def test_re_sending_its_own_address_succeeds(self):
         Account.objects.filter(pk=self.claimer_account.pk).update(bsc_address=FRESH)
         # Another person's closed row with the same address (from before).
@@ -155,6 +167,38 @@ class ClosedAccountBscAddressTests(TestCase):
         self.assertFalse(RetiredWalletAddress.is_retired('bsc', CLOSED))
         # The audit row stays, still naming the account that owned it.
         self.assertEqual(RetiredWalletAddress.objects.get(address=CLOSED.lower()).account_id, self.closed.pk)
+
+    def test_refused_restore_refreshes_stale_close_time(self):
+        stale = Account.objects.get(pk=self.closed.pk)
+        Account.objects.filter(pk=self.closed.pk).update(deleted_at=timezone.now())
+        Account.objects.filter(pk=self.claimer_account.pk).update(bsc_address=CLOSED.lower())
+        with self.assertRaises(ValueError):
+            stale.restore()
+        self.assertEqual(stale.deleted_at, Account.all_objects.get(pk=stale.pk).deleted_at)
+
+    def test_legacy_repeat_respects_retired_ownership(self):
+        from users.wallet_address_writes import WalletRegistrationChanged, persist_legacy_wallet_fields
+        persist_legacy_wallet_fields(self.closed, bsc_address=CLOSED.lower())
+        RetiredWalletAddress.objects.create(
+            chain='bsc', address=CLOSED, account=self.claimer_account, user=self.claimer)
+        with self.assertRaises(WalletRegistrationChanged):
+            persist_legacy_wallet_fields(self.closed, bsc_address=CLOSED)
+
+    def test_legacy_update_cannot_assign_a_bsc_wallet(self):
+        from users.wallet_address_writes import WalletRegistrationChanged, persist_legacy_wallet_fields
+        with self.assertRaises(WalletRegistrationChanged):
+            persist_legacy_wallet_fields(self.claimer_account, bsc_address=FRESH, is_keyless_migrated=False)
+        self.claimer_account.refresh_from_db()
+        self.assertIsNone(self.claimer_account.bsc_address)
+        self.assertTrue(self.claimer_account.is_keyless_migrated)
+
+    def test_legacy_update_cannot_clear_a_registered_wallet(self):
+        from users.wallet_address_writes import WalletRegistrationChanged, persist_legacy_wallet_fields
+        for empty in (None, ''):
+            with self.subTest(empty=empty), self.assertRaises(WalletRegistrationChanged):
+                persist_legacy_wallet_fields(self.closed, bsc_address=empty)
+        self.closed.refresh_from_db()
+        self.assertEqual(self.closed.bsc_address, CLOSED)
 
     def test_restore_refuses_while_another_live_account_holds_the_address(self):
         Account.all_objects.filter(pk=self.closed.pk).update(deleted_at=timezone.now())

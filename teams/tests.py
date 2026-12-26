@@ -166,7 +166,11 @@ class LeagueTests(TeamTestBase):
         members = [captain] + [make_user() for _ in range(n - 1)]
         for m in members[1:]:
             rules.join_team(m, None, team.id)
-        TeamMembership.objects.filter(team=team).update(joined_at=timezone.now() - timedelta(days=40))
+        # Cover the fixed September award and October snapshots as well as
+        # tests that use the current rolling window.
+        joined = min(timezone.make_aware(timezone.datetime(2026, 8, 31)),
+                     timezone.now() - timedelta(days=40))
+        TeamMembership.objects.filter(team=team).update(joined_at=joined)
         return team, members
 
     def test_team_day_is_the_equal_weight_mean_of_qualifying_members(self):
@@ -463,7 +467,12 @@ class Pass3Tests(LeagueTests):
             self.snap(m, self.DAY, '0.03')
         league.compute_team_day(team, self.DAY)
         rules.leave_team(members[2])
-        with self.captureOnCommitCallbacks(execute=True), patch('teams.league.utc_today', return_value=self.DAY + timedelta(days=1)):
+        from .tasks import recompute_member_history_task
+
+        # Run the queued rebuild while the test clock is still in effect.
+        with patch('teams.league.utc_today', return_value=self.DAY + timedelta(days=1)), \
+                patch.object(recompute_member_history_task, 'delay', side_effect=recompute_member_history_task.run), \
+                self.captureOnCommitCallbacks(execute=True):
             SetCommunityPortfolioHidden.mutate(None, MockInfo(members[2]), hidden=True)
         self.assertEqual(TeamDailyReturn.objects.get(team=team, day=self.DAY).qualifying_members, 2)
 

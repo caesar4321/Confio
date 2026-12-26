@@ -10,14 +10,13 @@ it (its retired row), the same rule the trade export applies
 
 
 def address_signer_ids(address: str) -> frozenset:
-    """User ids of the personal/business account holding `address`: its
-    user, plus for a business the owner and its employees (past ones
-    included). The live account when one holds it; else the account its
-    retired row names (a closed account, or one whose wallet moved in
-    reconciliation; or just its person, when its account row is gone); else
-    the latest closed keyed row that held it. So a closed account's own
-    history still reads as its own. Empty when no keyed row holds it and no
-    retired row names a person."""
+    """Return the holder and, for a business, current and former employees.
+
+    Prefer the live keyed account. A retirement record then takes precedence
+    over older closed accounts, even when the recorded owner has been purged
+    and no signers remain. Only use the last closed keyed account when no
+    retirement record exists.
+    """
     from django.db.models.functions import Lower
 
     from users.models import Account, RetiredWalletAddress
@@ -35,13 +34,12 @@ def address_signer_ids(address: str) -> frozenset:
     if account is None:
         retired = (RetiredWalletAddress.objects.filter(chain=RetiredWalletAddress.CHAIN_BSC, address=address)
                    .select_related('account__user').first())
-        account = retired.account if retired is not None else None
-        if account is not None and account.account_type not in ('personal', 'business'):
-            account = None   # a contract's row: not a signer set; the closed-row lookup below
-        elif account is None and retired is not None and retired.user_id:
-            # Its account row is gone; its person is known (a hard-deleted
-            # business's employees no longer are).
-            return frozenset({retired.user_id})
+        if retired is not None:
+            account = retired.account
+            if account is None:
+                # A purged holder is still the last holder. An older closed
+                # account cannot supply signers for a missing person.
+                return frozenset({retired.user_id}) if retired.user_id is not None else frozenset()
     if account is None:
         # Closed without retiring (a queryset update, an admin edit): the
         # latest closed keyed row still reads its own history.

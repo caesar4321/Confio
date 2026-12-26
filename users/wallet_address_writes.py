@@ -31,12 +31,13 @@ def persist_legacy_wallet_fields(account, **changes):
                 chain='algorand', address=algo.upper(),
             ).exists():
                 raise WalletRegistrationChanged('Esta dirección de billetera fue retirada.')
-        bsc = changes.get('bsc_address')
-        if bsc:
-            if (current.bsc_address
-                    and current.bsc_address.lower() != bsc.lower()):
+        # BSC registration and reconciliation own address changes. Legacy
+        # callers may repeat the same address, including checksum casing.
+        if 'bsc_address' in changes:
+            bsc = changes['bsc_address']
+            if (bsc or '').lower() != (current.bsc_address or '').lower():
                 raise WalletRegistrationChanged('La billetera cambió. Inicia sesión de nuevo.')
-            if RetiredWalletAddress.objects.filter(
+            if bsc and RetiredWalletAddress.objects.filter(
                 chain='bsc', address=bsc.lower(),
             ).exclude(account=current).exists():
                 raise WalletRegistrationChanged('Esta dirección pertenece a otra cuenta.')

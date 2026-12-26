@@ -220,6 +220,16 @@ class AddressSignerTests(TestCase):
         self.assertEqual(address_signer_ids(ADDR), {self.owner.pk})
         self.assertEqual(len(stock_month.confirmed_trades(ADDR)), 1)
 
+    def test_purged_retirement_does_not_fall_back_to_an_older_holder(self):
+        from users.models import RetiredWalletAddress
+
+        self.batch(self.owner)
+        Account.objects.filter(pk=self.account.pk).update(deleted_at=timezone.now())
+        # The last holder and their user have both been purged.
+        RetiredWalletAddress.objects.create(chain='bsc', address=ADDR)
+        self.assertEqual(address_signer_ids(ADDR), frozenset())
+        self.assertEqual(stock_month.confirmed_trades(ADDR), [])
+
     def test_a_retired_row_without_its_account_names_its_person(self):
         from users.models import RetiredWalletAddress
         Account.objects.filter(pk=self.account.pk).update(bsc_address='0x' + 'ef' * 20)

@@ -722,10 +722,11 @@ class Account(SoftDeleteModel):
             # Only an open row closes (a stale copy keeps the first close
             # time). Locked, then closed through save(): post_save erases the
             # account's assistant memory (assistant/memory.on_owner_saved).
-            # The address retired is the stored one, never a stale copy's.
-            closed_at, self.bsc_address, self.account_type = (
+            # After a purge the retired user is the only signer we know.
+            # Read it and the address from the same locked row.
+            closed_at, self.bsc_address, self.account_type, self.user_id = (
                 type(self).all_objects.using(using).select_for_update()
-                .values_list('deleted_at', 'bsc_address', 'account_type').get(pk=self.pk))
+                .values_list('deleted_at', 'bsc_address', 'account_type', 'user_id').get(pk=self.pk))
             if closed_at is not None:
                 # Already closed: its close time stays; its address is retired
                 # if it was not yet (closed by a queryset update). Idempotent.
@@ -747,9 +748,10 @@ class Account(SoftDeleteModel):
         would stay refused)."""
         using = router.db_for_write(type(self), instance=self)
         with transaction.atomic(using=using):
-            # The stored address, never a stale copy's.
-            self.bsc_address = (type(self).all_objects.using(using).select_for_update()
-                                .values_list('bsc_address', flat=True).get(pk=self.pk))
+            # A refused restore must leave even a stale instance marked closed.
+            self.deleted_at, self.bsc_address = (
+                type(self).all_objects.using(using).select_for_update()
+                .values_list('deleted_at', 'bsc_address').get(pk=self.pk))
             if self.bsc_address:
                 address = self.bsc_address.strip().lower()
                 lock_bsc_address(address, using=using)   # reopening is a claim too
@@ -917,13 +919,13 @@ RETIRED_ON_CLOSE_ACCOUNT_TYPES = ('personal', 'business')
 def _retire_on_hard_delete(sender, instance, using=None, **kwargs):
     """A hard delete (admin's delete action, a cascade) frees the row, so
     the registration check no longer sees the address: retire it first,
-    as closing does. The stored address and type, never a stale copy's,
+    as closing does. The stored address, type and owner,
     locked for the rest of the delete's transaction."""
     stored = (Account.all_objects.using(using).select_for_update().filter(pk=instance.pk)
-              .values_list('bsc_address', 'account_type').first())
+              .values_list('bsc_address', 'account_type', 'user_id').first())
     if stored is None:
         return   # already gone: its own delete retired it then
-    instance.bsc_address, instance.account_type = stored
+    instance.bsc_address, instance.account_type, instance.user_id = stored
     retire_closed_account_address(instance, using=using)
 
 
