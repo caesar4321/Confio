@@ -50,8 +50,8 @@ export const buildReferralShareMessage = (
     '💬 _“Manda um e-mail pra pousada perguntando se aceita cachorro.”_',
     '💬 _“Prepara um Pix pra minha mãe.”_',
     '',
-    'O Fío leva a missão de te ajudar a sério até demais. 🐾',
-    'Cada pagamento precisa da sua aprovação.',
+    '_O Fío leva a missão de te ajudar a sério até demais._ 🐾',
+    'Cada pagamento precisa da *sua aprovação*.',
     '',
     '👇 *Experimente de graça:*',
   ] : [
@@ -63,16 +63,16 @@ export const buildReferralShareMessage = (
     '💬 _«Escríbele al hotel y pregunta si aceptan perros.»_',
     '💬 _«Mándale dinero a mi mamá.»_',
     '',
-    'Fío se toma demasiado en serio ayudarte. 🐾',
-    'Cada pago necesita tu aprobación.',
+    '_Fío se toma demasiado en serio ayudarte._ 🐾',
+    'Cada pago necesita *tu aprobación*.',
     '',
     '👇 *Pruébalo gratis:*',
   ];
   const lines = [...intro, link];
   if (gift && name) {
     lines.push('', pt
-      ? `🎁 Tenho um convite pra você abrir sua *Conta inteligente* de graça. Já usa o Confío? Digite *@${name}* em “Quem convidou você?” na Conta inteligente.`
-      : `🎁 Te regalo una invitación para abrir tu *Cuenta inteligente* gratis. ¿Ya usas Confío? Escribe *@${name}* en «¿Quién te invitó?» en Cuenta inteligente.`);
+      ? `🎁 Tenho um convite pra você abrir sua *Conta inteligente* de graça. Já usa o Confío? Digite *@${name}* em _“Quem convidou você?”_ na Conta inteligente.`
+      : `🎁 Te regalo una invitación para abrir tu *Cuenta inteligente* gratis. ¿Ya usas Confío? Escribe *@${name}* en _«¿Quién te invitó?»_ en Cuenta inteligente.`);
   }
   if (name) lines.push('', `Código: ${normalizeInviteUsername(name)}`);
   return lines.join('\n');

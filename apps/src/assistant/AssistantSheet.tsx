@@ -1,6 +1,7 @@
 import { chatPose, cueLabel } from './fioSignals';
 import { gql } from '@apollo/client';
 import FioScene from './FioScene';
+import { FioDock } from './FioArrival';
 import FioCompanion from './FioCompanion';
 import FioWorkPanel from './FioWorkPanel';
 // The Confio Assistant chat: typed text or voice notes in, answers plus screen
@@ -1551,13 +1552,21 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     const words = fioBr ? ['Tô aqui! 🐾', 'Pode falar!'] : ['¡Aquí estoy! 🐾', 'Te escucho.'];
     setPetLine(words[petCount.current++ % words.length]);
   };
-  const companion = (size = 48) => (
-    <FioCompanion key={lastMessageId || 'greeting'} active={present} size={size}
-      onPet={onPet} portuguese={fioBr}
-      mood={homeGuide.pending && mood === 'idle' ? 'thinking' : mood}
-      scene={scene} entering={entering} composing={composing} reaction={reaction}
-      protectedTurn={!thinking && !!reversed[0]?.actions?.length} />
-  );
+  const companion = (size = 48) => {
+    const avatar = (
+      <FioCompanion key={lastMessageId || 'greeting'} active={present} size={size}
+        onPet={onPet} portuguese={fioBr}
+        mood={homeGuide.pending && mood === 'idle' ? 'thinking' : mood}
+        scene={scene} entering={!embedded && entering} composing={composing} reaction={reaction}
+        protectedTurn={!thinking && !!reversed[0]?.actions?.length} />
+    );
+    if (!embedded) return avatar;
+    return <FioDock key={lastMessageId || 'greeting'} scene={scene} size={size}
+      active={fioActive && !thinking && !composing && !speaking && !error && recordingMs === null
+        && !reversed[0]?.actions?.length && !kbUp && !photo}>
+      {avatar}
+    </FioDock>;
+  };
   const inlineStatus = scene ? cueLabel[scene] : (petLine || undefined);
   // In a thread with history: one more message from the assistant, the newest.
   // Once the person has written back, the reply above already answers the

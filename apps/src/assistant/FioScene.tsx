@@ -19,8 +19,8 @@ const clips = {
 } as const;
 export type Scene = keyof typeof clips;
 
-export default function FioScene({ scene, size = 72, active = true }: {
-  scene: Scene; size?: number; active?: boolean;
+export default function FioScene({ scene, size = 72, active = true, slideIn = true, onReady }: {
+  scene: Scene; size?: number; active?: boolean; slideIn?: boolean; onReady?: () => void;
 }) {
   const {source, onError, ms: duration, cycles, cols, rows, sha} = useFioAsset(`body.${scene}`, clips[scene][0]);
   const frames = cols * rows;
@@ -43,13 +43,13 @@ export default function FioScene({ scene, size = 72, active = true }: {
     position.value = 0;
     entry.value = 0;
     if (!motion || !active || !front) return;
-    if (scene === 'welcome') {
+    if (slideIn && scene === 'welcome') {
       entry.value = -width;
       entry.value = withTiming(0, {duration: 840, easing: Easing.out(Easing.quad)});
     }
     position.value = withRepeat(withTiming(frames, {duration, easing: Easing.linear}), cycles);
     return () => { cancelAnimation(position); cancelAnimation(entry); };
-  }, [active, motion, front, scene, sha, frames, duration, cycles, width, position, entry]);
+  }, [active, motion, front, slideIn, scene, sha, frames, duration, cycles, width, position, entry]);
   const slide = useAnimatedStyle(() => ({transform: [{translateX: entry.value}]}));
   const frame = useAnimatedStyle(() => {
     const n = Math.floor(position.value) % frames;
@@ -58,7 +58,7 @@ export default function FioScene({ scene, size = 72, active = true }: {
   return <Animated.View testID={'fio-' + scene} pointerEvents="none"
     style={[{width: size, height: size, direction: 'ltr', overflow: 'hidden'}, slide]}>
     <Animated.View style={[{width: size * cols, height: size * rows}, frame]}>
-      <Image key={scene + sha} onError={onError} accessible={false} fadeDuration={0} source={source} resizeMode="stretch"
+      <Image key={scene + sha} onLoad={onReady} onError={onError} accessible={false} fadeDuration={0} source={source} resizeMode="stretch"
         style={{width: size * cols, height: size * rows}} />
     </Animated.View>
   </Animated.View>;

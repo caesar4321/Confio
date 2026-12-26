@@ -56,13 +56,13 @@ export default function OfficialChannelsScreen() {
 
 const s = StyleSheet.create({
   content: { padding: 24, paddingBottom: 48, alignItems: 'center' },
-  face: { backgroundColor: '#D1FAE5', borderRadius: 50, padding: 6 },
+  face: { backgroundColor: colors.primaryLight, borderRadius: 50, padding: 6 },
   title: { fontSize: 23, color: '#14352D', fontWeight: '700', marginTop: 12 },
   subtitle: { color: '#47665D', textAlign: 'center', marginTop: 6, lineHeight: 21 },
-  switcher: { flexDirection: 'row', backgroundColor: '#E6F0ED', borderRadius: 28, padding: 4, marginVertical: 20 },
+  switcher: { flexDirection: 'row', backgroundColor: colors.neutralDark, borderRadius: 28, padding: 4, marginVertical: 20 },
   option: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 24 },
-  active: { backgroundColor: '#85E8C5' },
-  label: { color: '#14352D', fontWeight: '600', fontSize: 16 },
+  active: { backgroundColor: colors.primary },
+  label: { color: colors.dark, fontWeight: '600', fontSize: 16 },
   row: { flexDirection: 'row', alignItems: 'center', width: '100%', backgroundColor: 'white', padding: 18, marginBottom: 10, borderRadius: 18 },
   icon: { width: 26, height: 26, marginRight: 16 },
 });

@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import { ApolloProvider } from '@apollo/client';
 import { NavigationContainer, NavigationContainerRef } from '@react-navigation/native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { Keyboard, StatusBar, StyleSheet, View, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { AppState, Keyboard, StatusBar, StyleSheet, View, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { Text } from './components/common/AppText';
 import { getAnalytics, logScreenView } from '@react-native-firebase/analytics';
 import { colors } from './config/theme';
@@ -27,6 +27,8 @@ import linking from './navigation/linking'; // Import linking config
 import { deepLinkHandler } from './utils/deepLinkHandler';
 import { PushNotificationProvider } from './hooks/usePushNotificationContext';
 import { FaceCheckProvider } from './components/FaceCheckProvider';
+import { FioArrival } from './assistant/FioArrival';
+import { cancelFioLaunch } from './assistant/fioLaunchGate';
 import { BrandSplash } from './components/BrandSplash';
 import { AppLockScreen } from './components/AppLockScreen';
 import { setAppLocked } from './setup/appLockGuard';
@@ -52,7 +54,7 @@ initializeNotifee().catch(error => {
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
-const Navigation: React.FC = () => {
+const Navigation: React.FC<{ splash: boolean }> = ({ splash }) => {
   const [recoveryOnly, setRecoveryOnly] = React.useState(false);
   const { isAuthenticated, isLoading, isLocked, unlockApp, signOut } = useAuth();
   console.log('Navigation render:', { isAuthenticated, isLoading });
@@ -84,7 +86,7 @@ const Navigation: React.FC = () => {
   console.log('Rendering navigation stack, isAuthenticated:', isAuthenticated, 'isLoading:', isLoading);
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1 }} onTouchStart={cancelFioLaunch}>
       <View
         style={{ flex: 1 }}
         accessibilityElementsHidden={lockVisible}
@@ -108,6 +110,7 @@ const Navigation: React.FC = () => {
         )}
       </Stack.Navigator>
       </View>
+      {!splash && isAuthenticated && !isLoading && !lockVisible && !recoveryOnly && <FioArrival />}
       {/* Loading overlay — covers navigator while auth resolves, then disappears */}
       {isLoading && !recoveryOnly && <LoadingOverlay onEmergencyExit={() => setRecoveryOnly(true)} />}
       <AppLockScreen visible={lockVisible} onUnlock={unlockApp} onSignOut={signOut}
@@ -185,6 +188,13 @@ const AppContent: React.FC = () => {
   // Stage two of the splash: native static splash → this JS brand motion.
   // Mounts once per cold start; unmounts itself when the choreography ends.
   const [splash, setSplash] = useState(true);
+  useEffect(() => {
+    if (!splash) return;
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'background') cancelFioLaunch();
+    });
+    return () => sub.remove();
+  }, [splash]);
 
   useEffect(() => {
     console.log('[App] Bootstrapping messaging handlers before auth');
@@ -255,7 +265,7 @@ const AppContent: React.FC = () => {
                       <FaceCheckProvider>
                         <View style={{ flex: 1 }}>
                           <View style={{ flex: 1 }}>
-                            <Navigation />
+                            <Navigation splash={splash} />
                           </View>
                         </View>
                       </FaceCheckProvider>

@@ -36,3 +36,12 @@ it('keeps inactive scenes still', async () => {
   await run('search', false, false);
   expect(mockTiming).not.toHaveBeenCalled();
 });
+
+it('leaves the horizontal path to the cold-start overlay while still cycling the sprite', async () => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => {tree = renderer.create(<FioScene scene="welcome" slideIn={false} />);});
+  expect(mockTiming).toHaveBeenCalledWith(12);
+  expect(mockTiming).not.toHaveBeenCalledWith(0);
+  await act(async () => tree.unmount());
+});

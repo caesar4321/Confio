@@ -5,6 +5,7 @@
 //
 // Android: the image arrives through ConfioShareIntent (ACTION_SEND image/*).
 // iOS: the Share Extension reads the QR itself and opens confio://shared-qr?p=…
+import { cancelFioLaunch } from '../assistant/fioLaunchGate';
 import { useEffect, useRef } from 'react';
 import { Alert, AppState, Linking, NativeEventEmitter, NativeModules } from 'react-native';
 
@@ -38,6 +39,8 @@ let linkListener: ((payload: string) => void) | null = null;
 let liveLinkSeen = false;
 
 function receiveLink(url?: string | null) {
+  // The cold-start entrance must yield to every launch link, not just QR links.
+  if (url) cancelFioLaunch();
   const payload = parseSharedQrUrl(url);
   if (!payload) return;
   if (linkListener) linkListener(payload);
@@ -47,7 +50,7 @@ function receiveLink(url?: string | null) {
 Linking.addEventListener('url', event => { liveLinkSeen = true; receiveLink(event.url); });
 // The launch link is older than any link that arrives while the app runs:
 // never let it replay after a newer share.
-Linking.getInitialURL().then(url => { if (!liveLinkSeen) receiveLink(url); }).catch(() => {});
+Linking.getInitialURL().then(url => { if (!liveLinkSeen) receiveLink(url); }).catch(cancelFioLaunch);
 
 export function useSharedQr(open: (payload: string) => void) {
   const openRef = useRef(open);
@@ -80,7 +83,7 @@ export function useSharedQr(open: (payload: string) => void) {
       draining = true;
       try {
         const uri: string | null = await native.consumeSharedImage();
-        if (uri && alive) await fromImage(uri);
+        if (uri && alive) { cancelFioLaunch(); await fromImage(uri); }
       } catch {
         if (alive) Alert.alert('No pudimos abrir la imagen', 'Vuelve a compartirla con Confío.', [{ text: 'Entendido' }]);
       } finally {

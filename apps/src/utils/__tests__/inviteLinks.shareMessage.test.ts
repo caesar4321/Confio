@@ -8,6 +8,9 @@ describe('WhatsApp referral message', () => {
     expect(plain).toContain('*Fío*');
     expect(plain).toContain('*Confío*');
     expect(plain).toContain('WhatsApp');
+    expect(plain).toContain(language === 'pt' ? '*sua aprovação*' : '*tu aprobación*');
+    expect(plain.split('\n').filter(line => /^💬 _.*_$/.test(line))).toHaveLength(4);
+    expect(plain).toMatch(/^_.*🐾$/m);
     expect(plain).not.toMatch(/Gmail|🎁|Cuenta inteligente|Conta inteligente|US\$|comisi|comissão/);
     expect(plain.split('\n').filter(line => line.includes('http'))).toEqual([
       'https://confio.lat/invite/JULIAN?source=whatsapp',
