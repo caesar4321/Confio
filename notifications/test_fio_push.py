@@ -2,7 +2,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 
 from . import fcm_service as fcm
@@ -51,6 +51,7 @@ class FioPushTests(SimpleTestCase):
             data = dict(notification_type='SYSTEM', data_type='whatsapp_link', data_fio_event=event)
             self.assertEqual(presentation(data, 'Title', 'Body').face, face)
 
+    @override_settings(MIDDLEWARE=[])  # Test the route without recording client IPs in the database.
     def test_public_images(self):
         for face in FACES:
             response = self.client.get('/graphql/fio/v1/push/' + face + '.png')
