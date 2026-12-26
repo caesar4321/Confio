@@ -1,3 +1,4 @@
+import { fioPushImage } from './fioPush';
 import { fcmText } from '../utils/fcmData';
 import { getMessaging, setBackgroundMessageHandler } from '@react-native-firebase/messaging';
 import notifee, { AndroidImportance, EventType } from '@notifee/react-native';
@@ -9,6 +10,9 @@ import { isCalendarNudge } from '../assistant/calendar/nudge';
 
 // Register background handler
 setBackgroundMessageHandler(getMessaging(), async remoteMessage => {
+  // Visible Fío alerts are already rendered by FCM / APNs in the background.
+  if (remoteMessage.notification && fioPushImage(remoteMessage.data)) return;
+
   // Check for duplicates using global deduplication
   const messageId = fcmText(remoteMessage.data?.message_id);
   const notificationId = fcmText(remoteMessage.data?.notification_id);

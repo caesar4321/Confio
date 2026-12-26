@@ -525,6 +525,7 @@ def _push(task, body, kind):
         create_notification(
             user=task.user, account=task.account, notification_type=NotificationType.SYSTEM,
             title={'reserve': PUSH_BOOKING, 'document': PUSH_DOCUMENT}.get(getattr(task, 'kind', 'buy'), PUSH)[kind],
-            message=body, data={'type': 'agent_task', 'task_id': str(task.internal_id), 'screen': 'AssistantThread'})
+            message=body, data={'type': 'agent_task', 'task_id': str(task.internal_id),
+                                'screen': 'AssistantThread', **({'fio_event': kind} if kind in ('person', 'check') else {})})
     except Exception as exc:  # noqa: BLE001
         logger.warning('agent task push was not sent: %s', type(exc).__name__)

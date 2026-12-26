@@ -1619,6 +1619,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} br={fioBr} lastId={lastMessageId}
         inline={!draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
         recommendations={canOfferTasks ? starters.map(item => ({label:item.text, run:()=>void send({body:item.prompt || item.text})})) : undefined}
+        openStocks={activeAccount && !activeAccount.isEmployee ? () => runAction({key: 'stocks'}) : undefined}
         connect={embedded && fioProfile?.id ? () => require('./connections/store').openConnections(String(fioProfile.id),'home') : undefined}
         lastBody={reversed[0]?.role === 'assistant' ? reversed[0].body : undefined}
         openSeq={workSeq} onDraft={text => setDraft(old => old.trim() ? old + '\n' + text : text)} /> : null;

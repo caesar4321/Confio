@@ -14,6 +14,7 @@ from firebase_admin import credentials, messaging
 from firebase_admin.exceptions import FirebaseError
 
 from .models import FCMDeviceToken, NotificationPreference
+from .fio_push import FACES, FACE_ROOT, presentation
 from django.db import models, transaction
 
 logger = logging.getLogger(__name__)
@@ -340,14 +341,31 @@ def send_batch_notifications(
     groups: Dict[str, List[tuple]] = {}
     for token in tokens:
         groups.setdefault(normalize_language(languages.get(token[1], '')), []).append(token)
-    if channel_id in VERBATIM_CHANNELS or (len(groups) <= 1 and 'pt' not in groups):
+
+    if 'fio_face' in data:
+        data = {k: v for k, v in data.items() if k != 'fio_face'}
+
+    def deliver(group, language):
+        push_data = data
+        fio = None if channel_id != 'default' or getattr(notification, 'is_broadcast', False) else (
+            presentation(data, title, body, language)
+        )
+        if fio:
+            push_data = {**data, 'fio_face': fio.face}
+        push_title = fio.title if fio else translate(title, language)
+        push_body = translate(fio.body if fio else body, language)
+        return _send_batch_notifications_in_language(
+            group, push_title, push_body, push_data, badge_count, notification, channel_id,
+        )
+
+    if channel_id in VERBATIM_CHANNELS:
         return _send_batch_notifications_in_language(tokens, title, body, data, badge_count, notification, channel_id)
+    if len(groups) <= 1 and 'pt' not in groups:
+        return deliver(tokens, 'es')
 
     combined = {'success': False, 'sent': 0, 'failed': 0, 'errors': [], 'invalid_tokens': []}
     for language, group in groups.items():
-        result = _send_batch_notifications_in_language(
-            group, translate(title, language), translate(body, language), data, badge_count, notification, channel_id,
-        )
+        result = deliver(group, language)
         combined['sent'] += result.get('sent', 0)
         combined['failed'] += result.get('failed', 0)
         combined['errors'] += result.get('errors', [])
@@ -395,12 +413,16 @@ def _send_batch_notifications_in_language(
         batch_tokens = tokens[i:i+500]
         tokens_only = [t[0] for t in batch_tokens]
         
+        # Only the server-selected, public asset name travels to either device.
+        face = data.get('fio_face')
+        image = f'{FACE_ROOT}{face}.png' if face in FACES else None
         # Build Android config
         android_notification = messaging.AndroidNotification(
             title=title,
             body=body,
             sound='default',
             channel_id=channel_id,
+            image=image,
             # Add tag to prevent duplicate notifications
             tag=f"notification_{notification.id if notification else 'broadcast'}"
         )
@@ -423,7 +445,8 @@ def _send_batch_notifications_in_language(
                 body=body
             ),
             sound='default',
-            content_available=True
+            content_available=True,
+            mutable_content=True if image else None,
         )
         
         if badge_count is not None:

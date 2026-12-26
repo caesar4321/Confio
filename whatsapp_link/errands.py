@@ -1160,7 +1160,7 @@ def _ask_her(errand_id, target, lang, steps, kind=''):
         logger.warning('WhatsApp errand %s question not posted: %s', errand.pk, type(exc).__name__)
         return
     if posted is not None:
-        service._notify(errand.link.user, words['needs_you_push'], {'kind': 'messages'}, title='Fío · WhatsApp')
+        service._notify(errand.link.user, words['needs_you_push'], {'kind': 'messages', 'fio_event': 'review'}, title='Fío · WhatsApp')
 
 
 # ------------------------------------------------------------------ her answer
@@ -1346,7 +1346,9 @@ def _tell(errand_id):
         title = {'es': 'Fío encontró un descuento', 'pt': 'O Fío encontrou um desconto',
                  'en': 'Fío found a discount'}[_lang(fields.get('lang'))] if discount else 'Fío · WhatsApp'
         service._notify(errand.link.user, words['push'].format(goal=_plain(fields.get('goal'), 60)),
-                        {'kind': 'messages'}, title=title)
+                        {'kind': 'messages', 'fio_event': 'discount' if discount else
+                         'failed' if targets and all(t.get('state') == FAILED for t in targets) else 'negotiation'},
+                        title=title)
 
 
 def _tell_case(errand, fields):
@@ -1380,7 +1382,9 @@ def _tell_case(errand, fields):
         return
     if posted is not None:
         service._notify(errand.link.user, words[push].format(who=_named(target.get('name')) or _who(target)),
-                        {'kind': 'messages'}, title='Fío · WhatsApp')
+                        {'kind': 'messages', 'fio_event': 'result' if push == 'push' else
+                         'failed' if state == FAILED else 'review' if state == HERS else 'negotiation'},
+                        title='Fío · WhatsApp')
 
 
 def forget(link):

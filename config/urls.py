@@ -212,6 +212,7 @@ urlpatterns = [
     # A file in her Confío IA mailbox (agent_mail/views.py), by a two-minute signed link.
     path('graphql/agent-mail-file/<str:token>/', agent_mail_file_view, name='agent-mail-file'),
     path('graphql/fio/v1/manifest.json', fio_views.manifest),
+    path('graphql/fio/v1/push/<slug:face>.png', fio_views.push_face),
     re_path(r'^graphql/fio/v1/(?P<digest>[a-f0-9]{64})\.png$', fio_views.sprite),
     path('graphql/', csrf_exempt(LoggingGraphQLView.as_view(graphiql=True))),
     path('v1/', include('billing.api.urls')),

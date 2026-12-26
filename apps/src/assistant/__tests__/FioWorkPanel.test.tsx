@@ -81,6 +81,7 @@ it.each([false, true])('limits the home to three unique recommendations and one 
         br={br}
         openSeq={0}
         onDraft={jest.fn()}
+        openStocks={run}
         recommendations={['A', 'a', 'B', 'C', 'D'].map(label => ({label, run}))}
       />,
     );
@@ -96,6 +97,9 @@ it.each([false, true])('limits the home to three unique recommendations and one 
     false,
   );
   act(() => menu.findAllByType(Pressable)[3].props.onPress());
+  expect(tree.root.findAllByType(Text).some(t =>
+    t.props.children === (br ? 'Ações dos EUA' : 'Acciones de EE.UU.'),
+  )).toBe(true);
   expect(run).not.toHaveBeenCalled();
   expect(
     tree.root

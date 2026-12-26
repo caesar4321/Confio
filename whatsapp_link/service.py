@@ -718,7 +718,7 @@ def _linked(link, signed):
         return
     if linked:
         _track(link.user_id, 'linked', link)
-        _notify(link.user, 'Tu WhatsApp quedó vinculado. Te aviso cuando llegue algo importante.')
+        _notify(link.user, 'Tu WhatsApp quedó vinculado. Te aviso cuando llegue algo importante.', {'fio_event': 'linked'})
 
 
 def _arrived(link, data):
@@ -1228,7 +1228,7 @@ def _note_failed(link_id, grant):
     if row is not None and note_pending(row) and unlink(row.user, WhatsAppLinkRecord.EndedBy.NOTE, grant=grant,
                                                         only_pending=True):
         logger.error('WhatsApp link %s: the note to its owner could not be confirmed; unlinked', link_id)
-        _notify(row.user, NOT_WRITTEN)
+        _notify(row.user, NOT_WRITTEN, {'fio_event': 'disconnected'})
 
 
 def warn_self(link_id, grant, tries=0):
@@ -1283,7 +1283,7 @@ def _help_again(link):
             posted = chat.pairing_ended(link)
         if posted:
             # kind "messages": the push opens the conversation, where the words are (apps route.ts).
-            _notify(link.user, chat.PAIRING_ENDED_PUSH, {'kind': 'messages'})
+            _notify(link.user, chat.PAIRING_ENDED_PUSH, {'kind': 'messages', 'fio_event': 'disconnected'})
     except SoftTimeLimitExceeded:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -1305,7 +1305,7 @@ def _gone(link, reason='gone', ended_by=WhatsAppLinkRecord.EndedBy.PHONE):
     from . import chat
     chat.erase(link.user)
     _forget_pushes(link.user_id)  # what the pushes said of its messages goes too; then the one that says it ended
-    _notify(link.user, REASONS.get(reason) or GONE)
+    _notify(link.user, REASONS.get(reason) or GONE, {'fio_event': 'disconnected'})
 
 
 # ------------------------------------------------------------------ unlinking

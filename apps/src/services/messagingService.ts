@@ -1,3 +1,4 @@
+import { fioPushImage } from './fioPush';
 import { DEX_TRADING_UI_ENABLED } from '../config/features';
 import { transactionDetailRoute } from '../utils/transactionRoutes';
 import { AuthorizationStatus, getAPNSToken, getInitialNotification, getMessaging, getToken, hasPermission, isDeviceRegisteredForRemoteMessages, onMessage, onNotificationOpenedApp, onTokenRefresh, registerDeviceForRemoteMessages, requestPermission } from '@react-native-firebase/messaging';
@@ -624,10 +625,11 @@ class MessagingService {
     );
 
     if (Platform.OS === 'android') {
+      const face = fioPushImage(remoteMessage.data);
       notificationConfig.android = {
         channelId: androidChannelFor(remoteMessage.data),
         smallIcon: 'ic_stat_ic_notification',
-        // largeIcon: 'ic_launcher', // Temporarily remove to rule out resource issues
+        ...(face ? { largeIcon: face } : {}),
         color: '#8b5cf6',
         pressAction: {
           id: 'default',

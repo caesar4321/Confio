@@ -122,6 +122,7 @@ type Choice = {label: string; run: () => void};
 type Props = {
   recommendations?: Choice[];
   connect?: () => void;
+  openStocks?: () => void;
   example?: 'reply' | 'trip' | 'split';
   dismiss?: () => void;
   onComplete?: () => void;
@@ -219,6 +220,7 @@ export default function FioWorkPanel({
   embedded,
   recommendations,
   connect,
+  openStocks,
   br,
   lastId,
   lastBody,
@@ -273,7 +275,7 @@ export default function FioWorkPanel({
   const [issue] = useMutation(PREVIEW, {fetchPolicy: 'no-cache'});
   const [tap] = useMutation(TAP, {fetchPolicy: 'no-cache'});
   const board = data?.fioBoard;
-  const connectAfterDismiss = useRef(false);
+  const afterDismiss = useRef<(() => void) | undefined>(undefined);
   const menu = (local: Choice[] = []) => {
     if (!recommendations) return null;
     const options = [...local, ...recommendations];
@@ -632,10 +634,9 @@ export default function FioWorkPanel({
         animationType="slide"
         onRequestClose={back}
         onDismiss={() => {
-          if (connectAfterDismiss.current) {
-            connectAfterDismiss.current = false;
-            connect?.();
-          }
+          const pending = afterDismiss.current;
+          afterDismiss.current = undefined;
+          pending?.();
         }}>
         <SafeAreaView style={s.screen}>
           <View style={s.nav}>
@@ -802,6 +803,18 @@ export default function FioWorkPanel({
                               run={() => action(k)}
                             />
                           ))}
+                        {openStocks && group.keys.includes('split') && (
+                          <TaskRow
+                            icon="trending-up"
+                            label={l('Acciones de EE.UU.', 'Ações dos EUA')}
+                            run={() => {
+                              if (busy) return;
+                              if (Platform.OS === 'ios') afterDismiss.current = openStocks;
+                              go('');
+                              if (Platform.OS !== 'ios') openStocks();
+                            }}
+                          />
+                        )}
                         {embedded && group.keys.includes('split') && (
                           <TaskRow
                             icon="send"
@@ -822,7 +835,7 @@ export default function FioWorkPanel({
                         label={l('WhatsApp, correo y calendario', 'WhatsApp, e-mail e calendário')}
                         run={() => {
                           if (busy) return;
-                          connectAfterDismiss.current = Platform.OS === 'ios';
+                          if (Platform.OS === 'ios') afterDismiss.current = connect;
                           go('');
                           if (Platform.OS !== 'ios') connect();
                         }}
