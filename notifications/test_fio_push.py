@@ -2,7 +2,9 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from django.test import SimpleTestCase, override_settings
+from django.http import Http404
+from django.test import RequestFactory, SimpleTestCase
+from django.urls import resolve
 from django.utils import timezone
 
 from . import fcm_service as fcm
@@ -51,12 +53,17 @@ class FioPushTests(SimpleTestCase):
             data = dict(notification_type='SYSTEM', data_type='whatsapp_link', data_fio_event=event)
             self.assertEqual(presentation(data, 'Title', 'Body').face, face)
 
-    @override_settings(MIDDLEWARE=[])  # Test the route without recording client IPs in the database.
     def test_public_images(self):
+        def read(face):
+            path = '/graphql/fio/v1/push/' + face + '.png'
+            match = resolve(path)
+            return match.func(RequestFactory().get(path), **match.kwargs)
+
         for face in FACES:
-            response = self.client.get('/graphql/fio/v1/push/' + face + '.png')
+            response = read(face)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response['Content-Type'], 'image/png')
             self.assertLess(len(response.content), 1000000)
             self.assertEqual(response.content[16:20], response.content[20:24])
-        self.assertEqual(self.client.get('/graphql/fio/v1/push/unknown.png').status_code, 404)
+        with self.assertRaises(Http404):
+            read('unknown')
