@@ -84,6 +84,25 @@ class CommunityTestBase(TestCase):
 
 
 class CommunityPostingTests(CommunityTestBase):
+    def test_fio_stories_only_reviewed_members(self):
+        viewer, author = make_user(), make_user()
+        story = self.post(author, '#ConFio Dividí la cena entre tres.')
+        self.run_review(story, APPROVE)
+        self.post(author, '#ConFio Pendiente')
+        self.run_review(self.post(viewer), APPROVE)
+        with patch('inbox.schema.get_context_models', return_value=(viewer, Account.objects.get(user=viewer), None, {})):
+            cards = Query().resolve_discover_feed(MockInfo(viewer), section='fio_stories').items
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(str(cards[0].id), str(story.id))
+
+    def test_fio_rejected_story_stays_out_of_both_feeds(self):
+        author, viewer = make_user(), make_user()
+        story = self.post(author, '#ConFio Un dato privado')
+        self.run_review(story, dict(APPROVE, decision='reject', category='personal_data', reason='Borra el dato.'))
+        with patch('inbox.schema.get_context_models', return_value=(viewer, Account.objects.get(user=viewer), None, {})):
+            for section in ['community','fio_stories']:
+                self.assertFalse(Query().resolve_discover_feed(MockInfo(viewer), section=section).items)
+
     def test_verified_member_post_waits_unpublished_for_review(self):
         user = make_user()
         item = self.post(user)

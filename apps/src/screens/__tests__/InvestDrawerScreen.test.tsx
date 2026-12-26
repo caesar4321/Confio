@@ -19,6 +19,7 @@ jest.mock('../../components/common/AppText', () => ({ Text: require('react-nativ
 jest.mock('../InvestScreen', () => ({ InvestScreen: 'InvestScreen' }));
 jest.mock('../DiscoverScreen', () => ({ DiscoverScreen: 'DiscoverScreen' }));
 jest.mock('../../components/CommunityPreviewCard', () => ({ CommunityPreviewCard: 'CommunityPreviewCard' }));
+jest.mock('../../components/FioCommunity', () => ({ FioCommunity: 'FioCommunity' }));
 jest.mock('../../components/HomeStatsSection', () => ({ HomeStatsSection: 'HomeStatsSection' }));
 jest.mock('../../home/DrawerHeader', () => ({ DrawerHeader: 'DrawerHeader' }));
 jest.mock('../../hooks/useSavingsPortfolio', () => ({ useSavingsPortfolio: () => ({ stocks: { enabled: true } }) }));
@@ -59,11 +60,12 @@ it('shows one of the two under its own title, with the menu and no segment bar',
   await act(async () => tree.unmount());
 });
 
-it('Comunidad opens with the network figures that left Inicio, drawn as one of its own strips', async () => {
+it('Comunidad opens with Fío and keeps the network strip behind an explicit action', async () => {
   const tree = await mount({ segment: 'community', at: 1 });
-  expect(community(tree).topAccessory.type).toBe('HomeStatsSection');
-  expect(community(tree).topAccessory.props.variant).toBe('strip');
-  expect(community(tree).topAccessory.props.stocksEnabled).toBe(true);
+  expect(community(tree).topAccessory.type).toBe('FioCommunity');
+  expect(community(tree).topAccessory.props.visible).toBe(true);
+  expect(community(tree).topAccessory.props.stats.props.variant).toBe('strip');
+  expect(community(tree).topAccessory.props.stats.props.stocksEnabled).toBe(true);
   expect(community(tree).sections).toEqual(['community']);
   // Room at the end of the feed for the floating Pagar button over it.
   expect(community(tree).bottomInset).toBe(84);
@@ -97,7 +99,8 @@ it('five tabs: the segment bar, unchanged', async () => {
   const tree = await mount();
   expect(tree.root.findAll((n) => n.props.accessibilityRole === 'tablist').length).toBeGreaterThan(0);
   expect(tree.root.findAllByType('DrawerHeader' as any)).toHaveLength(0);
-  expect(tree.root.findByType('DiscoverScreen' as any).props.topAccessory).toBeUndefined();
+  expect(community(tree).topAccessory.props.visible).toBe(false);
+  expect(community(tree).topAccessory.props.stats).toBeUndefined();
   // Hidden behind Comunidad (a segment, no navigation blur): Invertir's download must not open a sheet there.
   expect(invest(tree).shown).toBe(true);
   const comunidad = tree.root.findAll((n) => n.props.accessibilityRole === 'tab' && typeof n.props.onPress === 'function'

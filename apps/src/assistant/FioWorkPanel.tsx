@@ -116,6 +116,9 @@ type Preview = {
   detail: string;
 };
 type Props = {
+  example?: 'reply' | 'trip' | 'split';
+  dismiss?: () => void;
+  onComplete?: () => void;
   embedded?: boolean;
   br: boolean;
   lastId?: string;
@@ -140,15 +143,28 @@ function Button({label, run, light = false}: {label: string; run: () => void; li
   );
 }
 
-export default function FioWorkPanel({embedded, br, lastId, lastBody, openSeq, onDraft, inline}: Props) {
+export default function FioWorkPanel({
+  embedded,
+  br,
+  lastId,
+  lastBody,
+  openSeq,
+  onDraft,
+  inline,
+  example,
+  dismiss,
+  onComplete,
+}: Props) {
   const l = (es: string, pt: string) => (br ? pt : es);
   const copy = fioCopy(br);
-  const [page, setPage] = useState('');
+  const [page, setPage] = useState<string>(example || '');
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [names, setNames] = useState('');
-  const [total, setTotal] = useState('');
-  const [extra, setExtra] = useState('');
-  const [people, setPeople] = useState('2');
+  const [names, setNames] = useState(
+    example === 'trip' ? (br ? 'Mercado\nMuseu\nCafé' : 'Mercado\nMuseo\nCafé') : '',
+  );
+  const [total, setTotal] = useState(example === 'split' ? '90' : example === 'trip' ? '09:00' : '');
+  const [extra, setExtra] = useState(example === 'trip' ? '60' : '');
+  const [people, setPeople] = useState(example === 'split' ? '3' : '2');
   const [details, setDetails] = useState('');
   const [reveal, setReveal] = useState(false);
   const [calculation, setCalculation] = useState<{
@@ -159,13 +175,23 @@ export default function FioWorkPanel({embedded, br, lastId, lastBody, openSeq, o
   const lock = useRef(false);
   const shot = useRef<ViewShot>(null);
   const seenSeq = useRef(openSeq);
-  const {data, refetch} = useQuery<{fioBoard: Board}>(BOARD, {
+  const {
+    data,
+    refetch,
+    loading: boardLoading,
+  } = useQuery<{fioBoard: Board}>(BOARD, {
     fetchPolicy: 'no-cache',
     pollInterval: page === 'home' ? 30000 : 0,
   });
   const [start] = useMutation(START, {fetchPolicy: 'no-cache'});
   const [read] = useMutation(READ, {fetchPolicy: 'no-cache'});
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(
+    example === 'reply'
+      ? br
+        ? 'Você pode cobrir meu turno amanhã?'
+        : '¿Puedes cubrir mi turno mañana?'
+      : '',
+  );
   const [answer, setAnswer] = useState<{result: string; item: Work} | null>(null);
   const [receipt, setReceipt] = useState(false);
   const [reviewed, setReviewed] = useState(false);
@@ -202,7 +228,17 @@ export default function FioWorkPanel({embedded, br, lastId, lastBody, openSeq, o
   useEffect(() => {
     if (embedded && board && !page && !busy) return listenImport(importTask);
   }, [embedded, !!board, page, busy]);
-  if (!board) return null;
+  if (!board)
+    return example && dismiss ? (
+      <View style={{padding: 12}}>
+        {boardLoading ? (
+          <ActivityIndicator />
+        ) : (
+          <Text>{l('Fío no está disponible.', 'Fío indisponível.')}</Text>
+        )}
+        <Button light label={l('Cerrar', 'Fechar')} run={dismiss} />
+      </View>
+    ) : null;
   const recent = board.recent;
   const newest = recent.find(x => x.messageId && x.messageId === lastId);
   const suggested =
@@ -297,6 +333,7 @@ export default function FioWorkPanel({embedded, br, lastId, lastBody, openSeq, o
           setReviewed(false);
         } else {
           setAnswer(value);
+          onComplete?.();
           setInput('');
         }
         void refetch?.().catch(() => {});
@@ -314,7 +351,14 @@ export default function FioWorkPanel({embedded, br, lastId, lastBody, openSeq, o
         );
       }
     });
-  const back = () => go(page === 'home' ? '' : 'home');
+  const back = () => {
+    if (example && dismiss) {
+      if (page === 'preview') setPage(example);
+      else dismiss();
+      return;
+    }
+    go(page === 'home' ? '' : 'home');
+  };
   const action = (key: string) => {
     const prompt = copy[key]?.prompt;
     if (prompt) {
@@ -375,6 +419,7 @@ export default function FioWorkPanel({embedded, br, lastId, lastBody, openSeq, o
       });
       const {item, parts} = r.data.fioPrepare;
       setCalculation({item, lines: formatParts(parts, stops, trip, br)});
+      onComplete?.();
       void refetch?.().catch(() => {});
     });
   const share = (id: string, lines = '') =>

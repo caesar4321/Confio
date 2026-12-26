@@ -68,7 +68,7 @@ export type MainStackParamList = {
   DiscoverPostDetail: {
     contentItemId: number;
   };
-  CommunityCompose: { initialBody?: string } | undefined;
+  CommunityCompose: { initialBody?: string; fioStory?: boolean } | undefined;
   MarketProduct: { productId: string };
   MarketStore: { storeId: string };
   MarketCheckout: { productId: string; resumeOrderId?: string };

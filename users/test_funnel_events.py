@@ -31,6 +31,27 @@ class TrackFunnelEventTests(TestCase):
     def test_the_blocked_rail_event_is_client_emittable(self):
         self.assertIn('local_rail_blocked_interest', CLIENT_EMITTABLE_EVENTS)
 
+    def test_community_actions(self):
+        self.assertTrue(self.track(event_name='fio_community', properties={'action':'stories','body':'private'}).recorded)
+        self.assertFalse(self.track(event_name='fio_community', properties={'action':'custom'}).recorded)
+        self.assertEqual(FunnelEvent.objects.get(event_name='fio_community').properties, {'action':'stories'})
+
+    def test_community_report_uses_unique_visitors(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from django.utils import timezone
+        from users.models import User
+        for name in ('reader', 'julianmoonluna'):
+            user = User.objects.create_user(username=name, email=name+'@example.org', firebase_uid=name,
+                                            onboarded_at=timezone.now())
+            for action in ['visit','stories','stories']:
+                self.track(event_name='fio_community', user=user, properties={'action':action})
+        out = StringIO()
+        call_command('fio_community', stdout=out)
+        self.assertIn('visitors=1', out.getvalue())
+        self.assertIn('stats 0 0.0%', out.getvalue())
+        self.assertIn('stories 1 100.0%', out.getvalue())
+
     def test_home_nav_taps_keep_only_their_three_slugs(self):
         """Which doors of Inicio people use, five tabs vs the conversation
         home: the row keeps surface, target and home, and nothing else a

@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 # everything; "official" is institutional posts in channels passing the live
 # Oficial rule (inbox.official); "community" is anything a user wrote — empty
 # until user posting ships.
-DISCOVER_FEED_SECTIONS = ('for_you', 'official', 'community')
+DISCOVER_FEED_SECTIONS = ('for_you', 'official', 'community', 'fio_stories')
 # Publisher-type filters from 2df03d94. Installed builds may still send them
 # (a chip picked before the deploy), so they keep filtering by channel kind.
 LEGACY_DISCOVER_SECTION_KINDS = {
@@ -2288,6 +2288,9 @@ class Query(DirectMessagesQuery, graphene.ObjectType):
             raise GraphQLError('Unknown Discover section')
         elif section == 'official':
             queryset = queryset.filter(channel_id__in=all_official_channel_ids()).exclude(USER_AUTHORED)
+        elif section == 'fio_stories':
+            queryset = queryset.filter(owner_type=OwnerType.USER, channel__slug=community.COMMUNITY_CHANNEL_SLUG,
+                community_review__status='APPROVED', body__startswith='#ConFio ')
         elif section == 'community':
             queryset = queryset.filter(USER_AUTHORED)
         queryset = _without_unoffered_trades(queryset, info)

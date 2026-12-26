@@ -1,3 +1,5 @@
+import { communityEvent } from '../services/fioCommunity';
+import { useAppLanguage } from '../i18n/useAppLanguage';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -47,6 +49,9 @@ export const CommunityComposeScreen = () => {
   const navigation = useNavigation<Navigation>();
   const route = useRoute<RouteProps>();
   const client = useApolloClient();
+  const story = !!route.params?.fioStory;
+  const pt = useAppLanguage() === 'pt';
+  const prefix = story ? '#ConFio ' : '';
   // "Editar y reenviar" from Mis publicaciones starts from the refused text.
   const [body, setBody] = useState(route.params?.initialBody || '');
   const [image, setImage] = useState<PickedImage | null>(null);
@@ -78,7 +83,7 @@ export const CommunityComposeScreen = () => {
   const status = statusData?.communityPostingStatus as
     | { canPost: boolean; blockCode?: string | null; blockMessage?: string | null; maxChars: number }
     | undefined;
-  const maxChars = status?.maxChars || 1000;
+  const maxChars = (status?.maxChars || 1000) - prefix.length;
   const trimmed = body.trim();
   const canSubmit = phase === 'editing' && trimmed.length > 0 && trimmed.length <= maxChars && status?.canPost;
 
@@ -148,11 +153,12 @@ export const CommunityComposeScreen = () => {
     try {
       // Every attempt uploads afresh: one upload backs one post.
       const imageKey = image ? await uploadImage(image) : null;
-      const { data } = await createPost({ variables: { body: trimmed, imageKey } });
+      const { data } = await createPost({ variables: { body: prefix + trimmed, imageKey } });
       const result = data?.createCommunityPost;
       if (!result?.success || !result.post) {
         throw new Error(result?.error || 'No pudimos enviar tu publicación.');
       }
+      if (story) communityEvent('submitted');
       setPhase('reviewing');
       await waitForReview(result.post.id);
     } catch (e: any) {
@@ -324,11 +330,15 @@ export const CommunityComposeScreen = () => {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {error ? <InlineBanner message={error} variant="error" onDismiss={() => setError(null)} /> : null}
         <View style={styles.card}>
+          {story && <Text style={{ color: colors.primaryDeep, marginBottom: 12 }}>
+            {pt ? '#ConFio · Conte o que pediu e o resultado. Seu relato será público após revisão. Não inclua conversas privadas, nomes ou dados de pagamento.'
+              : '#ConFio · Cuenta qué pediste y qué pasó. Tu historia será pública tras la revisión. Omite chats privados, nombres y datos de pago.'}
+          </Text>}
           <TextInput
             style={styles.input}
             value={body}
             onChangeText={setBody}
-            placeholder="¿Qué quieres compartir con la comunidad?"
+            placeholder={story ? (pt ? 'Pedi ao Fío…' : 'Le pedí a Fío…') : '¿Qué quieres compartir con la comunidad?'}
             placeholderTextColor={colors.textTertiary}
             multiline
             maxLength={maxChars}

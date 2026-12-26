@@ -9,6 +9,7 @@ import { CommunityPreviewCard } from '../components/CommunityPreviewCard';
 import { markCommunitySeen, refreshCommunityPeek, type ShownPost, useCommunityPeek } from '../services/communityPeek';
 import { CONVERSATION_HOME_ENABLED } from '../config/features';
 import { DrawerHeader } from '../home/DrawerHeader';
+import { FioCommunity } from '../components/FioCommunity';
 import { HomeStatsSection } from '../components/HomeStatsSection';
 import { useSavingsPortfolio } from '../hooks/useSavingsPortfolio';
 import { useFloatingPrimaryInset } from '../home/useFloatingPrimaryInset';
@@ -39,8 +40,7 @@ export const InvestTabScreen = ({ route }: { route?: { params?: { segment?: Inve
 /**
  * The conversation home: Invertir and Comunidad are two entries in the
  * menu, so this screen shows one of them under its own title, with no
- * segment bar and no preview of one inside the other. Comunidad opens with
- * the network's figures (they left Inicio), drawn as one of its own strips.
+ * segment bar and no preview of one inside the other. Fío leads the community. Network figures are opt-in.
  */
 const InvestDrawerScreen = ({ route }: { route?: { params?: { segment?: InvestSegment; at?: number } } }) => {
   const [segment, setSegment] = useState<InvestSegment>(route?.params?.segment ?? 'invest');
@@ -81,7 +81,8 @@ const InvestDrawerScreen = ({ route }: { route?: { params?: { segment?: InvestSe
           sections={['community']}
           refreshSignal={communityRefresh}
           onShown={setShown}
-          topAccessory={<HomeStatsSection variant="strip" refreshNonce={communityRefresh} stocksEnabled={stocks.enabled} />}
+          topAccessory={<FioCommunity visible={visible} refresh={communityRefresh}
+            stats={<HomeStatsSection variant="strip" refreshNonce={communityRefresh} stocksEnabled={stocks.enabled} />} />}
           bottomInset={floatingInset}
         />
       </View>
@@ -157,7 +158,8 @@ const InvestSegmentsScreen = ({ route }: { route?: { params?: { segment?: Invest
         />
       </View>
       <View style={[styles.pane, segment !== 'community' && styles.hidden]}>
-        <DiscoverScreen sections={['community']} refreshSignal={communityRefresh} onShown={setShown} />
+        <DiscoverScreen sections={['community']} refreshSignal={communityRefresh} onShown={setShown}
+          topAccessory={<FioCommunity visible={visible} refresh={communityRefresh} />} />
       </View>
 
     </View>

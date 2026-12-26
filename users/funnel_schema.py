@@ -45,6 +45,7 @@ CLIENT_EMITTABLE_EVENTS = frozenset({
     # Which doors of Inicio people use, five tabs vs the conversation home
     # (docs/designs/ai-assistant-first-redesign.md 9); slugs only, see below.
     'home_nav_tapped',
+    'fio_community',
     # Where a verification attempt ended inside Didit's SDK; `outcome` only.
     'verification_sdk_result',
     # Linking WhatsApp: what the screen saw (`stage` only). The steps that matter
@@ -173,6 +174,15 @@ class TrackFunnelEvent(graphene.Mutation):
                           'plan': plan if plan in ('annual', 'monthly') else ''}
             from users.paid_offers import app_version
             properties['app_version'] = app_version(getattr(info.context, 'META', {}))
+
+        if event_name == 'fio_community':
+            action = properties.get('action')
+            if not isinstance(action, str) or action not in (
+                'visit', 'ideas', 'stories', 'stats', 'story_open', 'compose', 'submitted',
+                'try_split', 'try_reply', 'try_trip', 'done_split', 'done_reply', 'done_trip',
+            ):
+                return cls(success=True, recorded=False)
+            properties = {'action': action}
 
         if event_name == 'home_nav_tapped':
             surface, target = properties.get('surface'), properties.get('target')
