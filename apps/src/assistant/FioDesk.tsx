@@ -1,66 +1,186 @@
 import React from 'react';
 import {View, Text, Pressable, StyleSheet, ActivityIndicator} from 'react-native';
-import {gql, useQuery} from '@apollo/client';
+import {gql, useQuery, useMutation} from '@apollo/client';
 import Icon from 'react-native-vector-icons/Feather';
-import FioFace from './FioFace';
+import FioScene from './FioScene';
+
 import type {Work} from './fioTasks';
 
-export type Job = {source: string; state: 'review' | 'running' | 'stopped'; updatedAt: string};
+export type Job = {
+  key: string;
+  source: string;
+  state: 'review' | 'running' | 'stopped';
+  updatedAt: string;
+  later?: boolean;
+  deadline?: string;
+  messageId?: string;
+  step?: string;
+  site?: string;
+  sent?: number;
+};
 const ink = '#103B37',
   jade = '#06634F';
-export function JobList({jobs, br, back}: {jobs: Job[]; br: boolean; back: () => void}) {
-  const sources: Record<string, string> = {
-    mail: br ? 'E-mail' : 'Correo',
-    whatsapp: 'WhatsApp',
-    reserve: br ? 'Reserva' : 'Reserva',
-    document: br ? 'Documento' : 'Documento',
-    buy: br ? 'Compra' : 'Compra',
+const LATER = gql`
+  mutation FioLater($key: String!, $later: Boolean!) {
+    fioLater(key: $key, later: $later) {
+      ok
+    }
+  }
+`;
+
+export function JobList({
+  jobs,
+  br,
+  open,
+  refresh,
+  retry,
+}: {
+  jobs: Job[];
+  br: boolean;
+  open: (job: Job) => void;
+  refresh: () => Promise<unknown>;
+  retry: (j: Job) => void;
+}) {
+  const l = (es: string, pt: string) => (br ? pt : es);
+  const [post, {loading} = {}] = useMutation(LATER, {fetchPolicy: 'no-cache'});
+  const [failed, setFailed] = React.useState(false);
+  const later = async (j: Job) => {
+    setFailed(false);
+    try {
+      await post({variables: {key: j.key, later: !j.later}});
+      await refresh();
+    } catch {
+      setFailed(true);
+    }
   };
-  if (!jobs.length) return null;
+  const titles: Record<string, string> = {
+    mail: l('Correo', 'E-mail'),
+    whatsapp: 'WhatsApp',
+    reserve: 'Reserva',
+    document: l('Documento', 'Documento'),
+    buy: 'Compra',
+    payment: l('Pago', 'Pagamento'),
+  };
+  const steps: Record<string, string> = {
+    quote: l('Cotización', 'Orçamento'),
+    case: l('Atención al cliente', 'Atendimento'),
+    mail: l('Consulta', 'Consulta'),
+    needs_person: l('Abre la sesión para continuar', 'Abra a sessão para continuar'),
+    queued: l('En cola', 'Na fila'),
+    working: l('Revisando el sitio', 'Consultando o site'),
+    awaiting_code: l('Buscando el código de pago', 'Buscando o código de pagamento'),
+    captcha: l('Se requiere tu intervención en el sitio.', 'O site exige sua intervenção.'),
+    timed_out: l('La sesión venció.', 'A sessão expirou.'),
+    not_found: l('No se encontró lo solicitado.', 'O pedido não foi encontrado.'),
+    request_unclear: l('Necesito más detalles.', 'Preciso de mais detalhes.'),
+    stopped: l(
+      'Sesión cerrada. Revisa el último paso antes de reiniciar.',
+      'Sessão encerrada. Confira a última etapa antes de reiniciar.',
+    ),
+    reconnect: l('Conexión perdida', 'Conexão perdida'),
+    confirm: l('Revisa la solicitud antes de firmar', 'Revise o pedido antes de assinar'),
+  };
+  const time = (at: string) =>
+    new Date(at).toLocaleString(br ? 'pt-BR' : 'es-MX', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   return (
-    <View style={{gap: 10, marginTop: 12}}>
-      {jobs.map((job, i) => {
-        const review = job.state === 'review',
-          stopped = job.state === 'stopped';
-        const state = review
-          ? br
-            ? 'Preciso de você'
-            : 'Necesito tu ayuda'
-          : stopped
-            ? br
-              ? 'Interrompida'
-              : 'Se detuvo'
-            : br
-              ? 'Em andamento'
-              : 'En curso';
+    <View style={{gap: 12, marginTop: 10}}>
+      {failed && (
+        <Text accessibilityRole="alert">
+          {l('Vuelve a abrir Mis tareas para actualizar.', 'Abra Minhas tarefas para atualizar.')}
+        </Text>
+      )}
+      {jobs.map(j => {
+        const review = j.state === 'review',
+          stop = j.state === 'stopped',
+          reconnect = j.step === 'reconnect';
+        const state = j.later
+          ? l('Para después', 'Para depois')
+          : review
+            ? l('Necesito tu respuesta', 'Preciso da sua resposta')
+            : stop
+              ? l('Interrumpida', 'Interrompida')
+              : l('En curso', 'Em andamento');
+        const pause = review && ['whatsapp', 'mail'].includes(j.source);
         return (
-          <Pressable
-            key={i}
-            accessibilityRole="button"
-            onPress={back}
-            style={({pressed}) => [
-              s.tile,
-              {
-                backgroundColor: review ? '#FFF0D9' : stopped ? '#F5F1EF' : '#E6F8F1',
-                opacity: pressed ? 0.75 : 1,
-              },
-            ]}
+          <View
+            key={j.key}
+            style={{
+              borderRadius: 24,
+              backgroundColor: j.later ? '#F1F4F3' : review ? '#FFF1D7' : stop ? '#FFF0EE' : '#E1F6EF',
+              padding: 14,
+              gap: 8,
+            }}
           >
-            <FioFace size={42} mood={review ? 'review' : stopped ? 'concerned' : 'working'} />
-            <View style={{flex: 1}}>
-              <Text style={s.eyebrow}>{state}</Text>
-              <Text style={s.title}>
-                {sources[job.source] || 'Fío'} ·{' '}
-                {new Date(job.updatedAt).toLocaleString(br ? 'pt-BR' : 'es-MX', {
-                  day: 'numeric',
-                  month: 'short',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </Text>
-              <Text style={s.link}>{br ? 'Voltar à conversa' : 'Volver al chat'} →</Text>
-            </View>
-          </Pressable>
+            <Pressable
+              onPress={() => open(j)}
+              accessibilityRole="button"
+              style={{flexDirection: 'row', alignItems: 'center', gap: 8}}
+            >
+              <FioScene
+                size={66}
+                scene={
+                  j.later
+                    ? 'sleep'
+                    : stop
+                      ? 'failed'
+                      : review
+                        ? 'wait'
+                        : j.source === 'whatsapp'
+                          ? 'negotiate'
+                          : 'search'
+                }
+              />
+              <View style={{flex: 1, gap: 4}}>
+                <Text style={s.eyebrow}>{state}</Text>
+                <Text style={s.title}>
+                  {titles[j.source] || 'Fío'} · {j.site || steps[j.step || ''] || time(j.updatedAt)}
+                </Text>
+                {j.site && <Text style={s.body}>{steps[j.step || '']}</Text>}
+                {j.sent != null && (
+                  <Text style={s.body}>
+                    {l('Mensajes enviados', 'Mensagens enviadas')} · {j.sent}
+                  </Text>
+                )}
+                <Text style={s.eyebrow}>
+                  {j.deadline ? l('Hasta ', 'Até ') + time(j.deadline) : time(j.updatedAt)}
+                </Text>
+                <Text style={s.link}>
+                  {reconnect
+                    ? l('Reconectar', 'Reconectar')
+                    : j.messageId
+                      ? l('Ir al mensaje', 'Ver mensagem')
+                      : l('Volver al chat', 'Voltar ao chat')}{' '}
+                  →
+                </Text>
+              </View>
+            </Pressable>
+            {stop && !reconnect && (
+              <Pressable accessibilityRole="button" style={s.action} onPress={() => retry(j)}>
+                <Icon name="rotate-ccw" size={18} color={jade} />
+                <Text style={s.link}>
+                  {l('Revisar antes de reintentar', 'Revisar antes de tentar de novo')}
+                </Text>
+              </Pressable>
+            )}
+            {pause && (
+              <Pressable
+                disabled={loading}
+                onPress={() => later(j)}
+                accessibilityRole="button"
+                style={{padding: 12, borderTopWidth: 1, borderTopColor: '#00000012'}}
+              >
+                <Text style={s.link}>
+                  {j.later ? l('Mostrar ahora', 'Mostrar agora') : l('Más tarde · 1 h', 'Mais tarde · 1 h')}
+                </Text>
+                <Text style={s.eyebrow}>{l('El plazo no cambia.', 'O prazo não muda.')}</Text>
+              </Pressable>
+            )}
+          </View>
         );
       })}
     </View>
@@ -76,11 +196,17 @@ export function ResultDetail({
   br,
   share,
   repeat,
+  jump,
+  temporary,
+  continueWith,
 }: {
   item: Work;
   br: boolean;
   share: () => void;
   repeat?: () => void;
+  jump?: () => void;
+  temporary?: string;
+  continueWith: (text: string) => void;
 }) {
   const {data, loading, error, refetch} = useQuery(RESULT, {
     variables: {id: item.id},
@@ -90,7 +216,7 @@ export function ResultDetail({
   return (
     <View style={s.detail}>
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
-        <FioFace size={42} mood="happy" />
+        <FioScene size={68} scene={item.kind === 'deal' ? 'deal' : 'brief'} />
         <Text style={s.eyebrow}>
           {br ? 'Concluída' : 'Completada'} ·{' '}
           {new Date(item.createdAt).toLocaleDateString(br ? 'pt-BR' : 'es-MX')}
@@ -104,11 +230,24 @@ export function ResultDetail({
         </Pressable>
       ) : (
         <Text selectable style={s.body}>
-          {data?.fioResult ||
+          {temporary ||
+            data?.fioResult ||
             (br
               ? 'O conteúdo deste resultado não está armazenado aqui.'
               : 'El contenido de este resultado no está guardado aquí.')}
         </Text>
+      )}
+      {temporary && (
+        <Pressable accessibilityRole="button" style={s.action} onPress={() => continueWith(temporary)}>
+          <Icon name="message-circle" size={18} color={jade} />
+          <Text style={s.link}>{br ? 'Continuar no chat' : 'Continuar en el chat'}</Text>
+        </Pressable>
+      )}
+      {jump && data?.fioResult && (
+        <Pressable accessibilityRole="button" style={s.action} onPress={jump}>
+          <Icon name="message-circle" size={18} color={jade} />
+          <Text style={s.link}>{br ? 'Ver na conversa' : 'Ver en la conversación'}</Text>
+        </Pressable>
       )}
       {repeat ? (
         <Pressable accessibilityRole="button" style={s.action} onPress={repeat}>

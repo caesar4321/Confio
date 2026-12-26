@@ -2919,8 +2919,8 @@ export const GET_UNIFIED_TRANSACTIONS = gql`
 
 // Notifications queries
 export const GET_NOTIFICATIONS = gql`
-  query GetNotifications($first: Int, $after: String, $notificationType: NotificationTypeEnum, $isRead: Boolean) {
-    notifications(first: $first, after: $after, notificationType: $notificationType, isRead: $isRead) {
+  query GetNotifications($first: Int, $after: String, $notificationType: NotificationTypeEnum, $isRead: Boolean, $deskFilter: String) {
+    notifications(first: $first, after: $after, notificationType: $notificationType, isRead: $isRead, deskFilter: $deskFilter) {
       pageInfo {
         hasNextPage
         endCursor

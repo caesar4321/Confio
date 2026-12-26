@@ -149,9 +149,10 @@ export const NotificationScreen = () => {
   const isPresaleActive = presaleStatusData?.isPresaleActive === true;
   const isPresaleClaimsUnlocked = presaleStatusData?.isPresaleClaimsUnlocked === true;
 
+  const deskFilter = filter===1 ? "review" : filter===2 ? "fio" : undefined;
   // Query notifications
   const { data, loading, error, refetch, fetchMore } = useQuery(GET_NOTIFICATIONS, {
-    variables: { first: 20 },
+    variables: { first: 20, deskFilter },
     fetchPolicy: 'network-only',
     nextFetchPolicy: 'cache-first',
     notifyOnNetworkStatusChange: true,
@@ -977,7 +978,7 @@ export const NotificationScreen = () => {
     if (hasNextPage && !loading) {
       fetchMore({
         variables: {
-          first: 20,
+          first: 20, deskFilter,
           after: data?.notifications?.pageInfo?.endCursor,
         },
         updateQuery: (prev, { fetchMoreResult }) => {
@@ -994,7 +995,7 @@ export const NotificationScreen = () => {
         },
       });
     }
-  }, [hasNextPage, loading, fetchMore, data, canQueryNotifications]);
+  }, [hasNextPage, loading, fetchMore, data, canQueryNotifications, deskFilter]);
 
 
   const formatTime = (dateString: string) => {
@@ -1296,11 +1297,8 @@ export const NotificationScreen = () => {
       </View>
       {/* Notifications List */}
       <FlatList
-        data={!filter?notifications:notifications.filter((item:Notification)=>{
-          const meta=parseNotificationData(item.data);
-          if(filter===1)return !item.isRead && (meta.fio_event==='review'||meta.fio_event==='person'||meta.fio_event==='check'||/SECURITY|APPROVAL|ACTION_REQUIRED/.test(item.notificationType));
-          return item.notificationType==='SYSTEM' && ['agent_task','agent_mail','assistant_daily','assistant_mail','assistant_connections','assistant_topic','whatsapp_link'].includes(meta.type);
-        })}
+        key={filter}
+        data={notifications}
         renderItem={renderNotification}
         keyExtractor={(item) => item.id}
         ListHeaderComponent={ListHeader}

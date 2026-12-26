@@ -4,6 +4,8 @@ import { act, create } from 'react-test-renderer';
 import type { Connections, GmailState } from '../api';
 import { ConnectionsSheet } from '../ConnectionsHost';
 
+jest.mock('../../../i18n/useAppLanguage',()=>({useAppLanguage:()=> 'es'}));
+jest.mock('../../memory/MemoryEntry',()=> 'MemoryEntry');
 let mockTyped: string | undefined;
 const mockAnswer = jest.fn(async () => ({ data: { answerAssistantMailConnection: { success: true } } }));
 jest.mock('@apollo/client', () => ({ gql: () => ({}), useMutation: () => [mockAnswer] }));

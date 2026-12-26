@@ -34,34 +34,148 @@ class Total(graphene.ObjectType):
 
 
 class FioJob(graphene.ObjectType):
+    key = graphene.String(required=True)
     source = graphene.String(required=True)
     state = graphene.String(required=True)
     updated_at = graphene.DateTime(required=True)
+    message_id = graphene.ID()
+    site = graphene.String()
+    step = graphene.String()
+    sent = graphene.Int()
+    deadline = graphene.DateTime()
+    later = graphene.Boolean()
+
+
+def pause_key(user, account, job):
+    return f'fio-desk:{user.pk}:{account.pk}:{job.key}:{job.updated_at.timestamp()}'
 
 
 def live_jobs(user, account):
+    from django.core.cache import cache
     from django.db.models import F, Q
     from agent_tasks.models import AgentTask
-    from whatsapp_link.models import WhatsAppErrand
+    from whatsapp_link import errands as wa
+    from whatsapp_link.models import WhatsAppErrand, WhatsAppLink
+    from agent_mail import errands as mail
     from agent_mail.models import MailErrand
+    from payment_accounts.models import PaymentIntent
+    from inbox.models import SupportMessage
     now = timezone.now()
+    jobs, anchors, allowed = [], {}, {}
+    def add(source, pk, state, when, prefix='', **details):
+        key = f'{source}-{pk}'
+        jobs.append(FioJob(key=key, source=source, state=state, updated_at=when, **details))
+        if prefix:
+            anchors[key] = prefix
+
     active = dict(status='running', expires_at__gt=now)
-    jobs = []
-    for source, rows in (
-        ('whatsapp', WhatsAppErrand.objects.filter(link__user=user, link__state='linked',
+    for source, reader, rows in (
+        ('whatsapp', wa, WhatsAppErrand.objects.filter(link__user=user, link__state='linked',
             grant=F('link__grant'), **active).exclude(link__reason='unlinking')),
-        ('mail', MailErrand.objects.filter(mailbox__user=user, mailbox__status='active', **active)),
+        ('mail', mail, MailErrand.objects.filter(mailbox__user=user, mailbox__status='active', **active)),
     ):
-        for when in rows.order_by('-updated_at').values_list('updated_at', flat=True)[:20]:
-            jobs.append(FioJob(source=source, state='running', updated_at=when))
-    # Payment cards stay in the existing signed flow. Never replay a stale checkout.
+        for row in rows.order_by('-updated_at')[:20]:
+            targets = reader._fields(row).get('targets') or []
+            waiting = [t for t in targets if t.get('state') == reader.OWNER and
+                       (source == 'whatsapp' or t.get('asked'))]
+            if waiting:
+                allowed[f'{source}-{row.pk}'] = [
+                    f'whatsapp-errand:{row.pk}:ask:{t["phone"]}:' if source == 'whatsapp'
+                    else mail._ask_tag(row.pk, t['party'], t.get('ask')) for t in waiting]
+            tag = 'whatsapp-errand' if source == 'whatsapp' else 'agent-mail-errand'
+            add(source, row.pk, 'review' if waiting else 'running', row.updated_at,
+                f'{tag}:{row.pk}:ask:' if waiting else '', sent=row.sent if source=='whatsapp' else row.sent_count,
+                deadline=row.expires_at, step=getattr(row, 'kind', 'mail'))
+    link = WhatsAppLink.objects.filter(user=user, state__in=('gone','failed')).first()
+    if link:
+        add('whatsapp', link.pk, 'stopped', link.updated_at, step='reconnect')
     tasks = AgentTask.objects.filter(user=user, account=account).filter(
         Q(state__in=AgentTask.ACTIVE) | Q(state='stopped', updated_at__gt=now-timedelta(days=2))
     ).exclude(state='needs_person', wait_until__lte=now).order_by('-updated_at')
-    for kind, state, when in tasks.values_list('kind', 'state', 'updated_at')[:20]:
-        jobs.append(FioJob(source=kind or 'buy', state={'needs_person': 'review',
-            'stopped': 'stopped'}.get(state, 'running'), updated_at=when))
-    return sorted(jobs, key=lambda j: (j.state == 'review', j.updated_at), reverse=True)
+    for task in tasks[:20]:
+        add(task.kind or 'buy', task.pk, {'needs_person':'review','stopped':'stopped'}.get(task.state,'running'),
+            task.updated_at, f'agent_task:{task.internal_id}:', site=task.site,
+            step=task.reason if task.state=='stopped' and task.reason in ('captcha','timed_out','not_found','request_unclear') else task.state,
+            deadline=task.wait_until if task.state=='needs_person' else None)
+    messages = SupportMessage.objects.filter(conversation__user=user, conversation__account=account,
+        conversation__business__isnull=True, sender_type='AGENT', metadata__ai=True)
+    if anchors:
+        match = Q()
+        for prefix in anchors.values():
+            match |= Q(metadata__notice__startswith=prefix)
+        # Read only the notice key. Never copy message contents or third-party identifiers into the board.
+        latest = {}
+        for mid, tag in messages.filter(match).order_by('-pk').values_list('pk','metadata__notice')[:200]:
+            for key, prefix in anchors.items():
+                valid = allowed.get(key)
+                if valid and not any(tag == ref or (ref.endswith(':') and str(tag).startswith(ref)) for ref in valid):
+                    continue
+                if str(tag).startswith(prefix):
+                    latest.setdefault(key, mid)
+        for job in jobs:
+            job.message_id = latest.get(job.key)
+    signed = PaymentIntent.objects.filter(user=user, confio_account=account, created_by='assistant',
+        state__in=('quoted','awaiting_signature'), expires_at__gt=now,
+        message_id__in=messages.values('pk')).filter(Q(charge_expires_at=None)|Q(charge_expires_at__gt=now))
+    for intent in signed.order_by('-updated_at')[:12]:
+        add('payment', intent.pk, 'review', intent.updated_at, message_id=intent.message_id,
+            step='confirm', deadline=min(intent.expires_at, intent.charge_expires_at or intent.expires_at))
+    if jobs:
+        paused = cache.get_many([pause_key(user,account,j) for j in jobs])
+        for j in jobs:
+            j.later = pause_key(user,account,j) in paused
+    return sorted(jobs, key=lambda j: (not j.later, j.source=='payment', j.state=='review',
+                                        j.state=='running', j.updated_at), reverse=True)
+
+
+class FioLater(graphene.Mutation):
+    class Arguments:
+        key = graphene.String(required=True)
+        later = graphene.Boolean(required=True)
+
+    ok = graphene.Boolean(required=True)
+
+    @classmethod
+    @login_required
+    def mutate(cls, root, info, key, later):
+        from django.core.cache import cache
+        user, account = personal(info)
+        job = next((j for j in live_jobs(user, account) if j.key==key), None)
+        # Deferring only hides a reminder. Never postpone a signature or time-limited live checkout.
+        if not job or job.state != 'review' or job.source not in ('whatsapp', 'mail'):
+            raise GraphQLError('FIO_UNAVAILABLE')
+        name = pause_key(user, account, job)
+        if later:
+            cache.set(name, True, 3600)
+        else:
+            cache.delete(name)
+        return cls(ok=True)
+
+
+class FioEvent(graphene.ObjectType):
+    kind = graphene.String(required=True)
+    at = graphene.DateTime(required=True)
+
+
+def recent_events(user, account):
+    from whatsapp_link.models import WhatsAppDraft, WhatsAppErrand
+    from agent_mail.models import Outgoing, MailErrand
+    from payment_accounts.models import PaymentIntent
+    events = []
+    def read(kind, rows, field):
+        for when in rows.order_by('-'+field).values_list(field, flat=True)[:10]:
+            events.append(FioEvent(kind=kind, at=when))
+    read('whatsapp', WhatsAppDraft.objects.filter(link__user=user,status='sent',errand__isnull=True,
+         sending_at__isnull=False), 'sending_at')
+    read('whatsapp_auto', WhatsAppDraft.objects.filter(link__user=user,status='sent',errand__isnull=False,
+         sending_at__isnull=False), 'sending_at')
+    read('mail', Outgoing.objects.filter(errand__mailbox__user=user,sent_at__isnull=False), 'sent_at')
+    read('submitted', PaymentIntent.objects.filter(user=user,confio_account=account,created_by='assistant',
+         state='submitted'), 'updated_at')
+    read('approved_wa', WhatsAppErrand.objects.filter(link__user=user), 'created_at')
+    read('approved_mail', MailErrand.objects.filter(mailbox__user=user), 'created_at')
+    read('work', work.works(user,account), 'created_at')
+    return sorted(events, key=lambda event:event.at, reverse=True)[:20]
 
 
 class Board(graphene.ObjectType):
@@ -80,6 +194,12 @@ class Board(graphene.ObjectType):
 
 
 class Query(graphene.ObjectType):
+    fio_events = graphene.List(FioEvent)
+
+    @login_required
+    def resolve_fio_events(self, info):
+        return recent_events(*personal(info))
+
     fio_board = graphene.Field(Board)
     fio_result = graphene.String(work_id=graphene.ID(required=True))
 
@@ -300,6 +420,7 @@ class MailReplyPreview(graphene.Mutation):
 
 
 class Mutation(graphene.ObjectType):
+    fio_later = FioLater.Field()
     fio_mail_reply_preview = MailReplyPreview.Field()
     fio_start = Start.Field()
     fio_read_shared = ReadShared.Field()

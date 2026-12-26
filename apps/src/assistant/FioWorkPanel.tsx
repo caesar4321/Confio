@@ -56,6 +56,13 @@ const BOARD = gql`
       entryPath
       pending
       jobs {
+        key
+        messageId
+        site
+        step
+        sent
+        later
+        deadline
         source
         state
         updatedAt
@@ -160,6 +167,8 @@ type Props = {
   lastId?: string;
   openSeq: number;
   lastBody?: string;
+  newSeq?: number;
+  onJump?: (id: string) => void;
   onDraft: (text: string, image?: string) => void;
   inline: boolean;
 };
@@ -261,6 +270,8 @@ export default function FioWorkPanel({
   lastBody,
   openSeq,
   onDraft,
+  onJump,
+  newSeq = 0,
   inline,
   example,
   dismiss,
@@ -290,13 +301,20 @@ export default function FioWorkPanel({
   const retry = useRef({key: '', nonce: ''});
   const shot = useRef<ViewShot>(null);
   const seenSeq = useRef(openSeq);
+  const seenNew = useRef(newSeq);
+  useEffect(() => {
+    if (seenNew.current === newSeq) return;
+    seenNew.current = newSeq;
+    setHistory(false);
+    setPage('home');
+  }, [newSeq]);
   const {
     data,
     refetch,
     loading: boardLoading,
   } = useQuery<{fioBoard: Board}>(BOARD, {
     fetchPolicy: 'no-cache',
-    pollInterval: foreground && page === 'home' ? 30000 : 0,
+    pollInterval: foreground && embedded && (!page || page === 'home') ? (page ? 30000 : 90000) : 0,
   });
   const [start] = useMutation(START, {fetchPolicy: 'no-cache'});
   const [read] = useMutation(READ, {fetchPolicy: 'no-cache'});
@@ -314,9 +332,21 @@ export default function FioWorkPanel({
   const [issue] = useMutation(PREVIEW, {fetchPolicy: 'no-cache'});
   const [tap] = useMutation(TAP, {fetchPolicy: 'no-cache'});
   const board = data?.fioBoard;
+  const newest = board?.recent.find(x => x.messageId && x.messageId === lastId);
   const afterDismiss = useRef<(() => void) | undefined>(undefined);
   const jobs = board?.jobs || [];
-  const activeJob = jobs.find(j => j.state !== 'stopped');
+  // These results do not have a chat message. Never persist raw source material.
+  const transient = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (!foreground) transient.current.clear();
+  }, [foreground]);
+  const remember = (id: string, value: string) => {
+    if (!foreground || !embedded || !id) return;
+    const entries = transient.current;
+    if (entries.size >= 8) entries.delete(entries.keys().next().value!);
+    entries.set(id, value);
+  };
+  const activeJob = jobs.find(j => !j.later && j.state !== 'stopped');
   const desk = () => {
     Keyboard.dismiss();
     setHistory(true);
@@ -339,29 +369,68 @@ export default function FioWorkPanel({
   }, [foreground, accountKey, embedded, page, busy, connect, onDraft]);
   const menu = (local: Choice[] = []) => {
     if (!recommendations) return null;
-    if (resume && !activeJob) return null;
-    if (activeJob)
+    if (resume && !newest && !activeJob && !recommendations.some(item => item.id?.startsWith('attention.')))
+      return null;
+    if (
+      activeJob &&
+      (activeJob.source === 'payment' || !recommendations.some(item => item.id?.startsWith('attention.')))
+    )
       return (
-        <View style={s.wrap}>
-          <Pressable accessibilityRole="button" onPress={desk} style={[s.quick, s.more]}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={desk}
+          style={{
+            padding: 12,
+            borderRadius: 22,
+            backgroundColor: activeJob.state === 'review' ? '#FFF1D7' : '#E4F6F0',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+          }}
+        >
+          <FioScene
+            size={62}
+            scene={
+              activeJob.state === 'review' ? 'wait' : activeJob.source === 'whatsapp' ? 'negotiate' : 'search'
+            }
+          />
+          <View style={s.flex}>
             <Text style={s.kicker}>
-              {activeJob?.state === 'review'
-                ? l('Necesito tu ayuda', 'Preciso de você')
-                : activeJob
-                  ? l('En curso', 'Em andamento')
-                  : l('Mis tareas', 'Minhas tarefas')}{' '}
-              →
+              {activeJob.source === 'payment'
+                ? l('Revisar pago', 'Revisar pagamento')
+                : activeJob.state === 'review'
+                  ? l('Necesito tu respuesta', 'Preciso da sua resposta')
+                  : l('En curso', 'Em andamento')}
             </Text>
-          </Pressable>
-        </View>
+            <Text style={s.text} numberOfLines={1}>
+              {activeJob.site ||
+                ({mail: 'Confío Mail', whatsapp: 'WhatsApp'} as Record<string, string>)[activeJob.source] ||
+                l('Mis tareas', 'Minhas tarefas')}
+            </Text>
+          </View>
+          <Icon name="chevron-right" size={20} color="#076453" />
+        </Pressable>
       );
-    const urgent = recommendations.filter(item=>item.id?.startsWith('attention.'));
+    const urgent = recommendations.filter(item => item.id?.startsWith('attention.'));
     const options = [
       ...urgent,
+      ...(!local.length && newest && copy[newest.kind] && newest.kind !== 'brief'
+        ? [
+            {
+              label: l('Ver resultado', 'Ver resultado') + ' · ' + copy[newest.kind].title,
+              run: () => {
+                setSelected(newest);
+                setPage('result');
+              },
+            },
+          ]
+        : []),
       ...local,
-      ...recommendations.filter(item=>!urgent.includes(item)).map(item =>
-        item.id === 'do.reply' && board ? {label: copy.reply.title, run: () => action('reply')} : item,
-      ),
+      ...recommendations
+        .filter(item => !urgent.includes(item))
+        .map(item =>
+          item.id === 'do.reply' && board ? {label: copy.reply.title, run: () => action('reply')} : item,
+        ),
     ];
     const unique = options.filter(
       (option, i) =>
@@ -447,7 +516,7 @@ export default function FioWorkPanel({
       </View>
     ) : null;
   const recent = board.recent;
-  const newest = recent.find(x => x.messageId && x.messageId === lastId);
+
   const suggested =
     board.suggested === 'deal' ? 'quote' : board.suggested === 'week' ? 'split' : board.suggested;
   const groups = [
@@ -555,6 +624,7 @@ export default function FioWorkPanel({
           setReceipt(true);
           setReviewed(false);
         } else {
+          remember(value.item?.id, value.result);
           setAnswer(value);
           onComplete?.();
           setInput('');
@@ -581,6 +651,28 @@ export default function FioWorkPanel({
       return;
     }
     go(page === 'home' ? '' : 'home');
+  };
+  const leaveFor = (run: () => void) => {
+    if (lock.current) return;
+    if (Platform.OS === 'ios') afterDismiss.current = run;
+    go('');
+    if (Platform.OS !== 'ios') run();
+  };
+  const retryJob = (job: Job) =>
+    leaveFor(() =>
+      onDraft(
+        l('Ayúdame a revisar la tarea interrumpida', 'Me ajude a revisar a tarefa interrompida') +
+          (job.site ? ' (' + job.site + ')' : '') +
+          l(
+            '. Antes de volver a intentarlo, comprueba qué pasó y pregúntame. No envíes ni pagues nada.',
+            '. Antes de tentar de novo, confira o que aconteceu e me pergunte. Não envie nem pague nada.',
+          ),
+      ),
+    );
+  const openJob = (job: Job) => {
+    if (job.step === 'reconnect' && connect) return leaveFor(connect);
+    if (job.messageId && onJump) return leaveFor(() => onJump(job.messageId!));
+    go('');
   };
   const action = (key: string) => {
     if (embedded && ['group', 'search', 'quote', 'mail'].includes(key)) return go(key);
@@ -658,7 +750,11 @@ export default function FioWorkPanel({
         setNames('');
         setTotal('');
         setExtra('');
-      } else setCalculation({item, lines: formatParts(parts, stops, trip, br)});
+      } else {
+        const lines = formatParts(parts, stops, trip, br);
+        remember(item.id, lines);
+        setCalculation({item, lines});
+      }
       onComplete?.();
       void refetch?.().catch(() => {});
     });
@@ -1041,7 +1137,14 @@ export default function FioWorkPanel({
                 <ResultDetail
                   item={selected}
                   br={br}
+                  temporary={transient.current.get(selected.id)}
+                  continueWith={continueChat}
                   share={() => share(selected.id)}
+                  jump={
+                    selected.messageId && onJump
+                      ? () => leaveFor(() => onJump(selected.messageId!))
+                      : undefined
+                  }
                   repeat={
                     [
                       'reply',
@@ -1114,7 +1217,9 @@ export default function FioWorkPanel({
                       )}
                     </View>
                   )}
-                  {embedded && history && <JobList jobs={jobs} br={br} back={() => go('')} />}
+                  {embedded && history && (
+                    <JobList jobs={jobs} br={br} open={openJob} retry={retryJob} refresh={() => refetch()} />
+                  )}
                   {embedded && history && !jobs.length && !recent.length && (
                     <Text style={s.text}>
                       {l(
@@ -1221,7 +1326,12 @@ export default function FioWorkPanel({
                             <Text style={s.small}>{date(v)}</Text>
                           </View>
                           <Text style={s.kicker}>
-                            {embedded ? l('Ver resultado', 'Ver resultado') : previewText} ↗
+                            {embedded
+                              ? v.messageId || transient.current.has(v.id)
+                                ? l('Ver resultado', 'Ver resultado')
+                                : l('Opciones', 'Opções')
+                              : previewText}{' '}
+                            ↗
                           </Text>
                         </Pressable>
                       ),
@@ -1345,8 +1455,8 @@ export default function FioWorkPanel({
                     </Text>
                     <Text style={s.small}>
                       {l(
-                        'Estos detalles solo están aquí hasta cerrar.',
-                        'Estes detalhes ficam aqui só até fechar.',
+                        'Estos detalles son temporales. Si quieres conservarlos, continúa en el chat.',
+                        'Estes detalhes são temporários. Para guardá-los, continue no chat.',
                       )}
                     </Text>
                     {embedded && (

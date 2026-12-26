@@ -32,6 +32,7 @@ jest.mock('../../services/communityPeek', () => ({
 }));
 jest.mock('../../apollo/queries', () => ({ GET_MESSAGE_INBOX_UNREAD_COUNT: 'inbox', GET_DIRECT_UNREAD_SUMMARY: 'direct' }));
 jest.mock('@apollo/client', () => ({
+  gql: (parts:string[])=>parts[0],
   useQuery: (query: string) => (query === 'inbox'
     ? { data: { messageInboxUnreadCount: mockUnread.inbox } }
     : { data: { directUnreadSummary: { unreadMessages: mockUnread.direct, requests: mockUnread.requests } } }),

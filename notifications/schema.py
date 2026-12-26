@@ -321,6 +321,7 @@ class Query(graphene.ObjectType):
     
     notifications = graphene.relay.ConnectionField(
         NotificationConnection,
+        desk_filter=graphene.String(required=False),
         notification_type=NotificationTypeEnum(required=False),
         is_read=graphene.Boolean(required=False),
         account_id=graphene.String(required=False),
@@ -421,6 +422,16 @@ class Query(graphene.ObjectType):
                 # Fallback to empty if account not found
                 read_notification_ids = []
         
+        # Filter the complete authorized set before Relay takes a page.
+        if kwargs.get('desk_filter') == 'review':
+            qs = qs.exclude(id__in=read_notification_ids).filter(
+                Q(data__fio_event__in=('review', 'person', 'check')) |
+                Q(notification_type__regex='SECURITY|APPROVAL|ACTION_REQUIRED'))
+        elif kwargs.get('desk_filter') == 'fio':
+            qs = qs.filter(notification_type='SYSTEM', data__type__in=(
+                'agent_task', 'agent_mail', 'assistant_daily', 'assistant_mail',
+                'assistant_connections', 'assistant_topic', 'whatsapp_link'))
+
         # Handle is_read filter
         if 'is_read' in kwargs:
             if kwargs['is_read']:

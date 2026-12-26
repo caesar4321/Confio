@@ -1570,8 +1570,9 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   }, [petLine, thinking, speaking, composing, scene, lastMessageId]);
   const chatInput = useRef<TextInput>(null);
   const [workSeq, setWorkSeq] = useState(0);
+  const [newSeq,setNewSeq] = useState(0);
   const onPet = () => {
-    if (fioActive && !thinking && !guideStep && !error && !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type))) setWorkSeq(n => n + 1);
+    if (embedded && fioActive && !thinking && !guideStep && !error && !awaitingWhatsApp) {Keyboard.dismiss();setWorkSeq(n => n + 1);return;}
     if (Date.now() < petUntil.current || !present || guideStep || error) return;
     petUntil.current = Date.now() + 20000;
     petMessage.current = lastMessageId;
@@ -1634,19 +1635,53 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             </View>
           ) : null;
 
+  const threadList = useRef<FlatList<AssistantMessage>>(null);
+  const [focusId,setAnchor] = useState<string>();
+  const attempts = useRef(0);
+  const focusRef=useRef(focusId);
+  focusRef.current=focusId;
+  const jumpToMessage = (id:string) => {
+    Keyboard.dismiss();
+    attempts.current=0;
+    setAnchor(id);
+  };
+  useEffect(()=>{setAnchor(undefined);},[activeAccount?.id,isOpen,channel]);
+  useEffect(()=>{
+    if(!focusId || loadingMore || !appActive)return;
+    const index=reversed.findIndex(m=>m.id===focusId);
+    if(index<0){
+      if(hasMore && messages.some(m=>!m.pending) && Number(messages.find(m=>!m.pending)?.id)>Number(focusId) && attempts.current++<15){
+        void loadOlder().catch(()=>{setAnchor(undefined); Alert.alert(fioBr?'Não foi possível carregar a conversa.':'No pude cargar la conversación.');});
+      }else if(!attempts.current++){
+        void refetch().then(({data:page})=>{
+          if(focusRef.current===focusId&&!page?.assistantThread?.messages?.some((m:AssistantMessage)=>m.id===focusId)){
+            setAnchor(undefined);
+            Alert.alert(fioBr?'Mensagem indisponível':'Mensaje no disponible');
+          }
+        }).catch(()=>{if(focusRef.current===focusId)setAnchor(undefined);});
+      }else{
+        setAnchor(undefined);
+        Alert.alert(fioBr?'Mensagem indisponível':'Mensaje no disponible');
+      }
+      return;
+    }
+    const timer=setTimeout(()=>threadList.current?.scrollToIndex({index,animated:true,viewPosition:0.5}),100);
+    const end=setTimeout(()=>setAnchor(undefined),5000);
+    return ()=>{clearTimeout(timer);clearTimeout(end);};
+  },[focusId,loadingMore,reversed,appActive]);
   const lastAnswer=reversed[0];
   const resumeChat=!!(lastAnswer?.role==='assistant' && !lastAnswer.dailyBrief && !lastAnswer.actions?.length
     && reversed.slice(1,4).some(m=>m.role==='user') && Date.now()-Date.parse(lastAnswer.createdAt)<24*3600000);
-  const canOfferTasks = embedded && showStarters && !probe && !draft.trim() && !photo && recordingMs === null;
+  const canOfferTasks = !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type)) && embedded && showStarters && !probe && !draft.trim() && !photo && recordingMs === null;
   const workPanel = fioAvailable && (embedded || (!guideStep && !homeGuide.pending)) && !awaitingWhatsApp && !thinking
-    && !error && !recordingMs && !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type))
+    && !error && !recordingMs
     ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} foreground={appActive} accountKey={String(activeAccount?.id)} resume={resumeChat} br={fioBr} lastId={lastMessageId}
         inline={!draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
         recommendations={canOfferTasks ? starters.map(item => ({id:item.id, label:item.text, run:()=>void send({body:item.prompt || item.text})})) : undefined}
         openStocks={activeAccount && !activeAccount.isEmployee ? () => runAction({key: 'stocks'}) : undefined}
         connect={embedded && fioProfile?.id ? () => require('./connections/store').openConnections(String(fioProfile.id),'home') : undefined}
         lastBody={reversed[0]?.role === 'assistant' ? reversed[0].body : undefined}
-        openSeq={workSeq} onDraft={(text,image) => {
+        openSeq={workSeq} newSeq={newSeq} onJump={jumpToMessage} onDraft={(text,image) => {
           const gen = accountGen.current;
           const fill = () => {
             if (!mountedRef.current || gen !== accountGen.current) return;
@@ -1662,15 +1697,27 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         }} /> : null;
   const listEl = (
             <FlatList
+              ref={threadList}
+              extraData={focusId}
+              onScrollToIndexFailed={({index,averageItemLength})=>{
+                if(!focusId || attempts.current++>22)return;
+                threadList.current?.scrollToOffset({offset:Math.max(0,averageItemLength*index),animated:false});
+                const gen=accountGen.current;
+                setTimeout(()=>{
+                  if(gen===accountGen.current && isOpenRef.current && focusRef.current===focusId && reversed[index]?.id===focusId)
+                    threadList.current?.scrollToIndex({index,animated:false,viewPosition:0.5});
+                },180);
+              }}
               data={reversed}
               inverted
               keyExtractor={(m) => m.id}
               renderItem={({ item, index }) => (
+                <View style={focusId===item.id?{backgroundColor:'#D9F7EA',borderRadius:18,paddingVertical:6}:undefined}>
                 <Bubble message={item} grouped={reversed[index-1]?.role==='assistant' && !item.actions?.length} status={inlineStatus}
                   companion={present && index === 0 && item.role === 'assistant' && !thinking
                     && !(guideStep && !homeGuide.replied) && !homeGuide.pending ? companion() : undefined}
                   onAction={runAction} onWalk={close} roomy={embedded}
-                  onPrepared={() => { void refetch(); }} />
+                  onPrepared={() => { void refetch(); }} /></View>
               )}
               contentContainerStyle={styles.list}
               onEndReached={loadOlder}
@@ -1852,12 +1899,16 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
 
             {photo && recordingMs === null ? <AttachedPhoto uri={photo.uri} onRemove={() => setPhoto(null)} /> : null}
 
-            {!!workPanel && !guideStep && !kbUp && !draft.trim() && !recordingMs && (!canOfferTasks || resumeChat) &&
-              <Pressable accessibilityRole="button" onPress={()=>setWorkSeq(n=>n+1)}
+            {!!workPanel && !guideStep && !recordingMs && (!canOfferTasks || resumeChat) &&
+              <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}>
+              <Pressable accessibilityRole="button" onPress={()=>{Keyboard.dismiss();setWorkSeq(n=>n+1);}}
                 style={{alignSelf:'flex-start',flexDirection:'row',alignItems:'center',gap:7,paddingHorizontal:18,minHeight:44}}>
                 <Icon name="layers" size={17} color={EMERALD_DARK}/>
                 <Text style={{color:EMERALD_DARK,fontWeight:'700'}}>{fioBr?'Minhas tarefas':'Mis tareas'}</Text>
-              </Pressable>}
+              </Pressable>
+              <Pressable accessibilityRole="button" style={{paddingHorizontal:18,minHeight:44,justifyContent:'center'}} onPress={()=>{Keyboard.dismiss();setNewSeq(n=>n+1);}}>
+               <Text style={{fontWeight:'700',color:EMERALD_DARK}}>{fioBr?'+ Nova tarefa':'+ Nueva tarea'}</Text>
+              </Pressable></View>}
             <View style={styles.homeComposer}>
               {recordingMs !== null ? (
                 <>

@@ -27,7 +27,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useQuery } from '@apollo/client';
+import { gql, useQuery } from '@apollo/client';
 import Icon from 'react-native-vector-icons/Feather';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '../components/common/AppText';
@@ -319,6 +319,10 @@ function DrawerPanel({
   // The same words the header uses for the account on screen.
   const br=language==='pt';
   const personal=type==='personal' && !isEmployee && !!activeAccount?.id && assistant?.aiEnabled;
+  const {data:deskData}=useQuery(gql`query FioDrawerCount { fioBoard { jobs { state later } } }`,{
+    skip:!personal||!isOpen,fetchPolicy:'no-cache',context:{queryDeduplication:false},
+  });
+  const due=personal&&isOpen?deskData?.fioBoard?.jobs?.filter((job:{state:string;later:boolean})=>job.state==='review'&&!job.later).length:0;
   const door=(target:'desk'|'day'|'connections')=>leave(target,()=>{
     onGoHome();
     if(target==='connections' && userProfile?.id){
@@ -372,7 +376,7 @@ function DrawerPanel({
             <Pressable accessibilityRole="button" onPress={door('desk')} style={{flexDirection:'row',alignItems:'center',gap:12}}>
               <View style={{backgroundColor:'#CFF5E6',borderRadius:24,padding:3}}><FioFace size={48} mood="happy"/></View>
               <View style={{flex:1}}><Text style={{fontSize:13,color:'#96E5C9',fontWeight:'700'}}>Fío</Text>
-              <Text style={{fontSize:19,color:'white',fontWeight:'700'}}>{br?'Minhas tarefas':'Mis tareas'}</Text></View>
+              <Text style={{fontSize:19,color:'white',fontWeight:'700'}}>{br?'Minhas tarefas':'Mis tareas'}{due?' · '+due:''}</Text></View>
               <Icon name="arrow-up-right" size={22} color="#98F5D0"/>
             </Pressable>
             <View style={{flexDirection:'row',alignItems:'center',gap:10,marginTop:10,borderTopWidth:1,borderColor:'#347063'}}>

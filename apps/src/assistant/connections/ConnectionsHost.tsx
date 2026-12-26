@@ -1,3 +1,4 @@
+import FioControls from './FioControls';
 import {useAppLanguage} from '../../i18n/useAppLanguage';
 // "WhatsApp, correo y calendario": one state per source, and never a dead end. Mounted
 // once inside the assistant, so the sheets it opens sit above the chat.
@@ -202,6 +203,7 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
               </View>
               <WhatsAppRow userId={userId} onOpen={() => setWhatsAppOpen(true)} />
               <MailboxRow onOpen={() => setMailboxOpen(true)} />
+              <FioControls br={br}/>
               {/* Gmail linking is closed (her Confío IA mailbox and forwarding took its place): only someone already
                   linked sees it, to disconnect. */}
               {GMAIL_SHOWN.includes(data.gmail) ? (
@@ -329,6 +331,7 @@ const WHATSAPP_TONES: Record<string, { background: string; dot: string; text: st
 
 function WhatsAppRow({ userId, onOpen }: { userId: string; onOpen: () => void }) {
   // Remounted when the list comes back after its sheet closes: that read is the refresh.
+  const br=useAppLanguage()==='pt';
   const { link: fresh } = useWhatsApp(userId, 'cache-and-network');
   // A failed read must not pull the sheet from under them; the open state survives the lock (session.ts).
   const [last, setLast] = useState(fresh);
@@ -353,6 +356,10 @@ function WhatsAppRow({ userId, onOpen }: { userId: string; onOpen: () => void })
         </View>
         <View style={styles.flex}>
           <Text style={styles.whatsAppName}>WhatsApp</Text>
+          {link.state==='linked'&&<>
+            <Text style={styles.detail}>{br?'Conversas pessoais. Grupos apenas quando solicitados e autorizados.':'Chats personales. Grupos solo cuando los pides y autorizas.'}</Text>
+            <Text style={styles.detail}>{br?'Última sincronização · ':'Última sincronización · '}{link.lastSyncAt?new Date(link.lastSyncAt).toLocaleString(br?'pt-BR':'es-MX'):'—'}</Text>
+          </>}
           {view.badge ? (
             <View style={[styles.state, { backgroundColor: tone.background }]}>
               <View style={[styles.stateDot, { backgroundColor: tone.dot }]} />

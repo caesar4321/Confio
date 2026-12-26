@@ -96,6 +96,62 @@ class WorkTests(TestCase):
             self.assertFalse(result.errors, result.errors)
             self.assertIn('Persona 1: 0,34', result.data['fioResult'])
 
+    def test_active_desk(self):
+        from agent_tasks.models import AgentTask
+        from config.schema import schema
+        task = AgentTask.objects.create(user=self.u, account=self.a, goal='private', site='example.org',
+            state='needs_person', wait_until=timezone.now()+timedelta(minutes=15))
+        msg = self.msg(notice=f'agent_task:{task.internal_id}:start')
+        ctx = SimpleNamespace(user=self.u)
+        with patch('inbox.schema.get_context_models',return_value=(self.u,self.a,None,{})), patch('assistant.conf.get',return_value=True):
+            r = schema.execute('{ fioEvents { kind } fioBoard { jobs { key site messageId state } } }',context_value=ctx)
+            self.assertFalse(r.errors, r.errors)
+            job, = r.data['fioBoard']['jobs']
+            self.assertEqual((job['messageId'],job['site'],job['state']), (str(msg.pk),'example.org','review'))
+            result = schema.execute('mutation { fioLater(key:"%s",later:true){ok} }'%job['key'],context_value=ctx)
+            self.assertTrue(result.errors)
+
+    def test_defer_only_live_question_for_current_link(self):
+        from config.schema import schema
+        from whatsapp_link.models import WhatsAppLink, WhatsAppErrand
+        link = WhatsAppLink.objects.create(user=self.u, state='linked')
+        row = WhatsAppErrand.objects.create(link=link,grant=link.grant,expires_at=timezone.now()+timedelta(hours=2))
+        mid = self.msg(notice=f'whatsapp-errand:{row.pk}:ask:12345678:1').pk
+        self.msg(notice=f'whatsapp-errand:{row.pk}:ask:88888888:2')
+        ctx = SimpleNamespace(user=self.u)
+        with patch('inbox.schema.get_context_models',return_value=(self.u,self.a,None,{})), patch('assistant.conf.get',return_value=True), patch('whatsapp_link.errands._fields',return_value={'targets':[{'state':'owner','phone':'12345678'}]}):
+            query = '{ fioBoard { jobs { key state later messageId } } }'
+            result = schema.execute(query,context_value=ctx)
+            self.assertFalse(result.errors,result.errors)
+            job, = result.data['fioBoard']['jobs']
+            self.assertEqual(job['messageId'],str(mid))
+            mutation = 'mutation { fioLater(key:"%s",later:true){ok} }' % job['key']
+            self.assertFalse(schema.execute(mutation,context_value=ctx).errors)
+            self.assertTrue(schema.execute(query,context_value=ctx).data['fioBoard']['jobs'][0]['later'])
+            link.grant = uuid.uuid4()
+            link.save()
+            self.assertEqual(schema.execute(query,context_value=ctx).data['fioBoard']['jobs'],[])
+            self.assertTrue(schema.execute(mutation,context_value=ctx).errors)
+
+    def test_desk_notification_filters_before_paging(self):
+        from config.schema import schema
+        from notifications.models import Notification, NotificationRead
+        ctx = SimpleNamespace(user=self.u)
+        def create(tag):
+            return Notification.objects.create(user=self.u, notification_type='SYSTEM',title=tag,message=tag,
+                data={'type':'assistant_daily', 'fio_event':tag})
+        review = create('review')
+        create('summary')
+        with patch('notifications.schema.get_jwt_business_context_with_validation', return_value={'account_type':'personal','account_index':0}), patch('notifications.schema._types_this_build_cannot_open',return_value=[]):
+            def rows(kind):
+                r = schema.execute('{notifications(first:1,deskFilter:"%s"){edges{node{title}}}}'%kind,context_value=ctx)
+                self.assertFalse(r.errors,r.errors)
+                return [edge['node']['title'] for edge in r.data['notifications']['edges']]
+            self.assertEqual(rows('review'), ['review'])
+            self.assertEqual(rows('fio'), ['summary'])
+            NotificationRead.objects.create(notification=review,user=self.u,account=self.a)
+            self.assertEqual(rows('review'), [])
+
     def test_funnel(self):
         from .management.commands.fio_funnel import funnel
         from achievements.models import UserReferral

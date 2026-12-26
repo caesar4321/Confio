@@ -18,7 +18,16 @@ type Props = {
 };
 
 export default function FioCompanion({
-  active, mood, scene, reaction, size = 48, entering, composing, protectedTurn, onPet, portuguese,
+  active,
+  mood,
+  scene,
+  reaction,
+  size = 48,
+  entering,
+  composing,
+  protectedTurn,
+  onPet,
+  portuguese,
 }: Props) {
   const [tap, setTap] = useState(0);
   const [petting, setPetting] = useState(false);
@@ -45,7 +54,17 @@ export default function FioCompanion({
     return () => clearTimeout(timer);
   }, [active, mood, scene]);
 
-  let body = scene;
+  const [depart, setDepart] = useState(false);
+  useEffect(() => {
+    if (!active || mood !== 'thinking' || scene || protectedTurn) {
+      setDepart(false);
+      return;
+    }
+    setDepart(true);
+    const timer = setTimeout(() => setDepart(false), 1250);
+    return () => clearTimeout(timer);
+  }, [active, mood, scene, protectedTurn]);
+  let body = scene || (depart && mood === 'thinking' && onPet ? ('welcome' as const) : undefined);
   let face = mood;
   if (ears && mood === 'thinking' && !scene) face = 'listening';
   if (!busy) {
@@ -57,20 +76,38 @@ export default function FioCompanion({
     else if (reaction === 'playful' || reaction === 'joy') face = 'happy';
     else if (reaction === 'curious') face = 'review';
   }
-  const picture = body
-    ? <FioScene key={tap} scene={body} size={size} active={active} />
-    : <AssistantMascot key={tap} size={Math.round(size * .86)} mood={face} animated={active} />;
+  const picture = body ? (
+    <FioScene key={tap} scene={body} size={size} active={active} />
+  ) : (
+    <AssistantMascot key={tap} size={Math.round(size * 0.86)} mood={face} animated={active} />
+  );
   // Even on a payment card a tap can only replay the current pose.
-  return <Pressable testID="fio-companion" accessibilityRole="button"
-    accessibilityLabel={body && cueLabel[body] ? 'Fío · ' + cueLabel[body] : 'Fío'}
-    accessibilityHint={portuguese ? (busy ? 'Repetir o gesto' : 'Abrir minhas tarefas')
-      : (busy ? 'Repetir el gesto' : 'Abrir mis tareas')}
-    disabled={!active} onPress={() => {
-      setTap(n => n + 1);
-      setPetting(!busy);
-      if (!busy && !composing) onPet?.();
-    }}
-    style={{width: size, height: size, alignItems: 'center', justifyContent: 'center'}}>
-    {picture}
-  </Pressable>;
+  return (
+    <Pressable
+      testID="fio-companion"
+      accessibilityRole="button"
+      accessibilityLabel={body && cueLabel[body] ? 'Fío · ' + cueLabel[body] : 'Fío'}
+      accessibilityHint={
+        portuguese
+          ? busy
+            ? 'Repetir o gesto'
+            : 'Abrir minhas tarefas'
+          : busy
+            ? 'Repetir el gesto'
+            : 'Abrir mis tareas'
+      }
+      disabled={!active}
+      onPress={() => {
+        if (!busy && !composing && onPet) {
+          onPet();
+          return;
+        }
+        setTap(n => n + 1);
+        setPetting(!busy);
+      }}
+      style={{width: size, height: size, alignItems: 'center', justifyContent: 'center'}}
+    >
+      {picture}
+    </Pressable>
+  );
 }
