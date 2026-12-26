@@ -365,3 +365,27 @@ class PhoneCalendarUse(models.Model):
 
 from .gmail.models import GmailConnection, GmailOAuthState, MailCase, MailDraft, MailNeed  # noqa: E402,F401
 from .connections_models import AssistantConnectionRequest  # noqa: E402,F401
+
+
+class FioWork(models.Model):
+    """One verified operation. Never copy a message, query, amount or counterparty."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    account = models.ForeignKey('users.Account', on_delete=models.CASCADE)
+    message = models.OneToOneField('inbox.SupportMessage', null=True, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=24)
+    dedupe = models.CharField(max_length=80)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['account', 'dedupe'], name='fio_one_work')]
+        indexes = [models.Index(fields=['user', 'created_at'], name='fio_work_owner_time')]
+
+
+class FioShare(models.Model):
+    """Anonymous campaign handle, not an access token. No public endpoint returns work."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    work = models.ForeignKey(FioWork, null=True, on_delete=models.CASCADE)
+    token = models.CharField(max_length=32, unique=True)
+    kind = models.CharField(max_length=24)
+    created_at = models.DateTimeField(auto_now_add=True)
+    tapped_at = models.DateTimeField(null=True)

@@ -1337,7 +1337,8 @@ def _tell(errand_id):
     try:
         posted = chat._post(errand.link.user, '\n'.join(lines), f'whatsapp-errand:{errand.pk}',
                             extra={'web_numbers': [t['phone'] for t in targets if t.get('phone')],
-                                   'fio_discount': discount})
+                                   'fio_discount': discount,
+                                   'fio_offer': any(t.get('state') == OFFER and t.get('summary') for t in targets)})
     except Exception as exc:  # noqa: BLE001 - by type: a summary quotes businesses
         logger.warning('WhatsApp errand %s summary not posted: %s', errand.pk, type(exc).__name__)
         return

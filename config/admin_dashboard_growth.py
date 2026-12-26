@@ -298,7 +298,10 @@ def share_cards(w):
             'sharers': len(people), 'taps': tap_n, 'clicks': click_n, 'signups': len(signed),
             'verified': len(signed & verified), 'funded': len(signed & funded), 'invested': len(signed & investors),
         })
-    return {'share_cards': {
+    from assistant.management.commands.fio_funnel import funnel
+    fio = funnel(SHARE_CARD_DAYS)
+    return {'fio_rows': [{'kind': k, **dict(row)} for k, row in sorted(fio.items())],
+            'share_cards': {
         'days': SHARE_CARD_DAYS,
         'rows': rows,
         'by_product': [{'label': {'stock': 'Acciones', 'crypto': 'Oro y Bitcoin', 'perps': 'Futuros'}.get(k, k), 'n': n}

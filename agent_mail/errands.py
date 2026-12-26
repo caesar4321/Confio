@@ -3280,7 +3280,9 @@ def _tell(errand_id):
     lines += ['', words['end']]
     tag = f'agent-mail-errand:{errand.pk}'
     posted = _post(errand.mailbox.user, '\n'.join(lines), tag,
-                   {'actions': [{'type': 'agent_mail_open', 'target': 'inbox', 'label': 'Abrir mi correo'}]},
+                   {'fio_mail_result': any(t.get('state') == RESULT and t.get('summary')
+                                           for t in fields.get('targets') or []),
+                    'actions': [{'type': 'agent_mail_open', 'target': 'inbox', 'label': 'Abrir mi correo'}]},
                    still=lambda: _as_read(errand))
     if posted is None and not _posted(errand.mailbox.user, tag):
         return   # not there: the sweep tells her

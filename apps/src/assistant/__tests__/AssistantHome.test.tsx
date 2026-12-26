@@ -1,4 +1,7 @@
 jest.mock('../FioScene', () => 'FioScene');
+jest.mock('react-native-qrcode-svg', () => 'QRCode');
+jest.mock('react-native-view-shot', () => 'ViewShot');
+jest.mock('react-native-share', () => ({open: jest.fn()}));
 // The conversation as Inicio: the same chat as the floating box, drawn inline
 // (docs/designs/ai-assistant-first-redesign.md 7.3-7.5).
 import React from 'react';

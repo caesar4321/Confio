@@ -1,4 +1,17 @@
 {% load humanize %}
+<h2 class="section-title">Fío · result to first task</h2>
+<p class="dash-asof">Shares created in the last {{ share_cards.days }} days. Internal, staff and platform test accounts excluded.
+Taps open a share sheet, not proof of delivery. Anonymous link clicks are unverified.
+First task = within seven days of joining, excluding automatic briefs. D7 only includes complete days.</p>
+<div class="data-table"><table>
+<thead><tr><th>Result</th><th>Previews</th><th>Taps</th><th>Clicks</th><th>Joined</th><th>With click</th>
+<th>First task</th><th>Shared again</th><th>D7 active / eligible</th></tr></thead>
+<tbody>{% for r in fio_rows %}
+<tr><td>{{ r.kind }}</td><td>{{ r.previews|default:0 }}</td><td>{{ r.taps|default:0 }}</td>
+<td>{{ r.clicks|default:0 }}</td><td>{{ r.onboarded|default:0 }}</td><td>{{ r.onboarded_with_click|default:0 }}</td>
+<td>{{ r.first_work_7d|default:0 }}</td><td>{{ r.resharers|default:0 }}</td>
+<td>{{ r.d7_active|default:0 }} / {{ r.d7_eligible|default:0 }}</td></tr>
+{% endfor %}</tbody></table></div>
 <h2 class="section-title">Share cards &rarr; signups</h2>
 <p class="dash-asof" style="margin:-6px 0 12px;">Investment cards members sent out of Confío, last {{ share_cards.days }} days. Taps are button presses (the
     other app never says whether it was posted). Clicks and signups come from the sharer's invite link tagged

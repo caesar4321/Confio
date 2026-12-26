@@ -276,6 +276,8 @@ def erase(user):
         SupportMessage.objects.filter(conversation__user=user, metadata__whatsapp=True).delete()
         # An answer that told her what her kept messages said (assistant.service tags it): its words go. The line
         # stays, so the thread and the turn that points at it keep their shape.
+        from assistant.models import FioWork
+        FioWork.objects.filter(user=user, kind__in=('group', 'search', 'deal', 'quote')).delete()
         for mark in ('whatsapp_read', 'whatsapp_follow'):  # the answer that read them, and the one right after it
             # The earlier pieces of an answer sent in pieces (assistant/split.py) say the same line, still pieces.
             SupportMessage.objects.filter(conversation__user=user, metadata__lead_part=True,

@@ -484,7 +484,10 @@ RULE_PROPOSAL_UNREADABLE_MESSAGE = 'No pudimos revisar este plan. Ábrelo de nue
 RULE_PROPOSAL_TTL_DAYS = 7
 
 
-class Query(graphene.ObjectType):
+from . import fio_schema
+
+
+class Query(fio_schema.Query):
     fio_activity = graphene.String(searching=graphene.Boolean(), last_id=graphene.ID())
 
     @login_required
@@ -1083,7 +1086,7 @@ class RecordAssistantGuideEvent(graphene.Mutation):
         return RecordAssistantGuideEvent(success=True)
 
 
-class Mutation(graphene.ObjectType):
+class Mutation(fio_schema.Mutation):
     record_assistant_guide_event = RecordAssistantGuideEvent.Field()
     answer_assistant_probe = AnswerAssistantProbe.Field()
     create_assistant_pet = CreateAssistantPet.Field()

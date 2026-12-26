@@ -2,6 +2,7 @@ import { chatPose, cueLabel } from './fioSignals';
 import { gql } from '@apollo/client';
 import FioScene from './FioScene';
 import FioCompanion from './FioCompanion';
+import FioWorkPanel from './FioWorkPanel';
 // The Confio Assistant chat: typed text or voice notes in, answers plus screen
 // actions out. The same thread the team answers in after a handoff.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -1541,7 +1542,9 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     const timer = setTimeout(() => setPetLine(''), 1900);
     return () => clearTimeout(timer);
   }, [petLine, thinking, speaking, composing, scene, lastMessageId]);
+  const [workSeq, setWorkSeq] = useState(0);
   const onPet = () => {
+    if (fioActive && !thinking && !guideStep && !error && !reversed[0]?.actions?.length) setWorkSeq(n => n + 1);
     if (Date.now() < petUntil.current || !present || guideStep || error) return;
     petUntil.current = Date.now() + 20000;
     petMessage.current = lastMessageId;
@@ -1596,6 +1599,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             </View>
           ) : null;
 
+  const workPanel = fioActive && !guideStep && !homeGuide.pending && !awaitingWhatsApp && !thinking
+    && !error && !recordingMs && !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type))
+    ? <FioWorkPanel key={String(activeAccount?.id)} br={fioBr} lastId={lastMessageId}
+        inline={!draft.trim() && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
+        lastBody={reversed[0]?.role === 'assistant' ? reversed[0].body : undefined}
+        openSeq={workSeq} onDraft={text => setDraft(old => old.trim() ? old + '\n' + text : text)} /> : null;
   const listEl = (
             <FlatList
               data={reversed}
@@ -1618,7 +1627,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               ListHeaderComponent={
                 // The chips sit under the last message (the list is inverted)
                 // and scroll with it, so they never cover the conversation.
-                guideEl ? guideEl : showStarters && !awaitingWhatsApp ? (
+                <>{workPanel}{guideEl ? guideEl : showStarters && !awaitingWhatsApp ? (
                   <View style={styles.starters}>
                     {/* The start of a visit on Inicio: the same open question
                         as an empty thread, over this person's own chips. */}
@@ -1653,7 +1662,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                   </View>
                 ) : aiEnabled && mode === 'AI' && !awaitingWhatsApp ? (
                   <ConnectionsPrompt where={embedded ? 'home' : 'box'} starters={false} messages={sentThisOpen ? messages : undefined} />
-                ) : null
+                ) : null}</>
               }
               ListFooterComponent={
                 loading && !messages.length ? <ActivityIndicator style={styles.loader} color={EMERALD} /> : loadingMore ? (
@@ -1740,6 +1749,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                     <Text style={styles.homeAsk}>{answeredByAi ? (fioBr ? 'O que você quer que eu faça hoje?' : HOME_ASK) : HOME_ASK_TEAM}</Text>
                   </>
                 )}
+                {workPanel}
                 {showStarters ? (
                   <View style={styles.homeStarters}>
                     <ConnectionsPrompt where="home" starters />
