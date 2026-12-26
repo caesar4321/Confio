@@ -19,16 +19,20 @@ jest.mock('react-native-image-picker',()=>({launchImageLibrary:(options:any)=>mo
 const mockFetch = jest.fn().mockResolvedValue({});
 jest.mock('@apollo/client', () => ({
   gql: (t: string[]) => t[0],
-  useQuery: () => ({data: {fioBoard: mockBoard}, refetch: mockFetch}),
+  useQuery: () => ({data: {
+    fioBoard: mockBoard,
+    whatsAppLink: {state: 'linked', notices: [{id: '8', chat: 'Hotel', preview: 'Hola'}]},
+    agentMailbox: {mails: [{id: '9', sender: 'Hotel', subject: 'Room', verifiedDomain: 'example.com'}]},
+  }, refetch: mockFetch}),
   useMutation: (doc: string) => [
-    ['FioPrepare','FioReadShared'].some(name=>doc.includes(name))?mockMutation:async () => ({
+    ['FioPrepare','FioReadShared','PrepareWhatsAppReply','AssistantMailFioPreview'].some(name=>doc.includes(name))?mockMutation:async () => ({
       data: doc.includes('FioPreview')
         ? {fioPreview: {kind: 'group', username: 'ana', token: 'abc'}}
         : {fioTap: {ok: true}},
     }),
   ],
 }));
-jest.mock('react-native-safe-area-context', () => ({SafeAreaView: 'SafeAreaView'}));
+jest.mock('react-native-safe-area-context', () => ({SafeAreaView: 'SafeAreaView', SafeAreaProvider: 'SafeAreaProvider'}));
 jest.mock('react-native-share', () => ({open: (opts: any) => mockShare(opts)}));
 jest.mock('react-native-get-random-values', () => ({}));
 jest.mock('react-native-qrcode-svg', () => 'QRCode');
@@ -288,4 +292,57 @@ it('stages a shared receipt in chat without sending or calculating', async () =>
   expect(draft).toHaveBeenCalledWith(expect.stringContaining('dividir la cuenta'), 'receiptBytes', 'split');
   expect(mockMutation).not.toHaveBeenCalled();
   await act(async () => tree.unmount());
+});
+
+it.each(['wa', 'mail'])('releases the panel lock before handing %s to chat', async source => {
+  const draft = jest.fn();
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => {
+    tree = renderer.create(
+      <FioWorkPanel embedded inline br={false} openSeq={0} onDraft={draft} recommendations={[]} />,
+    );
+  });
+  async function press(label: string) {
+    const button = tree.root.findAllByType(Pressable)
+      .find(b => b.findAllByType(Text).some(t => t.props.children === label));
+    if (!button) throw Error(label);
+    await act(async () => { await button.props.onPress(); });
+  }
+  await press('+ Más tareas');
+  await press('Ayúdame a responder');
+  const modal = tree.root.findByType(Modal);
+  const provider = modal.findByType('SafeAreaProvider' as any);
+  expect(provider.findByType('SafeAreaView' as any).props.edges).toContain('top');
+  if (source === 'mail') await press('Correo');
+  await press('Hotel');
+  if (source === 'wa') {
+    act(() => tree.root.findByType(TextInput).props.onChangeText('Confirmar'));
+    mockMutation.mockResolvedValueOnce({data: {prepareWhatsAppReply: {success: true}}});
+    await press('Preparar borrador en el chat');
+  } else {
+    mockMutation.mockResolvedValueOnce({data: {fioMailReplyPreview: {sender: 'hotel@example.com', draft: 'Hola'}}});
+    await press('Crear borrador con Fío');
+    expect(draft).not.toHaveBeenCalled();
+    await press('Revisé el texto · Llevar al chat');
+  }
+  expect(tree.root.findByType(Modal).props.visible).toBe(false);
+  act(() => tree.root.findByType(Modal).props.onDismiss());
+  if (source === 'mail') expect(draft).toHaveBeenCalledWith(expect.stringContaining('Hola'));
+  else expect(draft).not.toHaveBeenCalled();
+  act(() => tree.unmount());
+});
+
+it('keeps a recent result without duplicating the task launcher on resume', () => {
+  let tree!: renderer.ReactTestRenderer;
+  act(() => {
+    tree = renderer.create(
+      <FioWorkPanel embedded inline resume lastId="2" br={false} openSeq={0}
+        onDraft={jest.fn()} recommendations={[{label: 'Pagar', run: jest.fn()}]} />,
+    );
+  });
+  const labels = tree.root.findAllByType(Text).map(t => t.props.children);
+  expect(labels.some(label => String(label).startsWith('Ver resultado'))).toBe(true);
+  expect(labels).not.toContain('+ Más tareas');
+  expect(labels).not.toContain('Pagar');
+  act(() => tree.unmount());
 });

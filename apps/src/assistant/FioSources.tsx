@@ -44,8 +44,9 @@ export default function FioSources({br, source, change, connect, finish, lock}: 
     setSender('');
     warn('');
   };
+  const renew = wa && notices.data?.whatsAppLink?.consentOutdated;
   const rows = wa
-    ? (notices.data?.whatsAppLink?.state === 'linked' ? notices.data.whatsAppLink.notices : [])?.map(v => ({
+    ? (!renew && notices.data?.whatsAppLink?.state === 'linked' ? notices.data.whatsAppLink.notices : [])?.map(v => ({
         id: v.id,
         name: v.chat,
         body: v.preview || v.summary,
@@ -60,6 +61,7 @@ export default function FioSources({br, source, change, connect, finish, lock}: 
     if (!picked || guard.current) return;
     guard.current = true;
     setBusy(true);
+    let handoff: (() => void) | undefined;
     lock(true);
     warn('');
     try {
@@ -69,7 +71,7 @@ export default function FioSources({br, source, change, connect, finish, lock}: 
           refetchQueries: ['GetAssistantThread'],
         });
         if (!res.data?.prepareWhatsAppReply?.success) throw Error();
-        finish();
+        handoff = () => finish();
       } else if (!sender) {
         const response = await preview({variables: {id, pt: br}});
         const item = response.data?.fioMailReplyPreview;
@@ -77,7 +79,7 @@ export default function FioSources({br, source, change, connect, finish, lock}: 
         setSender(item.sender);
         setWords(item.draft);
       } else {
-        finish(
+        handoff = () => finish(
           l(
             'Prepara una respuesta al último correo firmado de ',
             'Prepare uma resposta ao último e-mail assinado de ',
@@ -104,6 +106,8 @@ export default function FioSources({br, source, change, connect, finish, lock}: 
       lock(false);
       setBusy(false);
     }
+    // The parent rejects navigation until its submission lock is released.
+    handoff?.();
   }
   return (
     <View style={{gap: 10}}>
@@ -142,6 +146,8 @@ export default function FioSources({br, source, change, connect, finish, lock}: 
             <Pressable onPress={() => void current.refetch().catch(() => {})}>
               <Text style={s.label}>{l('Reintentar', 'Tentar de novo')}</Text>
             </Pressable>
+          ) : renew ? (
+            <Text style={s.note}>{l('Renueva el permiso de WhatsApp.', 'Renove a permissão do WhatsApp.')}</Text>
           ) : !rows?.length ? (
             <Text style={s.note}>{l('Sin mensajes disponibles.', 'Nenhuma mensagem disponível.')}</Text>
           ) : (

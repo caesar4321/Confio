@@ -430,7 +430,7 @@ class Query(graphene.ObjectType):
         elif kwargs.get('desk_filter') == 'fio':
             qs = qs.filter(notification_type='SYSTEM', data__type__in=(
                 'agent_task', 'agent_mail', 'assistant_daily', 'assistant_mail',
-                'assistant_connections', 'assistant_topic', 'whatsapp_link'))
+                'assistant_connections', 'assistant_topic', 'fio_price', 'whatsapp_link'))
 
         # Handle is_read filter
         if 'is_read' in kwargs:

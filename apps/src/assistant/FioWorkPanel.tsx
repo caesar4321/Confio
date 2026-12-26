@@ -23,7 +23,7 @@ import {
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
 import {colors as c} from '../config/theme';
-import {SafeAreaView} from 'react-native-safe-area-context';
+import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import {gql, useMutation, useQuery} from '@apollo/client';
 import QRCode from 'react-native-qrcode-svg';
 import ViewShot from 'react-native-view-shot';
@@ -420,7 +420,7 @@ export default function FioWorkPanel({
     const urgent = recommendations.filter(item => item.id?.startsWith('attention.'));
     const options = [
       ...urgent,
-      ...(!local.length && newest && copy[newest.kind] && newest.kind !== 'brief'
+      ...((resume || !local.length) && newest && copy[newest.kind] && newest.kind !== 'brief'
         ? [
             {
               label: l('Ver resultado', 'Ver resultado') + ' · ' + copy[newest.kind].title,
@@ -431,8 +431,8 @@ export default function FioWorkPanel({
             },
           ]
         : []),
-      ...local,
-      ...recommendations
+      ...(resume ? [] : local),
+      ...(resume ? [] : recommendations)
         .filter(item => !urgent.includes(item))
         .map(item =>
           item.id === 'do.reply' && board ? {label: copy.reply.title, run: () => action('reply')} : item,
@@ -449,7 +449,7 @@ export default function FioWorkPanel({
             <Text style={s.choice}>{item.label}</Text>
           </Pressable>
         ))}
-        <Pressable
+        {!resume && <Pressable
           accessibilityRole="button"
           style={[s.quick, s.more]}
           onPress={() => {
@@ -460,7 +460,7 @@ export default function FioWorkPanel({
           }}
         >
           <Text style={s.kicker}>{l('+ Más tareas', '+ Mais tarefas')}</Text>
-        </Pressable>
+        </Pressable>}
       </View>
     );
   };
@@ -936,7 +936,8 @@ export default function FioWorkPanel({
           pending?.();
         }}
       >
-        <SafeAreaView style={s.screen}>
+        <SafeAreaProvider>
+          <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={s.screen}>
           <View style={s.nav}>
             <Text style={s.title}>
               {page === 'home'
@@ -1577,7 +1578,8 @@ export default function FioWorkPanel({
               {busy && <ActivityIndicator color="#086655" />}
             </View>
           </ScrollView>
-        </SafeAreaView>
+          </SafeAreaView>
+        </SafeAreaProvider>
       </Modal>
     </>
   );

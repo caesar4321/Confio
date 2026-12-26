@@ -15,6 +15,7 @@ import { useAppLanguage } from '../i18n/useAppLanguage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
+  Alert,
   Animated,
   BackHandler,
   findNodeHandle,
@@ -340,7 +341,9 @@ function DrawerPanel({
     onGoHome();
     if(target==='connections' && userProfile?.id){
       require('../assistant/connections/store').openConnections(String(userProfile.id),'home');
-    }else openFioDoor(String(activeAccount?.id),target);
+    } else openFioDoor(String(activeAccount?.id), target, () => Alert.alert(
+      'Fío', br ? 'Abra o chat do Fío e tente de novo.' : 'Abre el chat de Fío e inténtalo de nuevo.',
+    ));
   });
   const accountKind = isEmployee ? 'Empleado' : isBusiness ? 'Negocio' : 'Personal';
   const accountName = isBusiness

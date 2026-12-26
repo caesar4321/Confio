@@ -10,7 +10,7 @@ from .fio_schema import MailReplyPreview, personal
 class FioDeskTests(SimpleTestCase):
     def test_preferences_cannot_mute_finance_or_review(self):
         prefs = Obj(push_fio_daily=False, push_fio_updates=False)
-        for source, event, allowed in [('assistant_daily', '', False), ('whatsapp_link', 'result', False),
+        for source, event, allowed in [('assistant_daily', '', False), ('fio_price', '', False), ('whatsapp_link', 'result', False),
                                         ('whatsapp_link', 'review', True), ('agent_task', 'payment', True)]:
             notice = Obj(notification_type='SYSTEM', data={'type': source, 'fio_event': event})
             self.assertEqual(fio_push_allowed(prefs, notice), allowed)

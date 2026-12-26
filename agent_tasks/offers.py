@@ -163,7 +163,7 @@ def _price(text, country):
     return unit_price(_TRAILING.sub('', str(text or '')), country)
 
 
-def rank(items, country, *, cheapest=False, meta=None, limit=None):
+def rank(items, country, *, cheapest=False, meta=None, limit=None, match=None):
     """The best few offers, one per store: Google's order, or the cheapest first when the person asked so."""
     limit = limit or conf.get('AGENT_OFFERS_MAX')
     found, seen = [], {}
@@ -186,6 +186,8 @@ def rank(items, country, *, cheapest=False, meta=None, limit=None):
                  'reviews': guard.clean(item.get('ratingCount'), 12) if item.get('ratingCount') not in (None, '')
                  else '',
                  '_order': (value is None, value or 0, position) if cheapest else (position,)}
+        if match is not None and not match(offer):
+            continue
         earlier = seen.get(site)
         if earlier is not None:
             if offer['_order'] < earlier['_order']:
@@ -297,7 +299,7 @@ def fits_size(title, wanted):
     return False
 
 
-def search(user, query, country, *, meta=None):
+def search(user, query, country, *, meta=None, match=None):
     """The best offers across stores for `query` in `country`, or OffersRefused."""
     from assistant.market import clean_web_query
     query = clean_web_query(query)
@@ -319,7 +321,7 @@ def search(user, query, country, *, meta=None):
     wanted = sizes(query)
     # A size they named is a fact to check, not a word to search: an offer of another size is not offered.
     return rank([item for item in items if fits_size(item.get('title'), wanted)], country, cheapest=cheap(query),
-                meta=meta)
+                meta=meta, match=match)
 
 
 def _words(text):

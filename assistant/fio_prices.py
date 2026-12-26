@@ -23,8 +23,14 @@ def product_key(item, country):
 
 
 def original(row):
-    data = row.source.metadata.get(offers.TAG, {})
-    return data, data['offers'][row.position]
+    try:
+        data = (row.source.metadata or {})[offers.TAG]
+        item = data['offers'][row.position]
+        if data['query'] and product_key(item, data['country']) == row.product:
+            return data, item
+    except (IndexError, KeyError, TypeError, AttributeError):
+        pass
+    return None, None
 
 
 @transaction.atomic
@@ -79,11 +85,17 @@ def check(row, now):
     if not Watch.objects.filter(pk=row.pk, next_check__lte=now, expires__gt=now).update(next_check=now+DAY):
         return
     data, item = original(row)
-    country = data['country']
-    if product_key(item, country) != row.product:
+    if not item:
         return
-    fresh = offers.search(user, data['query'], country)
-    match = next((o for o in fresh if product_key(o, country) == row.product), None)
+    country = data['country']
+
+    def matches(candidate):
+        return (product_key(candidate, country) == row.product and
+                (not item.get('href') or item['href'] == candidate.get('href')))
+
+    # Filter before ranking collapses different products from the same store.
+    fresh = offers.search(user, data['query'], country, match=matches)
+    match = next((o for o in fresh if matches(o)), None)
     if not match:
         return
     value = offers._price(match['price'], country)

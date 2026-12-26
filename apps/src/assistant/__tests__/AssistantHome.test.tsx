@@ -1,3 +1,4 @@
+jest.mock('react-native-image-picker', () => ({launchCamera: jest.fn()}));
 jest.mock('../FioScene', () => 'FioScene');
 jest.mock('react-native-qrcode-svg', () => 'QRCode');
 jest.mock('react-native-view-shot', () => 'ViewShot');
@@ -20,7 +21,9 @@ const mockGuidePress = jest.fn();
 const mockFinishReply = jest.fn();
 const mockSetMicBusy = jest.fn();
 let mockThread: any;
-let mockCountry = 'MX';
+const mockCountry = 'MX';
+let mockLanguage = 'es';
+jest.mock('../../i18n/useAppLanguage', () => ({useAppLanguage: () => mockLanguage}));
 let mockThreadError: unknown;
 let mockThreadLoading = false;
 let mockGuide: any = null;
@@ -39,7 +42,7 @@ const mockSuggestions = { assistantSuggestions: {
 } };
 
 jest.mock('react-native-vector-icons/Feather', () => 'Icon');
-jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView', SafeAreaProvider: 'SafeAreaProvider', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('../../components/common/AppText', () => {
   const { Text, TextInput } = require('react-native');
   return { Text, TextInput };
@@ -112,7 +115,7 @@ jest.mock('../api', () => ({
 jest.mock('../AssistantMascot', () => 'AssistantMascot');
 jest.mock('../connections/ConnectionsHost', () => 'ConnectionsHost');
 jest.mock('../connections/ConnectionsPrompt', () => 'ConnectionsPrompt');
-jest.mock('../../services/systemPicker', () => ({ pickFromLibrary: (...args: unknown[]) => mockPick(...args) }));
+jest.mock('../../services/systemPicker', () => ({ withSystemPicker: (run: () => unknown) => run(), pickFromLibrary: (...args: unknown[]) => mockPick(...args) }));
 jest.mock('../AssistantPlusPanel', () => 'AssistantPlusPanel');
 jest.mock('../VoiceCallPanel', () => 'VoiceCallPanel');
 jest.mock('../SmartContextNotice', () => ({
@@ -162,6 +165,10 @@ jest.mock('@apollo/client', () => ({
       if (mockThread && mockThreadData?.assistantThread !== mockThread) mockThreadData = { assistantThread: mockThread };
       return { data: mockThread ? mockThreadData : undefined, loading: mockThreadLoading,
         error: mockThreadError, refetch: mockRefetchThread };
+    }
+    if (query.includes('query FioBoard')) {
+      return { data: { fioBoard: { username: 'ana', pending: [], jobs: [], week: [], recent: [] } },
+        refetch: mockRefetchThread };
     }
     if (query === 'suggestions') {
       return { data: mockSuggestions, refetch: mockRefetchThread };
@@ -270,7 +277,7 @@ describe('an empty thread', () => {
     expect(buttons(tree)).not.toContain('Personaliza a tu asistente');
     // It scrolls: the opening question with its chips is taller than a small phone.
     expect(tree.root.findAllByType(ScrollView).some((s) => s.props.keyboardShouldPersistTaps === 'handled')).toBe(true);
-    expect(tree.root.findAllByType(Modal)).toHaveLength(0);
+    expect(tree.root.findAllByType(Modal).map(m => m.props.visible)).toEqual([false]);
     // The box's own chrome (channel heads, its close button, the offer strip) is not here.
     expect(buttons(tree)).not.toContain('Cerrar');
     expect(buttons(tree)).not.toContain('Conoce Cuenta inteligente');
@@ -340,7 +347,7 @@ describe('the primary button', () => {
     // Round and icon-only, the size of the send button it turns into.
     expect(tree.root.findAllByType('QrPayIcon' as any)).toHaveLength(1);
     // The field itself invites a request.
-    expect(tree.root.findByType(RNTextInput).props.placeholder).toBe('Pídeme lo que quieras');
+    expect(tree.root.findByType(RNTextInput).props.placeholder).toBe('Pídele algo a Fío');
     await act(async () => { button(tree, 'Pagar con QR').props.onPress(); });
     expect(pay).toHaveBeenCalledTimes(1);
     expect(mockAsk).not.toHaveBeenCalled();
@@ -379,16 +386,16 @@ describe('the primary button', () => {
   });
 });
 
-it('introduces Fío by name in Brazilian Portuguese and keeps petting local', async () => {
-  mockCountry = 'BR';
+it('introduces Fío by name in Brazilian Portuguese and opens the local task board', async () => {
+  mockLanguage = 'pt';
   try {
     const tree = await mount(home());
     expect(texts(tree)).toContain('Oi, Ana! Sou o Fío.');
     await act(async () => { button(tree, 'Fío').props.onPress(); });
-    expect(texts(tree)).toContain('Tô aqui! 🐾');
+    expect(texts(tree)).toEqual(expect.arrayContaining(['Minhas tarefas', 'Nova tarefa']));
     expect(mockAsk).not.toHaveBeenCalled();
     await act(async () => tree.unmount());
-  } finally { mockCountry = 'MX'; }
+  } finally { mockLanguage = 'es'; }
 });
 
 describe('a thread with history', () => {
@@ -398,9 +405,9 @@ describe('a thread with history', () => {
     expect(texts(tree)).toContain('Fío');
     expect(tree.root.findAllByProps({testID: 'fio-chat-header'})).toHaveLength(0);
     await act(async () => { button(tree, 'Fío').props.onPress(); });
-    expect(tree.root.findAllByProps({mood: 'happy'}).length).toBeGreaterThan(0);
+    expect(texts(tree)).toEqual(expect.arrayContaining(['Mis tareas', 'Nueva tarea']));
     expect(mockAsk).not.toHaveBeenCalled();
-    expect(texts(tree)).toContain('Fío · ¡Aquí estoy! 🐾');
+    await act(async () => { tree.root.findByType(Modal).props.onRequestClose(); });
     await type(tree, 'hola');
     await act(async () => { button(tree, 'Enviar').props.onPress(); });
     expect(texts(tree).filter(t => t === 'Fío')).toHaveLength(1);
@@ -411,14 +418,21 @@ describe('a thread with history', () => {
     await act(async () => tree.unmount());
   });
 
-  it('at the start of each visit the open question leads the chips, as on an empty thread', async () => {
+  it('shows one launcher on entry and resets it after an account switch', async () => {
     const tree = await mountThenLoad(thread([message('1', 'assistant', 'Listo.')]));
     const all = texts(tree);
-    expect(all).toEqual(expect.arrayContaining(['Listo.', '¿Qué quieres que haga por ti hoy?', 'Pagar un QR']));
-    // Once the person has written, the conversation is under way: no question, no chips.
+    expect(all).toEqual(expect.arrayContaining(['Listo.', '+ Más tareas', 'Pagar un QR']));
+    expect(all).not.toContain('¿Qué quieres que haga por ti hoy?');
     await type(tree, 'hola');
     await act(async () => { button(tree, 'Enviar').props.onPress(); });
     expect(texts(tree)).not.toContain('¿Qué quieres que haga por ti hoy?');
+    expect(texts(tree)).not.toContain('+ Más tareas');
+    expect(texts(tree)).toEqual(expect.arrayContaining(['Mis tareas', '+ Nueva tarea']));
+    mockAccount = {id: 'personal_1', type: 'personal'};
+    mockThread = thread([]);
+    await act(async () => tree.update(<AssistantSheet home={home()} />));
+    expect(texts(tree)).toContain('+ Más tareas');
+    expect(texts(tree)).not.toContain('+ Nueva tarea');
     await act(async () => tree.unmount());
   });
 
@@ -936,7 +950,7 @@ describe('the floating box is unchanged', () => {
     mockThread = thread([message('1', 'assistant', 'Hola.')]);
     let tree!: renderer.ReactTestRenderer;
     await act(async () => { tree = renderer.create(<AssistantSheet />); });
-    expect(tree.root.findAllByType(Modal)).toHaveLength(1);
+    expect(tree.root.findAllByType(Modal).map(m => m.props.visible)).toEqual([true, false]);
     expect(buttons(tree)).toContain('Cerrar');
     expect(buttons(tree)).not.toContain('Pagar con QR');
     expect(mockPollIntervals.thread).toBe(15000);

@@ -236,6 +236,7 @@ const assistantVisual = (type: unknown, kind: unknown): IconVisual | undefined =
     case 'assistant_mail': return visual('mail', 'info', 'fio');
     case 'agent_task': return visual('clipboard', 'social', 'fio');
     case 'assistant_connections': return visual('link-2', 'info', 'fio');
+    case 'fio_price': return visual('tag', 'invest', 'fio');
     case 'assistant_topic': return visual('radio', 'invest', 'fio');
     case 'pay_later': return visual('clock', 'pending', 'fio');
     default: return undefined;

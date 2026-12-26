@@ -894,6 +894,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     // Anything still in flight belongs to the previous account: drop it,
     // including a voice note being recorded.
     accountGen.current += 1;
+    setSentThisOpen(false);
+    setAskOther(false);
+    setError(null);
+    setThinking(false);
+    returningRef.current = false;
+    setReturning(false);
     setChatTask(undefined);
     setDraft('');
     stopRecordingNow();
@@ -1079,11 +1085,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
           }, 900);
         }
       } catch (e) {
+        if (gen !== accountGen.current) return;
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
         setError('Sin conexión con Fío. Revisa tu conexión y el historial antes de volver a intentarlo.');
         giveBack();
       } finally {
-        setThinking(false);
+        if (gen === accountGen.current) setThinking(false);
       }
     },
     [ask, askWithPhoto, route, runAction, thinking, showNavNote, smartContext, homeGuide.beginReply, refetch],
@@ -1147,7 +1154,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         quality: 0.8,
       });
     } catch {
-      setError('No pude abrir tus fotos. Inténtalo de nuevo.');
+      if (active()) setError('No pude abrir tus fotos. Inténtalo de nuevo.');
       return;
     }
     if (!active() || picked.didCancel) {
@@ -1172,11 +1179,13 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       setThinking(true);
       try {
         await preparePaymentInChat(code, 'shared_qr');
+        if (!active()) return;
         // The card is a line of the thread now; if this read fails the next
         // poll brings it, so that is never reported as a QR that failed.
         await refetch().catch(() => {});
         return;
       } catch (e) {
+        if (!active()) return;
         // Not offered to this account yet: the picture goes to the assistant
         // as any other, which points to Pagar. Any other refusal is said.
         if (!(e instanceof PaymentIntentError) || e.code !== 'unavailable') {
@@ -1184,7 +1193,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
           return;
         }
       } finally {
-        setThinking(false);
+        if (gen === accountGen.current) setThinking(false);
       }
     }
     setPhoto({ uri: asset.uri, base64: asset.base64, type: asset.type || 'image/jpeg' });
@@ -1344,27 +1353,30 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const [returning, setReturning] = useState(false);
   const backToAi = async () => {
     if (returningRef.current || thinking) return; // a message still sending: tap again after it
+    const gen = accountGen.current;
     returningRef.current = true;
     setReturning(true);
     setThinking(true); // nothing new is sent while a pending message is answered
     let failed = false;
     try {
       const { data } = await returnToAi();
-      setMode(data?.returnToAssistant?.mode === 'HUMAN' ? 'HUMAN' : 'AI');
+      if (gen === accountGen.current) setMode(data?.returnToAssistant?.mode === 'HUMAN' ? 'HUMAN' : 'AI');
     } catch {
       // The request failed but the server may have switched anyway: take the
       // mode from a fresh read (an unchanged result doesn't re-run the effect).
       failed = true;
     } finally {
-      returningRef.current = false;
-      setReturning(false);
-      setThinking(false);
-      void refetch()
-        .then((result) => {
-          const mode = result?.data?.assistantThread?.mode;
-          if (failed && mode) setMode(mode === 'HUMAN' ? 'HUMAN' : 'AI');
-        })
-        .catch(() => {});
+      if (gen === accountGen.current) {
+        returningRef.current = false;
+        setReturning(false);
+        setThinking(false);
+        void refetch()
+          .then((result) => {
+            const mode = result?.data?.assistantThread?.mode;
+            if (gen === accountGen.current && failed && mode) setMode(mode === 'HUMAN' ? 'HUMAN' : 'AI');
+          })
+          .catch(() => {});
+      }
     }
   };
 

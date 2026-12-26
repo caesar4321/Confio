@@ -31,6 +31,8 @@ def presentation(data, title, body, language='es'):
                                 'Chegou um e-mail na sua caixa do Confío. Vamos ver?' if pt else
                                 'Llegó un correo a tu buzón de Confío. ¿Lo vemos?')
         return say('thinking', 'Fío · Tu correo', 'Fío · Seu e-mail')
+    if source == 'fio_price':
+        return say('happy', 'Fío · Bajó un precio', 'Fío · O preço baixou')
     if source == 'assistant_topic':
         return say('listening', 'Fío · Hay novedades', 'Fío · Tem novidade')
     if source == 'assistant_connections':

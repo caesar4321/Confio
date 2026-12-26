@@ -151,7 +151,7 @@ def fio_push_allowed(prefs, notification):
         return True
     if data.get('type') == 'assistant_daily':
         return getattr(prefs, 'push_fio_daily', True)
-    if data.get('type') == 'assistant_topic' or (data.get('type') == 'whatsapp_link'
+    if data.get('type') in ('assistant_topic', 'fio_price') or (data.get('type') == 'whatsapp_link'
             and data.get('fio_event') in ('discount', 'result', 'negotiation')):
         return getattr(prefs, 'push_fio_updates', True)
     return True

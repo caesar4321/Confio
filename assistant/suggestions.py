@@ -588,12 +588,27 @@ def _without_same(chips):
     return [s for s in chips if s.id not in shown]
 
 
+# Keep aligned with the editable payment starters in fioMoney.ts.
+MONEY_STARTERS = (
+    'Fío, quiero pagar. Pregúntame a quién y cuánto. Muéstrame las opciones disponibles y el total antes de confirmar.',
+    'Fío, quero pagar. Pergunte a quem e quanto. Mostre as opções disponíveis e o total antes de confirmar.',
+    'Fío, quiero enviar dinero. Pregúntame el destinatario y el monto. Déjame revisar antes de enviar.',
+    'Fío, quero enviar dinheiro. Pergunte o destinatário e o valor. Quero conferir antes de enviar.',
+    'Fío, ayúdame a cobrar. Pregúntame el monto y prepara un mensaje de cobro para revisar. No lo envíes.',
+    'Fío, me ajude a cobrar. Pergunte o valor e prepare uma mensagem de cobrança para eu revisar. Não envie.',
+    'Fío, no llegó mi envío o recarga. Pregúntame cuál y verifica su estado en mis movimientos. No repitas la operación.',
+    'Fío, minha transferência ou recarga não chegou. Pergunte qual e verifique o status nas movimentações. Não repita a operação.',
+    'Quiero enviar dinero',
+    'Quero enviar dinheiro',
+)
+
+
 def tapped_only():
     """Our action chips' words, both languages, normalized: a tap on one asks for a flow, it never carries what to
     pay, to whom or what to buy (engine.is_tapped_text), so it cannot unlock a code or a name typed earlier."""
     chips = (DO_REPLY, DO_DAY, DO_SEND, DO_ABROAD, DO_INVEST, DO_BOOK, DO_TOPUP, DO_RECEIVE,
              FEATURE_BILLS, FEATURE_WHATSAPP, FEATURE_MAIL, FEATURE_SHOP)
-    words = [w for chip in chips for w in (chip.text, chip.prompt)]
+    words = [w for chip in chips for w in (chip.text, chip.prompt)] + list(MONEY_STARTERS)
     return {_norm(w) for w in words + [PORTUGUESE.get(w, w) for w in words]}
 
 

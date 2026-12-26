@@ -81,3 +81,15 @@ it.each(['group', 'search', 'quote', 'mail'])('stages %s in the composer', async
   expect(stage).toHaveBeenCalledWith(expect.stringContaining('Hotel'));
   expect(mockRun).not.toHaveBeenCalled();
 });
+
+it('hides stale previews when WhatsApp requires consent again', () => {
+  mockQueries.mockReturnValue({data: {whatsAppLink: {...data.whatsAppLink, consentOutdated: true}}});
+  act(() => {
+    tree = renderer.create(
+      <FioSources br={false} source="wa" finish={jest.fn()} change={jest.fn()} lock={jest.fn()} />,
+    );
+  });
+  const labels = tree.root.findAllByType(Text).map(t => t.props.children);
+  expect(labels).not.toContain('Hotel');
+  expect(labels).toContain('Renueva el permiso de WhatsApp.');
+});

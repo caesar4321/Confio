@@ -59,6 +59,7 @@ export function JobList({
     reserve: 'Reserva',
     document: l('Documento', 'Documento'),
     buy: 'Compra',
+    manage: l('Gestionar pedido', 'Gerenciar pedido'),
     payment: l('Pago', 'Pagamento'),
   };
   const steps: Record<string, string> = {

@@ -98,7 +98,9 @@ def live_jobs(user, account):
             step=task.reason if task.state=='stopped' and task.reason in ('captcha','timed_out','not_found','request_unclear') else task.state,
             deadline=task.wait_until if task.state=='needs_person' else None)
     messages = SupportMessage.objects.filter(conversation__user=user, conversation__account=account,
-        conversation__business__isnull=True, sender_type='AGENT', metadata__ai=True)
+        conversation__business__isnull=True).filter(
+            Q(sender_type='AGENT', metadata__ai=True) |
+            Q(sender_type='SYSTEM', metadata__system_note=True, metadata__notice__startswith='agent_task:'))
     if anchors:
         match = Q()
         for prefix in anchors.values():
@@ -241,10 +243,12 @@ class Query(graphene.ObjectType):
     def resolve_fio_price_watches(self, info):
         from .fio_prices import Watch, original
         user, account = personal(info)
-        rows = Watch.objects.filter(account=account, source__conversation__user=user,
+        rows = Watch.objects.filter(account=account, source__conversation__user=user, source__conversation__account=account,
                                     expires__gt=timezone.now()).select_related('source').order_by('pk')
         for row in rows:
             _, item = original(row)
+            if not item:
+                item = {'title': '—', 'store': '—'}  # Keep the stop action available.
             yield PriceWatch(id=row.pk, title=item['title'], store=item['store'], price=row.last_price,
                              checked=row.checked, expires=row.expires)
 
@@ -270,6 +274,7 @@ class Query(graphene.ObjectType):
 
     @login_required
     def resolve_fio_board(self, info):
+        from django.db.models import F
         from whatsapp_link.models import WhatsAppErrand
         from agent_mail.models import MailErrand
         user, account = personal(info)
@@ -277,7 +282,8 @@ class Query(graphene.ObjectType):
         invite = work.attribution(user) if not recent and user.date_joined >= timezone.now()-timedelta(days=7) else None
         pending = []
         if WhatsAppErrand.objects.filter(link__user=user, link__state='linked', status='running',
-                                         expires_at__gt=timezone.now()).exists():
+                                         grant=F('link__grant'), expires_at__gt=timezone.now()
+                                         ).exclude(link__reason='unlinking').exists():
             pending.append('whatsapp')
         if MailErrand.objects.filter(mailbox__user=user, mailbox__status='active', status='running',
                                      expires_at__gt=timezone.now()).exists():
