@@ -1,3 +1,5 @@
+import type { AppLanguage } from '../i18n/language';
+
 export const normalizeInviteUsername = (username?: string | null): string => {
   return String(username || '').replace('@', '').toUpperCase();
 };
@@ -31,72 +33,49 @@ export const buildInviteLink = ({
   return `https://confio.lat/invite/${cleanUsername}${query ? `?${query}` : ''}`;
 };
 
-/**
- * The one Confío invitation, the same from every invite button (2026-12-07).
- * Only the money message (buildSendAndInviteShareMessage) differs.
- * `gift`: the sender still has Cuenta inteligente invitations to give, so the
- * gift block is true; never sent by someone who has none left.
- */
+/** General WhatsApp invitation. Payment claims use a separate message. */
 export const buildReferralShareMessage = (
   username?: string | null,
-  { gift = false }: { gift?: boolean } = {},
+  { gift = false, language = 'es' }: { gift?: boolean; language?: AppLanguage } = {},
 ): string => {
-  const cleanUsername = normalizeInviteUsername(username || 'tuUsuario');
-  const inviteLink = buildInviteLink({
-    username: username || 'tuUsuario',
-    source: 'whatsapp',
-  });
-  // No reward for inviting (the US$5 $CONFIO bonus ended 2026-11-09 and the
-  // fee share 2026-12-06): the friend's reason to join is Confío itself (an
-  // assistant that prepares payments in local money and asks before each
-  // one; the message is the inviter's own voice, so it stays in tú).
-  // WhatsApp renders *bold* and _italic_; other apps show the marks as-is,
-  // which reads fine. Never wrap a URL: it must stay tappable.
-  const verifyLines = [
+  const name = String(username || '').trim().replace(/^@+/, '').trim();
+  const pt = language === 'pt';
+  const link = name ? buildInviteLink({ username: name, source: 'whatsapp' }) : 'https://confio.lat/';
+  const intro = pt ? [
+    '🐶 Já conhece o *Fío*? É o cachorro mais dedicado do Brasil 😂',
+    'Ele é meu assistente de IA no *Confío*. Olha o que dá pra pedir:',
     '',
-    '🔐 Crea tu cuenta con mi link y *verifica tu identidad* en la app: así queda protegida y puedes usar todo Confío.',
-  ];
-  // Signing up with the link, or typing the code later, also makes the sender
-  // their Cuenta inteligente inviter (server: smart_account/invitations.py).
-  const giftName = String(username || '').replace(/^@+/, '').trim();
-  const giftLines = gift && giftName ? [
+    '💬 _“Negocia um desconto nos salgadinhos da festa pelo WhatsApp.”_',
+    '💬 _“Resume as 200 mensagens do grupo da família.”_',
+    '💬 _“Manda um e-mail pra pousada perguntando se aceita cachorro.”_',
+    '💬 _“Prepara um Pix pra minha mãe.”_',
     '',
-    // The @usuario as the person sees it in the app (the lookup ignores case).
-    `🎁 *Además te regalo la Cuenta inteligente*: Confío IA hace tus pagos e inversiones por ti cuando se lo pides. Gratis, solo por invitación. Si ya tienes Confío, escribe *@${giftName}* en Cuenta inteligente, donde dice «¿Quién te invitó?».`,
-  ] : [];
-
-  return [
-    '*En Latinoamérica, la confianza entre personas ya existe.* Lo que falta es un sistema que la merezca.',
+    'O Fío leva a missão de te ajudar a sério até demais. 🐾',
+    'Cada pagamento precisa da sua aprovação.',
     '',
-    'Yo ya uso Confío, un asistente con IA: *se lo pides y lo deja listo.*',
+    '👇 *Experimente de graça:*',
+  ] : [
+    '🐶 Te presento a *Fío*, el perrito más trabajador de Latinoamérica 😂',
+    'Es mi asistente de IA en *Confío*. Mira lo que puedes pedirle:',
     '',
-    // What a friend would actually type, not a description of the product.
+    '💬 _«Busca una florería y negocia el precio por WhatsApp.»_',
+    '💬 _«Resume los 200 mensajes que no leí.»_',
+    '💬 _«Escríbele al hotel y pregunta si aceptan perros.»_',
     '💬 _«Mándale dinero a mi mamá.»_',
-    '💬 _«Resérvame una mesa para cenar el sábado.»_',
-    '💬 _«Cómprame unos audífonos en Mercado Libre.»_',
-    '💬 _«¿Algo importante en mi WhatsApp y mi Gmail?»_',
     '',
-    '*Tú apruebas cada paso*, y cada pago con tu cara o tu huella. El dinero siempre es tuyo.',
+    'Fío se toma demasiado en serio ayudarte. 🐾',
+    'Cada pago necesita tu aprobación.',
     '',
-    '👇 *Pruébalo con mi link:*',
-    inviteLink,
-    ...giftLines,
-    ...verifyLines,
-    '',
-    '*Conoce a Julian, el fundador, y por qué creó Confío:*',
-    '',
-    '▶️ _«¿Cuándo comemos?» — La mentira más honesta de Corea vs la invitación más sincera de América Latina_',
-    'https://youtu.be/g_amw6WAQfY',
-    '',
-    '▶️ _Latinoamérica vive sin barandas_',
-    'https://youtu.be/uWTB-SiGyNM',
-    '',
-    '▶️ _¡La confianza ya existe!_',
-    'https://youtube.com/shorts/Ut01b5Z0NDQ?feature=share',
-    '',
-    // Plain on purpose: people copy the code into "¿Quién te invitó?".
-    `Código: ${cleanUsername}`,
-  ].join('\n');
+    '👇 *Pruébalo gratis:*',
+  ];
+  const lines = [...intro, link];
+  if (gift && name) {
+    lines.push('', pt
+      ? `🎁 Tenho um convite pra você abrir sua *Conta inteligente* de graça. Já usa o Confío? Digite *@${name}* em “Quem convidou você?” na Conta inteligente.`
+      : `🎁 Te regalo una invitación para abrir tu *Cuenta inteligente* gratis. ¿Ya usas Confío? Escribe *@${name}* en «¿Quién te invitó?» en Cuenta inteligente.`);
+  }
+  if (name) lines.push('', `Código: ${normalizeInviteUsername(name)}`);
+  return lines.join('\n');
 };
 
 export const buildSendAndInviteShareMessage = ({

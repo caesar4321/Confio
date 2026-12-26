@@ -41,7 +41,6 @@ export function ReferralProgramCard({ surface = 'invite', compact = false, gift 
   }, [rawUsername]);
 
   const handleShareReferral = React.useCallback(
-    // `gift` known by the screen: WhatsApp opens at once, no lookup first.
     () => shareReferralOnWhatsApp(userProfile?.username, surface, gift),
     [gift, surface, userProfile?.username],
   );

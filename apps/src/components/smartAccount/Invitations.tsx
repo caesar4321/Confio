@@ -237,7 +237,6 @@ export function InviterField({ onChosen, loading, failed, onRetry, inputRef }: {
 /** Loaded on tap: the share path pulls in analytics, which the account screens never need otherwise. */
 async function share(username: string, surface: string): Promise<void> {
   const { shareReferralOnWhatsApp } = await import('../../services/referralShare');
-  // The card shows its button only while invitations are left: the gift block is true.
   await shareReferralOnWhatsApp(username, surface, true);
 }
 

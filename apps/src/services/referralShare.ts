@@ -1,5 +1,6 @@
 // Sharing the person's own invitation and @usuario, from wherever it is
 // offered (Invitar, a card in the chat).
+import { getLanguage } from '../i18n/language';
 import { Linking, Share } from 'react-native';
 import { buildInviteLink, buildReferralShareMessage, normalizeInviteUsername } from '../utils/inviteLinks';
 import { AnalyticsService } from './analyticsService';
@@ -27,8 +28,8 @@ export async function canGiftSmartAccount(timeoutMs = 2000): Promise<boolean> {
 /** Opens WhatsApp with the person's invitation (their link and code), the
  * same message from every invite button; the phone's share sheet where
  * WhatsApp is not there to open. `surface`: where the tap happened, for the
- * share-tap count. `gift`: whether to add the Cuenta inteligente gift block;
- * asked of the server when the caller does not know. */
+ * share-tap count. A screen may suppress the gift, but a positive hint
+ * can go stale and must be checked again before sharing. */
 export async function shareReferralOnWhatsApp(
   username: string | null | undefined, surface: string, gift?: boolean,
 ): Promise<void> {
@@ -43,14 +44,16 @@ export async function shareReferralOnWhatsApp(
   } catch (_e) {
     // never block sharing
   }
-  const message = buildReferralShareMessage(username, { gift: gift ?? await canGiftSmartAccount() });
+  const includeGift = gift !== false && !!username && await canGiftSmartAccount();
+  const language = getLanguage();
+  const message = buildReferralShareMessage(username, { gift: includeGift, language });
   const encoded = encodeURIComponent(message);
   const scheme = `whatsapp://send?text=${encoded}`;
   try {
     await Linking.openURL((await Linking.canOpenURL(scheme)) ? scheme : `https://wa.me/?text=${encoded}`);
   } catch (_error) {
     try {
-      await Share.share({ message, title: 'Invitación Confío' });
+      await Share.share({ message, title: language === 'pt' ? 'Convite do Confío' : 'Invitación Confío' });
     } catch (_shareError) {
       // closed without sharing
     }
