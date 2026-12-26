@@ -1,3 +1,4 @@
+import {useAppLanguage} from '../i18n/useAppLanguage';
 import React, { useEffect, useState } from 'react';
 import {
   View,
@@ -34,6 +35,7 @@ const NotificationSettingsScreen: React.FC = () => {
   const [updatePreferences] = useMutation(UPDATE_NOTIFICATION_PREFERENCES);
   const [sendTestPush] = useMutation(SEND_TEST_PUSH_NOTIFICATION);
 
+  const br=useAppLanguage()==='pt';
   const preferences = data?.notificationPreferences || {};
 
   useEffect(() => {
@@ -301,6 +303,13 @@ const NotificationSettingsScreen: React.FC = () => {
                     thumbColor={preferences.pushAnnouncements ? colors.secondary : colors.neutralDark}
                   />
                 </View>
+                {(['pushFioDaily','pushFioUpdates'] as const).map(key=>{
+                  const title=key==='pushFioDaily'?(br?'Fío · Resumo diário':'Fío · Resumen diario'):(br?'Fío · Resultados e novidades':'Fío · Resultados y novedades');
+                  return <View key={key} style={styles.settingRow}><View style={styles.settingInfo}>
+                    <Text style={styles.settingLabel}>{title}</Text>
+                    <Text style={styles.settingDescription}>{key==='pushFioDaily'?(br?'Seu dia':'Tu día'):(br?'Ofertas e assuntos acompanhados':'Cotizaciones y temas que sigues')}</Text>
+                  </View><Switch accessibilityLabel={title} value={preferences[key]!==false} onValueChange={value=>handlePreferenceToggle(key,value)}/></View>;
+                })}
               </>
             )}
           </View>

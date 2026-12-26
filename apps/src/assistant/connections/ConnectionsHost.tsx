@@ -1,3 +1,4 @@
+import {useAppLanguage} from '../../i18n/useAppLanguage';
 // "WhatsApp, correo y calendario": one state per source, and never a dead end. Mounted
 // once inside the assistant, so the sheets it opens sit above the chat.
 import React, { useEffect, useState } from 'react';
@@ -37,6 +38,7 @@ const GMAIL_SHOWN: string[] = ['connected', 'reconnect', 'paused'];
 type SheetProps = { userId: string; data: Connections; build: Build; refresh: () => void };
 
 export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
+  const br=useAppLanguage()==='pt';
   const [email, setEmail] = useState(typedEmail(userId) ?? data.googleEmail ?? data.suggestedEmail ?? '');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ feature: 'gmail' | 'calendar'; text: string } | null>(null);
@@ -180,7 +182,7 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
       <SafeAreaProvider>
         <SafeAreaView style={styles.screen}>
           <View style={styles.header}>
-            <Text style={styles.title}>WhatsApp, correo y calendario</Text>
+            <Text style={styles.title}>{br?'Conexões e permissões':'Conexiones y permisos'}</Text>
             <Pressable style={styles.close} onPress={closeConnections} accessibilityRole="button" accessibilityLabel="Cerrar">
               <Icon name="x" size={24} color={colors.textFlat} />
             </Pressable>
@@ -194,6 +196,10 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator
             >
+              <View style={{padding:18,backgroundColor:'#073F3B',borderRadius:22,marginBottom:12,gap:8}}>
+                <Text style={{fontWeight:'700',fontSize:19,color:'#BAF6DE'}}>{br?'Você decide o que o Fío pode ler':'Tú decides qué puede leer Fío'}</Text>
+                <Text style={{fontSize:15,lineHeight:22,color:'white'}}>{br?'Revise o WhatsApp vinculado, os e-mails encaminhados à sua caixa Confío e os calendários escolhidos. Confira o destinatário antes de aprovar uma mensagem.':'Revisa tu WhatsApp vinculado, los correos reenviados a tu buzón Confío y los calendarios elegidos. Revisa el destinatario antes de aprobar un mensaje.'}</Text>
+              </View>
               <WhatsAppRow userId={userId} onOpen={() => setWhatsAppOpen(true)} />
               <MailboxRow onOpen={() => setMailboxOpen(true)} />
               {/* Gmail linking is closed (her Confío IA mailbox and forwarding took its place): only someone already

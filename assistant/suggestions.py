@@ -557,6 +557,8 @@ def _feature_chip(viewer, state, request_meta):
 # Things to ask it to DO, in the person's own words, ahead of questions (2026-11-29: the chips were all questions,
 # and so was what people asked). Each one starts a real flow: a send asks who and how much, a booking searches and
 # writes for them, the first top-up opens Recargar. No amounts: a chip shows while the balance is hidden.
+DO_REPLY = _s('do.reply', 'Preparar una respuesta', 'Ayúdame a responder un mensaje. Primero pídeme el texto y no envíes nada.')
+DO_DAY = _s('do.day', 'Organizar mi día', '¿Qué tengo pendiente hoy?')
 DO_SEND = _s('do.send', 'Envía dinero a alguien', 'Quiero enviar dinero a alguien')
 DO_ABROAD = _s('do.abroad', 'Envía dinero a otro país', 'Quiero enviar dinero a otro país')
 DO_INVEST = _s('do.invest', 'Invierte en una acción', 'Quiero invertir en una acción')
@@ -567,6 +569,8 @@ PORTUGUESE.update({
     DO_SEND.text: 'Envie dinheiro para alguém', DO_SEND.prompt: 'Quero enviar dinheiro para alguém',
     DO_ABROAD.text: 'Envie dinheiro para outro país', DO_ABROAD.prompt: 'Quero enviar dinheiro para outro país',
     DO_INVEST.text: 'Invista em uma ação', DO_INVEST.prompt: 'Quero investir em uma ação',
+    DO_REPLY.text: 'Preparar uma resposta', DO_REPLY.prompt: 'Me ajude a responder uma mensagem. Primeiro peça o texto e não envie nada.',
+    DO_DAY.text: 'Organizar meu dia', DO_DAY.prompt: 'O que tenho pendente hoje?',
     DO_BOOK.text: 'Reserve uma mesa para hoje', DO_BOOK.prompt: 'Me ajude a reservar uma mesa para hoje',
     DO_TOPUP.text: 'Recarregue meus primeiros dólares', DO_TOPUP.prompt: 'Quero recarregar meus primeiros dólares',
     DO_RECEIVE.text: 'Receba dólares de outra pessoa', DO_RECEIVE.prompt: 'Quero receber dólares de outra pessoa',
@@ -587,20 +591,24 @@ def _without_same(chips):
 def tapped_only():
     """Our action chips' words, both languages, normalized: a tap on one asks for a flow, it never carries what to
     pay, to whom or what to buy (engine.is_tapped_text), so it cannot unlock a code or a name typed earlier."""
-    chips = (DO_SEND, DO_ABROAD, DO_INVEST, DO_BOOK, DO_TOPUP, DO_RECEIVE,
+    chips = (DO_REPLY, DO_DAY, DO_SEND, DO_ABROAD, DO_INVEST, DO_BOOK, DO_TOPUP, DO_RECEIVE,
              FEATURE_BILLS, FEATURE_WHATSAPP, FEATURE_MAIL, FEATURE_SHOP)
     words = [w for chip in chips for w in (chip.text, chip.prompt)]
     return {_norm(w) for w in words + [PORTUGUESE.get(w, w) for w in words]}
 
 
-def _actions(state):
+def _actions(state, desk=False):
     if state.employee or not state.personal:
         return []
+    if not desk:
+        if state.funded:
+            return [DO_SEND, DO_INVEST if state.ondo_eligible else DO_ABROAD, DO_BOOK]
+        return [DO_TOPUP if state.country in RAIL_COUNTRIES else DO_RECEIVE, DO_BOOK]
     if state.funded:
-        return [DO_SEND, DO_INVEST if state.ondo_eligible else DO_ABROAD, DO_BOOK]
+        return [DO_DAY, DO_REPLY, DO_BOOK, DO_SEND, DO_INVEST if state.ondo_eligible else DO_ABROAD]
     if state.country in RAIL_COUNTRIES:
-        return [DO_TOPUP, DO_BOOK]
-    return [DO_RECEIVE, DO_BOOK]
+        return [DO_REPLY, DO_BOOK, DO_TOPUP]
+    return [DO_REPLY, DO_BOOK, DO_RECEIVE]
 
 
 def build(viewer, screen: str = '', request_meta=None) -> Suggestions:
@@ -687,7 +695,8 @@ def build(viewer, screen: str = '', request_meta=None) -> Suggestions:
         # Then what to have it do: what Confío does for them that they don't use yet, and things to ask it to do.
         # Their own facts and questions fill what is left, and our general suggestion comes last.
         feature = fresh([f for f in [_feature_chip(viewer, state, request_meta)] if f])
-        personal = attention + feature + fresh(_actions(state))[:2] + [s for s in personal if s not in attention]
+        desk = (request_meta or {}).get('HTTP_X_FIO_DESK') == '1'
+        personal = attention + feature + fresh(_actions(state, desk))[:2] + [s for s in personal if s not in attention]
         personal = [s for s in {s.id: s for s in personal}.values() if s.id != ours.id]
         starters = _without_same(personal + [ours])[:MAX_STARTERS]
     else:

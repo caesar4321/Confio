@@ -1,3 +1,4 @@
+import {useAppLanguage} from '../i18n/useAppLanguage';
 import { transactionReceiptRoute, transactionDetailRoute, transactionTimestamp } from '../utils/transactionRoutes';
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { View, StyleSheet, TouchableOpacity, ScrollView, Alert, Platform, StatusBar, Image, FlatList, ActivityIndicator, RefreshControl } from 'react-native';
@@ -133,6 +134,8 @@ interface Notification {
 
 export const NotificationScreen = () => {
   const navigation = useNavigation<NotificationScreenNavigationProp>();
+  const br=useAppLanguage()==='pt';
+  const [filter,setFilter]=useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [banner, setBanner] = useState<{ message: string; variant: 'error' | 'success' } | null>(null);
   const dismissBanner = useCallback(() => setBanner(null), []);
@@ -1285,9 +1288,19 @@ export const NotificationScreen = () => {
         />
       )}
 
+      <View style={{flexDirection:'row',margin:12,padding:4,borderRadius:18,backgroundColor:'#E4F1ED'}}>
+        {(br?['Todas','Para revisar','Fío']:['Todas','Por revisar','Fío']).map((label,i)=>
+          <TouchableOpacity key={label} accessibilityRole="tab" accessibilityState={{selected:i===filter}} onPress={()=>setFilter(i)}
+            style={{flex:1,minHeight:44,borderRadius:14,backgroundColor:i===filter?'white':'transparent',alignItems:'center',justifyContent:'center'}}>
+            <Text style={{color:'#075546',fontWeight:'700'}}>{label}</Text></TouchableOpacity>)}
+      </View>
       {/* Notifications List */}
       <FlatList
-        data={notifications}
+        data={!filter?notifications:notifications.filter((item:Notification)=>{
+          const meta=parseNotificationData(item.data);
+          if(filter===1)return !item.isRead && (meta.fio_event==='review'||meta.fio_event==='person'||meta.fio_event==='check'||/SECURITY|APPROVAL|ACTION_REQUIRED/.test(item.notificationType));
+          return item.notificationType==='SYSTEM' && ['agent_task','agent_mail','assistant_daily','assistant_mail','assistant_connections','assistant_topic','whatsapp_link'].includes(meta.type);
+        })}
         renderItem={renderNotification}
         keyExtractor={(item) => item.id}
         ListHeaderComponent={ListHeader}
@@ -1306,7 +1319,7 @@ export const NotificationScreen = () => {
       />
 
       {/* Mark all as read button */}
-      {unreadCount > 0 && (
+      {!filter && unreadCount > 0 && (
         <View style={styles.markAllContainer}>
           <TouchableOpacity
             style={styles.markAllButton}

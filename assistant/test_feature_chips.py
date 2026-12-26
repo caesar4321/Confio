@@ -33,6 +33,11 @@ class FeatureChipPlacementTests(TestCase):
                 patch('assistant.suggestions._has_local_rate', return_value=False):
             return [s.id for s in suggestions.build(viewer, 'Home', meta).starters]
 
+    def test_new_desk_after_attention(self):
+        home = {'HTTP_X_CONFIO_HOME': 'conversation', **NEW, 'HTTP_X_FIO_DESK': '1'}
+        ids = self._chips(_state(topup_in_progress=True), None, home)
+        self.assertEqual(ids[:3], ['attention.topup', 'do.day', 'do.reply'])
+
     def test_in_the_conversation_home_it_comes_right_after_what_needs_attention(self):
         home = {'HTTP_X_CONFIO_HOME': 'conversation', **NEW}
         ids = self._chips(_state(), suggestions.FEATURE_WHATSAPP, home)

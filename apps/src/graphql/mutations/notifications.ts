@@ -54,6 +54,8 @@ export const UPDATE_NOTIFICATION_PREFERENCES = gql`
     $pushSecurity: Boolean
     $pushPromotions: Boolean
     $pushAnnouncements: Boolean
+    $pushFioDaily: Boolean
+    $pushFioUpdates: Boolean
     $inAppEnabled: Boolean
     $inAppTransactions: Boolean
     $inAppP2p: Boolean
@@ -68,6 +70,8 @@ export const UPDATE_NOTIFICATION_PREFERENCES = gql`
       pushSecurity: $pushSecurity
       pushPromotions: $pushPromotions
       pushAnnouncements: $pushAnnouncements
+      pushFioDaily: $pushFioDaily
+      pushFioUpdates: $pushFioUpdates
       inAppEnabled: $inAppEnabled
       inAppTransactions: $inAppTransactions
       inAppP2p: $inAppP2p
@@ -83,6 +87,8 @@ export const UPDATE_NOTIFICATION_PREFERENCES = gql`
         pushSecurity
         pushPromotions
         pushAnnouncements
+        pushFioDaily
+        pushFioUpdates
         inAppEnabled
         inAppTransactions
         inAppP2p

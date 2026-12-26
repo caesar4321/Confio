@@ -10,12 +10,15 @@ const mockBoard = {
   recent: [{id: '1', messageId: '2', kind: 'group', createdAt: '2026-12-25T10:00:00Z'}],
   week: [{kind: 'group', count: 1}],
 };
+const mockPhoto=jest.fn();
+const mockMutation=jest.fn();
+jest.mock('react-native-image-picker',()=>({launchImageLibrary:(options:any)=>mockPhoto(options)}));
 const mockFetch = jest.fn().mockResolvedValue({});
 jest.mock('@apollo/client', () => ({
   gql: (t: string[]) => t[0],
   useQuery: () => ({data: {fioBoard: mockBoard}, refetch: mockFetch}),
   useMutation: (doc: string) => [
-    async () => ({
+    ['FioPrepare','FioReadShared'].some(name=>doc.includes(name))?mockMutation:async () => ({
       data: doc.includes('FioPreview')
         ? {fioPreview: {kind: 'group', username: 'ana', token: 'abc'}}
         : {fioTap: {ok: true}},
@@ -26,6 +29,7 @@ jest.mock('react-native-safe-area-context', () => ({SafeAreaView: 'SafeAreaView'
 jest.mock('react-native-share', () => ({open: (opts: any) => mockShare(opts)}));
 jest.mock('react-native-get-random-values', () => ({}));
 jest.mock('react-native-qrcode-svg', () => 'QRCode');
+jest.mock('../FioFace', () => 'FioFace');
 jest.mock('../FioScene', () => 'FioScene');
 jest.mock('react-native-vector-icons/Feather', () => 'Icon');
 jest.mock('react-native-view-shot', () => {
@@ -57,7 +61,7 @@ it.each(['new', 'returning'])('keeps the %s onboarding examples in the same menu
       .findAllByType(Text)
       .map(t => t.props.children);
     expect(labels).toEqual([
-      entryPath === 'new' ? 'Ayúdame a responder' : 'Consultar el cambio',
+      'Ayúdame a responder',
       'Dividir la cuenta',
       'Pagar un QR',
       '+ Más tareas',
@@ -194,5 +198,37 @@ it.each([false, true])('keeps tasks reachable and lets Fío play without startin
     expect(tree.root.findAllByType(TextInput)[1].props.value).toBe('09:00');
   } finally {
     await act(async () => tree.unmount());
+  }
+});
+
+it('reads a receipt, checks the total, and sends only numeric parts to the thread',async()=>{
+  const original=Object.getOwnPropertyDescriptor(globalThis,'crypto');
+  Object.defineProperty(globalThis,'crypto',{configurable:true,value:{getRandomValues:(bytes:Uint8Array)=>bytes}});
+  mockPhoto.mockResolvedValueOnce({assets:[{base64:'receiptBytes'}]});
+  mockMutation.mockResolvedValueOnce({data:{fioReadShared:{result:'34.50'}}})
+   .mockResolvedValueOnce({data:{fioPrepare:{parts:[1725,1725],item:{id:'1',messageId:'2'}}}});
+  let tree!:renderer.ReactTestRenderer;
+  const render=(foreground:boolean)=><FioWorkPanel embedded inline br={false} foreground={foreground} openSeq={0} onDraft={jest.fn()} recommendations={[]}/>;
+  const press=async(label:string)=>{
+    const button=tree.root.findAllByType(Pressable).find(b=>b.findAllByType(Text).some(t=>t.props.children===label));
+    if(!button)throw new Error(label);
+    await act(async()=>{await button.props.onPress()});
+  };
+  try{
+   await act(async()=>{tree=renderer.create(render(true))});
+   await press('+ Más tareas');
+   await press('Dividir la cuenta');
+   await press('Elegir recibo de la galería');
+   act(()=>tree.update(render(false)));
+   act(()=>tree.update(render(true)));
+   expect(mockMutation).not.toHaveBeenCalled();
+   await press('Enviar a Fío para analizar');
+   expect(mockMutation.mock.calls[0][0].variables).toEqual({kind:'receipt',value:'receiptBytes',pt:false});
+   await press('Confirmar el total');
+   await press('Dividir con Fío en el chat');
+   expect(mockMutation.mock.calls[1][0]).toEqual({refetchQueries:['GetAssistantThread'], variables:{nonce:expect.any(String),people:2,total:3450,excluded:0,inChat:true,pt:false,trip:false}});
+  }finally{
+   act(()=>tree?.unmount());
+   if(original)Object.defineProperty(globalThis,'crypto',original);else Reflect.deleteProperty(globalThis,'crypto');
   }
 });

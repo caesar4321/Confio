@@ -25,7 +25,7 @@ jest.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({ isAuthenticated: true, userProfile: { firstName: 'Ana' } }),
 }));
 jest.mock('../../contexts/HeaderContext', () => ({ useHeader: () => ({ currentAccountAvatar: 'A' }) }));
-jest.mock('../../assistant/AssistantContext', () => ({ useOptionalAssistant: () => ({ open: mockOpenAssistant }) }));
+jest.mock('../../assistant/AssistantContext', () => ({ useOptionalAssistant: () => ({ aiEnabled:true, open: mockOpenAssistant }) }));
 jest.mock('../../services/communityPeek', () => ({
   useCommunityPeek: () => ({}),
   peekBadge: () => mockPeekBadge,
@@ -205,7 +205,7 @@ describe('the money block: the one place for the person\'s money', () => {
     const tree = await openDrawer(await mount());
     const all = texts(tree);
     expect(all).toEqual(expect.arrayContaining([
-      'Mi dinero', 'US$254,30', 'Entró US$340 · Salió US$185', 'Confío Dollar+', 'US$210,10', 'Enviar', 'Recibir',
+      'Mi dinero · total estimado', 'US$254,30', 'Entró US$340 · Salió US$185', 'Confío Dollar+', 'US$210,10', 'Enviar', 'Recibir',
     ]));
     // Cuenta inteligente is an offer, never a balance: "Activar", and no amount of its own.
     expect(all).toContain('Activar');
@@ -376,8 +376,9 @@ describe('the screens', () => {
     // Comprar and Perfil would have no labelled way home.
     publishHomeMoney(money());
     const tree = await openDrawer(await mount());
-    expect(texts(tree)).toEqual(expect.arrayContaining(['Inicio', 'Invertir', 'Comunidad', 'Comprar', 'Mensajes']));
-    await press(tree, 'Inicio');
+    expect(texts(tree)).toEqual(expect.arrayContaining(['Inicio · Fío', 'Invertir', 'Comunidad', 'Comprar', 'Mensajes']));
+    expect(texts(tree)).toContain('Mis tareas');
+    await press(tree, 'Inicio · Fío');
     expect(lastNavigation()).toEqual(toTab('Home'));
     expect(drawer.isOpen).toBe(false);
     expect(mockLogHomeNav).toHaveBeenLastCalledWith('drawer', 'home');
@@ -406,48 +407,38 @@ describe('the screens', () => {
     await act(async () => tree.unmount());
   });
 
-  it('"Invitar" and "El fundador" close the menu, apart from the product screens, each with its own screen', async () => {
+  it('Invitar stays personal, public channels and founder live in Perfil', async () => {
     publishHomeMoney(money());
     let tree = await openDrawer(await mount());
     const rows = texts(tree);
     expect(rows.indexOf('Invitar')).toBeGreaterThan(rows.indexOf('Mensajes'));
-    expect(rows.indexOf('Confío en redes')).toBe(rows.indexOf('Invitar') + 1);
-    expect(rows.indexOf('El fundador')).toBe(rows.indexOf('Confío en redes') + 1);
-    await press(tree, 'Confío en redes');
-    expect(lastNavigation()).toEqual(['Main', { screen: 'OfficialChannels' }]);
-    await act(async () => tree.unmount());
-    tree = await openDrawer(await mount());
+    expect(rows).not.toContain('Confío en redes');
+    expect(rows).not.toContain('El fundador');
     await press(tree, 'Invitar');
     expect(lastNavigation()).toEqual(['Main', { screen: 'Invite' }]);
     expect(drawer.isOpen).toBe(false);
     expect(mockLogHomeNav).toHaveBeenLastCalledWith('drawer', 'invite');
     await act(async () => tree.unmount());
-    tree = await openDrawer(await mount());
-    await press(tree, 'El fundador');
-    expect(lastNavigation()).toEqual(['Main', { screen: 'Founder' }]);
-    expect(mockLogHomeNav).toHaveBeenLastCalledWith('drawer', 'founder');
-    await act(async () => tree.unmount());
-    // A business has no invitations of its own; the founder is everyone's.
     mockAccount = { id: 'business_1_0', type: 'business', business: { name: 'Panadería' } };
     const business = await openDrawer(await mount());
     expect(texts(business)).not.toContain('Invitar');
-    expect(texts(business)).toContain('El fundador');
+    expect(texts(business)).not.toContain('Mis tareas');
     await act(async () => business.unmount());
   });
 
-  it('keeps the Comunidad badge and counts unread messages; Mensajes opens where the unread is', async () => {
+  it('keeps the Comunidad badge and counts unread messages; Mensajes and Julian have stable destinations', async () => {
     mockPeekBadge = '3';
     mockUnread = { inbox: 1, direct: 2, requests: 1 };
     publishHomeMoney(money());
     const tree = await openDrawer(await mount());
     expect(drawer.hasNews).toBe(true);
     expect(button(tree, 'Comunidad, 3 publicaciones nuevas')).toBeTruthy();
-    await press(tree, 'Mensajes, 4 sin leer');
+    await press(tree, 'Mensajes, 3 sin leer');
     expect(mockOpenAssistant).toHaveBeenLastCalledWith({ channel: 'mensajes' });
 
     mockUnread = { inbox: 2, direct: 0, requests: 0 };
     await openDrawer(tree);
-    await press(tree, 'Mensajes, 2 sin leer');
+    await press(tree, 'Canal de Julian, hay novedades');
     expect(mockOpenAssistant).toHaveBeenLastCalledWith({ channel: 'julian' });
     await act(async () => tree.unmount());
   });

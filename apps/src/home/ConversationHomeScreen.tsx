@@ -1,3 +1,4 @@
+import {useAppLanguage} from '../i18n/useAppLanguage';
 // Inicio in the conversation home
 // (docs/designs/ai-assistant-first-redesign.md 7.3-7.4): the assistant
 // conversation, under a header with the money line, Cobrar and the bell.
@@ -32,6 +33,8 @@ const INK = colors.onHeroField;
 const HomeBackground = React.memo(HomeScreen);
 
 function HomeHeader() {
+  const br=useAppLanguage()==='pt';
+  const {aiEnabled}=useAssistant();
   const navigation = useNavigation<any>();
   const drawer = useAppDrawer();
   const money = useHomeMoney();
@@ -73,6 +76,9 @@ function HomeHeader() {
             went out this month (opens "Tu mes" in one tap, as the month line
             on the old Inicio did). A business has its name on the first
             line instead, and finds the month in the menu. */}
+        {type==='personal'&&aiEnabled&&<View style={{marginRight:10,paddingRight:10,borderRightWidth:1,borderColor:'rgba(0,70,55,.2)'}}>
+          <Text style={{color:INK,fontWeight:'800',fontSize:23,letterSpacing:-0.7}}>Fío</Text>
+        </View>}
         <View style={styles.moneyColumn}>
           <Pressable
             onPress={() => { logHomeNav('header', 'money'); drawer.open(); }}
@@ -82,7 +88,7 @@ function HomeHeader() {
           >
             {accountLine ? <Text style={styles.account} numberOfLines={1}>{accountLine}</Text> : null}
             <Text style={styles.total} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
-              {money.ready ? money.total : ' '}
+              {money.ready && money.total!=='—'? money.total : (br?'Atualizando…':'Actualizando…')}
             </Text>
           </Pressable>
           {flows ? (
@@ -117,7 +123,7 @@ function HomeHeader() {
             accessibilityRole="button"
             accessibilityLabel="Cobrar"
           >
-            <QrShowIcon size={20} color={INK} />
+            <QrShowIcon size={17} color={INK} /><Text style={{fontSize:11,color:INK,fontWeight:'700'}}>Cobrar</Text>
           </Pressable>
         ) : null}
         <Pressable
@@ -129,9 +135,7 @@ function HomeHeader() {
         >
           <Icon name="bell" size={20} color={INK} />
           {unreadNotifications > 0 ? (
-            <View style={styles.bellBadge}>
-              <Text style={styles.bellBadgeText}>{unreadNotifications > 99 ? '99+' : unreadNotifications}</Text>
-            </View>
+            <View style={{position:'absolute',top:3,right:4,width:11,height:11,borderRadius:6,backgroundColor:'#C54338',borderColor:'white',borderWidth:1.5}}/>
           ) : null}
         </Pressable>
       </View>
@@ -225,8 +229,8 @@ const styles = StyleSheet.create({
   flow: { flexShrink: 1, fontSize: 13, fontWeight: '700', color: INK },
   flowOut: { marginLeft: 6 },
   round: {
-    width: 40,
-    height: 40,
+    width: 46,
+    height: 44,
     borderRadius: 20,
     backgroundColor: 'rgba(255,255,255,0.35)',
     alignItems: 'center',

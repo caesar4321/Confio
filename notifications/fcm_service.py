@@ -143,6 +143,20 @@ def send_business_push(
     )
 
 
+def fio_push_allowed(prefs, notification):
+    if notification.notification_type != 'SYSTEM' or getattr(notification, 'is_broadcast', False):
+        return True
+    data = getattr(notification, 'data', None)
+    if not isinstance(data, dict) or data.get('transaction_id') or data.get('smart_account_event'):
+        return True
+    if data.get('type') == 'assistant_daily':
+        return getattr(prefs, 'push_fio_daily', True)
+    if data.get('type') == 'assistant_topic' or (data.get('type') == 'whatsapp_link'
+            and data.get('fio_event') in ('discount', 'result', 'negotiation')):
+        return getattr(prefs, 'push_fio_updates', True)
+    return True
+
+
 def send_user_push(
     notification,
     additional_data: Optional[Dict[str, Any]] = None
@@ -158,6 +172,8 @@ def send_user_push(
     # Check user preferences
     try:
         prefs = user.notification_preferences
+        if not fio_push_allowed(prefs, notification):
+            return {'success': False, 'error': 'Assistant update muted'}
         if not prefs.push_enabled:
             logger.info(f"Push notifications disabled for user {user.id}")
             return {'success': False, 'error': 'Push notifications disabled by user'}

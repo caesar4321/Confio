@@ -80,6 +80,22 @@ class WorkTests(TestCase):
             self.assertFalse(r.errors,r.errors)
             self.assertEqual(r.data['fioBoard']['recent'],[{'kind':'split'}])
 
+    def test_split_in_thread(self):
+        from config.schema import schema
+        ctx = SimpleNamespace(user=self.u)
+        query = 'mutation { fioPrepare(inChat:true, total:100, people:3, nonce:"%s"){ parts item {id messageId} } }' % uuid.uuid4()
+        with patch('inbox.schema.get_context_models', return_value=(self.u,self.a,None,{})), patch('assistant.conf.get',return_value=True):
+            results = [schema.execute(query, context_value=ctx) for _ in range(2)]
+            for result in results:
+                self.assertFalse(result.errors, result.errors)
+            self.assertEqual(results[0].data, results[1].data)
+            row = results[0].data['fioPrepare']
+            self.assertEqual(row['parts'], [34,33,33])
+            self.assertTrue(row['item']['messageId'])
+            result = schema.execute('{ fioBoard { jobs { state } } fioResult(workId:"%s") }' % row['item']['id'], context_value=ctx)
+            self.assertFalse(result.errors, result.errors)
+            self.assertIn('Persona 1: 0,34', result.data['fioResult'])
+
     def test_funnel(self):
         from .management.commands.fio_funnel import funnel
         from achievements.models import UserReferral

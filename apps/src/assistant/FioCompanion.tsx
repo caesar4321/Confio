@@ -63,8 +63,8 @@ export default function FioCompanion({
   // Even on a payment card a tap can only replay the current pose.
   return <Pressable testID="fio-companion" accessibilityRole="button"
     accessibilityLabel={body && cueLabel[body] ? 'Fío · ' + cueLabel[body] : 'Fío'}
-    accessibilityHint={portuguese ? (busy ? 'Repetir o gesto' : 'Fazer carinho no Fío')
-      : (busy ? 'Repetir el gesto' : 'Acariciar a Fío')}
+    accessibilityHint={portuguese ? (busy ? 'Repetir o gesto' : 'Abrir minhas tarefas')
+      : (busy ? 'Repetir el gesto' : 'Abrir mis tareas')}
     disabled={!active} onPress={() => {
       setTap(n => n + 1);
       setPetting(!busy);

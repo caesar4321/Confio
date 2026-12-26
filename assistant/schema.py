@@ -33,6 +33,7 @@ class AssistantActionType(graphene.ObjectType):
 
 
 class AssistantMessageType(graphene.ObjectType):
+    daily_brief = graphene.Boolean()
     id = graphene.ID(required=True)
     role = graphene.String(required=True, description='user | assistant | team | system')
     body = graphene.String(required=True)
@@ -340,6 +341,7 @@ def message_payload(message):
         id=str(message.id),
         role=role,
         body=message.body,
+        daily_brief=role == 'assistant' and metadata.get('daily_brief') is True,
         created_at=message.created_at,
         sender_name=name,
         modality=metadata.get('modality'),

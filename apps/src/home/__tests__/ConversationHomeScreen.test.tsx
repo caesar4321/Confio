@@ -128,7 +128,7 @@ it('badges: news behind the menu and unread notifications', async () => {
   publishHomeMoney(money());
   const tree = await mount();
   expect(labels(tree)).toEqual(expect.arrayContaining(['Menú, hay novedades', 'Notificaciones, 3 sin leer']));
-  expect(texts(tree)).toContain('3');
+  expect(texts(tree)).not.toContain('3');
   await act(async () => tree.unmount());
 });
 

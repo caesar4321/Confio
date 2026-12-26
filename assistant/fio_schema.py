@@ -3,6 +3,7 @@ from datetime import timedelta
 import uuid
 
 import graphene
+from django.db import transaction
 from django.utils import timezone
 from graphql import GraphQLError
 from graphql_jwt.decorators import login_required
@@ -32,7 +33,43 @@ class Total(graphene.ObjectType):
     count = graphene.Int(required=True)
 
 
+class FioJob(graphene.ObjectType):
+    source = graphene.String(required=True)
+    state = graphene.String(required=True)
+    updated_at = graphene.DateTime(required=True)
+
+
+def live_jobs(user, account):
+    from django.db.models import F, Q
+    from agent_tasks.models import AgentTask
+    from whatsapp_link.models import WhatsAppErrand
+    from agent_mail.models import MailErrand
+    now = timezone.now()
+    active = dict(status='running', expires_at__gt=now)
+    jobs = []
+    for source, rows in (
+        ('whatsapp', WhatsAppErrand.objects.filter(link__user=user, link__state='linked',
+            grant=F('link__grant'), **active).exclude(link__reason='unlinking')),
+        ('mail', MailErrand.objects.filter(mailbox__user=user, mailbox__status='active', **active)),
+    ):
+        for when in rows.order_by('-updated_at').values_list('updated_at', flat=True)[:20]:
+            jobs.append(FioJob(source=source, state='running', updated_at=when))
+    # Payment cards stay in the existing signed flow. Never replay a stale checkout.
+    tasks = AgentTask.objects.filter(user=user, account=account).filter(
+        Q(state__in=AgentTask.ACTIVE) | Q(state='stopped', updated_at__gt=now-timedelta(days=2))
+    ).exclude(state='needs_person', wait_until__lte=now).order_by('-updated_at')
+    for kind, state, when in tasks.values_list('kind', 'state', 'updated_at')[:20]:
+        jobs.append(FioJob(source=kind or 'buy', state={'needs_person': 'review',
+            'stopped': 'stopped'}.get(state, 'running'), updated_at=when))
+    return sorted(jobs, key=lambda j: (j.state == 'review', j.updated_at), reverse=True)
+
+
 class Board(graphene.ObjectType):
+    jobs = graphene.List(FioJob)
+
+    def resolve_jobs(self, info):
+        return live_jobs(*personal(info))
+
     entry_path = graphene.String()
 
     recent = graphene.List(Item, required=True)
@@ -44,6 +81,17 @@ class Board(graphene.ObjectType):
 
 class Query(graphene.ObjectType):
     fio_board = graphene.Field(Board)
+    fio_result = graphene.String(work_id=graphene.ID(required=True))
+
+    @login_required
+    def resolve_fio_result(self, info, work_id):
+        user, account = personal(info)
+        if not str(work_id).isdigit() or len(str(work_id)) > 18:
+            return None
+        # Read on demand, only while the underlying private assistant message exists.
+        return work.works(user, account).filter(pk=work_id, message__conversation__user=user,
+            message__sender_type='AGENT', message__metadata__ai=True).values_list('message__body', flat=True).first()
+
 
     @login_required
     def resolve_fio_board(self, info):
@@ -64,6 +112,37 @@ class Query(graphene.ObjectType):
                      pending=pending, suggested=invite.kind if invite else None, username=user.username)
 
 
+@transaction.atomic
+def calculate_in_chat(user, account, nonce, total, people, excluded, pt):
+    """Only server-computed amounts enter history. Names and the receipt stay out."""
+    from inbox.schema import get_or_create_support_conversation
+    from inbox.models import SupportMessage
+    from .service import lock_user, is_human_mode
+    lock_user(user)
+    conversation = get_or_create_support_conversation(user, account, None)
+    if is_human_mode(conversation):
+        raise GraphQLError('FIO_TEAM')
+    item, parts = work.create_split(user, account, nonce, total, people, excluded)
+    def price(n):
+        return f'{n//100},{n%100:02d}'
+    title = 'Conta dividida' if pt else 'Cuenta dividida'
+    label = 'Pessoa' if pt else 'Persona'
+    lines = [f'{title} · {price(total)}']
+    lines.extend(f'{label} {i}: {price(part)}' for i, part in enumerate(parts, 1))
+    lines.append('Nenhum dinheiro foi enviado.' if pt else 'No se ha enviado dinero.')
+    body = '\n'.join(lines)
+    if item.message_id:
+        if item.message.body != body:
+            raise GraphQLError('FIO_CONFLICT')
+        return item, parts
+    item.message = SupportMessage.objects.create(conversation=conversation, sender_type='AGENT',
+        message_type='TEXT', body=body, metadata={'ai': True, 'fio_split': True})
+    item.save(update_fields=['message'])
+    conversation.last_message_at = item.message.created_at
+    conversation.save(update_fields=['last_message_at', 'updated_at'])
+    return item, parts
+
+
 class Prepare(graphene.Mutation):
     """Anonymous arithmetic only. A trip is an ordered list of intervals; names never leave the phone."""
     class Arguments:
@@ -72,13 +151,15 @@ class Prepare(graphene.Mutation):
         total = graphene.Int(required=True)
         excluded = graphene.Int(default_value=0)
         trip = graphene.Boolean(default_value=False)
+        in_chat = graphene.Boolean(default_value=False)
+        pt = graphene.Boolean(default_value=False)
 
     item = graphene.Field(Item)
     parts = graphene.List(graphene.Int)
 
     @classmethod
     @login_required
-    def mutate(cls, root, info, nonce, people, total, excluded=0, trip=False):
+    def mutate(cls, root, info, nonce, people, total, excluded=0, trip=False, in_chat=False, pt=False):
         user, account = personal(info)
         limit(user, FioWork)
         try:
@@ -89,6 +170,8 @@ class Prepare(graphene.Mutation):
                 parts = [total + n*excluded for n in range(people)]
                 item, _ = FioWork.objects.get_or_create(user=user, account=account,
                     dedupe='trip:' + uuid.UUID(nonce).hex, defaults={'kind': 'trip'})
+            elif in_chat:
+                item, parts = calculate_in_chat(user, account, nonce, total, people, excluded, pt)
             else:
                 item, parts = work.create_split(user, account, nonce, total, people, excluded)
         except (ValueError, TypeError, AttributeError):
@@ -175,7 +258,49 @@ class ReadShared(graphene.Mutation):
             raise GraphQLError('FIO_INPUT') from None
 
 
+class MailReplyPreview(graphene.Mutation):
+    class Arguments:
+        mail_id = graphene.ID(required=True)
+        pt = graphene.Boolean(default_value=False)
+
+    sender = graphene.String()
+    draft = graphene.String()
+
+    @classmethod
+    @login_required
+    def mutate(cls, root, info, mail_id, pt=False):
+        from agent_mail import errands, mime, store, conf as mail_config
+        from agent_mail.schema import _mine, _personal
+        from .fio_intake import run
+        user, account = personal(info)
+        if _personal(info) != user or not str(mail_id).isdigit() or len(str(mail_id)) > 18:
+            raise GraphQLError('FIO_INPUT')
+        row = _mine(user, mail_id)
+        if not row or row.sent or row.code_used_at:
+            raise GraphQLError('FIO_INPUT')
+        # Outbound replies can only thread to the newest authenticated mail from that sender.
+        try:
+            index = errands.crypto.unseal(row.sealed)
+            sender = mime.shown_address(index.get('from'))
+            latest = errands._signed_from(row.mailbox, sender) if sender and errands._ADDRESS.fullmatch(sender) else None
+            if not latest or latest[0].pk != row.pk:
+                raise ValueError()
+            raw = store.read(row.key, int(mail_config.get('AGENT_MAIL_MAX_MAIL_BYTES')))
+            parsed = mime.parse(raw, row.received_at)
+            if parsed.claims_confio or errands._private(raw, parsed) or not mime.thread_ids(raw)['message_id']:
+                raise ValueError()
+            body, truncated = mime.shown_body(raw)
+            if truncated or not body.strip() or len(body) > 4000:
+                raise ValueError()
+        except Exception:
+            raise GraphQLError('FIO_UNAVAILABLE') from None
+        # Untrusted content goes only to the isolated reader. No tool calls, no recipients from the body.
+        draft, _ = run(user, account, 'reply', body, pt)
+        return cls(sender=sender, draft=draft)
+
+
 class Mutation(graphene.ObjectType):
+    fio_mail_reply_preview = MailReplyPreview.Field()
     fio_start = Start.Field()
     fio_read_shared = ReadShared.Field()
     fio_prepare = Prepare.Field()

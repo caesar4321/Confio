@@ -214,7 +214,7 @@ class NotificationPreferenceType(DjangoObjectType):
         model = NotificationPreference
         fields = [
             'push_enabled', 'push_transactions', 'push_p2p', 'push_security',
-            'push_promotions', 'push_announcements', 'in_app_enabled',
+            'push_promotions', 'push_announcements', 'push_fio_daily', 'push_fio_updates', 'in_app_enabled',
             'in_app_transactions', 'in_app_p2p', 'in_app_security',
             'in_app_promotions', 'in_app_announcements', 'created_at', 'updated_at'
         ]
@@ -770,6 +770,8 @@ class UpdateNotificationPreferences(graphene.Mutation):
         push_security = graphene.Boolean(required=False)
         push_promotions = graphene.Boolean(required=False)
         push_announcements = graphene.Boolean(required=False)
+        push_fio_daily = graphene.Boolean(required=False)
+        push_fio_updates = graphene.Boolean(required=False)
         in_app_enabled = graphene.Boolean(required=False)
         in_app_transactions = graphene.Boolean(required=False)
         in_app_p2p = graphene.Boolean(required=False)

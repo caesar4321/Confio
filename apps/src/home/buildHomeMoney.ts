@@ -12,6 +12,7 @@ const UNKNOWN = '—';
 export type HomeMoneyInput = {
   /** The first balances answer has arrived. */
   ready: boolean;
+  incomplete?: boolean;
   /** Hidden by the eye, or an employee without viewBalance. */
   masked: boolean;
   canToggle: boolean;
@@ -127,7 +128,7 @@ export function buildHomeMoney(
   const notice = input.noticeKey ? NOTICES[input.noticeKey] : null;
   return {
     ready: input.ready,
-    total: masked ? '••••••' : input.totalText,
+    total: masked ? '••••••' : input.incomplete ? '—' : input.totalText,
     masked,
     canToggle: input.canToggle,
     toggleBalance: call('toggleBalance'),

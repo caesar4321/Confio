@@ -187,6 +187,8 @@ class NotificationPreference(models.Model):
     push_security = models.BooleanField(default=True)
     push_promotions = models.BooleanField(default=True)
     push_announcements = models.BooleanField(default=True)
+    push_fio_daily = models.BooleanField(default=True, db_default=True)
+    push_fio_updates = models.BooleanField(default=True, db_default=True)
     
     # In-app notification preferences (always enabled for important notifications)
     in_app_enabled = models.BooleanField(default=True)

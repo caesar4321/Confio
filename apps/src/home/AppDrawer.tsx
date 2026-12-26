@@ -1,3 +1,4 @@
+import {openFioDoor} from '../assistant/fioDoors';
 // The drawer of the conversation home
 // (docs/designs/ai-assistant-first-redesign.md 7.3-7.4): the money block on
 // top, the product screens, and the profile merged with the account switcher
@@ -316,6 +317,14 @@ function DrawerPanel({
     go();
   };
   // The same words the header uses for the account on screen.
+  const br=language==='pt';
+  const personal=type==='personal' && !isEmployee && !!activeAccount?.id && assistant?.aiEnabled;
+  const door=(target:'desk'|'day'|'connections')=>leave(target,()=>{
+    onGoHome();
+    if(target==='connections' && userProfile?.id){
+      require('../assistant/connections/store').openConnections(String(userProfile.id),'home');
+    }else openFioDoor(String(activeAccount?.id),target);
+  });
   const accountKind = isEmployee ? 'Empleado' : isBusiness ? 'Negocio' : 'Personal';
   const accountName = isBusiness
     ? activeAccount?.business?.name || activeAccount?.name || 'Negocio'
@@ -358,6 +367,21 @@ function DrawerPanel({
             <RefreshControl refreshing={pulling} onRefresh={onPull} tintColor={EMERALD} colors={[EMERALD]} />
           )}
         >
+          {personal && <View style={{marginHorizontal:14,marginTop:10,padding:14,borderRadius:24,backgroundColor:'#073F3B',overflow:'hidden'}}>
+            <View pointerEvents="none" style={{position:'absolute',right:-47,top:-79,width:195,height:195,borderWidth:26,borderRadius:100,borderColor:'#10564B'}}/>
+            <Pressable accessibilityRole="button" onPress={door('desk')} style={{flexDirection:'row',alignItems:'center',gap:12}}>
+              <View style={{backgroundColor:'#CFF5E6',borderRadius:24,padding:3}}><FioFace size={48} mood="happy"/></View>
+              <View style={{flex:1}}><Text style={{fontSize:13,color:'#96E5C9',fontWeight:'700'}}>Fío</Text>
+              <Text style={{fontSize:19,color:'white',fontWeight:'700'}}>{br?'Minhas tarefas':'Mis tareas'}</Text></View>
+              <Icon name="arrow-up-right" size={22} color="#98F5D0"/>
+            </Pressable>
+            <View style={{flexDirection:'row',alignItems:'center',gap:10,marginTop:10,borderTopWidth:1,borderColor:'#347063'}}>
+              <Pressable accessibilityRole="button" style={{minHeight:44,justifyContent:'center'}} onPress={door('day')}>
+                <Text style={{fontWeight:'600',color:'white'}}>{br?'Seu dia':'Tu día'}</Text></Pressable>
+              <Pressable accessibilityRole="button" style={{flex:1,minHeight:44,justifyContent:'center',alignItems:'flex-end'}} onPress={door('connections')}>
+                <Text style={{color:'#DEFFF5',fontSize:14}}>{br?'Conexões e permissões':'Conexiones y permisos'}</Text></Pressable>
+            </View>
+          </View>}
           {/* ── Money ── */}
           <View style={styles.money}>
             <View style={styles.totalRow}>
@@ -370,7 +394,7 @@ function DrawerPanel({
                 accessibilityRole="text"
                 accessibilityLabel={!money.ready ? 'Mi dinero' : money.masked ? 'Mi dinero, saldo oculto' : `Mi dinero, ${money.total}`}
               >
-                <Text style={styles.totalLabel}>Mi dinero</Text>
+                <Text style={styles.totalLabel}>{money.total==='—'||!money.ready?(br?'Atualizando total…':'Actualizando total…'):(br?'Meu dinheiro · total estimado':'Mi dinero · total estimado')}</Text>
                 {/* Not known yet is a dash, never a zero and never the mask. */}
                 <Text style={styles.total} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
                   {money.ready ? money.total : '—'}
@@ -478,7 +502,7 @@ function DrawerPanel({
             {/* First, and always there: without a tab bar this row is the way
                 back to the conversation from every other screen (iOS has no
                 hardware back). */}
-            <Row icon="home" label="Inicio" onPress={leave('home', onGoHome)} />
+            <Row icon="home" label={personal?'Inicio · Fío':'Inicio'} onPress={leave('home', onGoHome)} />
             <Row icon="trending-up" label="Invertir" onPress={leave('invest', () => goTab('Invest', { segment: 'invest', at: Date.now() }))} />
             <Row
               icon="users"
@@ -499,9 +523,11 @@ function DrawerPanel({
             <Row
               icon="message-circle"
               label="Mensajes"
-              // Opens where the unread is: direct messages first, else Julian's channel.
-              onPress={leave('messages', () => assistant?.open({ channel: directUnread > 0 ? 'mensajes' : 'julian' }))}
-              badge={unreadMessages > 0 ? (unreadMessages > 9 ? '9+' : String(unreadMessages)) : undefined}
+              onPress={leave('messages', () => assistant?.open({ channel: 'mensajes' }))}
+              badge={directUnread > 0 ? (directUnread > 9 ? '9+' : String(directUnread)) : undefined}
+            />
+            <Row icon="radio" label={br?'Canal do Julian':'Canal de Julian'}
+              onPress={leave('julian',()=>assistant?.open({channel:'julian'}))} dot={unreadMessages>directUnread}
             />
           </View>
 
@@ -515,16 +541,6 @@ function DrawerPanel({
                 onPress={leave('invite', () => (navigationRef as any).navigate('Main', { screen: 'Invite' }))}
               />
             ) : null}
-            <Row
-              mark={<FioFace size={24} mood="idle" />}
-              label={language === 'pt' ? 'Confío nas redes' : 'Confío en redes'}
-              onPress={leave('official_channels', () => (navigationRef as any).navigate('Main', { screen: 'OfficialChannels' }))}
-            />
-            <Row
-              icon="heart"
-              label="El fundador"
-              onPress={leave('founder', () => (navigationRef as any).navigate('Main', { screen: 'Founder' }))}
-            />
           </View>
         </ScrollView>
 

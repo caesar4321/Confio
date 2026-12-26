@@ -1,3 +1,4 @@
+import {useAppLanguage} from '../i18n/useAppLanguage';
 import { chatPose, cueLabel } from './fioSignals';
 import { gql } from '@apollo/client';
 import FioScene from './FioScene';
@@ -8,6 +9,7 @@ import FioWorkPanel from './FioWorkPanel';
 // actions out. The same thread the team answers in after a handoff.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   ActivityIndicator,
   Animated,
   AppState,
@@ -344,7 +346,8 @@ function TypingDots() {
   );
 }
 
-function Bubble({ message, onAction, onWalk, roomy, onPrepared, companion, status }: {
+function Bubble({ grouped, message, onAction, onWalk, roomy, onPrepared, companion, status }: {
+  grouped?: boolean;
   companion?: React.ReactNode;
   status?: string;
   message: AssistantMessage;
@@ -354,13 +357,20 @@ function Bubble({ message, onAction, onWalk, roomy, onPrepared, companion, statu
   /** A form in this message prepared a payment: the thread has a new line. */
   onPrepared?: () => void;
 }) {
+  const br = useAppLanguage()==='pt';
+  const [expanded,setExpanded]=useState(false);
+  useEffect(()=>{
+    if(!message.dailyBrief)return;
+    const sub=AppState.addEventListener('change',state=>{if(state!=='active')setExpanded(false);});
+    return ()=>sub.remove();
+  },[message.dailyBrief]);
   const mine = message.role === 'user';
   const team = message.role === 'team';
   const ai = message.role === 'assistant';
   const photo = mine && message.modality === 'PHOTO';
   // A photo sent with no words has a stand-in body for older apps: here the
   // photo itself says it.
-  const words = photo && message.body === PHOTO_ONLY_BODY ? '' : message.body;
+  const words = (message.dailyBrief && !expanded) || photo && message.body === PHOTO_ONLY_BODY ? '' : message.body;
   // A long press copies the whole message (as in any chat app): text selection inside the conversation's list
   // is unreliable on Android, and the drag that opens the menu can take the press away from it.
   const [copied, setCopied] = useState(false);
@@ -473,7 +483,7 @@ function Bubble({ message, onAction, onWalk, roomy, onPrepared, companion, statu
     <View style={[styles.messageRow, mine && styles.messageRowMine]}>
       {ai ? companion ?? (
         <View style={styles.msgAvatar}>
-          <AssistantMascot size={26} animated={false} />
+          {!grouped && <AssistantMascot size={26} animated={false} />}
         </View>
       ) : null}
     <View style={[styles.row, mine ? styles.rowMine : styles.rowTheirs, companion ? {flexShrink: 1} : null]}>
@@ -483,10 +493,17 @@ function Bubble({ message, onAction, onWalk, roomy, onPrepared, companion, statu
       <Pressable
         onLongPress={words ? copy : undefined}
         delayLongPress={350}
-        disabled={!words}
+        onPress={message.dailyBrief?()=>setExpanded(v=>!v):undefined}
+        accessibilityRole={message.dailyBrief?'button':undefined}
+        accessibilityState={message.dailyBrief?{expanded}:undefined}
+        disabled={!words && !message.dailyBrief}
         accessibilityHint={words ? 'Mantén presionado para copiar el mensaje' : undefined}
         style={[styles.bubble, mine ? styles.bubbleMine : team ? styles.bubbleTeam : styles.bubbleTheirs]}
       >
+        {message.dailyBrief && <View style={{paddingVertical:6,flexDirection:'row',alignItems:'center',gap:10}}>
+          <Icon name={expanded?'eye-off':'sun'} size={20} color="#076653"/>
+          <Text style={{fontWeight:'700',color:'#065846',flexShrink:1}}>{br?(expanded?'Ocultar resumo':'Seu dia · Ver resumo privado'):(expanded?'Ocultar resumen':'Tu día · Ver resumen privado')}</Text>
+        </View>}
         {team ? <Text style={styles.teamName}>{message.senderName}</Text> : null}
         {mine && message.modality === 'VOICE_NOTE' ? (
           <View style={styles.voiceTag}>
@@ -601,7 +618,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const insets = useSafeAreaInsets();
   const embedded = !!home;
   const {userProfile: fioProfile} = useAuth();
-  const fioBr = (fioProfile?.country || fioProfile?.phoneCountry || '').toUpperCase() === 'BR';
+  const fioBr = useAppLanguage() === 'pt';
   const {
     isOpen: boxOpen, close: closeBox, consumePrompt, consumePlus, consumeCall, consumeChannel, consumeDmFolder, consumeVoiceNote,
     consumeVoiceNoteData, openSeq: boxSeq, route, plan,
@@ -684,6 +701,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     contextKey,
   );
   const { data, loading, refetch, error: threadError } = useQuery(GET_ASSISTANT_THREAD, {
+    context: embedded ? { headers: { 'X-Fio-Desk': '1' } } : undefined,
     variables: { limit: PAGE_SIZE, contextKey },
     skip: !isOpen || smartContext || (embedded && !activeAccount?.id),
     fetchPolicy: 'network-only',
@@ -1418,6 +1436,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   // Chips and the one-time question, ranked on the server for this person;
   // the built-in STARTERS stay as the fallback (older server, offline).
   const { data: suggestionData, refetch: refetchSuggestions } = useQuery(GET_ASSISTANT_SUGGESTIONS, {
+    context: embedded ? { headers: { 'X-Fio-Desk': '1' } } : undefined,
     variables: { screen: route ?? null, contextKey: activeAccount?.id || 'no-account' },
     skip: !isOpen || !aiEnabled,
     fetchPolicy: 'cache-and-network',
@@ -1474,8 +1493,9 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   // AI mode only: in a handed-off thread a chip would send a canned prompt to the team.
   // While a first step is being said its chips are the only ones offered.
   const guideStep = embedded && !thinking ? homeGuide.guide : null;
-  const fioActive = isOpen && appActive && channel === 'ia' && personalViewer && !smartContext
+  const fioAvailable = isOpen && channel === 'ia' && personalViewer && !smartContext
     && mode === 'AI' && aiEnabled && !showPlus && !callLive && !threadError;
+  const fioActive = fioAvailable && appActive;
   const { data: cueData, error: cueError } = useQuery(FIO_ACTIVITY, {
     variables: { searching: thinking, lastId: thinking ? null : lastMessageId || null },
     skip: !fioActive || (!thinking && !lastMessageId),
@@ -1548,6 +1568,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     const timer = setTimeout(() => setPetLine(''), 1900);
     return () => clearTimeout(timer);
   }, [petLine, thinking, speaking, composing, scene, lastMessageId]);
+  const chatInput = useRef<TextInput>(null);
   const [workSeq, setWorkSeq] = useState(0);
   const onPet = () => {
     if (fioActive && !thinking && !guideStep && !error && !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type))) setWorkSeq(n => n + 1);
@@ -1613,23 +1634,39 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             </View>
           ) : null;
 
+  const lastAnswer=reversed[0];
+  const resumeChat=!!(lastAnswer?.role==='assistant' && !lastAnswer.dailyBrief && !lastAnswer.actions?.length
+    && reversed.slice(1,4).some(m=>m.role==='user') && Date.now()-Date.parse(lastAnswer.createdAt)<24*3600000);
   const canOfferTasks = embedded && showStarters && !probe && !draft.trim() && !photo && recordingMs === null;
-  const workPanel = fioActive && (embedded || (!guideStep && !homeGuide.pending)) && !awaitingWhatsApp && !thinking
+  const workPanel = fioAvailable && (embedded || (!guideStep && !homeGuide.pending)) && !awaitingWhatsApp && !thinking
     && !error && !recordingMs && !reversed[0]?.actions?.some(a => /confirm|sign|payment|approve/.test(a.type))
-    ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} br={fioBr} lastId={lastMessageId}
+    ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} foreground={appActive} accountKey={String(activeAccount?.id)} resume={resumeChat} br={fioBr} lastId={lastMessageId}
         inline={!draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
-        recommendations={canOfferTasks ? starters.map(item => ({label:item.text, run:()=>void send({body:item.prompt || item.text})})) : undefined}
+        recommendations={canOfferTasks ? starters.map(item => ({id:item.id, label:item.text, run:()=>void send({body:item.prompt || item.text})})) : undefined}
         openStocks={activeAccount && !activeAccount.isEmployee ? () => runAction({key: 'stocks'}) : undefined}
         connect={embedded && fioProfile?.id ? () => require('./connections/store').openConnections(String(fioProfile.id),'home') : undefined}
         lastBody={reversed[0]?.role === 'assistant' ? reversed[0].body : undefined}
-        openSeq={workSeq} onDraft={text => setDraft(old => old.trim() ? old + '\n' + text : text)} /> : null;
+        openSeq={workSeq} onDraft={(text,image) => {
+          const gen = accountGen.current;
+          const fill = () => {
+            if (!mountedRef.current || gen !== accountGen.current) return;
+            setPhoto(image ? {base64:image,type:'image/jpeg',uri:'data:image/jpeg;base64,'+image} : null);
+            setDraft(text);
+            requestAnimationFrame(() => chatInput.current?.focus());
+          };
+          if (!draft.trim() && !photo) return fill();
+          Alert.alert(fioBr ? 'Substituir o rascunho e os anexos?' : '¿Reemplazar el borrador y los adjuntos?', undefined, [
+            {text:'Cancelar',style:'cancel'},
+            {text:fioBr ? 'Substituir' : 'Reemplazar', onPress:fill},
+          ]);
+        }} /> : null;
   const listEl = (
             <FlatList
               data={reversed}
               inverted
               keyExtractor={(m) => m.id}
               renderItem={({ item, index }) => (
-                <Bubble message={item} status={inlineStatus}
+                <Bubble message={item} grouped={reversed[index-1]?.role==='assistant' && !item.actions?.length} status={inlineStatus}
                   companion={present && index === 0 && item.role === 'assistant' && !thinking
                     && !(guideStep && !homeGuide.replied) && !homeGuide.pending ? companion() : undefined}
                   onAction={runAction} onWalk={close} roomy={embedded}
@@ -1645,8 +1682,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               ListHeaderComponent={
                 // The chips sit under the last message (the list is inverted)
                 // and scroll with it, so they never cover the conversation.
-                <>{embedded && workPanel && canOfferTasks && !awaitingWhatsApp ?
-                  <Text style={styles.homeAskInThread}>{fioBr ? 'O que você quer que eu faça hoje?' : HOME_ASK}</Text> : null}
+                <>
                 {workPanel}{guideEl ? guideEl : showStarters && !awaitingWhatsApp ? (
                   <View style={styles.starters}>
                     {/* The start of a visit on Inicio: the same open question
@@ -1816,6 +1852,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
 
             {photo && recordingMs === null ? <AttachedPhoto uri={photo.uri} onRemove={() => setPhoto(null)} /> : null}
 
+            {!!workPanel && !guideStep && !kbUp && !draft.trim() && !recordingMs && (!canOfferTasks || resumeChat) &&
+              <Pressable accessibilityRole="button" onPress={()=>setWorkSeq(n=>n+1)}
+                style={{alignSelf:'flex-start',flexDirection:'row',alignItems:'center',gap:7,paddingHorizontal:18,minHeight:44}}>
+                <Icon name="layers" size={17} color={EMERALD_DARK}/>
+                <Text style={{color:EMERALD_DARK,fontWeight:'700'}}>{fioBr?'Minhas tarefas':'Mis tareas'}</Text>
+              </Pressable>}
             <View style={styles.homeComposer}>
               {recordingMs !== null ? (
                 <>
@@ -1849,12 +1891,13 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                       </Pressable>
                     ) : null}
                     <TextInput
+                      ref={chatInput}
                       style={[styles.homeInput, canAttach && styles.homeInputAfterAttach]}
                       value={draft}
                       onChangeText={setDraft}
                       // Short on purpose: the field shares the row with the main
                       // button, and the mic inside it already says "audio".
-                      placeholder={askOther ? '¿Para qué lo usarías?' : photo ? 'Agrega un mensaje' : 'Pídeme lo que quieras'}
+                      placeholder={askOther ? '¿Para qué lo usarías?' : photo ? 'Agrega un mensaje' : (fioBr?'Peça algo ao Fío':'Pídele algo a Fío')}
                       placeholderTextColor="#4B5563"
                       multiline
                       maxLength={2000}
@@ -1878,7 +1921,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                     <Pressable onPress={primary.onPress} style={({ pressed }) => [styles.homeSend, pressed && styles.homePrimaryPressed]}
                       accessibilityRole="button"
                       accessibilityLabel={primary.kind === 'pay' ? 'Pagar con QR' : 'Cobrar'}>
-                      {primary.kind === 'pay' ? <QrPayIcon size={26} color="#FFFFFF" /> : <QrShowIcon size={26} color="#FFFFFF" />}
+                      {primary.kind === 'pay' ? <QrPayIcon size={19} color="#FFFFFF" /> : <QrShowIcon size={19} color="#FFFFFF" />}
+                      <Text style={{color:'white',fontSize:11,fontWeight:'700'}}>{primary.kind==='pay'?'Pagar':fioBr?'Cobrar':'Cobrar'}</Text>
                     </Pressable>
                   )}
                 </>

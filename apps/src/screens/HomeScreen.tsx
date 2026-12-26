@@ -1259,7 +1259,9 @@ export const HomeScreen = ({ embedded = false }: { embedded?: boolean } = {}) =>
   // One object per state and per summary: see useStableHeroMonth for why.
   const publishedMonth = useStableHeroMonth(heroMonth);
   const homeMoney = useMemo<HomeMoney>(() => buildHomeMoney({
-    ready: isInitialized,
+    ready: isInitialized && balancesLoaded,
+    incomplete: !balancesLoaded || (investments.visible && !investments.totalKnown) ||
+      (!!smartAccountRow && (!smartEntry.known || (smartEntry.subscriber && smartEntry.totalUsd == null))),
     masked,
     canToggle: canViewBalance,
     totalText,

@@ -2999,6 +2999,8 @@ export const GET_NOTIFICATION_PREFERENCES = gql`
       pushSecurity
       pushPromotions
       pushAnnouncements
+      pushFioDaily
+      pushFioUpdates
       inAppEnabled
       inAppTransactions
       inAppP2p

@@ -8,6 +8,7 @@ const MESSAGE_FIELDS = `
   body
   createdAt
   senderName
+  dailyBrief
   modality
   actions { type destination target ticker label }
 `;
@@ -268,6 +269,7 @@ export type AssistantMessage = {
   body: string;
   createdAt: string;
   senderName: string;
+  dailyBrief?: boolean;
   modality?: string | null;
   actions: AssistantAction[];
   pending?: boolean;

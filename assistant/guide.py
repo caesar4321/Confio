@@ -533,6 +533,9 @@ def current_key(viewer, request_meta):
     conversation = conversation_home(request_meta)
     if conversation and _meet_due(viewer, rows.get('meet'), now):
         return 'meet'
+    # On chat home let the user choose a money goal before offering an investment tour.
+    if state.funded and conversation and not answer and (request_meta or {}).get('HTTP_X_FIO_DESK') == '1':
+        return None
     if state.funded:
         return _funded_key(viewer, state, rows, answer, now, conversation)
     if not answer:

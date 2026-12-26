@@ -1,3 +1,4 @@
+import {useAppLanguage} from '../i18n/useAppLanguage';
 import React, { useEffect, useRef, useState } from 'react';
 import { View, StyleSheet, TouchableOpacity, Image, Animated, Easing, ActivityIndicator, Alert, Platform, ScrollView, StatusBar } from 'react-native';
 import { Text } from '../components/common/AppText';
@@ -25,6 +26,8 @@ export const AuthScreen = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState('');
   const [showBackupModal, setShowBackupModal] = useState(false);
+  const br=useAppLanguage()==='pt';
+  const [sample,showSample]=useState(false);
   const rotateAnim = useRef(new Animated.Value(0)).current;
   // Single restrained entrance: content fades up once on mount.
   const enterAnim = useRef(new Animated.Value(0)).current;
@@ -161,6 +164,7 @@ export const AuthScreen = () => {
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor={colors.heroFieldDark} />
 
+      <ScrollView contentContainerStyle={{flexGrow:1}} showsVerticalScrollIndicator={false}>
       {/* Brand field: the app's own grammar (emerald field + white sheet) at
           full volume. One graphic motif — a giant coin ring cropped off-canvas —
           not confetti. All colors from theme.ts. */}
@@ -178,12 +182,15 @@ export const AuthScreen = () => {
           <Circle cx="-4%" cy="102%" r="110" stroke={colors.white} strokeWidth="26" strokeOpacity="0.07" fill="none" />
         </Svg>
         <Animated.View style={[styles.brandContent, { opacity: enterAnim }]}>
-          <Image
-            source={require('../assets/png/CONFIO.png')}
-            style={styles.brandLogo}
-          />
-          <Text style={styles.wordmark} accessibilityRole="header">Confío</Text>
-          <Text style={styles.brandTagline}>CONFIANZA PARA AMÉRICA LATINA</Text>
+          <View style={{flexDirection:'row',alignItems:'center',gap:8,marginBottom:10}}>
+            <Image source={require('../assets/png/CONFIO.png')} style={{width:26,height:26}}/>
+            <Text style={{fontSize:23,fontWeight:'800',letterSpacing:-1,color:'white'}}>Confío</Text>
+          </View>
+          <View style={{backgroundColor:'#B9F2D9',borderRadius:63,width:124,height:124,alignItems:'center',justifyContent:'center',borderWidth:5,borderColor:'#69DBB5'}}>
+            <Image source={require('../assistant/fio/idle.png')} style={{width:113,height:113}}/>
+          </View>
+          <Text style={styles.wordmark} accessibilityRole="header">{br?'Oi, sou o Fío!':'¡Hola, soy Fío!'}</Text>
+          <Text style={styles.brandTagline}>{br?'SEU ASSISTENTE PESSOAL DE IA':'TU ASISTENTE PERSONAL DE IA'}</Text>
         </Animated.View>
       </View>
 
@@ -199,7 +206,12 @@ export const AuthScreen = () => {
           },
         ]}
       >
-        <Text style={styles.subtitle}>La manera más fácil y segura de enviar, pagar, ahorrar e invertir en dólares digitales</Text>
+        <Text style={styles.subtitle}>{br?'Responda mensagens, organize seu dia e pague em dólares digitais com a sua autorização.':'Te ayudo a responder mensajes, organizar tu día y pagar en dólares digitales con tu autorización.'}</Text>
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:sample}} onPress={()=>showSample(v=>!v)}
+          style={{backgroundColor:'#E8F7F0',borderRadius:20,width:'100%',padding:16,marginBottom:18}}>
+          <Text style={{color:'#09614E',fontWeight:'700',fontSize:15}}>{sample?(br?'Exemplo · Ocultar ↑':'Ejemplo · Ocultar ↑'):(br?'Como recusar um convite com carinho? ↓':'¿Cómo digo que no sin sonar mal? ↓')}</Text>
+          {sample&&<Text style={{color:'#123C35',marginTop:10,lineHeight:22,fontSize:16}}>{br?'Fío   “Obrigada pelo convite! Hoje não consigo. Que tal um café no sábado?”':'Fío   “¡Gracias por invitarme! Hoy no puedo. ¿Nos tomamos un café el sábado?”'}</Text>}
+        </TouchableOpacity>
         <View style={styles.buttonGroup}>
           <TouchableOpacity
             style={styles.googleButton}
@@ -232,6 +244,7 @@ export const AuthScreen = () => {
         </View>
       </Animated.View>
 
+      </ScrollView>
       <LoadingOverlay visible={isLoading} message={loadingMessage} />
 
       <BackupConsentModal
@@ -252,7 +265,7 @@ const styles = StyleSheet.create({
   },
   // Top: emerald brand field with one cropped coin-ring motif.
   brandField: {
-    flex: 1,
+    flexGrow: 1, minHeight: 320,paddingTop:36,paddingBottom:42,
     overflow: 'hidden',
   },
   brandContent: {
@@ -269,7 +282,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   wordmark: {
-    fontSize: 52,
+    fontSize: 33,
     fontWeight: '800',
     color: colors.white,
     letterSpacing: -1,
@@ -306,7 +319,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: colors.gray700,
     textAlign: 'center',
-    marginBottom: 28,
+    marginBottom: 16,
     maxWidth: 320,
     lineHeight: 25,
   },
