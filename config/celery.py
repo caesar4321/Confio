@@ -262,6 +262,11 @@ except Exception:
     pass
 
 
+app.conf.beat_schedule.setdefault('fio-cancel-help', {
+    'task': 'assistant.cancel_help', 'schedule': 300.0,
+    'options': {'queue': 'analytics', 'expires': 240},
+})
+
 app.conf.beat_schedule.setdefault('fio-price-checks', {
     'task': 'assistant.price_checks', 'schedule': 300.0,
     'options': {'queue': 'analytics', 'expires': 240},

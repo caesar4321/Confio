@@ -88,6 +88,7 @@ it('pairing: the code, copied as WhatsApp takes it, and the steps', async () => 
   expect(words()).toContain('Vincular con el número de teléfono');
   mockFunnel.mockClear();
   await press('Solo copiar');
+  expect(words()).toContain('Nunca lo pegues en un chat');
   expect(mockSetString).toHaveBeenCalledWith('ABCDEFGH');
   const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   mockSetString.mockClear();
@@ -150,6 +151,12 @@ it('pairing: Android starts WhatsApp as its icon does, and says so when it could
     expect(launch).toHaveBeenCalledWith(['com.whatsapp', 'com.whatsapp.w4b']);
     expect(openURL).not.toHaveBeenCalled();
     expect(words()).not.toContain('No pude abrir WhatsApp');
+    await press('Copiar y abrir Business');
+    expect(launch).toHaveBeenLastCalledWith(['com.whatsapp.w4b']);
+    launch.mockResolvedValueOnce(false);
+    await press('Copiar y abrir Business');
+    expect(openURL).not.toHaveBeenCalled();
+    expect(words()).toContain('Abre WhatsApp Business manualmente');
     // No WhatsApp found and the link unanswered: the person is told, not left pressing.
     launch.mockResolvedValue(false);
     await press('Copiar y abrir WhatsApp');
@@ -231,3 +238,11 @@ it('linked: the screen only manages the link; messages are told in the conversat
   expect(onClose).toHaveBeenCalled();
 });
 
+
+it('a timeout shows the path before requesting another code', () => {
+  mockLink = link({state: 'failed', reason: 'timeout'});
+  const {words} = open();
+  expect(words()).toContain('Retoma la conexión');
+  expect(words()).toContain('Usa solo el código nuevo');
+  expect(mockMutate).not.toHaveBeenCalled();
+});

@@ -309,7 +309,8 @@ def pairing_ended(link):
     tag = f'whatsapp-pairing-ended:{link.user_id}:{timezone.localdate().isoformat()}'
     if SupportMessage.objects.filter(conversation__user=link.user, metadata__notice=tag).exists():
         return False
-    return _post(link.user, PAIRING_ENDED, tag, [{'type': 'whatsapp_link', 'target': 'retry',
+    from assistant.fio_help import pairing_tip
+    return _post(link.user, pairing_tip(link) + PAIRING_ENDED, tag, [{'type': 'whatsapp_link', 'target': 'retry',
                                                   'label': 'Intentar otra vez'}], theirs=False) is not None
 
 

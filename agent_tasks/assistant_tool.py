@@ -184,9 +184,9 @@ def compare(viewer, query, country):
         return {'ok': False, '_denied': exc.code in ('query', 'country', 'limit'), 'motivo': str(exc)}, None
     except Exception:  # noqa: BLE001 - an honest no
         logger.exception('agent offers search failed')
-        return {'ok': False, 'motivo': 'No pude buscar en tiendas ahora.'}, None
+        return {'ok': False, '_empty_catalog': country, 'motivo': 'No pude buscar en tiendas ahora.'}, None
     if not found:
-        return {'ok': False, 'motivo': ('No encontré ofertas de tiendas para eso. Pregúntale en qué tienda quiere '
+        return {'ok': False, '_empty_catalog': country, 'motivo': ('No encontré ofertas de tiendas para eso. Pregúntale en qué tienda quiere '
                                         'que lo busque.')}, None
     if offers.post(viewer.user, query, country, found) is None:
         return {'ok': False, 'motivo': 'No pude mostrar las ofertas ahora.'}, None

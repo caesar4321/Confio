@@ -140,3 +140,9 @@ def gmail_first_look(connection_id, grant):
 def price_checks():
     from .fio_prices import sweep
     return sweep()
+
+
+@shared_task(name='assistant.cancel_help', ignore_result=True, soft_time_limit=45, time_limit=60)
+def cancel_help():
+    from .fio_help import scan_cancellations
+    return scan_cancellations()

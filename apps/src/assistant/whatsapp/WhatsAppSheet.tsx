@@ -63,7 +63,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
   }, []);
   // Where people stop on the way to a link: the screen opened, the code copied, WhatsApp opened from here.
   // Only the step is sent; the server records the rest (code asked, linked, cancelled, expired).
-  const track = useCallback((stage: 'sheet_opened' | 'code_copied' | 'whatsapp_opened') => {
+  const track = useCallback((stage: 'sheet_opened' | 'code_copied' | 'whatsapp_opened' | 'open_failed' | 'code_rotated' | 'retry_timeout') => {
     AnalyticsService.logFunnelEvent('whatsapp_link_funnel', { stage }).catch(() => undefined);
   }, []);
   // Once per opening, and only on the way to a link: someone already linked opened it to manage theirs.
@@ -129,6 +129,13 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
   }, [pairing, refetch]);
 
   // Opening asks for a fresh read of the chat list (the server decides if it is due).
+  const changed = useRef<string | null>(null);
+  useEffect(() => {
+    if (pairing && copied && link?.code && link.code !== copied && changed.current !== link.code) {
+      changed.current = link.code;
+      track('code_rotated');
+    }
+  }, [pairing, copied, link?.code, track]);
   const linked = link?.state === 'linked';
   useEffect(() => {
     if (linked) {
@@ -261,6 +268,16 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
           track('code_copied');
         }
       };
+      const copyAndOpen = async (business: boolean) => {
+        copy();
+        const opened = await openWhatsApp(business);
+        track(opened ? 'whatsapp_opened' : 'open_failed');
+        if (open.current) {
+          setMessage(opened ? null : business
+            ? 'Código copiado. Abre WhatsApp Business manualmente y sigue los pasos de abajo.'
+            : NOT_OPENED);
+        }
+      };
       hero = { title: code ? 'Escribe el código en WhatsApp' : 'Pidiendo tu código', chip: 'Paso 2 de 2' };
       content = code ? (
         <>
@@ -283,6 +300,11 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
                 <Icon name="refresh-cw" size={16} color={colors.primaryDeep} />
                 <Text style={styles.changedText}>El código cambió. El que copiaste ya no sirve: usa este.</Text>
               </View>
+            ) : copied === code ? (
+              <View style={styles.changed} accessibilityLiveRegion="polite">
+                <Icon name="check-circle" size={16} color={colors.primaryDeep} />
+                <Text style={styles.changedText}>Código copiado. En WhatsApp toca «Ingresa el código». Si ves la cámara, busca «Vincular con el número de teléfono» debajo. Nunca lo pegues en un chat.</Text>
+              </View>
             ) : <Text style={styles.codeNote}>Cambia cada dos o tres minutos. Usa siempre el que ves aquí.</Text>}
             {/* One under the other: side by side the first label does not fit a small phone. */}
             <View style={styles.row}>
@@ -290,18 +312,16 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
                 label="Copiar y abrir WhatsApp"
                 icon="external-link"
                 filled
-                onPress={() => {
-                  copy();
-                  track('whatsapp_opened');
-                  // A button that does nothing gets pressed again and again: say so when it could not open.
-                  void openWhatsApp().then(opened => {
-                    if (!opened && open.current) {
-                      setMessage(NOT_OPENED);
-                    }
-                  });
-                }}
+                onPress={() => void copyAndOpen(false)}
               />
             </View>
+            {Platform.OS === 'android' ? (
+              <View style={styles.row}>
+                <Pill label="Copiar y abrir Business" icon="external-link" onPress={() => void copyAndOpen(true)} />
+              </View>
+            ) : (
+              <Text style={styles.hint}>¿Usas WhatsApp Business? Copia el código y abre WhatsApp Business manualmente.</Text>
+            )}
             <View style={styles.row}>
               <Pill
                 label={copied === code ? 'Copiado' : 'Solo copiar'}
@@ -360,12 +380,17 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
     } else {
       const again = link.state !== 'none';
       hero = {
-        title: link.state === 'gone' ? 'Vincúlalo otra vez' : 'Tu WhatsApp, en Confío',
+        title: link.reason === 'timeout' ? 'Retoma la conexión' : link.state === 'gone' ? 'Vincúlalo otra vez' : 'Tu WhatsApp, en Confío',
         chip: 'Paso 1 de 2',
       };
       content = (
         <>
-          {link.reasonMessage ? (
+          {link.reason === 'timeout' ? (
+            <View style={styles.changed}>
+              <Icon name="clock" size={16} color={colors.primaryDeep} />
+              <Text style={styles.changedText}>La sesión venció. Comprueba que el número sea el de tu WhatsApp o Business. Antes de pedir otro código, ubica Dispositivos vinculados en esa app. Usa solo el código nuevo.</Text>
+            </View>
+          ) : link.reasonMessage ? (
             <View style={styles.alert}>
               <Icon name="alert-circle" size={16} color={colors.error.icon} />
               <Text style={styles.alertText}>{link.reasonMessage}</Text>
@@ -378,7 +403,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
         <>
           <Action
             label={again ? 'Vincular otra vez' : 'Vincular WhatsApp'}
-            onPress={startLink}
+            onPress={() => { if (link.reason === 'timeout') track('retry_timeout'); startLink(); }}
             disabled={busy || !phoneReady}
           />
           <Text style={styles.fine}>Al vincular aceptas cómo funciona. Lo desvinculas cuando quieras.</Text>

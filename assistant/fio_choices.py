@@ -13,6 +13,9 @@ def choice(text):
     if words in es + pt:
         return ('discovery', 'Sou o Fío, seu assistente no Confío. Posso preparar uma resposta, comparar preços ou analisar seus gastos. Por onde começamos?'
                 if words in pt else 'Soy Fío, tu asistente en Confío. Puedo preparar una respuesta, comparar precios o analizar tus gastos. ¿Por dónde empezamos?')
+    if words in ('puedes prestar dinero', 'como solicitar el credito', 'esta app es para prestamos',
+                 'se puede pedir un prestamo', 'como haria para obtener un credito', 'como solicitar un prestamo'):
+        return 'credit', 'Confío no ofrece préstamos ni adelantos. ¿Quieres que te ayude a organizar tus próximos pagos?'
     if re.fullmatch(r'(?:(?:quiero|necesito|ofrecen|dan|tienen|hay|puedo (?:pedir|solicitar)|como (?:pido|solicito|obtener|pedir|solicitar)) )?(?:un )?(?:prestamos?|creditos?)(?: personal(?:es)?| en confio)?', words):
         return 'credit', 'Confío no ofrece préstamos ni adelantos. Si te sirve, puedo revisar tus gastos o ayudarte a organizar los próximos pagos.'
     if re.fullmatch(r'(?:(?:quero|preciso de|voces oferecem|tem|como (?:pedir|solicitar)) )?(?:um )?emprestimos?(?: pesso(?:al|ais))?', words):

@@ -1106,6 +1106,11 @@ def portfolio_data(viewer: Viewer):
     # Home showed US$18,53 of it (2026-11-04). Same cached read as Home.
     result.update(_legacy_cusd(viewer.account) or {})
     result.update(_confio_holdings(viewer))
+    if viewer.account_type == 'personal':
+        from .fio_help import previous_bonus
+        result.update(previous_bonus(viewer.user))
+        if address and getattr(viewer.account, 'algorand_address', ''):
+            result.update(_old_wallet(viewer.account))
     result.update(_smart_account_holdings(viewer))
     result.update(_recent_sales(viewer))
     # Only full months the account existed: a month before it opened is not
@@ -1546,6 +1551,10 @@ def topup_status_data(viewer: Viewer, days=30):
         }
         if _koywe_rejected(row):
             item['que_hacer'] = _rejected_order_step(row, viewer.user)
+        from .fio_help import cancel_tip
+        tip = cancel_tip(row)
+        if tip:
+            item['que_hacer'] = tip
         item.update(_withdraw_bank(row))
         item.update(_withdraw_refund(row, viewer.tz))
         refused = _refused_send_step(row)
@@ -3116,6 +3125,9 @@ class Toolbelt:
         if not (isinstance(answer, dict) and answer.get('ok') is False):
             # A purchase started: no question or card of code's may join this reply (confirm.busy) and hide it.
             self.result.store_task_started = True
+        elif answer.get('_empty_catalog'):
+            from .fio_help import alternative
+            return alternative(self, what, answer, kind)
         elif self._verification_card_for_refusal():
             # Refused because nobody verified this person yet: the next step is right here (2026-11-25).
             answer = {**answer, 'tarjeta': 'Quedó la tarjeta de Verificación bajo tu respuesta: dile que la toque.'}
@@ -4969,6 +4981,12 @@ def run_turn(viewer: Viewer, history, *, first_name, account_label, country, ana
     from .fio_choices import guidance
     if not waiting_for_team and history and getattr(history[-1], 'sender_type', None) == 'USER':
         guide_note = (guide_note or '') + guidance(history[-1].body or '')
+        from .fio_help import BALANCE, MISSING
+        question = history[-1].body or ''
+        if getattr(viewer, 'account_type', None) == 'personal' and BALANCE.search(question) and MISSING.search(question):
+            guide_note += ('\nConsulta get_portfolio antes de responder. Distingue $CONFIO comprado, ganado, '
+                           'bono anterior no acreditado, billetera anterior, cUSD y cUSD+. Si no queda claro '
+                           'cuál falta, pregunta cuál era. No supongas pérdida ni señales a la migración sin pruebas.')
     result = TurnResult(reply='')
     belt = Toolbelt(viewer, result, analyses_left=analyses_left, can_navigate=can_navigate,
                     reserve_analysis=reserve_analysis, reserve_news=reserve_news, reserve_web=reserve_web)

@@ -10,16 +10,18 @@ const ANDROID_PACKAGES = ['com.whatsapp', 'com.whatsapp.w4b'];
  * starts it (ConfioAppLauncher), and the link is only what is left when that is not there (an older
  * build) or found no WhatsApp. On iOS the link opens the app.
  */
-export async function openWhatsApp(): Promise<boolean> {
+export async function openWhatsApp(business = false): Promise<boolean> {
   if (Platform.OS === 'android') {
     try {
-      if (await NativeModules.ConfioAppLauncher?.open?.(ANDROID_PACKAGES)) {
+      if (await NativeModules.ConfioAppLauncher?.open?.(business ? ['com.whatsapp.w4b'] : ANDROID_PACKAGES)) {
         return true;
       }
     } catch {
       // The link below is tried next.
     }
   }
+  // A generic link could take a Business user to their personal account.
+  if (business) return false;
   try {
     await Linking.openURL('whatsapp://');
     return true;

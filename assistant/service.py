@@ -436,7 +436,7 @@ def _split_reply(body, metadata, result, meta):
     to the reply (a card, a chip, a question to answer, a proposal) keeps it one message."""
     if not conf.get('CONFIO_ASSISTANT_SPLIT_REPLIES') or not _split_build(meta):
         return [body]
-    if (metadata.get('actions') or result.actions or result.payment_intent or result.rule_proposal
+    if (metadata.get('fio_help') == 'receive' or metadata.get('actions') or result.actions or result.payment_intent or result.rule_proposal
             or result.pending_action or result.pending_watch or result.pending_categorization
             or getattr(result, 'whatsapp_card', False) or metadata.get('payment_intent')):
         return [body]
@@ -845,6 +845,17 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         logger.exception('Confio Assistant: paid chip selection failed')
         result.actions = [a for a in result.actions if a.get('target') not in ('ia_plus', 'cuenta_inteligente')]
     body = result.reply
+    followup = ''
+    if not (waiting or from_memory or seen_photos or whatsapp_card or any(
+            a.get("type") != "card" for a in result.actions) or
+            result.pending_action or result.pending_watch or result.pending_categorization or
+            result.payment_intent or result.rule_proposal or result.payment_refusal or result.declined
+            or getattr(result, "store_task_started", False) or remembered or quick or result.pay_later):
+        try:
+            from .fio_help import enrich
+            body, followup = enrich(viewer, clean, result, history)
+        except Exception:
+            logger.warning('Fío optional contextual guidance unavailable', exc_info=True)
     # What happened to their memory, in code's words: said whenever the reply is code's (the model's words,
     # and with them what a note asked it to say, are not in it).
     line = ''
@@ -868,6 +879,8 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
             body = body.replace(NOTICE_LEAD, _NOTICE_LEADS[result.pending_watch['lang']])
         body = f'{body}\n\n{watch_confirmation_question(result.pending_watch)}'
     metadata = {'ai': True, 'actions': result.actions}
+    if followup:
+        metadata['fio_help'] = followup
     from .fio_activity import MOODS
     if (getattr(result, 'fio_mood', None) in MOODS and body == result.reply
             and not (result.actions or result.tools or result.payment_intent or result.payment_refusal
