@@ -101,3 +101,16 @@ class HelpTests(TestCase):
         self.assertEqual(data['signup_source']['unknown'],1)
         self.assertIn('missing_balance',data['review'][0]['signals'])
         self.assertNotIn('Dónde',str(data))
+
+    def test_old_failure_updated_after_success(self):
+        from datetime import timedelta
+        from ramps.models import RampTransaction
+        from .management.commands.fio_review import report
+        self.ask('Cómo recargo')
+        failed = RampTransaction.objects.create(actor_user=self.user, direction='on_ramp',
+            provider='koywe', status='FAILED')
+        self.assertIn('topup_failed', report()['review'][0]['signals'])
+        ok = RampTransaction.objects.create(actor_user=self.user, direction='on_ramp',
+            provider='koywe', status='COMPLETED')
+        RampTransaction.objects.filter(pk=ok.pk).update(updated_at=timezone.now()-timedelta(days=2))
+        self.assertEqual(report()['review'], [])

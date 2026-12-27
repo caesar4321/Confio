@@ -5,7 +5,7 @@ import json
 import re
 
 from django.core.management.base import BaseCommand
-from django.db.models import F
+from django.db.models import F, OuterRef, Subquery
 from django.utils import timezone
 
 from achievements.models import UserReferral
@@ -78,15 +78,12 @@ def report(hours=24):
             stages[uid]=[]
         if stage in ('code_shown','code_copied','whatsapp_opened','open_failed','code_rotated'):
             stages[uid].append(stage)
-    seen=set()
-    for uid,status,detail in RampTransaction.objects.filter(actor_user__in=people,actor_business__isnull=True,
-            direction='on_ramp',updated_at__gte=since).order_by('-created_at').values_list(
-                'actor_user_id','status','status_detail'):
-        if uid in seen:
-            continue
-        seen.add(uid)
-        if status=='FAILED':
-            flags[uid].add('cancelled' if detail=='cancelled_by_user' else 'topup_failed')
+    personal = RampTransaction.objects.filter(actor_business__isnull=True, direction='on_ramp')
+    newest = personal.filter(actor_user_id=OuterRef('actor_user_id')).order_by('-created_at','-pk')
+    failures = personal.filter(actor_user__in=people, status='FAILED', updated_at__gte=since,
+                               pk=Subquery(newest.values('pk')[:1]))
+    for uid, detail in failures.values_list('actor_user_id', 'status_detail'):
+        flags[uid].add('cancelled' if detail == 'cancelled_by_user' else 'topup_failed')
     from inbox.models import SupportConversation
     for uid,name,cid in SupportConversation.objects.filter(user_id__in=set(flags)-set(users),
             business__isnull=True,account__account_type='personal',account__account_index=0).values_list(
