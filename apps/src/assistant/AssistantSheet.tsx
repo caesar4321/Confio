@@ -66,6 +66,7 @@ import {
 import AssistantMascot, { callMood, type MascotMood } from './AssistantMascot';
 import { useAssistant, type BoxChannel } from './AssistantContext';
 import { TAP_ONLY_KEYS, cardFor, openDestination, resolveNavigate } from './destinations';
+import {CheckoutLink, MerchantReview} from './whatsapp/MerchantReview';
 import { WhatsAppConsentChip, WhatsAppDraftCard, WhatsAppLinkChip, WhatsAppNoticeCard, WhatsAppReplyChips, noticeAction } from './whatsapp/ChatCards';
 import { MailboxNoticeCard, MailboxOpenChip, mailboxNotice } from './mailbox/ChatCards';
 import { MailDraftCard, MailNoticeCard, MailReplyChip, parseMailNotice } from './mail/ChatCards';
@@ -391,7 +392,7 @@ function Bubble({ grouped, message, onAction, onWalk, roomy, onPrepared, compani
     copiedTimer.current = setTimeout(() => setCopied(false), 1500);
   }, [words]);
   const boxNotice = mine || message.pending ? null : mailboxNotice(message.actions, words);
-  const extras = mine ? null : (
+  const extras = mine ? (!message.pending && words.includes('https://') ? <CheckoutLink text={words} br={br}/> : null) : (
     <>
       {/* A prepared payment: the card reads its figures from the server by
           this message's id, and its sheet is where the person approves. */}
@@ -400,6 +401,9 @@ function Bubble({ grouped, message, onAction, onWalk, roomy, onPrepared, compani
         ? <PaymentIntentCard messageId={message.id} onLeaveBox={roomy ? undefined : onWalk} /> : null}
       {/* WhatsApp (whatsapp_link/chat.py): replies to choose under a message that arrived, and the card a
           reply waits on until the person taps Enviar. */}
+      {ai && !message.pending && message.actions.filter(a => a.type === 'whatsapp_checkout' && a.target).slice(0,5)
+        .map(a => <MerchantReview key={a.target} token={String(a.target)} label={a.label || 'WhatsApp'}
+          br={br} onPrepared={onPrepared}/>)}
       {message.pending ? null : <WhatsAppReplyChips actions={message.actions} />}
       {message.pending ? null : <WhatsAppConsentChip actions={message.actions} />}
       {message.pending ? null : <WhatsAppLinkChip actions={message.actions} where={roomy ? 'home' : 'box'} />}

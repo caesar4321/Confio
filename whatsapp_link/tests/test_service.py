@@ -175,7 +175,7 @@ class NoteTests(LinkTestBase):
         link.refresh_from_db()
         self.assertEqual(link.reason, 'unlinking')
         self.assertEqual(WhatsAppLinkRecord.objects.filter(ended_by='note').count(), 0)  # no record was open
-        self.pushes.assert_called_with(self.user, service.NOT_WRITTEN)
+        self.pushes.assert_called_with(self.user, service.NOT_WRITTEN, {'fio_event': 'disconnected'})
 
     def test_no_answer_is_asked_again_never_typed_twice(self):
         link = self.pending()
@@ -294,7 +294,7 @@ class MessageTests(LinkTestBase):
         self.assertEqual((link.state, link.reason), (WhatsAppLink.State.GONE, 'gone'))
         self.assertFalse(WhatsAppInbox.objects.exists())
         self.assertEqual(WhatsAppLinkRecord.objects.get().ended_by, 'phone')
-        self.pushes.assert_called_with(self.user, service.GONE)
+        self.pushes.assert_called_with(self.user, service.GONE, {'fio_event': 'disconnected'})
 
     def test_a_ban_unlinks_to_protect_the_account(self):
         link = self.linked()
@@ -334,7 +334,7 @@ class LapsedCodeTests(LinkTestBase):
         self.assertEqual([a['type'] for a in post.metadata['actions']], ['whatsapp_link'])
         self.assertNotIn('whatsapp', post.metadata)  # the chat model reads it: assistant.service leaves those out
         self.pushes.assert_called_once()
-        self.assertEqual(self.pushes.call_args.args[2], {'kind': 'messages'})
+        self.assertEqual(self.pushes.call_args.args[2], {'kind': 'messages', 'fio_event': 'disconnected'})
         cache.clear()
         self.lapse()
         self.assertEqual(self.posts().count(), 1)

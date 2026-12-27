@@ -63,7 +63,28 @@ def _link_type(data):
     return WhatsAppLinkType(**{**data, 'notices': [WhatsAppNoticeType(**n) for n in data['notices']]})
 
 
+class WhatsAppMerchantReview(graphene.ObjectType):
+    merchant = graphene.String(required=True)
+    summary = graphene.String()
+    url = graphene.String()
+    provider = graphene.String()
+    cash = graphene.Boolean()
+    card = graphene.Boolean()
+    request = graphene.String()
+    clabe = graphene.String()
+
+
 class Query(graphene.ObjectType):
+    whats_app_merchant_review = graphene.Field(WhatsAppMerchantReview, token=graphene.String(required=True))
+
+    @login_required
+    def resolve_whats_app_merchant_review(self, info, token):
+        from . import checkout
+        try:
+            return checkout.review(_check(info), token)[-1]
+        except LinkRefused:
+            return None
+
     whats_app_link = graphene.Field(WhatsAppLinkType)
     whats_app_draft = graphene.Field(WhatsAppDraftType, id=graphene.ID(required=True))
 
@@ -242,7 +263,21 @@ class PrepareWhatsAppReply(_DraftResult, graphene.Mutation):
         return _run(cls, info, lambda user: _draft(chat.prepare(user, body, notice_id=notice_id)))
 
 
+class PrepareWhatsAppMerchant(_DraftResult, graphene.Mutation):
+    class Arguments:
+        token = graphene.String(required=True)
+        mode = graphene.String(required=True)
+        body = graphene.String()
+
+    @classmethod
+    @login_required
+    def mutate(cls, root, info, token, mode, body=''):
+        from . import checkout
+        return _run(cls, info, lambda user: _draft(checkout.draft(user, token, mode, body)))
+
+
 class Mutation(graphene.ObjectType):
+    prepare_whats_app_merchant = PrepareWhatsAppMerchant.Field()
     prepare_whats_app_reply = PrepareWhatsAppReply.Field()
     start_whats_app_link = StartWhatsAppLink.Field()
     unlink_whats_app = UnlinkWhatsApp.Field()
