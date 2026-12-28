@@ -8,7 +8,7 @@ const row = {id: '4', role: 'assistant', createdAt, actions: []} as unknown as A
 it.each([
   ['assistant_daily','brief'], ['assistant_mail','mail'], ['agent_mail','mail'],
   ['assistant_connections','connections'], ['whatsapp_link','whatsapp'],
-  ['fio_price','chat'], ['assistant_topic','chat'], ['pay_later','chat'], ['agent_task','task'],
+  ['fio_alert','chat'], ['fio_price','chat'], ['assistant_topic','chat'], ['pay_later','chat'], ['agent_task','task'],
 ])('routes %s equally from GraphQL and flattened FCM', (type, target) => {
   const raw = {type, task_id: id};
   const notice = fioNotice(raw, 'SYSTEM', createdAt);

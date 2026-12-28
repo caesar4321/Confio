@@ -149,6 +149,9 @@ def fio_push_allowed(prefs, notification):
     data = getattr(notification, 'data', None)
     if not isinstance(data, dict) or data.get('transaction_id') or data.get('smart_account_event'):
         return True
+    if data.get('type') == 'fio_alert':
+        key = 'push_fio_daily' if data.get('fio_event') == 'digest' else 'push_fio_updates'
+        return getattr(prefs, key, True)
     if data.get('type') == 'assistant_daily':
         return getattr(prefs, 'push_fio_daily', True)
     if data.get('type') in ('assistant_topic', 'fio_price') or (data.get('type') == 'whatsapp_link'

@@ -274,7 +274,7 @@ class SavePreferences(graphene.Mutation):
             raise GraphQLError('INVALID_PREFERENCES')
         try:
             ZoneInfo(values['zone'])
-        except (ValueError, KeyError):
+        except (ValueError, KeyError, UnicodeError, OSError):
             raise GraphQLError('INVALID_ZONE')
         row, _ = FioPreferences.objects.select_for_update().get_or_create(account=account)
         if values['transfers'] != row.transfers:
@@ -295,11 +295,26 @@ class Query(graphene.ObjectType):
         user, account = personal(info)
         if account.account_index != 0:
             return None
-        rows, _, _ = next(transfers())
+        from .fio_retention import transfer_stage
+        sources = transfers()
+        rows, _, _ = next(sources)
         row = rows.filter(actor_user=user, direction='off_ramp', status='COMPLETED',
             completed_at__isnull=False, fiat_amount__gt=0).order_by('-completed_at').first()
-        if row and re.fullmatch('[A-Z]{3}', row.fiat_currency):
-            return f'{row.fiat_amount.normalize():f} {row.fiat_currency}'
+        latest = row.completed_at if row else None
+        amount, currency = (row.fiat_amount, row.fiat_currency) if row else (None, '')
+        for journeys, _, _ in sources:
+            candidates = journeys.filter(confio_account=account, direction='to_bank',
+                stage__in=('completed','returning_remainder')).order_by('-updated_at')
+            if latest:
+                candidates = candidates.filter(updated_at__gt=latest)
+            for candidate in candidates:
+                if (candidate.destination_snapshot or {}).get('pix_charge') or transfer_stage(candidate) != 'completed':
+                    continue
+                latest = candidate.updated_at
+                amount, currency = candidate.money_flow.target_amount, candidate.money_flow.target_asset
+                break
+        if amount and amount > 0 and re.fullmatch('[A-Z]{3}', currency or ''):
+            return f'{amount.normalize():f} {currency}'
         return None
 
     fio_preferences = graphene.Field(Preferences)

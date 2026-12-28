@@ -122,6 +122,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
     }
     const back = AppState.addEventListener('change', (next) => {
       if (next === 'active') {
+        setTick(Date.now());
         track('returned');
         refetch().catch(() => undefined);
       }
@@ -129,18 +130,19 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
     return () => back.remove();
   }, [pairing, refetch, track]);
   const [tick, setTick] = useState(Date.now());
+  const deadline = link?.pairingUntil ? Date.parse(link.pairingUntil) : NaN;
+  const remaining = Number.isFinite(deadline) ? Math.max(0, Math.ceil((deadline - tick) / 1000)) : null;
   const shown = useRef<string | null>(null);
   useEffect(() => {
     if (!pairing) { shown.current = null; return; }
-    if (link?.code && shown.current !== link.code) {
+    if (link?.code && !(deadline <= Date.now()) && shown.current !== link.code) {
       shown.current = link.code;
       track('code_visible');
     }
     setTick(Date.now());
     const timer = setInterval(() => setTick(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [pairing, link?.code, track]);
-  const remaining = link?.pairingUntil ? Math.max(0, Math.ceil((Date.parse(link.pairingUntil) - tick) / 1000)) : null;
+  }, [pairing, link?.code, deadline, track]);
 
   // Opening asks for a fresh read of the chat list (the server decides if it is due).
   const changed = useRef<string | null>(null);
@@ -275,15 +277,22 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
     if (link.state === 'pairing') {
       const code = remaining === 0 ? null : link.code;
       const copy = () => {
+        if (deadline <= Date.now()) {
+          setTick(Date.now());
+          void refetch().catch(() => undefined);
+          return false;
+        }
         if (code) {
           Clipboard.setString(codeForCopy(code));
           whatsAppSession(userId).copiedCode = code;
           setCopied(code);  // a new code shows "Copiar" again
           track('code_copied');
+          return true;
         }
+        return false;
       };
       const copyAndOpen = async (business: boolean) => {
-        copy();
+        if (!copy()) return;
         const opened = await openWhatsApp(business);
         track(opened ? 'whatsapp_opened' : 'open_failed');
         if (open.current) {
@@ -293,6 +302,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
         }
       };
       hero = { title: code ? 'Escribe el código en WhatsApp' : 'Pidiendo tu código', chip: 'Paso 2 de 2' };
+      if (remaining === 0) hero = {title: 'Sesión vencida', chip: 'Paso 2 de 2'};
       content = remaining === 0 ? (
         <Text style={styles.text}>La sesión terminó. Verificando la conexión… Si no se vinculó, pide otro código.</Text>
       ) : code ? (

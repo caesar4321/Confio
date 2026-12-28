@@ -246,3 +246,24 @@ it('a timeout shows the path before requesting another code', () => {
   expect(words()).toContain('Usa solo el código nuevo');
   expect(mockMutate).not.toHaveBeenCalled();
 });
+
+it('never displays or counts a stale pairing code', () => {
+  mockLink = link({state:'pairing', code:'ABCD-EFGH', pairingUntil:new Date(Date.now()-5000).toISOString()});
+  const {words} = open();
+  expect(words()).toContain('Sesión vencida');
+  expect(words()).not.toContain('Solo copiar');
+  expect(mockFunnel).not.toHaveBeenCalledWith('whatsapp_link_funnel',{stage:'code_visible'});
+});
+
+it('rechecks expiry before copying even between ticks', async () => {
+  const now = Date.now();
+  mockLink = link({state:'pairing', code:'ABCD-EFGH', pairingUntil:new Date(now+60000).toISOString()});
+  const {press} = open();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now+61000);
+  try {
+    await press('Solo copiar');
+    expect(mockSetString).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
+});

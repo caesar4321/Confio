@@ -58,7 +58,8 @@ def _check(info):
 
 
 def _link_type(data):
-    code = data.get('code')
+    data = dict(data)
+    code = (data.get('code') or '').replace('-', '')
     if code:
         data['code'] = f'{code[:4]}-{code[4:]}'
     return WhatsAppLinkType(**{**data, 'notices': [WhatsAppNoticeType(**n) for n in data['notices']]})

@@ -23,6 +23,18 @@ class WorkTests(TestCase):
         return SupportMessage.objects.create(conversation=self.c, sender_type='AGENT', body='private',
                                              metadata=dict(ai=True, **marks))
 
+    def test_comparison_saved_next_day_is_one_task(self):
+        from .fio_retention import report
+        question = SupportMessage.objects.create(conversation=self.c, sender_type='USER', body='test')
+        reply = self.msg()
+        SupportMessage.objects.filter(pk__in=[question.pk, reply.pk]).update(
+            created_at=timezone.now()-timedelta(days=1))
+        AssistantTurn.objects.create(user=self.u, conversation=self.c, user_message=question,
+            reply_message=reply, tools=[{'ok': True, 'name': 'start_store_task', 'fio_result': 'comparison'}])
+        self.assertTrue(w.works(self.u, self.a).filter(kind='comparison').exists())
+        stats = report(timezone.now(), {self.u.pk}, [], set())
+        self.assertEqual((stats['done'], stats['repeat']), (1, 0))
+
     def test_proof(self):
         self.msg(fio_discount=True, notice='whatsapp-errand:2')
         self.msg(fio_offer=True, notice='whatsapp-errand:2:ask:1')

@@ -37,6 +37,17 @@ class FioPushTests(SimpleTestCase):
             self.assertEqual(aps['mutable-content'], 1)
             self.assertEqual(aps['alert'], msg['notification'])
 
+    def test_alerts_respect_independent_choices(self):
+        prefs = SimpleNamespace(push_fio_daily=False, push_fio_updates=True)
+        notice = SimpleNamespace(notification_type='SYSTEM', data=dict(type='fio_alert', fio_event='digest'))
+        self.assertFalse(fcm.fio_push_allowed(prefs, notice))
+        notice.data['fio_event'] = 'transfer'
+        self.assertTrue(fcm.fio_push_allowed(prefs, notice))
+        prefs.push_fio_updates = False
+        self.assertFalse(fcm.fio_push_allowed(prefs, notice))
+        for msg in self.messages('SYSTEM', type='fio_alert', fio_event='transfer'):
+            self.assertEqual(msg['data']['fio_face'], 'listening')
+
     def test_other_alerts_unchanged(self):
         for kind, metadata in [('SECURITY', dict(type='assistant_daily')), ('PAYMENT_RECEIVED', {}),
                                ('SYSTEM', dict(type='agent_task', fio_event='payment')),

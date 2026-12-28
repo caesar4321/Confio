@@ -93,3 +93,24 @@ class RetentionTests(TestCase):
         out = report(timezone.now(),{guest.pk,user.pk},[],set())
         self.assertEqual((out['repeat'],out['advocates'],out['signups']),(1,1,1))
         self.assertEqual(report(timezone.now(),{user.pk},[],set())['signups'],0)
+
+    def test_refund_and_pix_remainder(self):
+        from .fio_retention import transfer_stage
+        from payment_accounts.models import InfiniaJourney, PaymentBridgeTransfer
+        row = InfiniaJourney(direction='to_bank',stage='returning_remainder',destination_snapshot={'pix_charge':True})
+        self.assertEqual(transfer_stage(row),'completed')
+        row.bridge = PaymentBridgeTransfer(pk=10,status='refunded')
+        self.assertEqual(transfer_stage(row),'refunded')
+
+    @patch('notifications.utils.send_push_notification')
+    def test_notification_is_atomic_and_deduplicated(self, push):
+        from notifications.models import Notification
+        pref = FioPreferences.objects.create(account=self.account,rates=True)
+        with self.captureOnCommitCallbacks(execute=True):
+            for _ in range(2):
+                send(pref,'fio-digest:2026-12-28','private')
+            push.assert_not_called()
+        push.assert_called_once()
+        note = Notification.objects.get(user=self.user,data__type='fio_alert')
+        self.assertEqual(note.data['fio_event'],'digest')
+        self.assertNotIn('private',note.message)

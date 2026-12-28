@@ -22,10 +22,24 @@ def seconds(rows):
 def referrals(second, people, edges, now):
     credited = set()
     for inviter, member, linked, joined, registered in edges:
-        if (member != inviter and member in people and inviter in people and inviter in second
+        if (registered and linked and joined and member != inviter and member in people and inviter in people and inviter in second
                 and second[inviter] < registered <= joined <= now and second[inviter] < linked <= now):
             credited.add((inviter, member))
     return len({u for u, _ in credited}), len({v for _, v in credited})
+
+
+def transfer_stage(row):
+    from payment_accounts.models import InfiniaJourney
+    from payment_accounts.activity import display_stage
+    if isinstance(row, InfiniaJourney):
+        if row.direction == 'to_wallet' and row.wallet_conversion_id and row.wallet_conversion.is_deleted:
+            return 'awaiting_wallet_conversion'
+        return display_stage(row)
+    if hasattr(row, 'stage'):
+        if row.direction == 'to_bank' and row.bridge_id and row.bridge.status == 'refunded':
+            return 'refunded'
+        return row.stage
+    return row.status.lower()
 
 
 def transfers():
@@ -35,7 +49,10 @@ def transfers():
     yield RampTransaction.objects.exclude(pk__in=_journey_mirrors()).filter(
         actor_business__isnull=True, actor_type='user'), 'actor_user_id', 'completed_at'
     for model in (InfiniaJourney, CobreJourney):
-        yield model.objects.filter(confio_account__account_type='personal'), 'confio_account__user_id', 'updated_at'
+        rows = model.objects.filter(confio_account__account_type='personal').select_related('bridge','money_flow')
+        if model is InfiniaJourney:
+            rows = rows.select_related('wallet_conversion')
+        yield rows, 'confio_account__user_id', 'updated_at'
 
 
 def report(now, people, paid, support):
@@ -51,14 +68,14 @@ def report(now, people, paid, support):
             days[uid].add(date)
     money = []
     for rows, owner, stamp in transfers():
+        rows = rows.filter(**{stamp+'__range': (since, now)})
         if stamp == 'completed_at':
-            rows = rows.filter(status='COMPLETED')
+            money.extend((u,t) for u,t in rows.filter(status='COMPLETED').values_list(owner,stamp) if u in people)
         else:
-            rows = rows.filter(stage='completed')
-            if rows.model.__name__ == 'InfiniaJourney':
-                rows = rows.filter(Q(direction='to_bank') |
-                    Q(wallet_conversion__status='COMPLETED', wallet_conversion__is_deleted=False))
-        money.extend((u,t) for u,t in rows.filter(**{stamp+'__range':(since, now)}).values_list(owner, stamp) if u in people)
+            for row in rows.select_related('confio_account').filter(stage__in=('completed','returning_remainder')):
+                uid = row.confio_account.user_id
+                if uid in people and transfer_stage(row) == 'completed':
+                    money.append((uid,row.updated_at))
     # The historical payment funnel also contains manual scans and pasted codes.
     from payment_accounts.models import PaymentIntent
     tasks = [(u,t) for u,t,kind,_ in paid if u in people and since <= t <= now and kind not in ('card','store')]
@@ -66,12 +83,15 @@ def report(now, people, paid, support):
         Q(created_by='assistant') | Q(source='agent_checkout'), outcome='paid',
         updated_at__range=(since,now), confio_account__account_type='personal',
         confio_account__user_id=F('user_id')).values_list('user_id','updated_at') if u in people)
-    tasks.extend((u,t) for u,t in FioWork.objects.filter(kind__in=DELIVERED, account__user_id=F('user_id'),
+    # Comparison messages are counted below at reply time. Do not count the history
+    # row again if an asynchronous save crossed midnight.
+    tasks.extend((u,t) for u,t in FioWork.objects.exclude(kind='comparison').filter(kind__in=DELIVERED, account__user_id=F('user_id'),
         account__account_type='personal', created_at__range=(since,now)).values_list('user_id','created_at') if u in people)
     tasks.extend((u,t) for u,t in WhatsAppDraft.objects.filter(status='sent', errand__isnull=True,
         sending_at__range=(since,now)).values_list('link__user_id','sending_at') if u in people)
     for u,t,tools,error in AssistantTurn.objects.filter(conversation__user_id=F('user_id'),
             conversation__business__isnull=True, conversation__account__account_type='personal',
+            conversation__account__user_id=F('user_id'), reply_message__conversation_id=F('conversation_id'),
             user_message_id__isnull=False, reply_message__created_at__range=(since,now)).values_list(
                 'user_id','reply_message__created_at','tools','error'):
         if u in people and not error and any(isinstance(x,dict) and x.get('ok') is True and

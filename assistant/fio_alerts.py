@@ -2,6 +2,7 @@
 import logging
 from datetime import timedelta
 from zoneinfo import ZoneInfo
+from django.db import transaction
 from django.utils import timezone
 from .models import FioPreferences
 
@@ -13,19 +14,25 @@ def concise(viewer):
             FioPreferences.objects.filter(account=viewer.account, terse=True).exists())
 
 
+@transaction.atomic
 def send(pref, tag, text):
     from .service import post_system_note
     from notifications.models import NotificationType
-    from notifications.utils import create_notification
+    from notifications.utils import create_notification, send_push_notification
     account = pref.account
-    if not FioPreferences.objects.filter(pk=pref.pk, transfers=pref.transfers, rates=pref.rates,
+    if not FioPreferences.objects.select_for_update().filter(pk=pref.pk, account_id=pref.account_id, pt=pref.pt,
+            account__account_type="personal", account__account_index=0, account__deleted_at=None,
+            account__user__is_active=True, account__user__deleted_at=None, transfers=pref.transfers, rates=pref.rates,
             pnl=pref.pnl, hour=pref.hour, zone=pref.zone, transfers_since=pref.transfers_since).exists():
         return False
     msg, created = post_system_note(account.user, text, tag, extra={'fio_alert': True})
     if created:
-        create_notification(user=account.user, account=account, notification_type=NotificationType.SYSTEM,
+        notice = create_notification(send_push=False, user=account.user, account=account, notification_type=NotificationType.SYSTEM,
             title='Fío · Confío', message='Confira a atualização no chat.' if pref.pt else 'Hay una actualización en el chat.',
-            data={'type':'fio_alert', 'screen':'AssistantThread'}, action_url='confio://messages/soporte')
+            data={'type':'fio_alert', 'screen':'AssistantThread',
+                  'fio_event': 'digest' if tag.startswith('fio-digest:') else 'transfer'},
+            action_url='confio://messages/soporte')
+        transaction.on_commit(lambda: send_push_notification(notice), robust=True)
     return msg is not None
 
 
@@ -58,29 +65,27 @@ def digest(pref, local):
 
 
 def updates(pref, now):
-    from .fio_retention import transfers
+    from .fio_retention import transfers, transfer_stage
     since = pref.transfers_since
     for rows, owner, stamp in transfers():
         legacy = stamp == 'completed_at'
         filters = {owner:pref.account.user_id} if legacy else {'confio_account_id':pref.account_id}
         for row in rows.filter(**filters, created_at__gte=since, updated_at__gte=now-timedelta(days=2)):
-            state = row.status.lower() if legacy else row.stage
+            state = transfer_stage(row)
             incoming = row.direction in ('to_wallet','on_ramp')
-            if state == 'completed' and incoming and hasattr(row,'wallet_conversion_id'):
-                if not row.wallet_conversion_id or row.wallet_conversion.is_deleted or row.wallet_conversion.status != 'COMPLETED':
-                    state = 'processing'
             if state == 'awaiting_credit' and not getattr(row, 'funding_credit_id', None):
                 continue
             if state in ('aml_review','review','needs_review','manual_review'):
                 state = 'review'
             if state == 'pending' and incoming:
                 continue  # no evidence the sender has paid
-            if state not in ('completed','failed','refunded','review'):
+            if state not in ('completed','failed','refunded','review','refunding'):
                 if row.created_at > now-timedelta(minutes=15):
                     continue
                 state = 'waiting'
             labels = {'completed':('completada','concluída'), 'failed':('fallida','falhou'),
                       'refunded':('reembolsada','reembolsada'), 'review':('en revisión','em análise'),
+                      'refunding':('reembolso en curso','reembolso em andamento'),
                       'waiting':('aún sin confirmación. No repitas la operación','ainda sem confirmação. Não repita a operação')}
             subject = ('Recarga','Recarga') if incoming else ('Transferencia','Transferência')
             text = f"{subject[pref.pt]} · {str(row.internal_id)[:8]} · {labels[state][pref.pt]}."
@@ -98,6 +103,9 @@ def sweep():
         try:
             if pref.transfers and pref.transfers_since:
                 updates(pref, now)
+        except Exception as exc:
+            log.warning('Fio transfer alerts %s skipped (%s)', pref.pk, type(exc).__name__)
+        try:
             local = now.astimezone(ZoneInfo(pref.zone))
             if (pref.rates or pref.pnl) and pref.hour == local.hour and pref.last_digest != local.date():
                 if send(pref, f'fio-digest:{local.date()}', digest(pref, local)):

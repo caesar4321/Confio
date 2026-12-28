@@ -58,6 +58,8 @@ class PairingTests(LinkTestBase):
         self.pair.assert_called_once_with(link.pk, str(link.grant), PHONE, 600, country='BO')
         self.assertEqual(link.state, WhatsAppLink.State.PAIRING)
         self.assertEqual(service.status(self.user)['code'], 'ABCD-EFGH')
+        from whatsapp_link.schema import _link_type
+        self.assertEqual(_link_type(service.status(self.user)).code, 'ABCD-EFGH')
         self.assertEqual(link.provider, 'whatsmeow')
 
     def test_expired_code_is_never_shown(self):

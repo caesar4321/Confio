@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useRef, useState} from 'react';
 import {ActivityIndicator, Alert, Pressable, StyleSheet, Switch, Text, View} from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
 import {gql, useMutation, useQuery} from '@apollo/client';
@@ -6,9 +6,14 @@ import {useSmartRead} from '../components/smartAccount/useSmartRead';
 import {fetchSmartAccountInvitations} from '../services/smartAccount';
 
 type Pref = {terse:boolean; rates:boolean; pnl:boolean; transfers:boolean; hour:number; zone:string};
-const GET = gql`query FioControls {
+function deviceZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; }
+  catch { return 'UTC'; }
+}
+
+const GET = gql`query FioControls($money: Boolean!) {
   fioPreferences { terse rates pnl transfers hour zone }
-  fioRecentPayout
+  fioRecentPayout @include(if: $money)
 }`;
 const SAVE = gql`mutation SaveFioSettings($terse:Boolean!, $rates:Boolean!, $pnl:Boolean!, $transfers:Boolean!, $pt:Boolean!, $hour:Int!, $zone:String!) {
   fioSavePreferences(terse:$terse,rates:$rates,pnl:$pnl,transfers:$transfers,pt:$pt,hour:$hour,zone:$zone) {
@@ -22,22 +27,24 @@ export default function FioControls({br,money,draft,open}:{
   const l = (es:string,pt:string) => br ? pt : es;
   const [expanded,setExpanded] = useState(false);
   const [saved,setSaved] = useState<Pref>();
-  const {data,error,refetch,loading} = useQuery<{fioPreferences?:Pref;fioRecentPayout?:string}>(GET,{fetchPolicy:'no-cache'});
+  const {data,error,refetch,loading} = useQuery<{fioPreferences?:Pref;fioRecentPayout?:string}>(GET,{fetchPolicy:'no-cache',skip:!expanded,variables:{money}});
   const [save, state] = useMutation(SAVE);
   const inv = useSmartRead(fetchSmartAccountInvitations,{skip:!expanded || !money}).data;
   const left = inv?.isFree && inv.canInvite && inv.username ? inv.left : 0;
   const pref = saved || data?.fioPreferences;
   const payout = data?.fioRecentPayout;
-  const zone = pref?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = pref?.zone || deviceZone();
+  const saving = useRef(false);
   const change = async (patch:Partial<Pref>) => {
-    if (!pref || state.loading) return;
+    if (!pref || state.loading || saving.current) return;
+    saving.current = true;
     try {
       const {terse,rates,pnl,transfers,hour} = pref;
       const result = await save({variables:{terse,rates,pnl,transfers,hour,pt:br,zone,...patch}});
       setSaved(result.data.fioSavePreferences);
     } catch {
       Alert.alert('Fío',l('No se guardó. Inténtalo otra vez.','Não foi salvo. Tente de novo.'));
-    }
+    } finally { saving.current = false; }
   };
   const action = (icon:string,title:string,run:()=>void) => (
     <Pressable accessibilityRole="button" onPress={run} style={s.row}>
@@ -52,7 +59,7 @@ export default function FioControls({br,money,draft,open}:{
     </View>
   );
   return <View style={s.box}>
-    <Pressable accessibilityRole="button" accessibilityState={{expanded}} style={s.row} onPress={()=>setExpanded(!expanded)}>
+    <Pressable accessibilityRole="button" accessibilityState={{expanded}} style={s.row} onPress={()=>{ if (!saving.current) { setSaved(undefined); setExpanded(!expanded); } }}>
       <Icon name="sliders" size={18} color="#08765B"/>
       <Text style={s.label}>{l('Mi Fío · avisos y atajos','Meu Fío · avisos e atalhos')}</Text>
       <Icon name={expanded?'chevron-up':'chevron-down'} size={20} color="#08765B"/>
@@ -60,7 +67,7 @@ export default function FioControls({br,money,draft,open}:{
     {expanded && <>
       {loading && <ActivityIndicator/>}
       {error && action('refresh-cw',l('Reintentar','Tentar de novo'),()=>void refetch().catch(()=>{}))}
-      {pref && <>
+      {!loading && !error && pref && <>
         {toggle('terse',l('Menos preguntas al final','Menos perguntas no final'))}
         {money && <>
           {toggle('transfers',l('Nuevas transferencias y demoras','Novas transferências e atrasos'))}
@@ -81,7 +88,7 @@ export default function FioControls({br,money,draft,open}:{
         </>}
       </>}
       {money && <>
-        {payout && action('repeat',l('Preparar otro envío','Preparar novo envio')+' · '+payout,()=>draft(l(
+        {!loading && !error && payout && action('repeat',l('Preparar otro envío','Preparar novo envio')+' · '+payout,()=>draft(l(
           'Quiero volver a enviar '+payout+'. Pregúntame el destino y el destinatario. Muéstrame el cambio y el costo antes de confirmar.',
           'Quero enviar '+payout+' de novo. Pergunte o destino e o destinatário. Mostre o câmbio e o custo antes de confirmar.')))}
         {action('globe',l('Cobrar a un cliente del exterior','Cobrar de um cliente no exterior'),()=>draft(l(
