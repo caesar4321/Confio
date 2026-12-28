@@ -229,6 +229,51 @@ class BrazilianCpfUnreadInReviewTests(_BrazilianSyncCase):
         self.assertEqual(verification.status, 'pending')
 
 
+class BrazilianCpfOnlyReviewTests(_BrazilianSyncCase):
+    def held(self):
+        decision = self.decision('s-review', tax_number=None, document_type='Residence Permit')
+        decision['status'] = 'In Review'
+        decision['id_verifications'][0]['status'] = 'Approved'
+        warning = {'risk': 'COULD_NOT_PERFORM_DATABASE_VALIDATION', 'feature': 'DATABASE_VALIDATION'}
+        decision['decision_trace'] = {'status': 'In Review', 'status_warnings': [warning]}
+        decision['database_validations'] = [{'status': 'In Review', 'warnings': [warning], 'validations': []}]
+        for key in ('face_matches', 'aml_screenings', 'liveness_checks'):
+            decision[key] = [{'status': 'Approved'}]
+        return decision
+
+    @patch('security.cpf_ocr.read_back_cpf', return_value=CPF)
+    def test_review_needs_registry_match_and_preserves_provider_status(self, read):
+        row = self.run_sync(self.held(), _registry())
+        self.assertEqual(row.status, 'verified')
+        self.assertEqual(row.risk_factors['didit']['raw_status'], 'In Review')
+        self.assertEqual(row.risk_factors[BRAZILIAN_CPF_REGISTRY_KEY]['result'], 'full_match')
+        self.assertEqual(self.run_sync(self.held(), _registry()).status, 'verified')
+        self.assertEqual(len(self.posts), 1)
+
+    @patch('security.cpf_ocr.read_back_cpf', return_value=CPF)
+    def test_mismatch_stays_held(self, read):
+        row = self.run_sync(self.held(), _registry(False))
+        self.assertEqual(row.status, 'pending')
+        self.assertTrue(row.risk_factors['requires_review'])
+        self.assertEqual(self.run_sync(self.held(), _registry()).status, 'pending')
+        self.assertEqual(len(self.posts), 1)
+
+    @patch('security.cpf_ocr.read_back_cpf')
+    def test_other_holds_never_enter_ocr(self, read):
+        for key in ('id_verifications', 'face_matches', 'aml_screenings', 'liveness_checks'):
+            decision = self.held()
+            decision[key][0]['status'] = 'Declined'
+            self.assertEqual(self.run_sync(decision).status, 'pending')
+        decision = self.held()
+        decision['decision_trace']['status_warnings'].append({'risk': 'POSSIBLE_FRAUD'})
+        self.assertEqual(self.run_sync(decision).status, 'pending')
+        decision = self.held()
+        decision['database_validations'] = [_registry(False)['database_validation']]
+        self.assertEqual(self.run_sync(decision).status, 'pending')
+        read.assert_not_called()
+        self.assertFalse(self.posts)
+
+
 class BrazilianBackImageTests(_BrazilianSyncCase):
     def back(self):
         decision = self.decision('s-back', tax_number=None)

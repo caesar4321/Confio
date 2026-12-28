@@ -358,6 +358,46 @@ def _require_brazilian_registry_cpf(
 CPF_CHECK_NOT_RUN = 'COULD_NOT_PERFORM_DATABASE_VALIDATION'
 
 
+def _cpf_only_review(payload, extracted, risk_factors, account_type):
+    """Allow standalone validation only for an otherwise approved Brazilian ID."""
+    if (payload.get('status') != 'In Review' or account_type != 'personal'
+            or extracted.get('document_issuing_country') != 'BRA'
+            or extracted.get('brazilian_cpf_database_validation_present')
+            or risk_factors.get('requires_review') or risk_factors.get('duplicated_face')
+            or risk_factors.get(DUPLICATED_FACE_RETRY_KEY)):
+        return False
+    trace = payload.get('decision_trace')
+    warnings = trace.get('status_warnings') if isinstance(trace, dict) else None
+    if not isinstance(warnings, list) or len(warnings) != 1:
+        return False
+    warning = warnings[0]
+    if (not isinstance(warning, dict) or warning.get('risk') != CPF_CHECK_NOT_RUN
+            or warning.get('feature', 'DATABASE_VALIDATION') != 'DATABASE_VALIDATION'):
+        return False
+    ids = payload.get('id_verifications')
+    if not isinstance(ids, list) or len(ids) != 1:
+        return False
+    for key in ('id_verifications', 'face_matches', 'liveness_checks', 'aml_screenings',
+                'ip_analyses', 'database_validations', 'database_validation'):
+        steps = payload.get(key) or []
+        if key == 'database_validation' and isinstance(steps, dict):
+            steps = [steps]
+        if not isinstance(steps, list):
+            return False
+        for step in steps:
+            if not isinstance(step, dict):
+                return False
+            if key in ('database_validations', 'database_validation'):
+                if step.get('status') != 'In Review' or step.get('validations') or step.get('match_type'):
+                    return False
+                if any(not isinstance(w, dict) or w.get('risk') != CPF_CHECK_NOT_RUN
+                       for w in step.get('warnings') or []):
+                    return False
+            elif step.get('status') != 'Approved' or step.get('warnings'):
+                return False
+    return True
+
+
 def _reject_unread_brazilian_cpf_in_review(
     *,
     status: str,
@@ -377,6 +417,8 @@ def _reject_unread_brazilian_cpf_in_review(
         or account_type == 'business'
         or extracted.get('document_issuing_country') != 'BRA'
         or str(response_payload.get('status') or '') != 'In Review'
+        or any(isinstance(check, dict) and check.get('status') == 'Approved'
+               for check in response_payload.get('id_verifications') or [])
         or normalize_brazilian_cpf(extracted.get('document_number'))
         or _brazilian_cpfs_from_didit_payload(response_payload)
     ):
@@ -2126,6 +2168,10 @@ def _sync_didit_session(*, session_id: str, expected_user=None, expected_account
     # Read before our own checks can turn an approval into a rejection: only a
     # decline Didit itself returned carries a reviewer's note.
     reviewer_note = reviewer_decline_comment(response_payload) if status == 'rejected' else None
+    # Preserve Didit's raw review status. Route this sole missing check through
+    # the same holder, mandatory registry and identity checks as an approval.
+    if status == 'pending' and _cpf_only_review(response_payload, extracted, risk_factors, account_type):
+        status = 'verified'
     status = _enforce_brazilian_cpf_database_validation(
         status=status,
         document_issuing_country=verification.document_issuing_country,
