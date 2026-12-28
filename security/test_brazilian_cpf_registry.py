@@ -274,6 +274,59 @@ class BrazilianCpfOnlyReviewTests(_BrazilianSyncCase):
         self.assertFalse(self.posts)
 
 
+    @patch('security.cpf_ocr.read_back_cpf', return_value=CPF)
+    def test_approval_after_commit_rechecks_provider_and_ignores_rotated_media(self, read):
+        decision = self.held()
+        decision['face_matches'][0]['source_image'] = 'expired'
+        fresh = self.held()
+        fresh['face_matches'][0]['source_image'] = 'renewed'
+        with patch('security.didit._store_face_reference'), patch(
+                'security.didit._didit_request', side_effect=[decision, fresh, {}]) as api:
+            with self.captureOnCommitCallbacks(execute=True):
+                row = self.run_sync(decision, _registry())
+                self.assertEqual(api.call_count, 1)
+            self.assertEqual(row.status, 'verified')
+            self.assertEqual(api.call_count, 3)
+            self.assertEqual(api.call_args.args, ('PATCH', '/v3/session/s-review/update-status/'))
+            self.assertEqual(api.call_args.kwargs['payload']['new_status'], 'Approved')
+            self.assertNotIn(CPF, str(api.call_args.kwargs))
+
+    @patch('security.cpf_ocr.read_back_cpf', return_value=CPF)
+    def test_no_write_after_reviewer_decision_or_changed_checks(self, read):
+        from security.didit import approve_didit_cpf_review
+        row = self.run_sync(self.held(), _registry())
+        for changes in ({'status': 'Declined'}, {'status': 'Approved'}, {'reviews': [{'new_status': 'In Review'}]},
+                        {'aml_screenings': [{'status': 'Declined'}]}, {'session_id': 'different'}):
+            with patch('security.didit._didit_request', return_value={**self.held(), **changes}) as api:
+                self.assertFalse(approve_didit_cpf_review(row.pk, 's-review'))
+                api.assert_called_once_with('GET', '/v3/session/s-review/decision/')
+
+    @patch('security.cpf_ocr.read_back_cpf', return_value=CPF)
+    def test_registry_mismatch_or_local_rejection_never_writes(self, read):
+        from security.didit import approve_didit_cpf_review
+        row = self.run_sync(self.held(), _registry(False))
+        with patch('security.didit._didit_request') as api:
+            self.assertFalse(approve_didit_cpf_review(row.pk, 's-review'))
+            IdentityVerification.all_documents.filter(pk=row.pk).update(status='verified', verified_at=timezone.now())
+            self.assertFalse(approve_didit_cpf_review(row.pk, 's-review'))
+            api.assert_not_called()
+
+    @patch('security.cpf_ocr.read_back_cpf', return_value=CPF)
+    @patch('security.tasks.retry_didit_cpf_approval.apply_async')
+    def test_write_failure_does_not_undo_local_verification(self, enqueue, read):
+        from security.didit import DiditAPIError
+        decision = self.held()
+        with patch('security.didit._store_face_reference'), patch(
+                'security.didit._didit_request', side_effect=[decision, decision, DiditAPIError('offline')]) as api:
+            with self.assertLogs('security.didit', level='WARNING'), self.captureOnCommitCallbacks(execute=True):
+                row = self.run_sync(decision, _registry())
+            enqueue.assert_called_once_with(args=[row.pk, 's-review'], countdown=60)
+            row.refresh_from_db()
+            self.assertEqual(api.call_count, 3)
+            self.assertEqual(row.status, 'verified')
+            self.assertEqual(row.risk_factors['didit']['raw_status'], 'In Review')
+
+
 class BrazilianBackImageTests(_BrazilianSyncCase):
     def back(self):
         decision = self.decision('s-back', tax_number=None)

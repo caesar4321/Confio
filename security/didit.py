@@ -436,6 +436,61 @@ def _reject_unread_brazilian_cpf_in_review(
     return 'rejected', BRAZILIAN_CPF_MISSING_MESSAGE
 
 
+def approve_didit_cpf_review(verification_id, session_id):
+    """Propagate only a committed, standalone registry match for this exact decision."""
+    from .identity_reuse import _live_bans, outgoing_identity_restriction
+
+    row = IdentityVerification.all_documents.select_related('user').filter(
+        pk=verification_id, status='verified', verified_at__isnull=False,
+        document_issuing_country='BRA', user__is_active=True,
+        risk_factors__didit__session_id=session_id, risk_factors__didit__raw_status='In Review',
+    ).first()
+    if not row:
+        return False
+    factors = row.risk_factors
+    evidence = factors.get(BRAZILIAN_CPF_REGISTRY_KEY) or {}
+    validation = factors.get('brazilian_cpf_validation') or {}
+    if (validation.get('source') != 'didit_bra_cpf_standalone'
+            or validation.get('result') != 'full_match'
+            or not is_authoritative_brazilian_cpf_backfill(evidence, cpf=row.document_number)
+            or factors.get('account_type') == 'business' or factors.get('document_capture_holder')
+            or factors.get(SAME_FACE_RETRY_KEY) or factors.get(SAME_FACE_EXHAUSTED_KEY)
+            or _live_bans().filter(user_id=row.user_id).exists() or outgoing_identity_restriction(row.user)):
+        return False
+
+    # A reviewer may have intervened while OCR, registry or same-person checks ran.
+    current = retrieve_didit_decision(session_id=session_id, expected_user=row.user,
+                                      expected_account_type='personal')
+    if (current.get('session_id') != session_id or current.get('reviews')
+            or current.get('status') != 'In Review'
+            or _without_transient_didit_media(current) != _without_transient_didit_media(
+                factors['didit'].get('session'))):
+        return False
+    extracted = _extract_verification_payload(current)
+    if (not _cpf_only_review(current, extracted, factors, 'personal')
+            or not current.get('liveness_checks') or not current.get('face_matches')
+            or extracted.get('verified_date_of_birth') != row.verified_date_of_birth
+            or not IdentityVerification.all_documents.filter(
+                pk=row.pk, status='verified', updated_at=row.updated_at).exists()):
+        return False
+    _didit_request('PATCH', f'/v3/session/{session_id}/update-status/', payload={
+        'new_status': 'Approved',
+        'comment': 'Confio automated review: standalone Brazilian CPF and date of birth fully matched. '
+                   'All remaining verification checks passed.',
+    })
+    logger.info('Approved Didit CPF review: verification=%s', row.pk)
+    return True
+
+
+def _try_approve_didit_cpf_review(verification_id, session_id):
+    try:
+        approve_didit_cpf_review(verification_id, session_id)
+    except DiditAPIError:
+        from .tasks import retry_didit_cpf_approval
+        logger.warning('Retrying Didit CPF approval: verification=%s', verification_id)
+        retry_didit_cpf_approval.apply_async(args=[verification_id, session_id], countdown=60)
+
+
 def retry_pending_brazilian_cpf() -> int:
     """Hourly: re-sync documents left pending because the CPF registry could
     not answer. Past the window a person reviews them instead."""
@@ -767,6 +822,7 @@ def _normalize_didit_payload(value: Any) -> Any:
 
 
 _DIDIT_TRANSIENT_MEDIA_KEYS = {
+    'source_image', 'target_image',
     'portrait_image', 'front_image', 'back_image', 'full_front_image',
     'full_back_image', 'front_video', 'back_video', 'reference_image',
     'video_url', 'file_url', 'session_url', 'kyc_session_url',
@@ -2273,7 +2329,11 @@ def _sync_didit_session(*, session_id: str, expected_user=None, expected_account
         # The face of a permanently banned person: this account is them again.
         from .didit_blocklist import ban_if_face_blocklisted
         with transaction.atomic():  # a savepoint: a DB error here never aborts the KYC result
-            ban_if_face_blocklisted(verification)
+            ban = ban_if_face_blocklisted(verification)
+        if (not ban and status == 'verified' and response_payload.get('status') == 'In Review'
+                and account_type == 'personal' and verification.document_issuing_country == 'BRA'):
+            transaction.on_commit(
+                lambda: _try_approve_didit_cpf_review(verification.pk, session_id), robust=True)
     except Exception:  # the hourly reconcile retries; KYC sync must not fail
         logger.exception('Face blocklist auto-ban failed: verification=%s', verification.pk)
     if not verification.is_additional_document:

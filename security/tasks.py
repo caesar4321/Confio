@@ -20,6 +20,16 @@ def reconcile_face_blocklist():
     return reconcile()
 
 
+@shared_task(name='security.retry_didit_cpf_approval', bind=True, max_retries=3)
+def retry_didit_cpf_approval(self, verification_id, session_id):
+    """Recheck the saved evidence and live decision before each retry."""
+    from .didit import DiditAPIError, approve_didit_cpf_review
+    try:
+        return approve_didit_cpf_review(verification_id, session_id)
+    except DiditAPIError as exc:
+        raise self.retry(exc=exc, countdown=120 * 2 ** self.request.retries)
+
+
 @shared_task(name='security.retry_pending_same_face')
 def retry_pending_same_face():
     """Hourly: documents left pending because their face comparison could not
