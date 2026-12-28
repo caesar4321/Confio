@@ -271,6 +271,42 @@ class SendCoreTests(TestCase):
                 ramp = ve_send.sync(self._proven())
             self.assertEqual((ramp.status, ve_send._phase(ramp), ramp.status_detail), (status, phase, detail))
 
+    def _delayed_wallet(self):
+        delayed = Settlement('review', reason='relay_settlement_delayed')
+        with mock.patch('ramps.pagoasap_send.settle', return_value=delayed):
+            ramp = ve_send.sync(self._proven())
+        self.assertTrue(ve_send.due_for_sync(ramp))
+        return ramp
+
+    def test_delayed_wallet_delivery_pays_once(self):
+        ramp = self._delayed_wallet()
+        delivered = Settlement('delivered', credited_usd='19.77', evidence=TX2)
+        with mock.patch('ramps.pagoasap_send.settle', side_effect=[Settlement('pending'), delivered]):
+            waiting = ve_send.sync(ramp)
+            self.assertEqual(waiting.status_detail, 'needs_review:settlement:relay_settlement_delayed')
+            self.assertTrue(ve_send.due_for_sync(waiting))
+            settled = ve_send.sync(waiting)
+        self.assertEqual(ve_send._section(settled)['delivered_tx'], TX2)
+        client = pagoasap_client()
+        self._pay(settled, client)
+        self.assertEqual(self._pay(ramp, client).status, 'COMPLETED')
+        self._pay(ramp, client)
+        client.create_payout.assert_called_once()
+
+    def test_delayed_wallet_refund_closes_without_payout(self):
+        ramp = self._delayed_wallet()
+        with mock.patch('ramps.pagoasap_send.settle', return_value=Settlement('refunded')):
+            result = ve_send.sync(ramp)
+        self.assertEqual((result.status, result.status_detail), ('FAILED', 'refunded_to_wallet'))
+
+    def test_wallet_review_stays_manual_after_a_claim_or_other_settlement_error(self):
+        ramp = self._delayed_wallet()
+        ramp.status_detail = 'needs_review:settlement:destination_amount_mismatch'
+        self.assertFalse(ve_send.due_for_sync(ramp))
+        ramp.status_detail = ve_send.RELAY_DELAYED
+        ramp.metadata[ve_send.SECTION]['payout_key'] = 'prior-attempt'
+        self.assertFalse(ve_send.due_for_sync(ramp))
+
     def test_one_delivery_settles_one_order(self):
         with mock.patch('ramps.pagoasap_send.settle', return_value=Settlement('delivered', credited_usd='19.77', evidence=TX2)):
             first = ve_send.sync(self._proven())

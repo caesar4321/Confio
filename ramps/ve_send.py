@@ -146,9 +146,8 @@ RATE_LIMITED_REPLAY_MAX = timedelta(hours=2)
 EVENT_NOT_SEEN = 'event_not_found'
 LATE_FUNDING = 'needs_review:late_funding'
 PARKED_DETAILS = (TERMS_CHANGED_DETAIL, f'needs_review:{NOT_PAYABLE}', f'needs_review:{RATE_OUTSIDE}')
-# A contract-funded settlement in review that may still end by itself.
-SETTLEMENT_FOLLOWED = ('needs_review:settlement:relay_settlement_delayed',
-                       'needs_review:settlement:relay_refund_failed_')
+RELAY_DELAYED = 'needs_review:settlement:relay_settlement_delayed'
+SETTLEMENT_FOLLOWED = (RELAY_DELAYED, 'needs_review:settlement:relay_refund_failed_')
 
 
 class VeSendError(VePagoMovilError):
@@ -1559,8 +1558,17 @@ def _poll(ramp: RampTransaction) -> RampTransaction:
 def _settlement_followed(ramp: RampTransaction) -> bool:
     """A delay or a stuck refund is watched to its end: a key or a service
     that comes back, or a refund made by hand, resolves it."""
-    return (ramp.status == 'PROCESSING' and _phase(ramp) == 'payout_review' and _contract_funded(ramp)
-            and (ramp.status_detail or '').startswith(SETTLEMENT_FOLLOWED))
+    if ramp.status != 'PROCESSING' or _phase(ramp) != 'payout_review':
+        return False
+    if _contract_funded(ramp):
+        return (ramp.status_detail or '').startswith(SETTLEMENT_FOLLOWED)
+    # A wallet deposit can also arrive after Relay's deadline. Only resume
+    # settlement before any payout, never an ambiguous provider attempt.
+    section = _section(ramp)
+    return (ramp.provider == 'pagoasap' and ramp.status_detail == RELAY_DELAYED
+            and not ramp.provider_order_id
+            and not any(section.get(key) for key in (
+                'payout_key', 'payout_claim', 'payout_sent_at', 'credited_usd', 'delivered_tx')))
 
 
 def _settle(ramp: RampTransaction) -> RampTransaction:
