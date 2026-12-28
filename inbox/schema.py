@@ -151,11 +151,11 @@ def get_visible_content_queryset(membership: ChannelMembership, meta=None):
 
 # The support thread is answered by Confio Assistant; the team reads it and may
 # write into it (assistant/service.py). Same thread, same history.
-SUPPORT_CHANNEL_NAME = 'Confio Assistant'
-SUPPORT_CHANNEL_SUBTITLE = 'Tu asistente · Disponible 24/7'
+SUPPORT_CHANNEL_NAME = 'Fío'
+SUPPORT_CHANNEL_SUBTITLE = 'Tu asistente de Confío'
 SUPPORT_CHANNEL_PREVIEW = '¿En qué te ayudo hoy?'
 SUPPORT_GREETING = (
-    'Hola, soy Confio Assistant. Pregúntame sobre tu dinero o sobre la app, por escrito o con un audio.'
+    'Hola, soy Fío, tu asistente de Confío. Escríbeme o mándame un audio. ¿En qué te ayudo hoy?'
 )
 
 
@@ -386,7 +386,7 @@ def get_support_sender_name(message: SupportMessage):
         return full_name or user.username or 'Usuario'
     if message.sender_type == 'AGENT':
         if (message.metadata or {}).get('ai'):
-            return 'Confio Assistant'
+            return SUPPORT_CHANNEL_NAME
         if message.sender_user_id:
             full_name = f'{message.sender_user.first_name or ""} {message.sender_user.last_name or ""}'.strip()
             return full_name or message.sender_user.username or 'Agente Confío'

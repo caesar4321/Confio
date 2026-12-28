@@ -1,5 +1,7 @@
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from graphene import ResolveInfo
 
 from django.test import TestCase
 from django.urls import reverse
@@ -43,7 +45,8 @@ class PortalSupportConversationSearchTests(TestCase):
         )
         self.staff.is_verified = lambda: True
         self.query = Query()
-        self.info = MockInfo(self.staff)
+        # graphql_jwt finds the GraphQL info argument by type before checking the staff user.
+        self.info = Mock(spec=ResolveInfo, context=MockInfo.Context(self.staff))
 
     def _create_conversation(self, index, *, first_name='User', last_name='', email=None, body='General question', minutes_ago=0):
         user = User.objects.create_user(
@@ -235,6 +238,10 @@ class ContentPushDeliveryClaimTests(TestCase):
 
 class DiscoverStructuredDataTests(TestCase):
     def setUp(self):
+        # TestCase owns the connection for the entire transaction, including client requests.
+        stale_check = patch('config.middleware.close_old_connections')
+        stale_check.start()
+        self.addCleanup(stale_check.stop)
         self.founder_user = User.objects.create_user(
             username='julianmoon',
             password='testpass123',

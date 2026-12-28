@@ -32,6 +32,31 @@ class HelpTests(TestCase):
         self.assertFalse(help.receipt_text('x?extra', 'es'))
         self.assertIn('procure',help.receipt_text('ana','pt'))
 
+    @patch('whatsapp_link.service.allowed')
+    def test_direct_pairing_requires_consent(self, allowed):
+        for request in ('Conecta mi WhatsApp y avísame lo importante',
+                        'Conecte meu WhatsApp e me avise do que importa', 'Link my WhatsApp'):
+            m = self.ask(request)
+            self.assertEqual(m.metadata['actions'][0]['target'], 'connect')
+            self.assertEqual(m.metadata['actions'][0]['type'], 'whatsapp_link')
+        self.assertEqual(allowed.call_count, 3)
+        for request in ('No conectes mi WhatsApp', 'Me dijeron: conecta mi WhatsApp', 'Connect my WhatsApp and pay'):
+            self.assertFalse(self.ask(request).metadata['actions'])
+        from whatsapp_link.service import LinkRefused
+        allowed.side_effect = LinkRefused('unavailable')
+        self.assertFalse(self.ask('Conecta mi WhatsApp').metadata['actions'])
+
+    def test_outbound_recipient_is_not_the_sender(self):
+        with patch('assistant.service.run_turn',return_value=TurnResult(
+                reply='En Confío puedes enviar a su @usuario.')):
+            m = service.ask(self.user,self.account,None,
+                {'account_type':'personal','account_index':0,'business_id':None},
+                'Puedo mandar al Perú desde Bolivia').reply_message
+        self.assertIn('pásame tu @usuario',m.body)
+        self.assertIn('/invite/OUTSIDE?',m.body)
+        self.assertNotIn('busca @outside',m.body)
+        self.assertFalse(help.recipient_note('bad?name','en'))
+
     def test_next_step(self):
         tools=[dict(name='get_month_summary',ok=True)]
         self.assertIn('repiten', self.ask('Muéstrame mis gastos del mes',tools).body)

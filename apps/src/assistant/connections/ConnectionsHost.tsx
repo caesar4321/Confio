@@ -427,7 +427,19 @@ export default function ConnectionsHost({ where, onDraft }: { where: Where; onDr
       openConnections(userId, 'home');
     }
   }, [requested, userId, where]);
-  return userId && open ? <OpenHost onDraft={onDraft} key={userId} userId={userId} /> : null;
+  if (!userId || !open) return null;
+  return <ConnectionEntry key={userId} userId={userId} onDraft={onDraft} />;
+}
+
+// Select the entry once per opening. Pairing from chat should work even if
+// the separate mail/calendar query is offline. Close straight back to chat.
+function ConnectionEntry({userId, onDraft}: {userId: string; onDraft?: () => void}) {
+  const [direct] = useState(() => whatsAppSession(userId).open);
+  if (!direct) return <OpenHost userId={userId} onDraft={onDraft} />;
+  return <WhatsAppSheet userId={userId} onClose={() => {
+    closeWhatsAppSession(userId);
+    closeConnections();
+  }} />;
 }
 
 const styles = StyleSheet.create({

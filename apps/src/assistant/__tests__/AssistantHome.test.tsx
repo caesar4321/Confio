@@ -292,8 +292,8 @@ describe('an empty thread', () => {
     const tree = await mount(home({ name: undefined }));
     const all = texts(tree);
     expect(all).toContain('Hola.');
-    expect(all).toContain('Escríbenos y el equipo de Confío te responde aquí.');
-    expect(all).toContain('Te responde una persona del equipo de Confío.');
+    expect(all).toContain('Escríbenos aquí. El equipo de Confío revisa este chat periódicamente.');
+    expect(all).toContain('Este chat no ofrece atención en vivo.');
     await act(async () => tree.unmount());
   });
 
@@ -400,10 +400,19 @@ it('introduces Fío by name in Brazilian Portuguese and opens the local task boa
 });
 
 describe('a thread with history', () => {
+  it('identifies only the newest Fío reply in Portuguese', async () => {
+    mockLanguage = 'pt';
+    try {
+      const tree = await mountThenLoad(thread([message('1','assistant','Oi'), message('2','user','Olá'), message('3','assistant','Tudo bem?')]));
+      expect(texts(tree).filter(t => t.startsWith('Fío · '))).toEqual(['Fío · Seu assistente da Confío']);
+      await act(async () => tree.unmount());
+    } finally { mockLanguage = 'es'; }
+  });
+
   it('keeps Fío visible across replies and removes the AI header for human support', async () => {
     const history = [message('1', 'assistant', 'Listo.')];
     let tree = await mountThenLoad(thread(history));
-    expect(texts(tree)).toContain('Fío');
+    expect(texts(tree)).toContain('Fío · Tu asistente de Confío');
     expect(tree.root.findAllByProps({testID: 'fio-chat-header'})).toHaveLength(0);
     await act(async () => { button(tree, 'Fío').props.onPress(); });
     expect(texts(tree)).toEqual(expect.arrayContaining(['Mis tareas', 'Nueva tarea']));
@@ -411,15 +420,15 @@ describe('a thread with history', () => {
     await act(async () => { tree.root.findByType(Modal).props.onRequestClose(); });
     await type(tree, 'hola');
     await act(async () => { button(tree, 'Enviar').props.onPress(); });
-    expect(texts(tree).filter(t => t === 'Fío')).toHaveLength(1);
+    expect(texts(tree).filter(t => t.startsWith('Fío · '))).toHaveLength(1);
     await act(async () => tree.unmount());
     tree = await mountThenLoad(thread(history, { mode: 'HUMAN' }));
-    expect(texts(tree)).not.toContain('Fío');
+    expect(texts(tree)).not.toContain('Fío · Tu asistente de Confío');
     expect(texts(tree)).not.toContain('Asistente de IA');
     await act(async () => tree.unmount());
   });
 
-  it.each(['whatsapp_reply', 'whatsapp_other', 'mail_reply', 'mail_draft', 'whatsapp_draft'])(
+  it.each(['whatsapp_link', 'whatsapp_reply', 'whatsapp_other', 'mail_reply', 'mail_draft', 'whatsapp_draft'])(
     'opens Mis tareas from the avatar and drawer during %s without sending', async kind => {
       const tree = await mountThenLoad(thread([message('1','assistant','¿Qué le respondo?', [{type:kind, target:'123', label:'Cuéntame algo de ti.'}])]));
       const visible = () => tree.root.findAllByType(Modal).find(m => m.props.visible);
@@ -649,6 +658,32 @@ describe('a thread with history', () => {
     await act(async () => { await done.props.onPress(); });
     expect(mockRunHere).toHaveBeenCalledTimes(3);
     await act(async () => tree.unmount());
+  });
+
+  it.each(['connect', 'retry'])('only a fresh connect action opens pairing, not %s history', async target => {
+    const store = require('../connections/store');
+    const session = require('../whatsapp/session').whatsAppSession('42');
+    const open = jest.spyOn(store, 'openConnections');
+    const actions = [{type:'whatsapp_link', target, label:'Vincular WhatsApp'}];
+    mockAsk.mockResolvedValue({data:{askAssistant:{
+      success:true, mode:'AI', actions,
+      userMessage:message('11','user','Conecta mi WhatsApp'),
+      reply:message('12','assistant','Revisa los permisos.', actions),
+    }}});
+    const tree = await mount();
+    try {
+      await type(tree, 'Conecta mi WhatsApp');
+      await act(async () => { button(tree, 'Enviar').props.onPress(); });
+      if (target === 'connect') {
+        expect(open).toHaveBeenCalledWith('42', 'home');
+        expect(session.open).toBe(true);
+      } else expect(open).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => tree.unmount());
+      open.mockRestore();
+      store.closeConnections();
+      session.open = false;
+    }
   });
 
   it('an answer that leaves cards does not move the app; one that opens a screen does', async () => {

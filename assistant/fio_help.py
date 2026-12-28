@@ -103,6 +103,42 @@ def cancel_tip(row):
     }.get(reason, 'Si necesitas ayuda, ¿qué paso te detuvo?')
 
 
+def pairing_reply(viewer, text, jwt_context):
+    """Only a direct request opens pairing. The native sheet owns consent and code issuance."""
+    from .engine import TurnResult
+    if viewer.account_type != 'personal' or viewer.is_employee:
+        return None
+    words = ' '.join(text.casefold().strip(' ¡!¿?.,').split())
+    words = re.sub(r'^f[ií]o[,]? ', '', words)
+    if re.fullmatch(r'(?:conect[aá]|vincul[aá]|quiero (?:conectar|vincular)) (?:mi )?whats ?app(?: y av[ií]same lo importante)?', words):
+        reply, label = 'Revisa el número y los permisos antes de vincular tu WhatsApp.', 'Vincular WhatsApp'
+    elif re.fullmatch(r'(?:conecte|vincule|quero (?:conectar|vincular)) (?:o )?(?:meu )?whats ?app(?: e me avise do que importa)?', words):
+        reply, label = 'Confira o número e as permissões antes de vincular seu WhatsApp.', 'Vincular WhatsApp'
+    elif re.fullmatch(r'(?:please )?(?:connect|link) (?:my )?whats ?app(?: and (?:tell|notify) me what matters)?', words):
+        reply, label = 'Check the number and permissions before linking your WhatsApp.', 'Link WhatsApp'
+    else:
+        return None
+    from whatsapp_link import service
+    from whatsapp_link.models import WhatsAppLink
+    try:
+        service.allowed(viewer.user, viewer.account, jwt_context)
+    except service.LinkRefused:
+        return None
+    if WhatsAppLink.objects.filter(user=viewer.user, state=WhatsAppLink.State.LINKED).exists():
+        return None
+    return TurnResult(reply=reply, actions=[dict(type='whatsapp_link', target='connect', label=label)])
+
+
+def recipient_note(username, lang):
+    if not re.fullmatch(r'[a-zA-Z0-9._-]{2,50}', username or ''):
+        return ''
+    link = 'https://confio.lat/invite/' + username.upper() + '?source=whatsapp&utm_medium=fio&utm_campaign=receive'
+    return {
+        'pt': f'Para copiar e enviar a quem vai receber:\n\n«Sou @{username} no Confío. Se você já tem conta, me envie seu @usuário. Se ainda não tem, veja se pode se cadastrar e sacar no seu país: {link} »',
+        'en': f'You can send this to the recipient:\n\n“I’m @{username} on Confío. If you already have an account, send me your @username. Otherwise check signup and withdrawal options in your country: {link} ”',
+    }.get(lang, f'Para copiar y enviar a quien recibirá el dinero:\n\n«Soy @{username} en Confío. Si ya tienes cuenta, pásame tu @usuario. Si no, revisa si puedes registrarte y retirar en tu país: {link} »')
+
+
 def receipt_text(username, lang):
     if not re.fullmatch(r'[a-zA-Z0-9._-]{2,50}', username or ''):
         return ''
@@ -147,6 +183,14 @@ def enrich(viewer, text, result, history):
                 f'A {amount} $CONFIO referral bonus was pending and never credited. It stopped appearing when the program ended. Did you mean that bonus or another balance?'), 'legacy'
     if MISSING.search(text) or re.search(r'error|estafa|fraud|cancel|rechaz|no puedo|no quiero|no me|no funciona|no llegó|bloque|perdí|sin enlace', text, re.I):
         return reply, ''
+    # Outbound questions only. Never confuse the sender's invite with a payment destination.
+    if ('receive' not in recent and not result.actions and ABROAD.search(text)
+            and re.search(r'\b(?:puedo|como puedo|cómo puedo|posso|can i|how do i) (?:mandar|enviar|transferir|send|transfer)\b', text, re.I)
+            and not RECEIVE.search(text) and '/invite/' not in reply
+            and re.search(r'\bconf[ií]o\b', reply, re.I) and re.search(r'@(?:usuario|usuário|username)', reply, re.I)):
+        note = recipient_note(viewer.user.username, lang)
+        if note:
+            return reply + '\n\n' + note, 'receive'
     if 'receive' not in recent and RECEIVE.search(text) and ABROAD.search(text) and '/invite/' not in reply and 'confío' in reply.lower():
         note = receipt_text(viewer.user.username, lang)
         if note:

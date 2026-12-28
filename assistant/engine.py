@@ -1411,11 +1411,9 @@ SMART_OPS_TOOLS = {'smart_account_rules', 'propose_smart_account_rule', 'propose
 WAITING_TOOLS = {'navigate', 'read_public_document', 'get_exchange_rate', 'get_stock_quote', 'show_steps'}
 WAITING_FOR_TEAM_NOTE = (
     '\n# Esta conversación está con el equipo de Confío\n'
-    'El equipo ya tiene el caso de esta persona y le responderá en este chat. Responde solo esta pregunta general '
-    'sobre cómo funciona la app, en pocas palabras. No hables de su caso, no digas que está resuelto, no prometas '
-    'tiempos y no ofrezcas pasarlo al equipo: ya lo tiene. Si pregunta por el equipo o si alguien le va a '
-    'responder, dile que su caso ya está con el equipo y le responderán aquí, y que mientras tanto puede '
-    'preguntarte cómo funciona la app.\n')
+    'Responde solo la pregunta general sobre la app. No digas que el caso está resuelto, '
+    'no ofrezcas derivarlo ni prometas que alguien responderá o contactará al proveedor. '
+    'Si pregunta por el equipo, explica que revisa el chat periódicamente, sin prometer plazos.\n')
 
 
 RAMP_STATUS_ES = {'PENDING': 'pendiente', 'PROCESSING': 'en proceso', 'COMPLETED': 'completada',

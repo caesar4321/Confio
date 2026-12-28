@@ -2,7 +2,7 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 
 import type { Connections, GmailState } from '../api';
-import { ConnectionsSheet } from '../ConnectionsHost';
+import ConnectionsHost, { ConnectionsSheet } from '../ConnectionsHost';
 
 jest.mock('../../../i18n/useAppLanguage',()=>({useAppLanguage:()=> 'es'}));
 jest.mock('../../memory/MemoryEntry',()=> 'MemoryEntry');
@@ -21,7 +21,7 @@ jest.mock('../../mailbox/MailboxRow', () => 'MailboxRow');
 jest.mock('../../mailbox/MailboxSheet', () => 'MailboxSheet');
 jest.mock('../../mail/session', () => ({ mailSession: () => ({ open: false }), closeMailSession: jest.fn() }));
 jest.mock('../store', () => ({
-  closeConnections: jest.fn(), useConnectionsOpen: () => true, keepTypedEmail: jest.fn(),
+  closeConnections: jest.fn(), useWhatsAppRequested: () => false, useConnectionsOpen: () => true, keepTypedEmail: jest.fn(),
   typedEmail: () => mockTyped, takeCalendarRequest: () => false,
 }));
 let mockMemory: { connectedBefore: boolean; googleCalendarViaGmail: boolean } | null = null;
@@ -32,7 +32,7 @@ jest.mock('../../calendar/relink', () => ({
   }),
   useRememberCalendar: () => mockTellCalendar,
 }));
-jest.mock('../useConnections', () => ({ useConnections: jest.fn() }));
+jest.mock('../useConnections', () => ({ useViewer: () => '42', useConnections: jest.fn() }));
 let mockLink: any = null;
 jest.mock('../../whatsapp/useWhatsApp', () => ({ useWhatsApp: () => ({ link: mockLink, refetch: jest.fn(async () => ({})) }) }));
 jest.mock('../../whatsapp/WhatsAppSheet', () => 'WhatsAppSheet');
@@ -74,6 +74,18 @@ beforeEach(() => {
 
 beforeEach(() => {
   mockWhatsAppSession.open = false;
+});
+
+it('opens pairing without waiting for mail and returns directly to chat', async () => {
+  mockWhatsAppSession.open = true;
+  let tree: any;
+  await act(async () => { tree = create(<ConnectionsHost where="home" />); });
+  const sheet = tree.root.findByType('WhatsAppSheet');
+  expect(sheet.props.userId).toBe('42');
+  await act(async () => { sheet.props.onClose(); });
+  expect(mockWhatsAppSession.open).toBe(false);
+  expect(require('../store').closeConnections).toHaveBeenCalled();
+  await act(async () => tree.unmount());
 });
 
 it('one full-screen sheet at a time: the list hides while a sheet is open', async () => {

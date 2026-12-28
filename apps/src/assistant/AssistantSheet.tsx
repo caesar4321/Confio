@@ -74,6 +74,7 @@ import { WhatsAppConsentChip, WhatsAppDraftCard, WhatsAppLinkChip, WhatsAppNotic
 import { MailboxNoticeCard, MailboxOpenChip, mailboxNotice } from './mailbox/ChatCards';
 import { MailDraftCard, MailNoticeCard, MailReplyChip, parseMailNotice } from './mail/ChatCards';
 import { requestGuideWalk } from './guidePointer';
+import {whatsAppSession} from './whatsapp/session';
 import ConnectionsHost from './connections/ConnectionsHost';
 import ConnectionsPrompt from './connections/ConnectionsPrompt';
 import { HERE_CARDS, resolveHere, runHere, type HereAction } from './hereActions';
@@ -509,7 +510,7 @@ function Bubble({ focused, grouped, message, onAction, onWalk, roomy, onPrepared
       )) : null}
     <View style={[styles.row, mine ? styles.rowMine : styles.rowTheirs, companion ? {flexShrink: 1} : null]}>
       {companion ? <Text style={styles.replyName} accessibilityLiveRegion="polite">
-        {status ? 'Fío · ' + status : 'Fío'}
+        {status ? 'Fío · ' + status : br ? 'Fío · Seu assistente da Confío' : 'Fío · Tu asistente de Confío'}
       </Text> : null}
       <Pressable
         onLongPress={words ? copy : undefined}
@@ -637,7 +638,7 @@ const noop = () => {};
 // The one general thing Inicio says: an open invitation to ask for anything.
 // The chips under it are the person's own (see assistant/suggestions.py).
 const HOME_ASK = '¿Qué quieres que haga por ti hoy?';
-const HOME_ASK_TEAM = 'Escríbenos y el equipo de Confío te responde aquí.';
+const HOME_ASK_TEAM = 'Escríbenos aquí. El equipo de Confío revisa este chat periódicamente.';
 
 export default function AssistantSheet({ home }: { home?: AssistantHomeProps } = {}) {
   const insets = useSafeAreaInsets();
@@ -1084,6 +1085,17 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
           // the first: the rest are in the thread, read now, not at the poll.
           void refetch().catch(() => {});
         }
+        // Only an explicit pairing reply to this send can open the sheet. Never replay
+        // actions from history, notifications, another account or a dismissed chat.
+        if (mountedRef.current && AppState.currentState !== 'background' && payload.mode === 'AI' && personalViewer && fioProfile?.id && !input.photo
+            && gen === accountGen.current && isOpenRef.current && channelRef.current === 'ia'
+            && openSeqRef.current === visit && payload.actions?.length === 1
+            && payload.actions[0].type === 'whatsapp_link' && payload.actions[0].target === 'connect') {
+          const owner = String(fioProfile.id);
+          whatsAppSession(owner).open = true;
+          openConnections(owner, embedded ? 'home' : 'box');
+          return;
+        }
         // "Confío, abre QR para pagar": the answer moves the app.
         // A paid-offer pitch is only ever opened by a tap on its chip.
         const navigateTo = (payload.actions as AssistantAction[])
@@ -1115,7 +1127,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         if (gen === accountGen.current) setThinking(false);
       }
     },
-    [ask, askWithPhoto, route, runAction, thinking, showNavNote, smartContext, homeGuide.beginReply, refetch],
+    [ask, askWithPhoto, personalViewer, fioProfile?.id, embedded, route, runAction, thinking, showNavNote, smartContext, homeGuide.beginReply, refetch],
   );
 
   useEffect(() => {
@@ -1494,7 +1506,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const reversed = useMemo(() => [...messages].reverse(), [messages]);
   // The newest message offers WhatsApp replies or holds a reply's card (whatsapp_link/chat.py): that is the one
   // thing to do now. The default chips and cards would push it up and compete with it.
-  const awaitingWhatsApp = !!reversed[0]?.actions?.some((a) => a.type === 'whatsapp_reply' || a.type === 'whatsapp_other'
+  const awaitingWhatsApp = !!reversed[0]?.actions?.some((a) => a.type === 'whatsapp_link' || a.type === 'whatsapp_reply' || a.type === 'whatsapp_other'
     || a.type === 'whatsapp_draft' || a.type === 'mail_reply' || a.type === 'mail_draft');
   // Chips and the one-time question, ranked on the server for this person;
   // the built-in STARTERS stay as the fallback (older server, offline).
@@ -1693,7 +1705,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const humanBannerEl = aiEnabled && mode === 'HUMAN' ? (
             <View style={styles.humanBanner}>
               <Icon name="users" size={14} color={EMERALD_DARK} />
-              <Text style={styles.humanBannerText}>El equipo verá tus mensajes y te responderá aquí.</Text>
+              <Text style={styles.humanBannerText}>El equipo de Confío revisa este chat periódicamente.</Text>
               <Pressable onPress={backToAi} disabled={returning || thinking} hitSlop={13} accessibilityRole="button"
                 accessibilityState={{ busy: returning, disabled: returning || thinking }}>
                 {returning
@@ -2156,7 +2168,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               <Text style={[styles.disclaimer, styles.homeDisclaimer]}>
                 {firstLoad ? '' : answeredByAi
                   ? 'Fío puede equivocarse. Revisa lo importante.'
-                  : 'Te responde una persona del equipo de Confío.'}
+                  : 'Este chat no ofrece atención en vivo.'}
               </Text>
             )}
           </>
@@ -2241,15 +2253,15 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         <View style={styles.header}>
           <View style={styles.headerText}>
             <Text style={styles.title}>
-              {!aiEnabled || mode === 'HUMAN' ? 'Soporte' : 'Fío · Confío'}
+              {!aiEnabled || mode === 'HUMAN' ? 'Soporte' : 'Fío'}
             </Text>
             <Text style={styles.subtitle}>
               {!aiEnabled
-                ? 'Equipo Confío · Te respondemos aquí'
+                ? 'Equipo Confío'
                 : callLive
                 ? 'En llamada'
                 : mode === 'HUMAN'
-                  ? 'Te atiende el equipo de Confío'
+                  ? 'Mensajes para el equipo de Confío'
                   : scene && cueLabel[scene] ? cueLabel[scene] : recordingMs !== null ? 'Te escucho' : speaking ? 'Hablando' : error ? 'Revisa el mensaje' : thinking
                     ? 'Pensando…'
                     : 'Tu asistente · Disponible 24/7'}
@@ -2372,7 +2384,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
           <Text style={styles.disclaimer}>
             {aiEnabled && mode === 'AI'
             ? 'Fío puede equivocarse. Revisa lo importante.'
-            : 'Te responde una persona del equipo de Confío.'}
+            : 'Este chat no ofrece atención en vivo.'}
           </Text>
           </>
         )}

@@ -189,13 +189,13 @@ export function WhatsAppConsentChip({ actions }: { actions: ChatAction[] }) {
   );
 }
 
-/** The code ended with no link (whatsapp_link/chat.pairing_ended): opens the WhatsApp screen to try again. */
+/** Reopen pairing after an explicit link request or an expired code. */
 export function WhatsAppLinkChip({ actions, where }: { actions: ChatAction[]; where: Where }) {
   const action = actions.find((a) => a.type === 'whatsapp_link');
-  return action ? <LinkAgain label={action.label || 'Intentar otra vez'} where={where} /> : null;
+  return action ? <LinkAgain initial={action.target === 'connect'} label={action.label || 'Intentar otra vez'} where={where} /> : null;
 }
 
-function LinkAgain({ label, where }: { label: string; where: Where }) {
+function LinkAgain({ label, where, initial }: { label: string; where: Where; initial: boolean }) {
   const userId = useViewer();
   if (!userId) {
     return null;
@@ -210,7 +210,7 @@ function LinkAgain({ label, where }: { label: string; where: Where }) {
       }}
       accessibilityRole="button"
     >
-      <Icon name="refresh-cw" size={16} color={colors.white} />
+      <Icon name={initial ? 'link' : 'refresh-cw'} size={16} color={colors.white} />
       <Text style={styles.sendText}>{label}</Text>
     </Pressable>
   );

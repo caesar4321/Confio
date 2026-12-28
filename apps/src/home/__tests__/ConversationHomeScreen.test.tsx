@@ -28,7 +28,7 @@ jest.mock('../../components/common/AppText', () => ({ Text: require('react-nativ
 jest.mock('../../components/QrPayIcon', () => ({ QrShowIcon: 'QrShowIcon' }));
 jest.mock('../../assistant/AssistantSheet', () => 'AssistantSheet');
 jest.mock('../../assistant/AssistantContext', () => ({
-  useAssistant: () => ({ isOpen: mockBoxOpen, setHomeActive: mockSetHomeActive, homeSeq: mockHomeSeq }),
+  useAssistant: () => ({ aiEnabled: true, isOpen: mockBoxOpen, setHomeActive: mockSetHomeActive, homeSeq: mockHomeSeq }),
 }));
 jest.mock('../../contexts/AccountContext', () => ({ useAccount: () => ({ activeAccount: mockAccount }) }));
 jest.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ userProfile: { firstName: ' Ana ' } }) }));
@@ -84,6 +84,8 @@ beforeEach(() => {
 it('the header says the total and what came in and went out; the total opens the menu and the month "Tu mes"', async () => {
   publishHomeMoney(money());
   const tree = await mount();
+  expect(texts(tree)).not.toContain('Fío');
+  expect(texts(tree)).not.toContain('Tu asistente de Confío');
   // The month figures carry the currency, like the total.
   expect(texts(tree)).toEqual(expect.arrayContaining(['US$254,30', 'US$340', 'US$185']));
   await press(tree, 'Menú');

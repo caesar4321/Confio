@@ -391,7 +391,10 @@ function DrawerPanel({
             <View pointerEvents="none" style={{position:'absolute',right:-47,top:-79,width:195,height:195,borderWidth:26,borderRadius:100,borderColor:'#10564B'}}/>
             <Pressable accessibilityRole="button" onPress={door('desk')} style={{flexDirection:'row',alignItems:'center',gap:12}}>
               <View style={{backgroundColor:'#CFF5E6',borderRadius:24,padding:3}}><FioFace size={48} mood="happy"/></View>
-              <View style={{flex:1}}><Text style={{fontSize:13,color:'#96E5C9',fontWeight:'700'}}>Fío</Text>
+              <View style={{flex:1}}>
+              <Text style={{fontSize:12,lineHeight:16,color:'#96E5C9',fontWeight:'600'}}>
+                {br ? 'Fío · Seu assistente da Confío' : 'Fío · Tu asistente de Confío'}
+              </Text>
               <Text style={{fontSize:19,color:'white',fontWeight:'700'}}>{br?'Minhas tarefas':'Mis tareas'}{due?' · '+due:''}</Text></View>
               <Icon name="arrow-up-right" size={22} color="#98F5D0"/>
             </Pressable>

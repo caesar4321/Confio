@@ -34,7 +34,6 @@ const HomeBackground = React.memo(HomeScreen);
 
 function HomeHeader() {
   const br=useAppLanguage()==='pt';
-  const {aiEnabled}=useAssistant();
   const navigation = useNavigation<any>();
   const drawer = useAppDrawer();
   const money = useHomeMoney();
@@ -78,9 +77,6 @@ function HomeHeader() {
             went out this month (opens "Tu mes" in one tap, as the month line
             on the old Inicio did). A business has its name on the first
             line instead, and finds the month in the menu. */}
-        {type==='personal'&&aiEnabled&&<View style={{marginRight:10,paddingRight:10,borderRightWidth:1,borderColor:'rgba(0,70,55,.2)'}}>
-          <Text style={{color:INK,fontWeight:'800',fontSize:23,letterSpacing:-0.7}}>Fío</Text>
-        </View>}
         <View style={styles.moneyColumn}>
           <Pressable
             onPress={() => { logHomeNav('header', 'money'); drawer.open(); }}

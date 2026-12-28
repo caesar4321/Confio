@@ -690,7 +690,12 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         from .engine import TurnResult
         quick = choice(clean) if (not waiting and not business and not photo_url and not guide_step
                                   and not mail_unsent and not viewer.is_employee) else None
-        result = TurnResult(reply=quick[1], actions=[{'type': 'fio_choices', 'target': quick[0]}]) if quick else run_turn(
+        from .fio_help import pairing_reply
+        if quick:
+            quick = TurnResult(reply=quick[1], actions=[{'type': 'fio_choices', 'target': quick[0]}])
+        elif can_navigate and not (waiting or business or photo_url or guide_step or mail_unsent or remembered or pending_message):
+            quick = pairing_reply(viewer, clean, jwt_context)
+        result = quick or run_turn(
             viewer, history,
             first_name=user.first_name,
             account_label=_account_label(viewer, business),

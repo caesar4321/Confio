@@ -438,6 +438,7 @@ describe('the screens', () => {
     mockLanguage = language;
     publishHomeMoney(money());
     const tree = await openDrawer(await mount());
+    expect(texts(tree)).toContain(language === 'pt' ? 'Fío · Seu assistente da Confío' : 'Fío · Tu asistente de Confío');
     await press(tree, label);
     expect(lastNavigation()).toEqual(['Main', { screen: 'OfficialChannels' }]);
     expect(drawer.isOpen).toBe(false);
