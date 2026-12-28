@@ -28,6 +28,7 @@ export type WhatsAppLink = {
   state: WhatsAppState;
   code: string | null;
   codeAt: string | null;
+  pairingUntil?: string | null;
   phoneHint: string | null;
   reason: string | null;
   reasonMessage: string | null;
@@ -50,7 +51,7 @@ export type WhatsAppDraft = {
   displayHash: string;
 };
 
-const LINK = `state code codeAt phoneHint reason reasonMessage linkedAt lastSyncAt ownPhoneHint suggestedPhone consentVersion
+const LINK = `state code codeAt pairingUntil phoneHint reason reasonMessage linkedAt lastSyncAt ownPhoneHint suggestedPhone consentVersion
   consentOutdated notices { id kind chat preview summary time createdAt }`;
 const DRAFT = 'id chat phone body status reason displayHash';
 

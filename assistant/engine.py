@@ -5249,6 +5249,9 @@ def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, 
     from .rails import colombia_pause_note
     from .verification_note import verification_note
     system += colombia_pause_note(country) + rejected_order_note(viewer) + verification_note(viewer)
+    from .fio_alerts import concise
+    if concise(viewer):
+        system += '\nResponde de forma breve. Omite preguntas de seguimiento opcionales. Conserva las aclaraciones necesarias, confirmaciones, permisos y advertencias.'
     system += language_note(belt) + mailbox_note(belt)
     if ((viewer.request_meta or {}).get('HTTP_X_FIO_CHAT') == '1'
             and viewer.account_type == 'personal' and not belt.waiting_for_team):

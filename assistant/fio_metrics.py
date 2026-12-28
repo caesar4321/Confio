@@ -8,6 +8,7 @@ from django.utils import timezone
 from .fio_work import real_people
 from .models import FioEntry, FioWork, AssistantTurn
 
+DELIVERED = ('split', 'trip', 'audio', 'reply', 'screen', 'quote', 'deal', 'mail', 'group', 'comparison')
 DAY = timedelta(days=1)
 
 
@@ -52,7 +53,7 @@ def activation(now=None, days=28):
                                                        created_at__range=(since, now)).count()
     # One task per result, not one per tool call. A multi-tool chat turn counts once.
     work = FioWork.objects.filter(user__in=people, account__user_id=F('user_id'), account__account_type='personal',
-                                  created_at__range=(since, now)).exclude(kind='brief')
+                                  created_at__range=(since, now)).filter(kind__in=DELIVERED)
     for u, at, key, kind, mid in work.values_list('user_id', 'created_at', 'dedupe', 'kind', 'message_id').iterator():
         evidence.append((u, at, ('message', mid) if mid else ('work', key)))
         counts['result_'+kind] += 1
@@ -75,7 +76,7 @@ def activation(now=None, days=28):
             elif t.get('ok') is False:
                 counts['tool_unavailable_or_failed'] += 1
         kinds = {t.get('fio_result') for t in facts if t.get('ok') is True}
-        if kinds & {'comparison', 'recurring', 'movements'}:
+        if kinds & {'comparison'}:
             evidence.append((u, reply_at, ('message', mid)))
         for a in actions or []:
             if isinstance(a, dict) and a.get('type') == 'fio_choices':

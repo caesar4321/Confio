@@ -28,6 +28,7 @@ class WhatsAppLinkType(graphene.ObjectType):
     state = graphene.String(required=True, description='none | pairing | linked | gone | failed')
     code = graphene.String(description='While pairing: the 8 characters to type in WhatsApp, as ABCD-EFGH')
     code_at = graphene.DateTime()
+    pairing_until = graphene.DateTime()
     phone_hint = graphene.String(description='Last four digits of the linked number')
     reason = graphene.String()
     reason_message = graphene.String(description='Show verbatim')

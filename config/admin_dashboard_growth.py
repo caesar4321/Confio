@@ -40,7 +40,9 @@ def _member_sets(w):
     invested = list(SponsoredBatch.objects.filter(status='confirmed', kind__in=INVEST_KINDS).order_by().values_list(
         'user_id', 'created_at'))
     invested += list(PerpPosition.objects.filter(opened_at__isnull=False).order_by().values_list('user_id', 'opened_at'))
-    return deposit_events(), set(verified_user_ids()), invested
+    ids = set(get_real_users_queryset().values_list('pk', flat=True))
+    return ([e for e in deposit_events() if e[0] in ids], set(verified_user_ids()) & ids,
+            [e for e in invested if e[0] in ids])
 
 
 def activation(w):
@@ -171,6 +173,8 @@ def deposit_health(w, request):
 def _count_row(label, queryset, date_field, w, user_field=None):
     """24h / 7d / 30d / all-time counts of one activity, with distinct people
     over 30 days when the model has an actor."""
+    if user_field:
+        queryset = queryset.filter(**{user_field+'__in': get_real_users_queryset()})
     cells = [queryset.filter(**{f'{date_field}__gte': since}).count()
              for _label, since in w.periods()]
     people = None
@@ -191,6 +195,7 @@ def community(w):
     since = w.rolling_30_start
     metered = (AssistantTurn.objects.filter(created_at__gte=since), VoiceSession.objects.filter(started_at__gte=since),
                CustomPet.objects.filter(created_at__gte=since))
+    metered = [q.filter(user__in=get_real_users_queryset()) for q in metered]
     spend = sum((q.order_by().aggregate(cost=Sum('cost_usd'))['cost'] or Decimal('0') for q in metered), Decimal('0'))
     # Google bills only Gemini turns (on the Cloud credit); voice and pets are OpenAI.
     google = metered[0].order_by().aggregate(cost=Sum('google_cost_usd'))['cost'] or Decimal('0')
@@ -200,8 +205,8 @@ def community(w):
         'rows': [
             _count_row('Assistant turns', AssistantTurn.objects.order_by(), 'created_at', w, 'user_id'),
             _count_row('Activity shares', CommunityActivityShare.objects.order_by(), 'created_at', w, 'user_id'),
-            _count_row('Comments', CommunityComment.objects.order_by(), 'created_at', w),
-            _count_row('Follows', CommunityFollow.objects.order_by(), 'created_at', w),
+            _count_row('Comments', CommunityComment.objects.order_by(), 'created_at', w, 'author_id'),
+            _count_row('Follows', CommunityFollow.objects.order_by(), 'created_at', w, 'follower_id'),
             _count_row('Direct messages', DirectMessage.objects.order_by(), 'created_at', w, 'sender_id'),
             _count_row('Tips confirmed', tips, 'created_at', w, 'sender_id'),
             _count_row('Team joins', TeamMembership.objects.order_by(), 'joined_at', w, 'user_id'),
@@ -259,7 +264,7 @@ def share_cards(w):
     sharers = defaultdict(set)
     by_product = Counter()
     by_surface = Counter()
-    for user, target, product, surface in ExternalShareTap.objects.filter(created_at__gte=since).order_by() \
+    for user, target, product, surface in ExternalShareTap.objects.filter(created_at__gte=since,user__in=get_real_users_queryset()).order_by() \
             .values_list('user_id', 'target', 'product', 'surface'):
         channel = channel_of.get(target, target)
         taps[channel] += 1
@@ -277,6 +282,7 @@ def share_cards(w):
 
     referred = defaultdict(set)
     for user, data in UserReferral.objects.filter(created_at__gte=since, deleted_at__isnull=True,
+                                                  referrer_user__in=get_real_users_queryset(), referred_user__in=get_real_users_queryset(),
                                                   attribution_data__utm_medium='share_card').order_by() \
             .values_list('referred_user_id', 'attribution_data'):
         referred[referral_click_channel((data or {}).get('utm_source')) or '?'].add(user)
@@ -320,25 +326,27 @@ def demand(w):
     from users.models_rail_waitlist import LocalRailWaitlistEntry
     from users.rail_interest_metrics import build_rail_interest_metrics, merge_waitlist_counts
 
-    preview = preview_user_ids()
+    from users.analytics import _users
+    from users.models import User
+    preview = preview_user_ids() | set(User.objects.exclude(pk__in=_users()).values_list('pk',flat=True))
     offers = paid_offer_doors(w, preview)
 
     rail_rows = FunnelEvent.objects.filter(
-        event_name__in=['receive_rail_interest', 'local_rail_interest'],
+        ~Q(user_id__in=preview), event_name__in=['receive_rail_interest', 'local_rail_interest'],
         created_at__gte=w.now - timedelta(days=90),
     ).values('event_name', 'properties', 'country', 'created_at', 'user_id', 'session_id')
     rail_interest, totals = build_rail_interest_metrics(rail_rows)
     # The durable waitlist outlives the 90-day raw events, so its size is
     # all-time; a rail whose taps aged out still keeps the people to notify.
     waitlist_by_rail = {
-        row['rail_id']: row for row in LocalRailWaitlistEntry.objects.values(
+        row['rail_id']: row for row in LocalRailWaitlistEntry.objects.exclude(user_id__in=preview).values(
             'rail_id', 'direction', 'kind').annotate(count=Count('id'))
     }
     rail_interest = merge_waitlist_counts(rail_interest, waitlist_by_rail)
     totals['rails'] = len(rail_interest)
-    totals['waitlist'] = LocalRailWaitlistEntry.objects.values('user_id').distinct().count()
+    totals['waitlist'] = LocalRailWaitlistEntry.objects.exclude(user_id__in=preview).values('user_id').distinct().count()
 
-    probes = list(ProbeAnswer.objects.order_by().values('probe_id', 'answer').annotate(
+    probes = list(ProbeAnswer.objects.exclude(user_id__in=preview).order_by().values('probe_id', 'answer').annotate(
         n=Count('id'), funded_n=Count('id', filter=Q(funded=True))).order_by('-n')[:12])
     return {'demand_offers': offers, 'demand_stages': PAID_OFFER_STAGE_LABELS,
             'demand_probes': probes, 'rail_interest': rail_interest, 'rail_interest_totals': totals}

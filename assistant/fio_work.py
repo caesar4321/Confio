@@ -17,14 +17,8 @@ INTERNAL = ('julianmoonluna', 'confio4world', 'confio4brasil')
 
 
 def real_people():
-    from django.db.models.functions import Lower
     from users.analytics import get_real_users_queryset
-    from users.models import TrackedReferralAccount
-    reserved = TrackedReferralAccount.objects.filter(cohort__in=(
-        'official_confio4world', 'official_confio4brasil', 'creator_julianmoonluna')).values('user_id')
-    return (get_real_users_queryset().annotate(fio_handle=Lower('username'))
-            .exclude(Q(is_staff=True) | Q(is_superuser=True) | Q(fio_handle__in=INTERNAL) |
-                     Q(pk__in=reserved)).filter(is_active=True, deleted_at__isnull=True))
+    return get_real_users_queryset()
 
 
 def notice_kind(meta):
@@ -51,6 +45,9 @@ def capture(sender, instance, created, raw=False, **kwargs):
             kinds = [TOOLS[t['name']] for t in instance.tools or []
                      if isinstance(t, dict) and t.get('ok') is True and t.get('name') in TOOLS
                      and (TOOLS[t['name']] in ('search', 'group') or t.get('fio_result') == TOOLS[t['name']])]
+            if any(isinstance(t, dict) and t.get('ok') is True and t.get('fio_result') == 'comparison'
+                   for t in instance.tools or []):
+                kinds.insert(0, 'comparison')
             if not kinds:
                 return
             kind, message = kinds[0], instance.reply_message

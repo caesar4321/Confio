@@ -10,6 +10,7 @@ from functools import wraps
 from django.db import InterfaceError, OperationalError, connection
 from django.db import transaction
 from django.db.models import Q
+from users.analytics import funnel_audience
 
 
 def _reenrollment_cohort():
@@ -449,7 +450,7 @@ def _rebuild_funnel_rollup_day(target_date, source_type=None, exclude_source_typ
         rows = list(
             events
             # Google Play pre-launch robots are not users (security/platform_test_accounts.py).
-            .exclude(user__is_platform_test_account=True)
+            .filter(funnel_audience())
             .values('event_name', 'country', 'platform', 'source_type', 'channel',
                     'properties', 'user_id', 'session_id', 'created_at')
         )
@@ -516,7 +517,7 @@ def rollup_funnel_events(self, target_date_str=None, nightly=None):
 
         logger.info("Starting funnel rollup for %s", target_date)
 
-        day_events = FunnelEvent.objects.filter(**_utc_day(target_date)).exclude(user__is_platform_test_account=True)
+        day_events = FunnelEvent.objects.filter(**_utc_day(target_date)).filter(funnel_audience())
         if not nightly and not day_events.exists():
             logger.info("Skipping funnel rollup for %s: no raw events to rebuild", target_date)
             return {
@@ -683,7 +684,7 @@ def _rebuild_day_keeping_pruned_funnels(target_date, retention_cutoff):
 
     if target_date > retention_cutoff.astimezone(dt_timezone.utc).date():
         return rebuild_funnel_rollup_day(target_date)
-    raw = set(FunnelEvent.objects.filter(**_utc_day(target_date)).exclude(user__is_platform_test_account=True)
+    raw = set(FunnelEvent.objects.filter(**_utc_day(target_date)).filter(funnel_audience())
               .order_by().values_list('source_type', flat=True).distinct())
     rolled = set(FunnelDailyRollup.objects.filter(date=target_date).order_by()
                  .values_list('source_type', flat=True).distinct())
@@ -712,7 +713,7 @@ def _prune_rolled_up_raw_events(retention_cutoff):
 
     old = FunnelEvent.objects.filter(created_at__lt=retention_cutoff)
     counted = set(
-        old.exclude(user__is_platform_test_account=True)
+        old.filter(funnel_audience())
         .annotate(utc_day=TruncDate('created_at', tzinfo=dt_timezone.utc))
         .order_by().values_list('utc_day', 'source_type').distinct()
     )

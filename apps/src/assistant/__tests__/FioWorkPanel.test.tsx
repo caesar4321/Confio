@@ -36,6 +36,9 @@ jest.mock('react-native-safe-area-context', () => ({SafeAreaView: 'SafeAreaView'
 jest.mock('react-native-share', () => ({open: (opts: any) => mockShare(opts)}));
 jest.mock('react-native-get-random-values', () => ({}));
 jest.mock('react-native-qrcode-svg', () => 'QRCode');
+jest.mock('../destinations', () => ({openDestination: jest.fn(() => true)}));
+jest.mock('../../components/smartAccount/useSmartRead', () => ({useSmartRead: () => ({data:null})}));
+jest.mock('../../services/smartAccount', () => ({fetchSmartAccountInvitations: jest.fn()}));
 jest.mock('../FioFace', () => 'FioFace');
 jest.mock('../FioScene', () => 'FioScene');
 jest.mock('react-native-vector-icons/Feather', () => 'Icon');

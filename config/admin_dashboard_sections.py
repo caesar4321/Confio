@@ -28,7 +28,7 @@ from achievements.referral_security import get_referral_reward_policy_stats, get
 from blockchain.constants import REFERRAL_ACHIEVEMENT_SLUGS
 from inbox.models import ContentPlatformClick
 from security.models import DeviceFingerprint, IdentityVerification
-from users.analytics import ARG_TZ, get_argentina_day_bounds, get_real_users_queryset
+from users.analytics import funnel_audience, _users, ARG_TZ, get_argentina_day_bounds, get_real_users_queryset
 from users.models import Business, User
 from users.models_analytics import CountryMetrics, DailyMetrics, FunnelDailyRollup, FunnelEvent
 
@@ -85,7 +85,7 @@ def get_fcm_reachability_metrics(now=None):
     from notifications.models import FCMDeviceToken
 
     now = now or timezone.now()
-    active_tokens = FCMDeviceToken.objects.filter(is_active=True)
+    active_tokens = FCMDeviceToken.objects.filter(is_active=True,user__in=_users())
     return {
         'active_users': active_tokens.values('user_id').distinct().count(),
         'recent_users': active_tokens.filter(
@@ -148,7 +148,7 @@ def users_core(w):
     context['new_users_last_7_days'] = real_users.filter(onboarded_at__gte=last_7_start).count()
     # One cohort: accounts started in the window, and how many of those
     # finished. Old accounts finishing now are signups, not this rate.
-    started = User.objects.exclude(is_platform_test_account=True).filter(created_at__gte=last_7_start)
+    started = _users().filter(created_at__gte=last_7_start)
     context['all_signups_last_7_days'] = started.count()
     context['finished_signups_last_7_days'] = started.filter(onboarded_at__isnull=False).count()
     context['signup_completion_last_7_days'] = (
@@ -159,8 +159,8 @@ def users_core(w):
     context['fcm_active_users'] = fcm_reachability['active_users']
     context['fcm_recent_users'] = fcm_reachability['recent_users']
     from security.identity_status import PERSONAL, verified_user_ids
-    context['users_with_verification'] = IdentityVerification.all_documents.filter(PERSONAL).values('user').distinct().count()
-    context['verified_users'] = verified_user_ids().count()
+    context['users_with_verification'] = IdentityVerification.all_documents.filter(PERSONAL, user__in=real_users).values('user').distinct().count()
+    context['verified_users'] = verified_user_ids(real_users).count()
     context['verification_completion_rate'] = (
         context['verified_users'] / context['users_with_verification'] * 100
         if context['users_with_verification'] else 0
@@ -238,8 +238,8 @@ def os_stats(w):
     context = {}
     context['total_users'] = get_real_users_queryset().count()
     # OS Stats (Explicit from Login)
-    ios_users = User.objects.exclude(is_platform_test_account=True).filter(platform_os='ios').count()
-    android_users = User.objects.exclude(is_platform_test_account=True).filter(platform_os='android').count()
+    ios_users = _users().filter(platform_os='ios').count()
+    android_users = _users().filter(platform_os='android').count()
 
     context['os_stats'] = {
         'ios_count': ios_users,
@@ -339,7 +339,7 @@ def funnels(w):
             created_at__gte=datetime.combine(min(raw_dates), datetime.min.time(), tzinfo=dt_timezone.utc),
         )
         .filter(Q(day__in=raw_dates) | Q(day=today + timedelta(days=1)))  # never a bad future row
-        .exclude(user__is_platform_test_account=True)
+        .filter(funnel_audience())
         .values('day', 'event_name', 'source_type', 'channel', 'user_id', 'created_at', 'properties')
     )
     for row, cohort in zip(raw_rows, classify_funnel_events(raw_rows, accounts)):
@@ -371,7 +371,7 @@ def funnels(w):
     referral_90d = FunnelEvent.objects.filter(
         source_type='referral_link',
         created_at__gte=funnel_last_90_start,
-    ).exclude(user__is_platform_test_account=True)
+    ).filter(funnel_audience())
     referral_90d_counts = _event_counts()
     referral_7d_counts = _event_counts(start=funnel_last_7_date)
     referral_share_tapped_total = referral_90d_counts['referral_whatsapp_share_tapped']
@@ -1412,7 +1412,7 @@ def needs_attention(w, request, *, refresh=False):
             FunnelEvent.objects.filter(created_at__gte=rollup_start,  # the created_at index, UTC bounds
                                        created_at__lt=rollup_start + timedelta(days=1))
             .exclude(source_type__in=rolled_funnels)
-            .exclude(user__is_platform_test_account=True)
+            .filter(funnel_audience())
             .order_by().values_list('source_type', flat=True).distinct()), key=str)
         if not missing_funnels:
             cache.set(complete_key, True, 30 * 60)

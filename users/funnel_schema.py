@@ -53,7 +53,7 @@ CLIENT_EMITTABLE_EVENTS = frozenset({
     'whatsapp_link_funnel',
 })
 
-WHATSAPP_LINK_CLIENT_STAGES = frozenset({'sheet_opened', 'code_copied', 'whatsapp_opened', 'open_failed', 'code_rotated', 'retry_timeout'})
+WHATSAPP_LINK_CLIENT_STAGES = frozenset({'start_tapped', 'returned', 'code_visible', 'sheet_opened', 'code_copied', 'whatsapp_opened', 'open_failed', 'code_rotated', 'retry_timeout'})
 
 VERIFICATION_SDK_OUTCOMES = frozenset({'launched', 'completed', 'cancelled', 'failed', 'not_launched'})
 

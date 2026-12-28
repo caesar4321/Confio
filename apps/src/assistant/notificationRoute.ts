@@ -32,6 +32,7 @@ export function fioNotice(raw: unknown, type?: string, createdAt?: string): FioN
       return field('kind') === 'messages' || ['review','negotiation','discount','result','failed'].includes(String(field('fio_event')))
         ? {target: 'chat', ...stamp} : {target: 'whatsapp'};
     case 'pay_later':
+    case 'fio_alert':
     case 'fio_price':
     case 'assistant_topic': return {target: 'chat', ...stamp};
     default: return null;

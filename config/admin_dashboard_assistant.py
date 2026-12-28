@@ -123,7 +123,8 @@ def excluded_user_ids():
     from security.models import UserBan
 
     user_model = get_user_model()
-    ids = set(user_model.objects.filter(Q(is_staff=True) | Q(is_superuser=True)).values_list('id', flat=True))
+    from users.analytics import _users
+    ids = set(user_model.objects.exclude(pk__in=_users()).values_list('pk', flat=True))
     ids |= set(UserBan.objects.values_list('user_id', flat=True))
     raw = str(getattr(settings, 'ADMIN_METRICS_EXCLUDED_USER_IDS', FOUNDER_USER_IDS_DEFAULT) or '')
     ids |= {int(part) for part in raw.split(',') if part.strip().isdigit()}
@@ -451,9 +452,11 @@ def _build(w):
     country_rows = [dict(by_country[c], country=c, paid_pct=_pct(by_country[c]['paid'], by_country[c]['talked']))
                     for c, _n in countries.most_common(TOP_COUNTRIES)]
 
+    from assistant.fio_retention import report
+    outcomes = report(w.now, counted, actions_30, asked['info'] | asked['guide'])
     kinds_30 = Counter(a[2] for a in actions_30)
     return {
-        'window_days': WINDOW_DAYS,
+        'outcomes': outcomes, 'window_days': WINDOW_DAYS,
         'repeat_days': REPEAT_DAYS,
         'used_30': len(used),
         'used_7': len(used_7['used']),

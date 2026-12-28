@@ -9,6 +9,11 @@ export type Copy = {title: string; lead: string; prompt?: string};
 export function fioCopy(br: boolean): Record<string, Copy> {
   const l = (es: string, pt: string) => (br ? pt : es);
   return {
+    comparison: {
+      title: l('Comparación de precios', 'Comparação de preços'),
+      lead: l('Fío me ayudó a comparar precios.', 'O Fío me ajudou a comparar preços.'),
+      prompt: l('Ayúdame a comparar precios.', 'Me ajude a comparar preços.'),
+    },
     reply: {
       title: l('Ayúdame a responder', 'Me ajude a responder'),
       lead: l(

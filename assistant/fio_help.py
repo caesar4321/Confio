@@ -195,6 +195,9 @@ def enrich(viewer, text, result, history):
         note = receipt_text(viewer.user.username, lang)
         if note:
             return reply + '\n\n' + note, 'receive'
+    from .fio_alerts import concise
+    if concise(viewer):
+        return reply, ''
     if 'next' in recent or result.actions or '?' in reply or '¿' in reply or len(reply)>620 or re.search(r'pendiente|falló|error|no pude|no puedo|verific|cancel|problema|failed|não consegui', reply, re.I):
         return reply, ''
     if 'get_exchange_rate' in tools:

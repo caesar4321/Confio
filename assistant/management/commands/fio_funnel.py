@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from datetime import timedelta
 from zoneinfo import ZoneInfo
+from assistant.fio_metrics import DELIVERED
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 from django.db.models import Min, Q
@@ -52,7 +53,7 @@ def funnel(days):
             add(row.kind, 'onboarded_with_click')
         referred[uid] = (row.kind, joined)
     # A scheduled digest alone is not activation.
-    work = FioWork.objects.filter(user__in=people, created_at__gte=since).exclude(kind='brief')
+    work = FioWork.objects.filter(user__in=people, created_at__gte=since).filter(kind__in=DELIVERED)
     first = dict(work.values_list('user_id').annotate(first=Min('created_at')))
     reshares = set(shares.filter(user_id__in=referred,tapped_at__isnull=False).values_list('user_id',flat=True))
     days_seen = set(UserActivityDay.objects.filter(user_id__in=referred, day__gte=since.date())

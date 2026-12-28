@@ -423,3 +423,16 @@ class FioPriceWatch(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['account', 'product'], name='fio_watch_product')]
+
+
+class FioPreferences(models.Model):
+    account = models.OneToOneField('users.Account', on_delete=models.CASCADE)
+    terse = models.BooleanField(default=False)
+    transfers = models.BooleanField(default=False)
+    rates = models.BooleanField(default=False)
+    pnl = models.BooleanField(default=False)
+    hour = models.PositiveSmallIntegerField(default=9)
+    zone = models.CharField(max_length=64, default='America/La_Paz')
+    pt = models.BooleanField(default=False)
+    transfers_since = models.DateTimeField(null=True)
+    last_digest = models.DateField(null=True)

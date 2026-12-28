@@ -60,6 +60,13 @@ class PairingTests(LinkTestBase):
         self.assertEqual(service.status(self.user)['code'], 'ABCD-EFGH')
         self.assertEqual(link.provider, 'whatsmeow')
 
+    def test_expired_code_is_never_shown(self):
+        link = service.start_link(self.user, '+591 7123-4567', CONSENT)
+        WhatsAppLink.objects.filter(pk=link.pk).update(session_expires_at=timezone.now())
+        result = service.status(self.user)
+        self.assertEqual(result['reason'], 'timeout')
+        self.assertIsNone(result['code'])
+
     def test_the_country_picks_the_proxy_route(self):
         self.assertEqual(service.phone_country('59171234567'), 'BO')
         self.assertEqual(service.phone_country('584141234567'), 'VE')

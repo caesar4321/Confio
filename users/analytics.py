@@ -45,7 +45,23 @@ def _users():
     """Users for every metric: Google Play pre-launch robots are not users."""
     from users.models import User
 
-    return User.objects.exclude(is_platform_test_account=True)
+    from django.conf import settings
+    from django.db.models.functions import Lower
+    from security.models import UserBan
+    from users.models import TrackedReferralAccount
+    ids = set()
+    for raw in (getattr(settings, 'ADMIN_METRICS_EXCLUDED_USER_IDS', '4,5'),
+                getattr(settings, 'PAID_OFFER_PREVIEW_USER_IDS', '')):
+        ids.update(int(p) for p in str(raw or '').split(',') if p.strip().isdigit())
+    managed = TrackedReferralAccount.objects.filter(cohort__in=(
+        'official_confio4world', 'official_confio4brasil', 'creator_julianmoonluna'),
+        user_id__isnull=False).values('user_id')
+    return (User.objects.filter(is_active=True, deleted_at__isnull=True, is_platform_test_account=False,
+                                is_staff=False, is_superuser=False)
+            .alias(metric_handle=Lower('username'))
+            .exclude(metric_handle__in=['julianmoonluna', 'julianmoonluna_', 'confio4world', 'confio4brasil'])
+            .exclude(pk__in=ids).exclude(pk__in=managed)
+            .exclude(pk__in=UserBan.objects.filter(user_id__isnull=False).values('user_id')))
 
 
 def get_real_users_queryset():
@@ -518,3 +534,12 @@ def get_dau_mau_ratio(target_date=None):
         dau = calculate_dau(target_date)
         mau = calculate_mau(target_date)
         return Decimal(dau) / Decimal(mau) if mau > 0 else Decimal('0')
+
+
+def funnel_audience():
+    """Keep anonymous traffic and the separate managed share row for campaign reporting."""
+    from users.models import TrackedReferralAccount
+    campaigns = TrackedReferralAccount.objects.filter(user__is_platform_test_account=False,
+        cohort__in=('official_confio4world', 'official_confio4brasil', 'creator_julianmoonluna')).values('user_id')
+    return (Q(user__isnull=True) | Q(user__in=_users()) |
+            Q(event_name='referral_whatsapp_share_tapped', user_id__in=campaigns))

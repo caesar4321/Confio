@@ -203,7 +203,7 @@ export function ResultDetail({
 }: {
   item: Work;
   br: boolean;
-  share: () => void;
+  share: (detail?: string) => void;
   repeat?: () => void;
   jump?: () => void;
   temporary?: string;
@@ -256,7 +256,7 @@ export function ResultDetail({
           <Text style={s.link}>{br ? 'Fazer de novo' : 'Volver a hacer'}</Text>
         </Pressable>
       ) : null}
-      <Pressable accessibilityRole="button" style={s.action} onPress={share}>
+      <Pressable accessibilityRole="button" style={s.action} onPress={() => share(temporary || data?.fioResult)}>
         <Icon name="share-2" size={18} color={jade} />
         <Text style={s.link}>{br ? 'Preparar para compartilhar' : 'Preparar para compartir'}</Text>
       </Pressable>

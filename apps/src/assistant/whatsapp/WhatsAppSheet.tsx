@@ -63,7 +63,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
   }, []);
   // Where people stop on the way to a link: the screen opened, the code copied, WhatsApp opened from here.
   // Only the step is sent; the server records the rest (code asked, linked, cancelled, expired).
-  const track = useCallback((stage: 'sheet_opened' | 'code_copied' | 'whatsapp_opened' | 'open_failed' | 'code_rotated' | 'retry_timeout') => {
+  const track = useCallback((stage: 'start_tapped' | 'returned' | 'code_visible' | 'sheet_opened' | 'code_copied' | 'whatsapp_opened' | 'open_failed' | 'code_rotated' | 'retry_timeout') => {
     AnalyticsService.logFunnelEvent('whatsapp_link_funnel', { stage }).catch(() => undefined);
   }, []);
   // Once per opening, and only on the way to a link: someone already linked opened it to manage theirs.
@@ -122,11 +122,25 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
     }
     const back = AppState.addEventListener('change', (next) => {
       if (next === 'active') {
+        track('returned');
         refetch().catch(() => undefined);
       }
     });
     return () => back.remove();
-  }, [pairing, refetch]);
+  }, [pairing, refetch, track]);
+  const [tick, setTick] = useState(Date.now());
+  const shown = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pairing) { shown.current = null; return; }
+    if (link?.code && shown.current !== link.code) {
+      shown.current = link.code;
+      track('code_visible');
+    }
+    setTick(Date.now());
+    const timer = setInterval(() => setTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [pairing, link?.code, track]);
+  const remaining = link?.pairingUntil ? Math.max(0, Math.ceil((Date.parse(link.pairingUntil) - tick) / 1000)) : null;
 
   // Opening asks for a fresh read of the chat list (the server decides if it is due).
   const changed = useRef<string | null>(null);
@@ -259,7 +273,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
   let footer: React.ReactNode = null;
   if (link) {
     if (link.state === 'pairing') {
-      const code = link.code;
+      const code = remaining === 0 ? null : link.code;
       const copy = () => {
         if (code) {
           Clipboard.setString(codeForCopy(code));
@@ -279,9 +293,12 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
         }
       };
       hero = { title: code ? 'Escribe el código en WhatsApp' : 'Pidiendo tu código', chip: 'Paso 2 de 2' };
-      content = code ? (
+      content = remaining === 0 ? (
+        <Text style={styles.text}>La sesión terminó. Verificando la conexión… Si no se vinculó, pide otro código.</Text>
+      ) : code ? (
         <>
           <View style={styles.codeCard}>
+            {remaining != null && <Text style={styles.codeNote}>Sesión · {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')} · el código puede cambiar antes</Text>}
             <Text style={styles.codeLabel}>Tu código</Text>
             <View
               style={styles.cells}
@@ -403,7 +420,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
         <>
           <Action
             label={again ? 'Vincular otra vez' : 'Vincular WhatsApp'}
-            onPress={() => { if (link.reason === 'timeout') track('retry_timeout'); startLink(); }}
+            onPress={() => { track('start_tapped'); if (link.reason === 'timeout') track('retry_timeout'); startLink(); }}
             disabled={busy || !phoneReady}
           />
           <Text style={styles.fine}>Al vincular aceptas cómo funciona. Lo desvinculas cuando quieras.</Text>

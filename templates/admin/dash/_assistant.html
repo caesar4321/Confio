@@ -33,6 +33,22 @@
 {% if ia.unavailable %}
     <div class="panel"><h3>Confío IA</h3><p class="ia-sub">Unavailable: the numbers could not be built. The error is in the server log ("assistant dashboard failed").</p></div>
 {% else %}
+    {% with o=ia.outcomes %}
+    <div class="ia-head"><h2>Repeat work → new members · 30 days</h2>
+    <p>Personal accounts only. Both sides exclude staff, official, preview, banned and test accounts. Shows sequence, not causal attribution.</p></div>
+    <div class="ia-grid">
+      <section class="panel"><h3>{{ o.advocates }} repeat users brought {{ o.signups }} new members</h3>
+      <p>{{ o.done }} completed a task → {{ o.repeat }} succeeded on two or more days → {{ o.advocates }} referred someone who registered afterward, finished signup and has an attached referral.</p>
+      <p>{{ o.support }} used information or guidance tools without a confirmed task.</p>
+      <p class="ia-sub">Counts delivered results, comparisons, direct WhatsApp sends and settled assistant jobs. Excludes lookups, automatic briefs and support. Historical results require recorded evidence.</p></section>
+      <section class="panel"><h3>People active on multiple days</h3>
+      <p>Opened app · {{ o.visits }}</p><p>Completed deposits or payouts · {{ o.money }}</p>
+      <p>Completed Fío tasks · {{ o.repeat }}</p><p class="ia-sub">Separate overlapping groups. La Paz dates. App visits cover 30 calendar days including today. Other events use a rolling 30 days.</p></section>
+      <section class="panel"><h3>WhatsApp pairing</h3>
+      <table><tr><th>Step</th><th>People</th><th>Events</th></tr>
+      {% for name,n,total in o.pairing %}<tr><td>{{ name }}</td><td>{{ n }}</td><td>{{ total }}</td></tr>{% endfor %}</table>
+      <p class="ia-sub">Independent steps. Retries count again under events. Failed excludes timeouts. Mobile steps require updated builds.</p></section>
+    </div>{% endwith %}
     <div class="ia-kpis">
         <div class="kpi kpi-hero">
             <div class="kpi-label">Paid again within {{ ia.repeat_days }} days</div>

@@ -146,3 +146,9 @@ def price_checks():
 def cancel_help():
     from .fio_help import scan_cancellations
     return scan_cancellations()
+
+
+@shared_task(name='assistant.fio_alerts', soft_time_limit=200, time_limit=225, ignore_result=True)
+def fio_alerts():
+    from .fio_alerts import sweep
+    sweep()

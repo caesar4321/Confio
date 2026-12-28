@@ -1,0 +1,101 @@
+"""Distinct-day usage and downstream referral outcomes, measured independently."""
+from collections import defaultdict, Counter
+from datetime import timedelta
+
+from django.db.models import F, Q
+from users.activity_tracking import ACTIVITY_DAY_TZ
+from .fio_metrics import DELIVERED
+
+
+def day(at):
+    return at.astimezone(ACTIVITY_DAY_TZ).date()
+
+
+def seconds(rows):
+    first = defaultdict(dict)
+    for uid, at in rows:
+        key = day(at)
+        first[uid][key] = min(at, first[uid].get(key, at))
+    return {u: sorted(v.values())[1] for u, v in first.items() if len(v) > 1}
+
+
+def referrals(second, people, edges, now):
+    credited = set()
+    for inviter, member, linked, joined, registered in edges:
+        if (member != inviter and member in people and inviter in people and inviter in second
+                and second[inviter] < registered <= joined <= now and second[inviter] < linked <= now):
+            credited.add((inviter, member))
+    return len({u for u, _ in credited}), len({v for _, v in credited})
+
+
+def transfers():
+    from ramps.models import RampTransaction
+    from ramps.metrics import _journey_mirrors
+    from payment_accounts.models import InfiniaJourney, CobreJourney
+    yield RampTransaction.objects.exclude(pk__in=_journey_mirrors()).filter(
+        actor_business__isnull=True, actor_type='user'), 'actor_user_id', 'completed_at'
+    for model in (InfiniaJourney, CobreJourney):
+        yield model.objects.filter(confio_account__account_type='personal'), 'confio_account__user_id', 'updated_at'
+
+
+def report(now, people, paid, support):
+    from achievements.models import UserReferral
+    from users.models_analytics import UserActivityDay, FunnelEvent
+    from whatsapp_link.models import WhatsAppDraft
+    from .models import FioWork, AssistantTurn
+
+    since = now - timedelta(days=30)
+    days = defaultdict(set)
+    for uid, date in UserActivityDay.objects.filter(day__range=(day(now)-timedelta(days=29), day(now))).values_list('user_id','day'):
+        if uid in people:
+            days[uid].add(date)
+    money = []
+    for rows, owner, stamp in transfers():
+        if stamp == 'completed_at':
+            rows = rows.filter(status='COMPLETED')
+        else:
+            rows = rows.filter(stage='completed')
+            if rows.model.__name__ == 'InfiniaJourney':
+                rows = rows.filter(Q(direction='to_bank') |
+                    Q(wallet_conversion__status='COMPLETED', wallet_conversion__is_deleted=False))
+        money.extend((u,t) for u,t in rows.filter(**{stamp+'__range':(since, now)}).values_list(owner, stamp) if u in people)
+    # The historical payment funnel also contains manual scans and pasted codes.
+    from payment_accounts.models import PaymentIntent
+    tasks = [(u,t) for u,t,kind,_ in paid if u in people and since <= t <= now and kind not in ('card','store')]
+    tasks.extend((u,t) for u,t in PaymentIntent.objects.filter(
+        Q(created_by='assistant') | Q(source='agent_checkout'), outcome='paid',
+        updated_at__range=(since,now), confio_account__account_type='personal',
+        confio_account__user_id=F('user_id')).values_list('user_id','updated_at') if u in people)
+    tasks.extend((u,t) for u,t in FioWork.objects.filter(kind__in=DELIVERED, account__user_id=F('user_id'),
+        account__account_type='personal', created_at__range=(since,now)).values_list('user_id','created_at') if u in people)
+    tasks.extend((u,t) for u,t in WhatsAppDraft.objects.filter(status='sent', errand__isnull=True,
+        sending_at__range=(since,now)).values_list('link__user_id','sending_at') if u in people)
+    for u,t,tools,error in AssistantTurn.objects.filter(conversation__user_id=F('user_id'),
+            conversation__business__isnull=True, conversation__account__account_type='personal',
+            user_message_id__isnull=False, reply_message__created_at__range=(since,now)).values_list(
+                'user_id','reply_message__created_at','tools','error'):
+        if u in people and not error and any(isinstance(x,dict) and x.get('ok') is True and
+                x.get('fio_result') == 'comparison' for x in tools or []):
+            tasks.append((u,t))
+    done = {u for u,t in tasks}
+    second = seconds(tasks)
+    edges = UserReferral.objects.filter(deleted_at__isnull=True, created_at__range=(since,now),
+        referrer_user_id__in=second).exclude(status='inactive').values_list('referrer_user_id','referred_user_id',
+            'created_at','referred_user__onboarded_at','referred_user__date_joined')
+    advocates, signups = referrals(second, people, edges, now)
+    stages, users = Counter(), defaultdict(set)
+    for uid, props in FunnelEvent.objects.filter(event_name='whatsapp_link_funnel',
+            created_at__range=(since,now)).values_list('user_id','properties'):
+        if uid not in people or not isinstance(props,dict):
+            continue
+        stage = props.get('stage')
+        if stage == 'failed' and props.get('reason') == 'timeout':
+            stage = 'timeout'
+        if isinstance(stage,str):
+            stages[stage] += 1
+            users[stage].add(uid)
+    order = ('sheet_opened','start_tapped','refused','code_asked','code_shown','code_visible','code_copied',
+             'whatsapp_opened','open_failed','returned','code_rotated','timeout','retry_timeout','failed','cancelled','linked','gone','unlinked')
+    return dict(visits=sum(len(v)>1 for v in days.values()), money=len(seconds(money)), support=len(support-done),
+                done=len(done), repeat=len(second), advocates=advocates, signups=signups,
+                pairing=[(stage,len(users[stage]),stages[stage]) for stage in order])

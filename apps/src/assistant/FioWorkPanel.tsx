@@ -1,4 +1,6 @@
 import {moneyMenu} from './fioMoney';
+import FioControls from './FioControls';
+import {openDestination} from './destinations';
 import PriceWatches from './PriceWatches';
 import {shoppingOptions} from './fioShopping';
 import FioSources, {ConnectedTask, ConnectionHint} from './FioSources';
@@ -54,7 +56,7 @@ const READ = gql`
 `;
 const BOARD = gql`
   query FioBoard {
-    fioBoard {
+    fioBoard(comparisons: true) {
       username
       entryPath
       welcome
@@ -828,7 +830,7 @@ export default function FioWorkPanel({
     guarded(async () => {
       const r = await issue({variables: {id}});
       const {token, username, kind} = r.data.fioPreview;
-      if (kind === 'group' && newest?.id === id && lastBody) lines = lastBody.slice(0, 440);
+      // Detail comes only from the selected task. Never substitute the latest chat reply.
       const link = buildInviteLink({
         username,
         utm: {
@@ -1242,7 +1244,7 @@ export default function FioWorkPanel({
                   br={br}
                   temporary={transient.current.get(selected.id)}
                   continueWith={continueChat}
-                  share={() => share(selected.id)}
+                  share={detail => share(selected.id, detail?.slice(0, 440))}
                   jump={
                     selected.messageId && onJump
                       ? () => leaveFor(() => onJump(selected.messageId!))
@@ -1320,6 +1322,9 @@ export default function FioWorkPanel({
                       )}
                     </View>
                   )}
+                  {embedded && <FioControls key={accountKey} br={br} money={!!personalMoney}
+                    draft={text => leaveFor(() => onDraft(text))}
+                    open={key => leaveFor(() => { if (!openDestination(key)) Alert.alert('Fío', l('No disponible', 'Indisponível')); })} />}
                   {embedded && history && (
                     <JobList jobs={jobs} br={br} open={openJob} retry={retryJob} refresh={() => refetch()} />
                   )}
@@ -1599,7 +1604,7 @@ export default function FioWorkPanel({
                       'O link identifica seu usuário. Confira o que vai compartilhar.',
                     )}
                   </Text>
-                  {preview.kind === 'group' && !!preview.detail && (
+                  {!!preview.detail && (
                     <>
                       <Text style={s.small}>
                         {l(

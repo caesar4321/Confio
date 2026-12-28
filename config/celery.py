@@ -271,3 +271,8 @@ app.conf.beat_schedule.setdefault('fio-price-checks', {
     'task': 'assistant.price_checks', 'schedule': 300.0,
     'options': {'queue': 'analytics', 'expires': 240},
 })
+
+app.conf.beat_schedule.setdefault('fio-alerts', {
+    'task': 'assistant.fio_alerts', 'schedule': 300.0,
+    'options': {'queue': 'analytics', 'expires': 240},
+})

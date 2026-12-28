@@ -415,7 +415,11 @@ def status(user) -> dict:
                   last_sync_at=link.last_sync_at, reason=link.reason or None,
                   reason_message=REASONS.get(link.reason) if link.reason else None)
     if link.state == WhatsAppLink.State.PAIRING and link.code_at:
-        result.update(code=_unseal(link.sealed_code), code_at=link.code_at)
+        if link.session_expires_at and link.session_expires_at <= timezone.now():
+            result.update(state='failed', reason='timeout', reason_message=REASONS['timeout'])
+        else:
+            result.update(code=_unseal(link.sealed_code), code_at=link.code_at,
+                          pairing_until=link.session_expires_at)
     if link.state != WhatsAppLink.State.LINKED:
         return result
     result['consent_outdated'] = link.consent_version < CONSENT_VERSION
@@ -1843,7 +1847,7 @@ def sweep():
         tasks.forget.delay(link_id)
     # A pairing whose end never came (the bridge restarted): over.
     for link in WhatsAppLink.objects.filter(
-            Q(session_expires_at__lt=now - timedelta(minutes=2)) | Q(session_expires_at__isnull=True,
+            Q(session_expires_at__lt=now) | Q(session_expires_at__isnull=True,
                                                                      updated_at__lt=now - timedelta(minutes=15)),
             state=WhatsAppLink.State.PAIRING).exclude(reason='unlinking')[:20]:
         _fail(link, 'timeout')

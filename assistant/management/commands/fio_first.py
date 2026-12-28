@@ -3,6 +3,7 @@ from collections import defaultdict, Counter
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
+from assistant.fio_metrics import DELIVERED
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
@@ -33,7 +34,7 @@ def report(now):
             if model is AssistantTurn:
                 rows = rows.filter(user_message__isnull=False,reply_message__isnull=False,error='')
             if model is FioWork:
-                rows = rows.exclude(kind='brief')
+                rows = rows.filter(kind__in=DELIVERED)
             for uid, at in rows.values_list('user_id', key).iterator():
                 if starts[uid] <= at < starts[uid]+timedelta(days=7):
                     yield uid, at

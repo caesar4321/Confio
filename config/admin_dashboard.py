@@ -219,7 +219,8 @@ class ConfioAdminSite(AdminSiteOTPRequired):
         
         # Dated by when signup finished (onboarded_at), not account creation:
         # an old account that finishes on a phone-less build counts today.
-        daily_signups = User.objects.exclude(is_platform_test_account=True).filter(
+        from users.analytics import get_real_users_queryset
+        daily_signups = get_real_users_queryset().filter(
             onboarded_at__gte=start_date_utc
         ).annotate(
             day=TruncDate('onboarded_at', tzinfo=tz)
@@ -233,10 +234,10 @@ class ConfioAdminSite(AdminSiteOTPRequired):
         from users.analytics import get_real_users_queryset
         context['users_total'] = get_real_users_queryset().count()
         from security.identity_status import PERSONAL, verified_user_ids
-        context['users_with_verification'] = IdentityVerification.all_documents.filter(PERSONAL).values(
+        context['users_with_verification'] = IdentityVerification.all_documents.filter(PERSONAL,user__in=get_real_users_queryset()).values(
             'user'
         ).distinct().count()
-        context['users_verified'] = verified_user_ids().count()
+        context['users_verified'] = verified_user_ids(get_real_users_queryset()).count()
         context['verification_completion_rate'] = (
             context['users_verified'] / context['users_with_verification'] * 100
             if context['users_with_verification'] else 0

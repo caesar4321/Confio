@@ -242,7 +242,75 @@ class StopPrice(graphene.Mutation):
         return cls(ok=True)
 
 
+class Preferences(graphene.ObjectType):
+    terse = graphene.Boolean()
+    transfers = graphene.Boolean()
+    rates = graphene.Boolean()
+    pnl = graphene.Boolean()
+    hour = graphene.Int()
+    zone = graphene.String()
+
+
+class SavePreferences(graphene.Mutation):
+    class Arguments:
+        terse = graphene.Boolean(required=True)
+        transfers = graphene.Boolean(required=True)
+        rates = graphene.Boolean(required=True)
+        pnl = graphene.Boolean(required=True)
+        pt = graphene.Boolean(required=True)
+        hour = graphene.Int(required=True)
+        zone = graphene.String(required=True)
+
+    Output = Preferences
+
+    @classmethod
+    @login_required
+    @transaction.atomic
+    def mutate(cls, root, info, **values):
+        from zoneinfo import ZoneInfo
+        from .models import FioPreferences
+        user, account = personal(info)
+        if account.account_index != 0 or not 0 <= values['hour'] <= 23 or len(values['zone']) > 64:
+            raise GraphQLError('INVALID_PREFERENCES')
+        try:
+            ZoneInfo(values['zone'])
+        except (ValueError, KeyError):
+            raise GraphQLError('INVALID_ZONE')
+        row, _ = FioPreferences.objects.select_for_update().get_or_create(account=account)
+        if values['transfers'] != row.transfers:
+            row.transfers_since = timezone.now() if values['transfers'] else None
+        for k, v in values.items():
+            setattr(row, k, v)
+        row.save()
+        return row
+
+
 class Query(graphene.ObjectType):
+    fio_recent_payout = graphene.String()
+
+    @login_required
+    def resolve_fio_recent_payout(self, info):
+        import re
+        from .fio_retention import transfers
+        user, account = personal(info)
+        if account.account_index != 0:
+            return None
+        rows, _, _ = next(transfers())
+        row = rows.filter(actor_user=user, direction='off_ramp', status='COMPLETED',
+            completed_at__isnull=False, fiat_amount__gt=0).order_by('-completed_at').first()
+        if row and re.fullmatch('[A-Z]{3}', row.fiat_currency):
+            return f'{row.fiat_amount.normalize():f} {row.fiat_currency}'
+        return None
+
+    fio_preferences = graphene.Field(Preferences)
+
+    @login_required
+    def resolve_fio_preferences(self, info):
+        from .models import FioPreferences
+        user, account = personal(info)
+        if account.account_index == 0:
+            return FioPreferences.objects.filter(account=account).first() or FioPreferences(zone='')
+
     fio_price_watches = graphene.List(graphene.NonNull(PriceWatch), required=True)
 
     @login_required
@@ -265,7 +333,7 @@ class Query(graphene.ObjectType):
     def resolve_fio_events(self, info):
         return recent_events(*personal(info))
 
-    fio_board = graphene.Field(Board)
+    fio_board = graphene.Field(Board, comparisons=graphene.Boolean(default_value=False))
     fio_result = graphene.String(work_id=graphene.ID(required=True))
 
     @login_required
@@ -279,12 +347,15 @@ class Query(graphene.ObjectType):
 
 
     @login_required
-    def resolve_fio_board(self, info):
+    def resolve_fio_board(self, info, comparisons=False):
         from django.db.models import F
         from whatsapp_link.models import WhatsAppErrand
         from agent_mail.models import MailErrand
         user, account = personal(info)
-        recent = list(work.works(user, account)[:20])
+        rows = work.works(user, account)
+        if not comparisons:
+            rows = rows.exclude(kind='comparison')
+        recent = list(rows[:20])
         invite = work.attribution(user) if not recent and user.date_joined >= timezone.now()-timedelta(days=7) else None
         pending = []
         if WhatsAppErrand.objects.filter(link__user=user, link__state='linked', status='running',
@@ -295,7 +366,7 @@ class Query(graphene.ObjectType):
                                      expires_at__gt=timezone.now()).exists():
             pending.append('mail')
         from .fio_intake import path
-        return Board(entry_path=path(user), recent=recent, week=[Total(kind=k, count=v) for k,v in work.week(user, account).items()],
+        return Board(entry_path=path(user), recent=recent, week=[Total(kind=k, count=v) for k,v in work.week(user, account).items() if comparisons or k != "comparison"],
                      pending=pending, suggested=invite.kind if invite else None, username=user.username)
 
 
@@ -494,6 +565,7 @@ class MailReplyPreview(graphene.Mutation):
 
 
 class Mutation(graphene.ObjectType):
+    fio_save_preferences = SavePreferences.Field()
     fio_follow_price = FollowPrice.Field()
     fio_stop_price = StopPrice.Field()
     fio_later = FioLater.Field()
