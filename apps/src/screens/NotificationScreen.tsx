@@ -26,7 +26,7 @@ import { IconChip } from '../components/icons/IconChip';
 import { notificationVisual } from '../components/icons/vocabulary';
 import { Header } from '../navigation/Header';
 import { smartNotificationRoute, smartNotificationSwitchTarget } from '../utils/smartAccountNotificationRoute';
-import { agentTaskNotificationRoute } from '../agentTasks/helpers';
+import { fioNotice, openFioNotice } from '../assistant/notificationRoute';
 import { inviteRouteForNotificationType, inviteRouteForUrl } from '../utils/inviteRoutes';
 
 const deriveStatusFromNotificationType = (notificationType: string): string | undefined => {
@@ -310,18 +310,12 @@ export const NotificationScreen = () => {
   };
 
   const handleNotificationPress = useCallback(async (notification: Notification) => {
-    // Mark as read if not already
     if (!notification.isRead) {
-      try {
-        await markNotificationRead({
-          variables: { notificationId: notification.id }
-        });
-      } catch (error) {
-      }
+      void markNotificationRead({variables: {notificationId: notification.id}}).catch(() => {});
     }
 
-    // A purchase the assistant is making: its card is in the conversation, on Inicio.
-    if (agentTaskNotificationRoute(notification.data)) {
+    const notice = fioNotice(notification.data, notification.notificationType, notification.createdAt);
+    if (notice) {
       let current: { type?: string } | null = null;
       try {
         const { AuthService } = await import('../services/authService');
@@ -330,7 +324,7 @@ export const NotificationScreen = () => {
         current = null;
       }
       const RootNavigation = await import('../navigation/RootNavigation');
-      const open = () => (RootNavigation.navigationRef as any).navigate('Main', { screen: 'BottomTabs', params: { screen: 'Home' } });
+      const open = () => openFioNotice(RootNavigation.navigationRef as any, notice);
       if (current && current.type !== 'personal') {
         const { PushNotificationService } = await import('../services/pushNotificationService');
         PushNotificationService.deferSwitchThenNavigate('personal_0', open);

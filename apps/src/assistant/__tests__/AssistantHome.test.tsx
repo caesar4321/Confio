@@ -49,7 +49,7 @@ jest.mock('../../components/common/AppText', () => {
 });
 jest.mock('../../contexts/AccountContext', () => ({ useAccount: () => ({ activeAccount: mockAccount }) }));
 jest.mock('../../contexts/AuthContext', () => ({
-  useAuth: () => ({ userProfile: { username: 'ana', country: mockCountry }, refreshProfile: jest.fn(async () => {}) }),
+  useAuth: () => ({ userProfile: { id: '42', username: 'ana', country: mockCountry }, refreshProfile: jest.fn(async () => {}) }),
 }));
 jest.mock('../../assets/svg/WhatsApp.svg', () => 'WhatsAppLogo');
 jest.mock('../PaymentIntentCard', () => ({ PaymentIntentCard: 'PaymentIntentCard' }));
@@ -987,4 +987,17 @@ describe('the floating box is unchanged', () => {
     expect(mockSetMicBusy).not.toHaveBeenCalled();
     await act(async () => tree.unmount());
   });
+});
+
+it('consumes the mailbox request once and only on focused Inicio', async () => {
+  const consumeNotice = jest.fn();
+  const props = home({noticeRequest:{target:'mail'}, consumeNotice});
+  const session = require('../mailbox/session').mailboxSession('42');
+  const tree = await mount({...props,active:false});
+  expect(consumeNotice).not.toHaveBeenCalled();
+  await act(async () => {tree.update(<AssistantSheet home={props} />);});
+  expect(session).toMatchObject({open:true, fromChat:true, mailId:null});
+  await act(async () => {tree.update(<AssistantSheet home={{...props}} />);});
+  expect(consumeNotice).toHaveBeenCalledTimes(1);
+  await act(async () => {tree.unmount();});
 });

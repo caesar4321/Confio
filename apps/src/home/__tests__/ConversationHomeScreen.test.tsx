@@ -20,7 +20,8 @@ jest.mock('../../services/homeNavAnalytics', () => ({ logHomeNav: (...args: unkn
 jest.mock('react-native-vector-icons/Feather', () => 'Icon');
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View }));
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({ navigate: mockNavigate }),
+  useNavigation: () => ({ navigate: mockNavigate, setParams: mockSetParams }),
+  useRoute: () => ({params: mockParams}),
   useIsFocused: () => mockFocused,
 }));
 jest.mock('../../components/common/AppText', () => ({ Text: require('react-native').Text }));
@@ -195,4 +196,15 @@ it('a sideways drag on the conversation pulls the menu open', async () => {
   const tree = await mount();
   expect(tree.root.findAll((n) => n.props.onGesture === 'open').length).toBeGreaterThan(0);
   await act(async () => tree.unmount());
+});
+
+const mockSetParams = jest.fn();
+let mockParams: any;
+it('keeps the notice on Home until the conversation consumes it', async () => {
+  mockParams = {fioNotice:{target:'brief'}};
+  const tree = await mount();
+  expect(conversation(tree).noticeRequest).toBe(mockParams.fioNotice);
+  conversation(tree).consumeNotice();
+  expect(mockSetParams).toHaveBeenCalledWith({fioNotice:undefined});
+  mockParams = undefined;
 });

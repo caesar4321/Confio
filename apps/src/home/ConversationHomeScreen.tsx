@@ -8,7 +8,7 @@ import {useAppLanguage} from '../i18n/useAppLanguage';
 import React, { useEffect, useMemo } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useKeyboardOverlap } from './useKeyboardOverlap';
-import { useIsFocused, useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/Feather';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '../components/common/AppText';
@@ -146,6 +146,8 @@ function HomeHeader() {
 }
 
 export function ConversationHomeScreen() {
+  const navigation = useNavigation<any>();
+  const {params} = useRoute<any>();
   const isFocused = useIsFocused();
   const drawer = useAppDrawer();
   const { isOpen: boxOpen, setHomeActive } = useAssistant();
@@ -182,6 +184,8 @@ export function ConversationHomeScreen() {
         <AssistantSheet
           home={{
             active: isFocused && !boxOpen,
+            noticeRequest: params?.fioNotice,
+            consumeNotice: () => navigation.setParams({fioNotice: undefined}),
             name: userProfile?.firstName?.trim() || undefined,
             primary: composerPrimary,
             notice: money.notice,

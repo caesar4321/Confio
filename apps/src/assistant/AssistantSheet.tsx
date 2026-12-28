@@ -1,3 +1,6 @@
+import {noticeMessage, type FioNotice} from './notificationRoute';
+import {mailboxSession} from './mailbox/session';
+import {openConnections, openWhatsAppFromNotification} from './connections/store';
 import {useAppLanguage} from '../i18n/useAppLanguage';
 import { chatPose, cueLabel } from './fioSignals';
 import { gql } from '@apollo/client';
@@ -350,9 +353,10 @@ function TypingDots() {
   );
 }
 
-function Bubble({ grouped, message, onAction, onWalk, roomy, onPrepared, companion, status, openTasks, taskLabel }: {
+function Bubble({ focused, grouped, message, onAction, onWalk, roomy, onPrepared, companion, status, openTasks, taskLabel }: {
   openTasks?: () => void;
   taskLabel?: string;
+  focused?: boolean;
   grouped?: boolean;
   companion?: React.ReactNode;
   status?: string;
@@ -365,6 +369,9 @@ function Bubble({ grouped, message, onAction, onWalk, roomy, onPrepared, compani
 }) {
   const br = useAppLanguage()==='pt';
   const [expanded,setExpanded]=useState(false);
+  useEffect(() => {
+    if (focused && message.dailyBrief) setExpanded(true);
+  }, [focused, message.dailyBrief]);
   useEffect(()=>{
     if(!message.dailyBrief)return;
     const sub=AppState.addEventListener('change',state=>{if(state!=='active')setExpanded(false);});
@@ -610,6 +617,8 @@ const FIO_ACTIVITY = gql`
 `;
 
 export type AssistantHomeProps = {
+  noticeRequest?: FioNotice;
+  consumeNotice?: () => void;
   onMoney?: () => void;
   onMovements?: () => void;
   /** Inicio is focused and nothing covers the conversation. */
@@ -1728,6 +1737,49 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     const end=setTimeout(()=>setAnchor(undefined),5000);
     return ()=>{clearTimeout(timer);clearTimeout(end);};
   },[focusId,loadingMore,reversed,appActive]);
+  // The route survives cold start and account switching. Only the visible
+  // personal conversation may consume it, never the floating assistant.
+  const handledNotice = useRef<FioNotice | undefined>(undefined);
+  const request = home?.noticeRequest;
+  useEffect(() => {
+    if (!request || handledNotice.current === request || !isOpen || !appActive
+        || !personalViewer || !activeAccount?.id || !fioProfile?.id || !channelReady) return;
+    if (channel !== 'ia') {
+      setChannel('ia');
+      return;
+    }
+    handledNotice.current = request;
+    home?.consumeNotice?.();
+    Keyboard.dismiss();
+    const userId = String(fioProfile.id);
+    if (request.target === 'whatsapp') {
+      openWhatsAppFromNotification();
+      return;
+    }
+    if (request.target === 'mail' || request.target === 'connections') {
+      if (request.target === 'mail') {
+        Object.assign(mailboxSession(userId), {open: true, mailId: null, fromChat: true});
+      }
+      openConnections(userId, 'home');
+      return;
+    }
+    const gen = accountGen.current;
+    const current = () => mountedRef.current && gen === accountGen.current && isOpenRef.current
+      && channelRef.current === 'ia' && handledNotice.current === request;
+    setAnchor(undefined);
+    threadList.current?.scrollToOffset({offset: 0, animated: true});
+    void refetch().then(({data: page}) => {
+      if (!current()) return;
+      const match = noticeMessage(request, page?.assistantThread?.messages ?? []);
+      if (match) jumpToMessage(match.id);
+      else if (request.target === 'task' && openTasks) openTasks();
+      else Alert.alert('Fío', fioBr ? 'Não encontrei a mensagem nas conversas recentes.' :
+        'No encontré el mensaje entre los más recientes.');
+    }).catch(() => {
+      if (current()) Alert.alert('Fío', fioBr ? 'Não consegui atualizar a conversa.' :
+        'No pude actualizar la conversación.');
+    });
+  }, [request, home, isOpen, appActive, personalViewer, fioProfile?.id, channelReady, channel, refetch, openTasks]);
   const lastAnswer=reversed[0];
   const resumeChat=!!(lastAnswer?.role==='assistant' && !lastAnswer.dailyBrief && !lastAnswer.actions?.length
     && reversed.slice(1,4).some(m=>m.role==='user') && Date.now()-Date.parse(lastAnswer.createdAt)<24*3600000);
@@ -1781,7 +1833,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               keyExtractor={(m) => m.id}
               renderItem={({ item, index }) => (
                 <View style={focusId===item.id?{backgroundColor:'#D9F7EA',borderRadius:18,paddingVertical:6}:undefined}>
-                <Bubble message={item} grouped={reversed[index-1]?.role==='assistant' && !item.actions?.length} status={inlineStatus}
+                <Bubble focused={focusId===item.id} message={item} grouped={reversed[index-1]?.role==='assistant' && !item.actions?.length} status={inlineStatus}
                   openTasks={openTasks} taskLabel={fioBr ? 'Fío · Minhas tarefas' : 'Fío · Mis tareas'}
                   companion={present && index === 0 && item.role === 'assistant' && !thinking
                     && !(guideStep && !homeGuide.replied) && !homeGuide.pending ? companion() : undefined}

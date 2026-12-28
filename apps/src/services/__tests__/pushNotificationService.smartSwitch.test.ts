@@ -56,3 +56,11 @@ it('the in-app list uses the same deferred switch', () => {
   expect(PushNotificationService.getPendingNavigation()).toBe(go);
   expect(mockNavigate).toHaveBeenCalledWith('Main', { screen: 'BottomTabs', params: { screen: 'Home' } });
 });
+
+it('routes a Fío price alert to chat ahead of its legacy support URL', async () => {
+  mockContext.mockResolvedValue({type:'personal',index:0});
+  await open({notification_type:'SYSTEM',data_type:'fio_price',action_url:'confio://messages/soporte'});
+  expect(mockNavigate).toHaveBeenCalledWith('Main', {screen:'BottomTabs',pop:true,params:{
+    screen:'Home',params:{fioNotice:{target:'chat',sequence:expect.any(Number)}},
+  }});
+});

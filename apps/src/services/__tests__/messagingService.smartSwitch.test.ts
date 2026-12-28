@@ -149,3 +149,37 @@ describe('Cuenta inteligente notification from another context', () => {
     expect(mockNavigate).toHaveBeenCalledWith('Main', { screen: 'SmartAccountBilling', params: undefined });
   });
 });
+
+describe('Fío notification navigation', () => {
+  const data = {notification_type:'SYSTEM', data_type:'agent_mail'};
+  const destination = {screen:'BottomTabs', pop:true, params:{screen:'Home', params:{
+    fioNotice:{target:'mail', sequence:expect.any(Number)},
+  }}};
+  beforeEach(() => {
+    jest.clearAllMocks();
+    pending.pendingAccountSwitchGlobal = null;
+    pending.pendingNavigationAfterSwitch = null;
+    jest.spyOn(messagingService as any, 'canNavigateIntoMain').mockReturnValue(true);
+  });
+
+  it('waits for personal account before opening mail', async () => {
+    mockContext.mockResolvedValue({type:'business'});
+    await handle(data);
+    expect(pending.pendingAccountSwitchGlobal).toBe('personal_0');
+    expect(mockNavigate).not.toHaveBeenCalledWith('Main', destination);
+    pending.pendingNavigationAfterSwitch();
+    expect(mockNavigate).toHaveBeenCalledWith('Main', destination);
+  });
+
+  it('delivers a cold-start tap once Main is ready', async () => {
+    mockContext.mockResolvedValue({type:'personal'});
+    jest.spyOn(messagingService as any, 'canNavigateIntoMain').mockReturnValueOnce(false);
+    await handle(data);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    messagingService.processPendingNotification();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(mockNavigate).toHaveBeenCalledWith('Main', destination);
+    messagingService.processPendingNotification();
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+  });
+});

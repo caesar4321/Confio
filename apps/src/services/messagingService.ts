@@ -20,8 +20,7 @@ import { describeTypes, logBreadcrumb, recordCrashError } from './crashLog';
 import { extractFcmTransactionData, fcmText } from '../utils/fcmData';
 import { smartNotificationRoute, smartNotificationSwitchTarget } from '../utils/smartAccountNotificationRoute';
 import { inviteRouteForNotificationType, inviteRouteForScreen, inviteRouteForUrl } from '../utils/inviteRoutes';
-import { agentTaskNotificationRoute } from '../agentTasks/helpers';
-import { routeWhatsAppNotification } from '../assistant/whatsapp/route';
+import { fioNotice, openFioNotice } from '../assistant/notificationRoute';
 import { androidChannelFor, createCommunityChannel } from './notificationChannels';
 import { isCalendarNudge } from '../assistant/calendar/nudge';
 
@@ -718,7 +717,7 @@ class MessagingService {
     }
 
     // Extract account context from notification data
-    const accountContext = data.account_context;
+    const accountContext = data.account_context || (fioNotice(data) ? 'personal' : undefined);
     const businessId = data.business_id;
     const accountType = data.account_type;
     const accountIndex = data.account_index;
@@ -815,21 +814,9 @@ class MessagingService {
       }
     }
 
-    // The person's WhatsApp (linked, unlinked, important messages, link again): its screen, on Inicio.
-    if (routeWhatsAppNotification(data, () => {
-      if (navigationRef.current && navigationRef.current.isReady()) {
-        (navigationRef.current as any).navigate('Main', { screen: 'BottomTabs', params: { screen: 'Home' } });
-      }
-    })) {
-      return;
-    }
-
-    // A purchase the assistant is making: its card is in the conversation, on Inicio (the
-    // account switch above already put the person on the purchase's personal account).
-    if (agentTaskNotificationRoute(data)) {
-      if (navigationRef.current && navigationRef.current.isReady()) {
-        (navigationRef.current as any).navigate('Main', { screen: 'BottomTabs', params: { screen: 'Home' } });
-      }
+    const notice = fioNotice(data);
+    if (notice && navigationRef.current?.isReady()) {
+      openFioNotice(navigationRef.current as any, notice);
       return;
     }
 

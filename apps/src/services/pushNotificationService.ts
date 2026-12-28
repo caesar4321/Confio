@@ -12,8 +12,7 @@ import {
 import { confirmedReceiptContext, extractFcmTransactionData, fcmText } from '../utils/fcmData';
 import { smartNotificationRoute, smartNotificationSwitchTarget } from '../utils/smartAccountNotificationRoute';
 import { isCalendarNudge } from '../assistant/calendar/nudge';
-import { agentTaskNotificationRoute } from '../agentTasks/helpers';
-import { routeWhatsAppNotification } from '../assistant/whatsapp/route';
+import { fioNotice, openFioNotice } from '../assistant/notificationRoute';
 
 const NOTIFICATION_PERMISSION_KEY = 'push_notification_permission';
 const NOTIFICATION_TOKEN_KEY = 'push_notification_token';
@@ -146,7 +145,7 @@ export class PushNotificationService {
     }
     
     // Extract account context from notification data
-    const { account_context, business_id, account_type, account_index } = remoteMessage.data;
+    const { account_context = fioNotice(remoteMessage.data) ? 'personal' : undefined, business_id, account_type, account_index } = remoteMessage.data;
     
     console.log('[PushNotificationService] Account context from notification:', {
       account_context,
@@ -272,16 +271,9 @@ export class PushNotificationService {
         notification_type
       });
 
-      // The person's WhatsApp: its screen, on Inicio.
-      if (routeWhatsAppNotification(remoteMessage.data, () => {
-        (RootNavigation.navigationRef as any).navigate('Main', { screen: 'BottomTabs', params: { screen: 'Home' } });
-      })) {
-        return;
-      }
-
-      // A purchase the assistant is making: its card is in the conversation, on Inicio.
-      if (agentTaskNotificationRoute(remoteMessage.data)) {
-        (RootNavigation.navigationRef as any).navigate('Main', { screen: 'BottomTabs', params: { screen: 'Home' } });
+      const notice = fioNotice(remoteMessage.data);
+      if (notice) {
+        openFioNotice(RootNavigation.navigationRef as any, notice);
         return;
       }
 
