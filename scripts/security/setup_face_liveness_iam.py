@@ -7,7 +7,7 @@ Creates or updates, idempotently:
    rekognition:StartFaceLivenessSession. Only the backend role may assume it,
    and only with the `face-liveness-<user_id>` session name the code uses.
 2. An inline policy on the backend role: create/read liveness sessions and
-   CompareFaces in the Face Liveness region (eu-west-1, Ireland), assume
+   CompareFaces and DetectText (Brazilian ID backs) in the Face Liveness region (eu-west-1, Ireland), assume
    the client role, and read/write the stored KYC selfies
    under face-references/ in the eu-central-2 verification bucket.
 
@@ -71,6 +71,7 @@ def backend_policy(client_role_arn: str, bucket: str) -> dict:
                     'rekognition:CreateFaceLivenessSession',
                     'rekognition:GetFaceLivenessSessionResults',
                     'rekognition:CompareFaces',
+                    'rekognition:DetectText',
                 ],
                 'Resource': '*',
                 'Condition': {'StringEquals': {'aws:RequestedRegion': REKOGNITION_REGION}},

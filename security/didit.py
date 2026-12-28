@@ -273,6 +273,7 @@ def _require_brazilian_registry_cpf(
     extracted: dict[str, Any],
     risk_factors: dict[str, Any],
     previous_didit: dict[str, Any],
+    response_payload: dict[str, Any],
     account_type: str,
 ) -> tuple[str, str]:
     """(status, rejection reason) for an approved Brazilian document whose
@@ -286,7 +287,27 @@ def _require_brazilian_registry_cpf(
     ):
         risk_factors.pop(BRAZILIAN_CPF_RETRY_KEY, None)
         return status, ''
+    candidates = _brazilian_cpfs_from_didit_payload(response_payload)
+    if len(candidates) > 1:
+        risk_factors.pop(BRAZILIAN_CPF_RETRY_KEY, None)
+        risk_factors['requires_review'] = True
+        risk_factors['brazilian_cpf_validation'] = {'source': 'didit', 'result': 'conflicting_cpfs'}
+        return 'pending', ''
     cpf = normalize_brazilian_cpf(extracted.get('document_number'))
+    if not cpf:
+        from security.cpf_ocr import BackImageUnavailable, read_back_cpf
+        try:
+            cpf = read_back_cpf(response_payload)
+        except BackImageUnavailable:
+            logger.warning('CPF back image unavailable: verification=%s', verification.pk)
+            risk_factors.setdefault(BRAZILIAN_CPF_RETRY_KEY, timezone.now().isoformat())
+            risk_factors['brazilian_cpf_validation'] = {'source': 'back_image', 'result': 'unavailable'}
+            return 'pending', ''
+        if cpf:
+            # Keep downstream identity reuse and additional-document checks
+            # on the same candidate that goes to the registry.
+            verification.document_number = extracted['document_number'] = cpf
+            risk_factors['didit']['cpf_source'] = 'back_image'
     if not cpf:
         risk_factors.pop(BRAZILIAN_CPF_RETRY_KEY, None)
         risk_factors['brazilian_cpf_validation'] = {
@@ -319,6 +340,7 @@ def _require_brazilian_registry_cpf(
         result = 'review_required'
     checked_at = timezone.now().isoformat()
     if result == 'retryable':
+        risk_factors['brazilian_cpf_validation'] = {'source': 'didit_bra_cpf_standalone', 'result': 'retryable'}
         risk_factors.setdefault(BRAZILIAN_CPF_RETRY_KEY, checked_at)
         return 'pending', ''
     risk_factors.pop(BRAZILIAN_CPF_RETRY_KEY, None)
@@ -390,9 +412,12 @@ def retry_pending_brazilian_cpf() -> int:
             factors = dict(row.risk_factors or {})
             factors.pop(BRAZILIAN_CPF_RETRY_KEY, None)
             factors['requires_review'] = True
-            factors['brazilian_cpf_validation'] = {'source': 'didit_bra_cpf_standalone',
-                                                   'result': 'registry_unavailable',
-                                                   'review_required_at': timezone.now().isoformat()}
+            image_failed = (factors.get('brazilian_cpf_validation') or {}).get('source') == 'back_image'
+            factors['brazilian_cpf_validation'] = {
+                'source': 'back_image' if image_failed else 'didit_bra_cpf_standalone',
+                'result': 'image_unavailable' if image_failed else 'registry_unavailable',
+                'review_required_at': timezone.now().isoformat(),
+            }
             row.risk_factors = factors
             row.save(update_fields=['risk_factors', 'updated_at'])
         logger.warning('Brazilian CPF retries exhausted, sent to review: verification=%s', verification_id)
@@ -2128,6 +2153,7 @@ def _sync_didit_session(*, session_id: str, expected_user=None, expected_account
             extracted=extracted,
             risk_factors=risk_factors,
             previous_didit=previous_didit,
+            response_payload=response_payload,
             account_type=account_type,
         )
     if status == 'rejected' and not review_reason and reviewer_note:

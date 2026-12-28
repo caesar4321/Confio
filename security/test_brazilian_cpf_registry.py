@@ -227,3 +227,74 @@ class BrazilianCpfUnreadInReviewTests(_BrazilianSyncCase):
         IdentityVerification.all_documents.filter(user=self.user).update(is_additional_document=False)
         verification = self.run_sync(decision)
         self.assertEqual(verification.status, 'pending')
+
+
+class BrazilianBackImageTests(_BrazilianSyncCase):
+    def back(self):
+        decision = self.decision('s-back', tax_number=None)
+        decision['id_verifications'][0]['back_image'] = 'https://media.didit.me/back?signature=secret'
+        return decision
+
+    @patch('security.face_step_up._rekognition')
+    @patch('payment_accounts.compliance.fetch_didit_evidence')
+    def test_read_back_then_require_registry_match(self, get, rekognition):
+        get.return_value.content = b'\xff\xd8\xffmock'
+        rekognition.return_value.detect_text.return_value = {'TextDetections': [
+            {'Type': 'LINE', 'DetectedText': 'CPF 529.982.247-25', 'Confidence': 99},
+        ]}
+        verification = self.run_sync(self.back(), _registry(True))
+        self.assertEqual(verification.status, 'verified')
+        self.assertEqual(verification.document_number, CPF)
+        self.assertEqual(self.posts[0]['tax_number'], (None, CPF))
+        self.assertEqual(verification.risk_factors['didit']['cpf_source'], 'back_image')
+        self.assertNotIn('signature=secret', str(verification.risk_factors))
+
+    @patch('security.cpf_ocr.read_back_cpf', return_value=CPF)
+    def test_back_alone_cannot_approve(self, read):
+        verification = self.run_sync(self.back(), _registry(False))
+        self.assertEqual(verification.status, 'pending')
+        self.assertTrue(verification.risk_factors['requires_review'])
+
+    @patch('security.cpf_ocr.read_back_cpf')
+    def test_unavailable_retries(self, read):
+        from security.cpf_ocr import BackImageUnavailable
+        read.side_effect = [BackImageUnavailable(), CPF]
+        verification = self.run_sync(self.back())
+        self.assertEqual(verification.status, 'pending')
+        self.assertIn(BRAZILIAN_CPF_RETRY_KEY, verification.risk_factors)
+        self.assertFalse(self.posts)
+        verification = self.run_sync(self.back(), _registry(True))
+        self.assertEqual(verification.status, 'verified')
+        self.assertNotIn(BRAZILIAN_CPF_RETRY_KEY, verification.risk_factors)
+
+    @patch('security.cpf_ocr.read_back_cpf')
+    def test_never_override_review_or_existing_check(self, read):
+        decision = self.back()
+        decision['status'] = 'In Review'
+        self.assertEqual(self.run_sync(decision).status, 'pending')
+        decision['status'] = 'Approved'
+        decision.update(_registry(False))
+        self.assertEqual(self.run_sync(decision).status, 'pending')
+        read.assert_not_called()
+        self.assertFalse(self.posts)
+
+    def test_candidate_requires_unambiguous_high_confidence_cpf(self):
+        from security.cpf_ocr import _candidate
+        def line(text, confidence=99):
+            return {'Type': 'LINE', 'DetectedText': text, 'Confidence': confidence}
+        self.assertEqual(_candidate([line('CPF: 52998224725')]), CPF)
+        self.assertEqual(_candidate([line('529.982.247-25')]), CPF)
+        self.assertIsNone(_candidate([line('CNH 52998224725')]))
+        self.assertIsNone(_candidate([line('CPF 52998224724')]))
+        self.assertIsNone(_candidate([line('CPF 52998224725', 65)]))
+        self.assertIsNone(_candidate([line('CPF 52998224725'), line('CPF 12345678909')]))
+
+    @patch('security.cpf_ocr.read_back_cpf')
+    def test_conflicting_provider_fields_require_review(self, read):
+        decision = self.back()
+        decision.update(tax_number=CPF, cpf='12345678909')
+        verification = self.run_sync(decision)
+        self.assertEqual(verification.status, 'pending')
+        self.assertTrue(verification.risk_factors['requires_review'])
+        read.assert_not_called()
+        self.assertFalse(self.posts)
