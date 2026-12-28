@@ -372,7 +372,10 @@ def _order_terms(user, account, *, product_id, quantity: int, delivery_country: 
         pk=product_id, deleted_at__isnull=True).first()
     # Listing eligibility only. Stock is checked at reservation (or is already
     # held by the buyer's reusable draft), below.
-    if product is None or product.status != 'active' or not product.store.is_open:
+    from security.service_holds import denied
+    if (product is None or product.status != 'active' or not product.store.is_open
+            or denied(product.store.owner_id, product.store.owner_account.business_id)
+            or denied(product.store.owner_account.user_id)):
         raise CheckoutError('product_unavailable')
     # Read live, never from the 60s cache: a category flagged a moment ago
     # must already gate the authorization issued now.

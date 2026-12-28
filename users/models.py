@@ -528,6 +528,7 @@ class User(AbstractUser, SoftDeleteModel):
 
 class Business(SoftDeleteModel):
     """Business information for business accounts"""
+    owner_ban_suspended_at = models.DateTimeField(null=True, blank=True, editable=False)
     
     BUSINESS_CATEGORY_CHOICES = [
         ('food', 'Comida y Bebidas'),
@@ -591,6 +592,7 @@ class Business(SoftDeleteModel):
         return None
 
 class Account(SoftDeleteModel):
+    owner_ban_suspended_at = models.DateTimeField(null=True, blank=True, editable=False)
     ACCOUNT_TYPE_CHOICES = [
         ('personal', 'Personal'),
         ('business', 'Business'),

@@ -79,6 +79,7 @@ class FeeMathTests(SimpleTestCase):
     BSC_PAY_CONTRACT_ADDRESS=PAY_CONTRACT,
     BSC_PAY_ENABLED=True,
 )
+@mock.patch('security.service_holds.denied', new=lambda *args, **kwargs: False)
 class PrepareBatchTests(SimpleTestCase):
     def _invoice(self, amount='10', token='CUSD_PLUS', chain='BSC'):
         merchant_business = SimpleNamespace(id=77, name='Bodega La 22')
@@ -469,6 +470,7 @@ class SubmitValidatorTests(SimpleTestCase):
             bsc_flow._validate_payment_batch(calls, self._tx())
 
 
+@mock.patch('security.service_holds.denied', new=lambda *args, **kwargs: False)
 class PaymentBatchInvariantTests(SimpleTestCase):
     def test_runtime_payment_constraint_includes_every_payment_kind(self):
         from blockchain.models import PAYMENT_BATCH_KINDS, SponsoredBatch

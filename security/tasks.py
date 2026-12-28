@@ -62,3 +62,9 @@ def sync_store_versions():
     """Hourly: raise AppVersionPolicy.latest_version to what each store serves."""
     from .store_versions import sync_store_versions as sync
     return sync()
+
+
+@shared_task(name='security.reconcile_service_holds')
+def reconcile_service_holds():
+    from .service_holds import reconcile
+    return reconcile()

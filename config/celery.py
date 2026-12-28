@@ -111,6 +111,11 @@ app.conf.beat_schedule.setdefault('security-purge-face-check-evidence', {
     'schedule': crontab(hour=4, minute=20),
 })
 
+app.conf.beat_schedule.setdefault('security-reconcile-service-holds', {
+    'task': 'security.reconcile_service_holds',
+    'schedule': crontab(hour=3, minute=37),
+})
+
 app.conf.beat_schedule.setdefault('security-reconcile-face-blocklist', {
     'task': 'security.reconcile_face_blocklist',
     'schedule': crontab(minute=17),

@@ -739,7 +739,11 @@ class UserBan(SoftDeleteModel):
     def save(self, *args, **kwargs):
         if self._state.adding and not self.phone_hash:
             self.phone_hash = banned_phone_hash(self.user.phone_key)
-        super().save(*args, **kwargs)
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            if self.ban_type == 'permanent' and self.is_active:
+                from .service_holds import reconcile
+                reconcile(self.user_id)
 
     @property
     def is_active(self):

@@ -345,8 +345,9 @@ def _licensed_alcohol_q() -> Q:
 
 
 def _visible_products():
-    return Product.objects.filter(
-        _licensed_alcohol_q(),
+    from security.service_holds import blocked_ids
+    return Product.objects.exclude(store__owner_id__in=blocked_ids()).filter(
+        _licensed_alcohol_q(), store__owner__is_active=True, store__owner__deleted_at=None,
         deleted_at__isnull=True, status='active', stock__gt=0,
         store__deleted_at__isnull=True, store__status='active',
     ).select_related('store', 'store__owner')
@@ -377,7 +378,8 @@ def _store_city_spellings(country_code: str, keys: set) -> list:
 def _selling_stores():
     """Open stores with at least one live listing — what the pickers count
     and rank by (a store with nothing to buy is not "a place to shop")."""
-    return Store.objects.filter(
+    from security.service_holds import blocked_ids
+    return Store.objects.exclude(owner_id__in=blocked_ids()).filter(owner__is_active=True, owner__deleted_at=None,
         deleted_at__isnull=True, status='active',
         products__status='active', products__deleted_at__isnull=True, products__stock__gt=0)
 
@@ -600,6 +602,9 @@ class Query(graphene.ObjectType):
             owner = product.store.owner_account_id == account.id
         except CheckoutError:
             owner = False
+        from security.service_holds import denied
+        if denied(product.store.owner_id) or (not owner and product.store.status == 'suspended'):
+            return None
         if not owner and product.status != 'active':
             return None
         if not owner and not Product.objects.filter(_licensed_alcohol_q(), pk=product.pk).exists():
@@ -610,6 +615,9 @@ class Query(graphene.ObjectType):
         if not _user(info):
             return None
         store = Store.objects.select_related('owner').filter(pk=id, deleted_at__isnull=True).first()
+        from security.service_holds import denied
+        if store and (store.status == 'suspended' or denied(store.owner_id)):
+            return None
         return MarketplaceStoreType.from_model(store) if store else None
 
     def resolve_my_market_store(self, info):

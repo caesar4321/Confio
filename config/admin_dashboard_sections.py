@@ -1243,6 +1243,19 @@ def needs_attention(w, request, *, refresh=False):
 
     items = []
 
+    from security.service_holds import audit, review_matches
+    try:
+        remaining = {k: v for k, v in audit().items() if v}
+        if remaining:
+            items.append(_item(CRITICAL, 'Active services on permanently banned accounts',
+                               ', '.join(f'{k} {v}' for k, v in remaining.items()), count=sum(remaining.values())))
+        for kind, ids in review_matches().items():
+            if ids:
+                items.append(_item(WARNING, 'Review shared identifiers · ' + kind,
+                                   'Review only. IDs ' + ', '.join(map(str, ids[:30])), count=len(ids)))
+    except Exception:
+        items.append(_item(WARNING, 'Service restriction audit unavailable'))
+
     # Collateral and contract state.
     for label, key, build, page in (
         ('cUSD (BSC)', 'cusd_bsc', get_cusd_bsc_platform_metrics, 'dash_money'),

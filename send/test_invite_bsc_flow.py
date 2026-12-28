@@ -461,6 +461,7 @@ class ClaimRetryTests(SimpleTestCase):
     BSC_INVITE_ENABLED=True,
     BSC_CHAIN_ID=56,
 )
+@mock.patch('security.service_holds.denied', new=lambda *args, **kwargs: False)
 class SubmitDoesNotStrandTheRowTests(SimpleTestCase):
     """No submit path may take the row and then return without releasing it.
 
@@ -724,6 +725,7 @@ class ClaimFinalityTests(SimpleTestCase):
         self.assertIn('pending', iobjs.statuses_written())
 
 
+@mock.patch('security.service_holds.denied', new=lambda *args, **kwargs: False)
 class InviteFaceStepUpTests(SimpleTestCase):
     """An invite is a send: the same Confío Face gate, at prepare and submit."""
 

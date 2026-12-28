@@ -539,6 +539,9 @@ class PayInvoice(graphene.Mutation):
                     status='PENDING'
                 )
                 
+                from security.service_holds import merchant_denied, denied
+                if merchant_denied(invoice) or denied(user.pk):
+                    return PayInvoice(success=False, errors=['permission_denied'])
                 # Check if expired
                 if invoice.is_expired:
                     invoice.status = 'EXPIRED'
@@ -914,6 +917,9 @@ class Query(graphene.ObjectType):
     def resolve_invoice(self, info, invoice_id):
         try:
             invoice = Invoice.objects.get(internal_id=invoice_id)
+            from security.service_holds import merchant_denied
+            if merchant_denied(invoice):
+                return None
             billing_intent = getattr(invoice, 'billing_payment_intent', None)
             if billing_intent is not None:
                 user = getattr(info.context, 'user', None)

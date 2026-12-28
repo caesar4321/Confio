@@ -2044,7 +2044,8 @@ def followable_member(user_id, viewer=None):
         user_id = int(user_id)
     except (TypeError, ValueError):
         return None
-    target = User.objects.filter(id=user_id, deleted_at__isnull=True, is_active=True).first()
+    from security.service_holds import blocked_ids
+    target = User.objects.filter(id=user_id, deleted_at__isnull=True, is_active=True).exclude(pk__in=blocked_ids()).first()
     if target is None:
         return None
     if viewer is not None and viewer.id == target.id:

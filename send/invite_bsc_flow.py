@@ -408,6 +408,14 @@ def submit_create(user, phone_invite, nonce, deadline, intent_signature, authori
 
     if phone_invite.inviter_user_id != user.id or phone_invite.status != 'draft':
         return {'success': False, 'error': 'invite_not_pending'}
+    from users.jwt_context import business_permission_is_current
+    business_id = getattr(phone_invite.send_transaction, 'sender_business_id', None)
+    from security.service_holds import denied
+    if denied(user.id, business_id) or denied(getattr(phone_invite.send_transaction, 'recipient_user_id', None),
+            getattr(phone_invite.send_transaction, 'recipient_business_id', None), getattr(phone_invite.send_transaction, 'recipient_address', None)):
+        return {'success': False, 'error': 'sender_not_authorized'}
+    if business_id and not business_permission_is_current(user, business_id, 'send_funds'):
+        return {'success': False, 'error': 'sender_not_authorized'}
     if phone_invite.kind == 'link':
         # A link prepared long ago stops counting toward the sender's daily
         # link limit, so it cannot be funded later either (send/link_invite.py).
@@ -416,10 +424,6 @@ def submit_create(user, phone_invite, nonce, deadline, intent_signature, authori
             from .models import PhoneInvite as _PI
             _PI.objects.filter(pk=phone_invite.pk, status='draft').update(status='failed')
             return {'success': False, 'error': 'link_prepare_expired'}
-    from users.jwt_context import business_permission_is_current
-    business_id = getattr(phone_invite.send_transaction, 'sender_business_id', None)
-    if business_id and not business_permission_is_current(user, business_id, 'send_funds'):
-        return {'success': False, 'error': 'sender_not_authorized'}
 
     # The address prepare escrowed FROM, not a re-derived one: prepare honours
     # the JWT's business context, so re-resolving personal/0 here would check

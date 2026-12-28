@@ -1855,7 +1855,7 @@ class Query(EmployeeQueries, PaidOfferQueries, graphene.ObjectType):
 		try:
 			# Check if the user has access to this business through their accounts
 			from .models import Business, Account
-			business = Business.objects.get(id=id)
+			business = Business.objects.get(id=id, owner_ban_suspended_at=None)
 			
 			# Verify that the current user has an account linked to this business
 			user_has_access = Account.objects.filter(
@@ -1980,6 +1980,7 @@ class Query(EmployeeQueries, PaidOfferQueries, graphene.ObjectType):
 		
 		# Get owned accounts (excluding soft-deleted ones)
 		owned_accounts = Account.objects.filter(
+			owner_ban_suspended_at=None, business__owner_ban_suspended_at=None,
 			user=user,
 			deleted_at__isnull=True
 		).select_related('business')
@@ -1990,6 +1991,7 @@ class Query(EmployeeQueries, PaidOfferQueries, graphene.ObjectType):
 		# Get businesses where user is an employee
 		from .models_employee import BusinessEmployee
 		employee_records = BusinessEmployee.objects.filter(
+			business__owner_ban_suspended_at=None,
 			user=user,
 			is_active=True,
 			deleted_at__isnull=True
@@ -2447,7 +2449,8 @@ class Query(EmployeeQueries, PaidOfferQueries, graphene.ObjectType):
 			to_attr='prefetched_active_accounts'
 		)
 		
-		users = User.objects.annotate(
+		from security.service_holds import blocked_ids
+		users = User.objects.filter(is_active=True).exclude(pk__in=blocked_ids()).annotate(
 			lower_username=Lower('username')
 		).filter(
 			lower_username__in=list(cleaned_to_raw.keys())
@@ -4094,6 +4097,9 @@ class SwitchAccountToken(graphene.Mutation):
 			from .models import Account
 			from .models_employee import BusinessEmployee
 			
+			from security.service_holds import denied
+			if denied(user.pk, business_id):
+				raise Exception("Account unavailable")
 			# For business accounts with business_id, check if user is employee
 			if account_type == 'business' and business_id:
 				# Check if user has employee relation to this business

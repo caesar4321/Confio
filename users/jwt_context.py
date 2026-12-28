@@ -72,6 +72,9 @@ def business_permission_is_current(user, business_id, permission):
     from .models import Account
     from .models_employee import BusinessEmployee
 
+    from security.service_holds import denied
+    if denied(user.pk, business_id):
+        return False
     if Account.objects.filter(
             user=user, business_id=business_id, account_type='business',
             deleted_at__isnull=True, business__deleted_at__isnull=True).exists():
@@ -199,6 +202,9 @@ def get_jwt_business_context_with_validation(info, required_permission=None, *, 
         return None
 
     
+    from security.service_holds import denied
+    if denied(user.pk, jwt_context.get('business_id')):
+        return None
     if jwt_context['account_type'] == 'smart':
         if not allow_smart:
             return None
@@ -375,10 +381,13 @@ def validate_business_access(info, business_id):
         
         from .models_employee import BusinessEmployee
         
+        from security.service_holds import denied
+        if denied(user.pk, business_id):
+            return False
         # Check user's relationship to this business through BusinessEmployee
         employee_record = BusinessEmployee.objects.filter(
             user=user,
-            business_id=business_id,
+            business_id=business_id, is_active=True,
             deleted_at__isnull=True
         ).exists()
         

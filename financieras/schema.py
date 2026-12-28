@@ -102,7 +102,8 @@ class FinancieraType(DjangoObjectType):
 
 def _require_user(info):
     user = info.context.user
-    if not user or not user.is_authenticated:
+    from security.service_holds import denied
+    if not user or not user.is_authenticated or denied(user.pk):
         return None
     return user
 

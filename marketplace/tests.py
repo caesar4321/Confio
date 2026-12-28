@@ -2222,6 +2222,10 @@ class AlcoholLicenseReviewTests(MarketTestBase):
         self.assertEqual(ship_alcohol_error(order), 'store_license_required')
 
     def test_a_category_flagged_after_payment_still_needs_a_licence_to_ship(self):
+        # Transaction tests can flush the category seeded by the data migration.
+        from .models import MarketplaceCategory
+        MarketplaceCategory.objects.update_or_create(key='bebidas_alcoholicas', defaults={
+            'label': 'Vinos, cervezas y licores', 'group': 'Comida envasada', 'age_restricted': True})
         from .checkout import ship_alcohol_error
         Product.objects.filter(pk=self.product.pk).update(category='alimentos')
         order, _, _ = self.prepare()

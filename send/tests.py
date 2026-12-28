@@ -75,6 +75,7 @@ def _recipient_user(eligible_country='VE', uid=2):
     BSC_SEND_ENABLED=True,
     CUSD_CONVERSION_FEE_ENABLED=False,
 )
+@mock.patch('security.service_holds.denied', new=lambda *args, **kwargs: False)
 class PrepareCallShapeTests(SimpleTestCase):
     """The A/B/C matrix, exercised with mocked balances + ORM."""
 
@@ -677,6 +678,7 @@ class RecipientResolutionTests(TestCase):
     CUSD_VAULT_ADDRESS=CUSD,
     BSC_SEND_ENABLED=True,
 )
+@mock.patch('security.service_holds.denied', new=lambda *args, **kwargs: False)
 class IdempotencyTests(SimpleTestCase):
     """A reused idempotency key REPLAYS only when the request matches the
     stored row; different params → conflict, never the stale calls (P3)."""
@@ -852,6 +854,7 @@ class ConfirmTaskTests(SimpleTestCase):
     BSC_SEND_ENABLED=True,
     CUSD_CONVERSION_FEE_ENABLED=True,
 )
+@mock.patch('security.service_holds.denied', new=lambda *args, **kwargs: False)
 class TipSendTests(SimpleTestCase):
     """Propinas ride prepare_bsc_send with a 'tip-' key: refused unless the
     tip matches, and refused whenever the recipient would get less than the

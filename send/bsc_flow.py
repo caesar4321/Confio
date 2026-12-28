@@ -378,6 +378,10 @@ def prepare_bsc_send(user, jwt_ctx, amount, recipient_user_id=None,
         recipient_user_id, recipient_phone, recipient_address)
     if err:
         return {'success': False, 'error': err}
+    from security.service_holds import denied
+    if denied(user.id, jwt_ctx.get('business_id')) or denied(
+            getattr(recipient_user, 'id', None), getattr(recipient_business,'id',None), recipient_addr):
+        return {'success': False, 'error': 'sender_not_authorized'}
     if recipient_user is not None and recipient_user.id == user.id and not recipient_business:
         return {'success': False, 'error': 'self_send_not_allowed'}
     # A seller blocked from direct receiving gets paid through Cobrar (QR);
@@ -1156,6 +1160,10 @@ def submit_bsc_send(user, send_tx, nonce, deadline, intent_signature,
         return {'success': False, 'error': 'not_your_send'}
     from users.jwt_context import business_permission_is_current
     business_id = getattr(send_tx, 'sender_business_id', None)
+    from security.service_holds import denied
+    if denied(user.id, business_id) or denied(getattr(send_tx, 'recipient_user_id', None),
+            getattr(send_tx, 'recipient_business_id', None), getattr(send_tx, 'recipient_address', None)):
+        return {'success': False, 'error': 'sender_not_authorized'}
     if business_id and not business_permission_is_current(user, business_id, 'send_funds'):
         return {'success': False, 'error': 'sender_not_authorized'}
     if send_tx.status != 'PENDING' or not send_tx.bsc_calls_json:

@@ -86,7 +86,9 @@ class FinancieraQuerySet(models.QuerySet):
         )
 
     def visible(self):
-        return self.filter(deleted_at__isnull=True, is_active=True)
+        from security.service_holds import blocked_ids
+        return self.filter(deleted_at__isnull=True, is_active=True, owner__is_active=True,
+                           owner__deleted_at=None).exclude(owner_id__in=blocked_ids())
 
 
 class Financiera(SoftDeleteModel):

@@ -293,6 +293,9 @@ def _payment_step_up(user, invoice=None, **claim) -> str:
 
 
 def prepare_bsc_payment(user, jwt_ctx, invoice, idempotency_key: str = '') -> dict:
+    from security.service_holds import denied, merchant_denied
+    if denied(user.id, jwt_ctx.get('business_id')) or merchant_denied(invoice):
+        return {'success': False, 'error': 'permission_denied'}
     if getattr(invoice, 'billing_payment_intent', None) is None:
         return _prepare_bsc_payment_locked(user, jwt_ctx, invoice, idempotency_key)
     from billing.models import BillingInvoice, BillingObligation, BillingPayment, BillingPaymentIntent
@@ -972,6 +975,9 @@ def submit_bsc_payment(user, payment_tx, nonce, deadline, intent_signature,
     if payment_tx.status != 'PENDING_BLOCKCHAIN' or not payment_tx.blockchain_data:
         return {'success': False, 'error': 'payment_not_pending'}
     invoice = payment_tx.invoice
+    from security.service_holds import denied, merchant_denied
+    if denied(user.id, getattr(payment_tx, 'payer_business_id', None)) or merchant_denied(invoice):
+        return {'success': False, 'error': 'permission_denied'}
     billing_intent = getattr(invoice, 'billing_payment_intent', None)
     if billing_intent is not None:
         from billing.member_payments import MemberCheckoutError, require_member_payments_enabled

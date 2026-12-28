@@ -98,7 +98,8 @@ def register_referrer(user, referrer_identifier, *, click_attribution=None,
         return None, "Escribe el @usuario de quien te invitó. Lo encuentras en su perfil de Confío."
     if not re.match(r'^[a-zA-Z0-9_]{3,20}$', identifier):
         return None, "Nombre de usuario inválido. Usa solo letras, números o guión bajo (3-20 caracteres)."
-    referrer_user = User.objects.filter(username__iexact=identifier).first()
+    from security.service_holds import blocked_ids
+    referrer_user = User.objects.filter(username__iexact=identifier, is_active=True).exclude(pk__in=blocked_ids()).first()
     if not referrer_user:
         return None, "No encontramos ese @usuario."
     referrer_identifier = referrer_user.username
