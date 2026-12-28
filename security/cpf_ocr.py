@@ -22,7 +22,9 @@ def _candidate(detections):
     for item in detections:
         if item.get('Type') != 'LINE':
             continue
-        for match in _CPF.finditer(item.get('DetectedText') or ''):
+        # Rekognition can insert a space after a printed CPF separator.
+        line = re.sub(r'(?<=[0-9])([.-]) +(?=[0-9])', r'\1', item.get('DetectedText') or '')
+        for match in _CPF.finditer(line):
             cpf = normalize_brazilian_cpf(match[1] or match[2])
             if cpf:
                 if item.get('Confidence', 0) < 90:

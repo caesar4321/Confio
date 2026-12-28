@@ -323,6 +323,13 @@ class BrazilianBackImageTests(_BrazilianSyncCase):
         read.assert_not_called()
         self.assertFalse(self.posts)
 
+    def test_ocr_spaces_after_separators_preserve_confidence_and_checksum_rules(self):
+        from security.cpf_ocr import _candidate
+        item = {'Type': 'LINE', 'DetectedText': 'CPF: 529. 982.247-25', 'Confidence': 92.5}
+        self.assertEqual(_candidate([item]), CPF)
+        self.assertIsNone(_candidate([{**item, 'Confidence': 89}]))
+        self.assertIsNone(_candidate([{**item, 'DetectedText': 'CPF: 529. 982.247-24'}]))
+
     def test_candidate_requires_unambiguous_high_confidence_cpf(self):
         from security.cpf_ocr import _candidate
         def line(text, confidence=99):
