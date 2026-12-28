@@ -1585,8 +1585,10 @@ def topup_status_data(viewer: Viewer, days=30):
                 'esta orden fallida es otra, creada después, que no hace falta pagar. Si su pago fue después de '
                 'crear esta orden fallida, sigue lo de abajo. ' + item.get('que_hacer', ''))
         out.append(item)
+    from .infinia_status import recent
     return {
         'disponible': True, 'movimientos': out,
+        'infinia': recent(viewer, since),
         'nota': ('Aquí solo están las recargas y retiros con proveedor de los últimos 30 días: un depósito de USDT '
                  'o un envío no aparece, así que una lista vacía no significa que no llegó nada. Si está completada, '
                  'di cuánto llegó. Si está pendiente o en proceso, di desde cuándo, sin prometer un plazo. Si está '
@@ -2152,7 +2154,7 @@ class Toolbelt:
                 'type': 'function',
                 'name': 'get_topup_status',
                 'description': (
-                    'Sus recargas y retiros de los últimos 30 días (los más recientes primero): estado, monto, '
+                    'Recargas y retiros de los últimos 30 días, incluidos ingresos locales Infinia (Pix, SPEI, etc.) y devoluciones: estado, monto, '
                     'cuándo los pidió y cuánto llegó. Úsala para "¿en qué estado está mi recarga?", "¿cuánto '
                     'demora?" o "no me llegó" antes de responder.'
                 ),
