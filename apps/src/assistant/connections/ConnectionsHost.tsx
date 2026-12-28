@@ -36,9 +36,9 @@ import { useConnections, useViewer } from './useConnections';
 
 const GMAIL_SHOWN: string[] = ['connected', 'reconnect', 'paused'];
 
-type SheetProps = { userId: string; data: Connections; build: Build; refresh: () => void };
+type SheetProps = { onDraft?: () => void; userId: string; data: Connections; build: Build; refresh: () => void };
 
-export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
+export function ConnectionsSheet({ userId, data, build, refresh, onDraft }: SheetProps) {
   const br=useAppLanguage()==='pt';
   const [email, setEmail] = useState(typedEmail(userId) ?? data.googleEmail ?? data.suggestedEmail ?? '');
   const [busy, setBusy] = useState(false);
@@ -309,7 +309,11 @@ export function ConnectionsSheet({ userId, data, build, refresh }: SheetProps) {
     {mailOpen ? <MailSheet key={userId} userId={userId} onClose={closeMail} /> : null}
     {calendarOpen ? <CalendarConnectSheet key={userId} userId={userId} onClose={() => setCalendarOpen(false)} /> : null}
     {whatsAppOpen ? <WhatsAppSheet userId={userId} onClose={() => setWhatsAppOpen(false)} /> : null}
-    {mailboxOpen ? <MailboxSheet key={userId} userId={userId} onClose={() => setMailboxOpen(false)} /> : null}
+    {mailboxOpen ? <MailboxSheet onDraft={onDraft ? () => {
+      closeMailboxSession(userId);
+      closeConnections();
+      onDraft();
+    } : undefined} key={userId} userId={userId} onClose={() => setMailboxOpen(false)} /> : null}
     </>
   );
 }
@@ -396,7 +400,7 @@ function WhatsAppRow({ userId, onOpen }: { userId: string; onOpen: () => void })
   );
 }
 
-function OpenHost({ userId }: { userId: string }) {
+function OpenHost({ userId, onDraft }: { userId: string; onDraft?: () => void }) {
   const { connections, build, refetch } = useConnections(userId, 'cache-and-network');
   // A failed or empty refresh must not pull the sheet, and the mail inside it, from under them.
   const [last, setLast] = useState(connections);
@@ -409,10 +413,10 @@ function OpenHost({ userId }: { userId: string }) {
     refetch().catch(() => undefined);
   }, [refetch]);
   const data = connections ?? last;
-  return data ? <ConnectionsSheet userId={userId} data={data} build={build} refresh={refresh} /> : null;
+  return data ? <ConnectionsSheet onDraft={onDraft} userId={userId} data={data} build={build} refresh={refresh} /> : null;
 }
 
-export default function ConnectionsHost({ where }: { where: Where }) {
+export default function ConnectionsHost({ where, onDraft }: { where: Where; onDraft?: () => void }) {
   const userId = useViewer();
   const open = useConnectionsOpen(userId, where);
   // A WhatsApp notice opened (linked, unlinked, important messages): its screen, on Inicio.
@@ -423,7 +427,7 @@ export default function ConnectionsHost({ where }: { where: Where }) {
       openConnections(userId, 'home');
     }
   }, [requested, userId, where]);
-  return userId && open ? <OpenHost key={userId} userId={userId} /> : null;
+  return userId && open ? <OpenHost onDraft={onDraft} key={userId} userId={userId} /> : null;
 }
 
 const styles = StyleSheet.create({

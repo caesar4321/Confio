@@ -328,7 +328,8 @@ def message_payload(message):
     metadata = message.metadata or {}
     if message.sender_type == 'USER':
         role, name = 'user', 'Tú'
-    elif message.sender_type == 'AGENT' and metadata.get('ai'):
+    elif ((message.sender_type == 'AGENT' and metadata.get('ai')) or
+          (message.sender_type == 'SYSTEM' and metadata.get('mailbox_welcome') is True)):
         role, name = 'assistant', 'Fío'
     elif message.sender_type == 'AGENT':
         role = 'team'

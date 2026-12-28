@@ -278,7 +278,10 @@ def file(box, raw: bytes, indexed=None, arrived=None, extra=None, digest=None, a
                     lost = lost or old.pk == mail.pk
                     old.delete()
             _owe(gone)
-            Mailbox.objects.filter(pk=current.pk).update(used_bytes=max(used, 0))
+            changes = {'used_bytes': max(used, 0)}
+            if not lost and not mail.sent and current.first_received_at is None:
+                changes['first_received_at'] = mail.received_at
+            Mailbox.objects.filter(pk=current.pk).update(**changes)
         committed = True
     except IntegrityError:
         _discard(key)   # the same mail, kept by a run beside this one

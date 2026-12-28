@@ -24,15 +24,17 @@ import {
   whenWords, withDays,
   type ListItem,
 } from './rules';
+import FirstMail from './FirstMail';
 import ClaimAddress from './ClaimAddress';
 import ForwardGuide, { ForwardCard } from './ForwardGuide';
 import { mailboxSession } from './session';
 
 const FAILED = 'No pude abrir tu correo de Confío IA. Revisa tu conexión e inténtalo de nuevo.';
 
-type Props = { userId: string; onClose: () => void };
+type Props = { onDraft?: () => void; userId: string; onClose: () => void };
 
-export default function MailboxSheet({ userId, onClose }: Props) {
+export default function MailboxSheet({ userId, onClose, onDraft }: Props) {
+  const [justClaimed, setJustClaimed] = useState(false);
   const client = useApolloClient();
   const open = useRef(true);
   const asked = useRef(0);
@@ -325,7 +327,7 @@ export default function MailboxSheet({ userId, onClose }: Props) {
                 <ClaimAddress
                   domain={box.domain}
                   suggestions={box.suggestions ?? []}
-                  onClaimed={() => void reload(filterNow.current)}
+                  onClaimed={() => { setJustClaimed(true); void reload(filterNow.current); }}
                 />
               ) : box && !box.available ? (
                 <Problem text={box.business
@@ -345,7 +347,9 @@ export default function MailboxSheet({ userId, onClose }: Props) {
                       onDeleteAll={(allTotal ?? box.total) > 0 ? deleteAll : undefined}
                     />
                   ) : null}
-                  ListEmptyComponent={loading ? <Skeleton rows={3} /> : (
+                  ListEmptyComponent={loading ? <Skeleton rows={3} /> : justClaimed && box?.address && filter === 'all' ? (
+                    <FirstMail copied={copied} copy={copy} guide={openGuide} draft={onDraft} />
+                  ) : (
                     <Empty filter={filter} onGuide={box?.address && filter === 'all' ? openGuide : undefined} />
                   )}
                   ListFooterComponent={(

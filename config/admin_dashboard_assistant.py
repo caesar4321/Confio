@@ -591,7 +591,9 @@ def connections(w, counted, team):
         def mails(field):
             return {side: sum(row[field] for row in per_box if row['mailbox__user_id'] in people)
                     for side, people in (('real', counted), ('team', team))}
+        from agent_mail.activation import rates
         out['mailbox'] = {
+            'activation': rates(counted),
             'active': pair(boxes, lambda r: r[1] == 'active'),
             'shown': pair(boxes, lambda r: r[1] == 'active' and r[2] is not None),
             'receiving_30': boxes_with(lambda row: row['mails']),

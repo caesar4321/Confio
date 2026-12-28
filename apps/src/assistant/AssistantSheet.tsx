@@ -1789,6 +1789,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const contextual = lastAnswer?.role === 'assistant' && !lastAnswer.actions?.length &&
     reversed[1]?.role === 'user' && !lastAnswer.dailyBrief && resumeChat ? reversed[1].body : '';
   const canOfferTasks = !awaitingWhatsApp && !protectedPayment && embedded && (showStarters || (!!choiceMode && !guideStep && !homeGuide.pending && mode === 'AI')) && !probe && !draft.trim() && !photo && recordingMs === null;
+  // Never overwrite work in progress or send an email on a navigation tap.
+  const firstMailDraft = fioActive && !draft.trim() && !photo && !chatTask && !thinking
+    && !protectedPayment && recordingMs === null && !speaking ? () => {
+      setDraft(fioBr ? 'Fío, me ajude a escrever um e-mail para ' : 'Fío, ayúdame a redactar un correo para ');
+      requestAnimationFrame(() => chatInput.current?.focus());
+    } : undefined;
   const workPanel = fioAvailable && (embedded || (!guideStep && !homeGuide.pending && !awaitingWhatsApp)) && !thinking
     && !error && recordingMs === null
     ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} foreground={appActive} accountKey={String(activeAccount?.id)} resume={resumeChat} br={fioBr} lastId={lastMessageId}
@@ -2155,7 +2161,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             )}
           </>
         )}
-        <ConnectionsHost where="home" />
+        <ConnectionsHost onDraft={firstMailDraft} where="home" />
       </View>
     );
   }
@@ -2401,7 +2407,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       </Animated.View>
       )}
 
-      <ConnectionsHost where="box" />
+      <ConnectionsHost onDraft={firstMailDraft} where="box" />
     </Modal>
   );
 }

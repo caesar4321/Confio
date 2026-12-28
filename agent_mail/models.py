@@ -23,6 +23,9 @@ class Mailbox(models.Model):
     shown_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     retired_at = models.DateTimeField(null=True, blank=True)
+    first_received_at = models.DateTimeField(null=True, blank=True)
+    first_sent_at = models.DateTimeField(null=True, blank=True)
+    welcome_at = models.DateTimeField(null=True, blank=True)
     # Every object under box/<id>/ deleted after retiring: the sweep retries until this is set.
     purged_at = models.DateTimeField(null=True, blank=True)
 

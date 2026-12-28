@@ -1401,6 +1401,26 @@ class ParsingTest(MailboxBase):
 
 
 class AddressTest(MailboxBase):
+    def test_first_address_posts_one_welcome_without_sending_mail(self):
+        from inbox.models import SupportMessage
+        from agent_mail.activation import rates
+        other, _ = self.person()
+        with mock.patch('assistant.daily_brief._lang', return_value='pt'), self.captureOnCommitCallbacks(execute=True):
+            box, _ = addresses.claim(other, 'maria.nueva')
+            addresses.claim(other, 'maria.nueva')
+        note = SupportMessage.objects.get(metadata__notice=f'mailbox_welcome:{box.pk}')
+        from assistant.schema import message_payload
+        self.assertEqual(message_payload(note).role, 'assistant')
+        self.assertEqual(message_payload(note).sender_name, 'Fío')
+        self.assertIn('Seu e-mail', note.body)
+        self.assertEqual(note.metadata['actions'][0]['target'], 'inbox')
+        self.assertFalse(box.outgoing.exists())
+        self.assertFalse(box.mails.exists())
+        self.assertEqual([r['total'] for r in rates({other.pk, self.user.pk})], [2, 1, 1])
+        other.is_platform_test_account = True
+        other.save(update_fields=['is_platform_test_account'])
+        self.assertEqual(rates({other.pk})[0]['total'], 0)
+
     def test_she_picks_her_address_once(self):
         other, _ = self.person()
         self.assertTrue(addresses.can_claim(other))
@@ -1464,6 +1484,18 @@ class IntakeTest(MailboxBase):
         super().setUp()
         self.arrived = mock.patch('agent_mail.react.arrived').start()
         self.addCleanup(mock.patch.stopall)
+
+    def test_first_receipt_survives_deletion(self):
+        from agent_mail.activation import rates
+        self.store.objects['in/first'] = raw_mail()
+        ingest.poll()
+        mail = Mail.objects.get()
+        at = mail.received_at
+        mail.delete()
+        self.box.refresh_from_db()
+        self.assertEqual(self.box.first_received_at, at)
+        actual = rates({self.user.pk})[0]
+        self.assertEqual((actual['received_pct'], actual['sent_pct']), (100, 0))
 
     def test_poll_keeps_it_for_her_and_empties_in(self):
         self.store.objects['in/a'] = raw_mail()

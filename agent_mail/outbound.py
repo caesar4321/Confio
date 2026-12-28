@@ -318,7 +318,15 @@ def send(outgoing_id):
         return _finish(row.pk, Outgoing.Status.UNKNOWN)
     ses_id = str((answer or {}).get('MessageId') or '')[:120]
     # First: the thread learns its ids even if the copy below never finishes.
-    _finish(row.pk, Outgoing.Status.SENT, sent_at=timezone.now(), ses_id=ses_id)
+    accepted_at = timezone.now()
+    _finish(row.pk, Outgoing.Status.SENT, sent_at=accepted_at, ses_id=ses_id)
+    # Track SES acceptance independently of the optional Sent-folder copy.
+    if ses_id:
+        try:
+            Mailbox.objects.filter(pk=row.mailbox_id, first_sent_at__isnull=True).update(
+                first_sent_at=accepted_at)
+        except Exception:
+            logger.exception('Could not record first send for outgoing %s', row.pk)
     keep_copy(row, fields, raw)
     return Outgoing.Status.SENT
 

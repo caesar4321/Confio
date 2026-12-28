@@ -150,6 +150,8 @@ def claim(user, wanted):
             if why:
                 return None, why
             box = Mailbox.objects.create(user=user, local_part=local, shown_at=timezone.now())
+            from .activation import welcome
+            transaction.on_commit(lambda: welcome(user, box.pk), robust=True)
     except IntegrityError:
         found = Mailbox.objects.filter(user=user).first()   # her other tap won
         if found is not None and found.local_part == local:

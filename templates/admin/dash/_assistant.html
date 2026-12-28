@@ -239,6 +239,11 @@
                         {% for st, real, team in wa.drafts %}<tr><td>WhatsApp replies: {{ st }}</td><td class="num{% if not real %} is-zero{% endif %}">{{ real }}</td><td class="num">{{ team }}</td></tr>{% empty %}<tr><td>WhatsApp replies</td><td class="num is-zero">0</td><td class="num is-zero">0</td></tr>{% endfor %}
                         {% else %}<tr><td colspan="3" class="is-zero">WhatsApp: unavailable.</td></tr>{% endif %}
                         {% if mb %}
+                        {% for cohort in mb.activation %}
+                        <tr><td>{{ cohort.label }} · first received</td><td class="num">{{ cohort.received }}/{{ cohort.total }}{% if cohort.total %} ({{ cohort.received_pct|floatformat:1 }}%){% else %} —{% endif %}</td><td class="num">—</td></tr>
+                        <tr><td>{{ cohort.label }} · first sent (SES accepted)</td><td class="num">{{ cohort.sent }}/{{ cohort.total }}{% if cohort.total %} ({{ cohort.sent_pct|floatformat:1 }}%){% else %} —{% endif %}</td><td class="num">—</td></tr>
+                        {% endfor %}
+                        <tr><td colspan="3"><small>Lifetime per non-retired address, real users only. Welcome means posted in chat, not necessarily read. SES acceptance does not confirm delivery.</small></td></tr>
                         <tr><td>Confío IA mailboxes, active</td><td class="num{% if not mb.active.real %} is-zero{% endif %}">{{ mb.active.real|intcomma }}</td><td class="num">{{ mb.active.team|intcomma }}</td></tr>
                         <tr><td>…address seen in the app</td><td class="num{% if not mb.shown.real %} is-zero{% endif %}">{{ mb.shown.real|intcomma }}</td><td class="num">{{ mb.shown.team|intcomma }}</td></tr>
                         <tr><td>…received mail in {{ ia.window_days }} days</td><td class="num{% if not mb.receiving_30.real %} is-zero{% endif %}">{{ mb.receiving_30.real|intcomma }}</td><td class="num">{{ mb.receiving_30.team|intcomma }}</td></tr>

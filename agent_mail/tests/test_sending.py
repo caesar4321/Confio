@@ -327,6 +327,9 @@ class SendTest(SendingBase):
         self.assertIsNone(sent['cc'])
         row = Outgoing.objects.get()
         self.assertEqual(row.status, Outgoing.Status.SENT)
+        self.box.refresh_from_db()
+        self.assertEqual(self.box.first_sent_at, row.sent_at)
+        self.assertIsNone(self.box.first_received_at)
         self.assertEqual(sent['message-id'], row.message_id)
         copy = Mail.objects.get(sent=True)
         self.assertIsNotNone(copy.read_at)
@@ -360,6 +363,8 @@ class SendTest(SendingBase):
         self.run_queue()
         row = Outgoing.objects.get(errand=other)
         self.assertEqual(row.status, Outgoing.Status.UNKNOWN)
+        self.box.refresh_from_db()
+        self.assertIsNone(self.box.first_sent_at)
         self.assertIsNone(outbound.send(row.pk))
 
     def test_a_stopped_tarea_sends_nothing_queued(self):
