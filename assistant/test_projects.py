@@ -147,3 +147,48 @@ class Projects(TestCase):
             self.assertIn('Ontem',str(post.call_args))
             self.assertEqual([m.sender_type for m in service._recent(response.user_message.conversation,5)], ['SYSTEM'])
             self.assertFalse(self.call('list',{})[0]['entries'])
+
+    def test_notebook_never_consumes_an_unrelated_confirmation(self):
+        from unittest.mock import patch
+        from . import service
+        ctx = {'account_type':'personal','account_index':0}
+        screen = 'project:trip:0:es:0123456789abcdef'
+        with patch('assistant.service.confirm.take') as take, patch('assistant.service.take_pending_watch') as watch, \
+                patch('assistant.service.take_pending_categorization') as category, \
+                patch('assistant.engine._openai_post', return_value=dict(output_text='{"action":"answer","text":"¿Qué fecha?"}')):
+            r=service.ask(self.user,self.account,None,ctx,'Mercado',screen=screen)
+            take.assert_not_called()
+            watch.assert_not_called()
+            category.assert_not_called()
+            self.assertIsNone(service._last_message(r.user_message.conversation))
+            with self.assertRaises(ValueError):
+                service.ask(self.user,self.account,None,dict(ctx,is_employee=True),'hola',screen=screen)
+
+    def test_changed_retry_does_not_claim_success(self):
+        data = dict(self.input,nonce=str(uuid.uuid4()),date='2026-12-29',note='Taxi',amount='-4')
+        self.call('start',data)
+        with self.assertRaises(GraphQLError):
+            self.call('start',dict(data,amount='-5'))
+
+    def test_duplicate_and_currency_guard(self):
+        from .project_chat import parse
+        import json
+        self.call('add', dict(self.p,date='2026-12-29',note='Taxi',amount='-4'))
+        book=FioProject.objects.get(pk=self.p['id'])
+        row=dict(action='entry',date='2026-12-29',note='Taxi',amount='-4.00',currency='USD')
+        self.assertTrue(parse(json.dumps(row),'ledger',book,False)[1]['duplicate'])
+        with self.assertRaises(ValueError):
+            parse(json.dumps(dict(row,currency='MXN')),'ledger',book,False)
+
+    def test_rejected_receipt_cannot_break_next_turn(self):
+        from unittest.mock import patch
+        from . import service, engine
+        ctx={'account_type':'personal','account_index':0}
+        screen='project:ledger:'+self.p['id']+':es:1234567890abcdef'
+        with patch('assistant.engine._openai_post') as post, patch('assistant.photos.prepare',return_value='data:image/jpeg;base64,YWJj'):
+            post.side_effect=[engine.AssistantUnavailable('rejected'),dict(output_text='{"action":"answer","text":"Hola"}')]
+            first=service.ask(self.user,self.account,None,ctx,photo=('abc','image/jpeg'),screen=screen)
+            self.assertIsNone(first.project_draft)
+            second=service.ask(self.user,self.account,None,ctx,'Hola',screen=screen)
+            self.assertNotIn('input_image',str(post.call_args))
+            self.assertEqual(second.reply_message.body,'Hola')

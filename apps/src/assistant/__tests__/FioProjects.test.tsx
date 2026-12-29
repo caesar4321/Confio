@@ -138,11 +138,9 @@ it('saves the current proposal once, only after a tap, and keeps exporting in ch
     id: '3',
     version: 'v1',
   };
-  mockMutate
-    .mockClear()
-    .mockResolvedValueOnce({
-      data: {fioProject: {result: JSON.stringify(result)}},
-    });
+  mockMutate.mockClear().mockResolvedValueOnce({
+    data: {fioProject: {result: JSON.stringify(result)}},
+  });
   const change = jest.fn();
   let tree!: renderer.ReactTestRenderer;
   await act(async () => {
@@ -152,7 +150,6 @@ it('saves the current proposal once, only after a tap, and keeps exporting in ch
         blocked={false}
         composing={false}
         br={false}
-        camera={jest.fn()}
         change={change}
       />,
     );
@@ -170,5 +167,42 @@ it('saves the current proposal once, only after a tap, and keeps exporting in ch
   expect(mockMutate).toHaveBeenCalledTimes(1);
   expect(mockMutate.mock.calls[0][0].variables.op).toBe('start');
   expect(change.mock.calls[0][0].book).toEqual(result);
+  const saved = change.mock.calls[0][0];
+  await act(async () =>
+    tree.update(
+      <ProjectChat
+        scope={saved}
+        br={false}
+        blocked={false}
+        composing={false}
+        change={change}
+      />,
+    ),
+  );
+  mockExport.mockClear();
+  for (const [label, format] of [
+    ['Excel', 'xlsx'],
+    ['PDF', 'pdf'],
+    ['CSV', 'csv'],
+  ]) {
+    mockMutate.mockResolvedValueOnce({
+      data: {fioProject: {result: JSON.stringify({file: 'YWJj'})}},
+    });
+    const button = tree.root
+      .findAllByType(Pressable)
+      .find(b => b.findAllByType(Text).some(t => t.props.children === label))!;
+    await act(async () => {
+      button.props.onPress();
+    });
+    const variables =
+      mockMutate.mock.calls[mockMutate.mock.calls.length - 1][0].variables;
+    expect(variables.op).toBe('export');
+    expect(JSON.parse(variables.data)).toEqual({
+      id: '3',
+      version: 'v1',
+      format,
+    });
+  }
+  expect(mockExport).toHaveBeenCalledTimes(3);
   act(() => tree.unmount());
 });

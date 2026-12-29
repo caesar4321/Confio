@@ -19,7 +19,6 @@ export type Scope = {
   key: string;
   proposal?: Proposal;
   saved?: boolean;
-  ids?: string[];
 };
 export function openProject(book: Book, br: boolean): Scope {
   const key = nonce();
@@ -53,20 +52,23 @@ export function ProjectChat({
   br,
   blocked,
   composing,
-  camera,
+  lock: sharedLock,
+  onBusy,
   change,
 }: {
   scope: Scope;
   br: boolean;
   blocked: boolean;
   composing: boolean;
-  camera: () => void;
+  lock?: React.MutableRefObject<boolean>;
+  onBusy?: (busy: boolean) => void;
   change: (s?: Scope) => void;
 }) {
   const l = (es: string, pt: string) => (br ? pt : es);
   const {book, proposal: p} = scope;
   const client = useApolloClient();
-  const lock = useRef(false);
+  const localLock = useRef(false);
+  const lock = sharedLock || localLock;
   const active = useRef(true);
   React.useEffect(() => {
     active.current = true;
@@ -75,10 +77,20 @@ export function ProjectChat({
     };
   }, []);
   const [busy, setBusy] = useState(false);
+  React.useEffect(
+    () => () => {
+      if (lock.current && busy) {
+        lock.current = false;
+        onBusy?.(false);
+      }
+    },
+    [busy, lock, onBusy],
+  );
   const run = async (format?: keyof typeof mime) => {
     if (lock.current || blocked || (!format && !p)) return;
     lock.current = true;
     setBusy(true);
+    onBusy?.(true);
     try {
       const data = format
         ? {id: book.id, version: book.version, format}
@@ -101,8 +113,11 @@ export function ProjectChat({
           filename: 'Fio-' + book.kind + '-' + book.id,
           failOnCancel: false,
         });
-      } else change({...openProject(result, br), ids: scope.ids, saved: true});
+      } else {
+        change({...openProject(result, br), saved: true});
+      }
     } catch {
+      if (!active.current) return;
       Alert.alert(
         'Fío',
         l(
@@ -111,8 +126,11 @@ export function ProjectChat({
         ),
       );
     } finally {
-      lock.current = false;
-      setBusy(false);
+      if (active.current) {
+        lock.current = false;
+        setBusy(false);
+        onBusy?.(false);
+      }
     }
   };
   const close = () =>
@@ -129,8 +147,12 @@ export function ProjectChat({
   const hint =
     book.kind === 'ledger'
       ? l(
-          '“Gasté 80 MXN en un taxi” o envía una factura.',
-          '“Gastei 80 BRL em um táxi” ou envie uma nota.',
+          '“Gasté 80 ' +
+            (book.currency || 'MXN') +
+            ' en un taxi” o envía una factura.',
+          '“Gastei 80 ' +
+            (book.currency || 'BRL') +
+            ' em um táxi” ou envie uma nota.',
         )
       : book.kind === 'trip'
         ? l(
@@ -158,7 +180,13 @@ export function ProjectChat({
           <Icon name="x" size={20} color={c.primaryDeep} />
         </Pressable>
       </View>
-      {!blocked &&
+      {busy && (
+        <Text accessibilityLiveRegion="polite" style={s.hint}>
+          {l('Procesando…', 'Processando…')}
+        </Text>
+      )}
+      {!busy &&
+        !blocked &&
         !composing &&
         (p ? (
           <View style={s.row}>
@@ -190,13 +218,6 @@ export function ProjectChat({
               )}
             </Text>
             <View style={s.row}>
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy}
-                onPress={camera}
-                style={s.touch}>
-                <Icon name="camera" size={20} color={c.primaryDeep} />
-              </Pressable>
               {(Object.keys(mime) as (keyof typeof mime)[]).map(f =>
                 book.id &&
                 (book.entries.length > 0 ||

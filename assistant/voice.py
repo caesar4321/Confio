@@ -101,7 +101,7 @@ TEXT_ONLY_TOOLS |= {'prepare_whatsapp_reply', 'search_whatsapp_messages'}
 def _realtime_tools(belt):
     tools = []
     for spec in belt.specs():
-        if spec['name'] in TEXT_ONLY_TOOLS:
+        if spec['name'] not in SERVER_TOOLS or spec['name'] in TEXT_ONLY_TOOLS:
             continue
         tools.append({
             'type': 'function',

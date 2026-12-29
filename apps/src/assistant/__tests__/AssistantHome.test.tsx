@@ -960,6 +960,19 @@ describe('a photo', () => {
     await act(async () => tree.unmount());
   });
 
+  it('treats a receipt in Caja as a document even when there is a Pix code',async()=>{
+    Object.defineProperty(globalThis,'crypto',{configurable:true,value:{getRandomValues:(a:Uint8Array)=>a}});
+    const tree=await mount();
+    const Panel=require('../FioWorkPanel').default;
+    await act(async()=>tree.root.findByType(Panel).props.onProject({id:'4',kind:'ledger',title:'Caja',currency:'BRL',version:'v1',entries:[]}));
+    await act(async()=>{await button(tree,'Adjuntar una foto').props.onPress();});
+    expect(mockPaymentCode).not.toHaveBeenCalled();
+    expect(mockPreparePayment).not.toHaveBeenCalled();
+    await act(async()=>{button(tree,'Enviar').props.onPress();});
+    expect(mockAskPhoto.mock.calls[0][0].variables).toMatchObject({photoBase64:'QUJD',screen:expect.stringMatching(/^project:ledger:4:/)});
+    await act(async()=>tree.unmount());
+  });
+
   it('a payment QR is not a picture to look at: it becomes a payment to review, in the conversation', async () => {
     mockPaymentCode.mockResolvedValueOnce('00020126580014br.gov.bcb.pix…6304ABCD');
     mockPreparePayment.mockResolvedValueOnce({ id: 'intent-1' });
@@ -1035,4 +1048,24 @@ it('consumes the mailbox request once and only on focused Inicio', async () => {
   await act(async () => {tree.update(<AssistantSheet home={{...props}} />);});
   expect(consumeNotice).toHaveBeenCalledTimes(1);
   await act(async () => {tree.unmount();});
+});
+
+it('keeps project messages out of the home thread, using the same composer for notes', async () => {
+  Object.defineProperty(globalThis,'crypto',{configurable:true,value:{getRandomValues:(a:Uint8Array)=>a}});
+  const tree = await mountThenLoad(thread([message('1','assistant','Conversación anterior')]));
+  const Panel = require('../FioWorkPanel').default;
+  await act(async()=>tree.root.findByType(Panel).props.onProject({id:'33',kind:'trip',title:'Guadalajara',currency:'',version:'v1',entries:[]}));
+  expect(texts(tree)).not.toContain('Conversación anterior');
+  expect(buttons(tree)).toContain('Tomar foto');
+  expect(buttons(tree)).not.toContain('Pagar con QR');
+  mockAsk.mockResolvedValueOnce({data:{askAssistant:{success:true,mode:'AI',actions:[],
+    userMessage:message('42','user','Mercado'),reply:message('43','assistant','¿A qué hora vas?')}}});
+  await type(tree,'Mercado');
+  await act(async()=>{button(tree,'Enviar').props.onPress();});
+  expect(mockAsk.mock.calls[0][0].variables.screen).toMatch(/^project:trip:33:es:/);
+  expect(texts(tree)).toContain('¿A qué hora vas?');
+  await act(async()=>{button(tree,'Salir del proyecto').props.onPress();});
+  expect(texts(tree)).not.toContain('¿A qué hora vas?');
+  expect(texts(tree)).toContain('Conversación anterior');
+  await act(async()=>tree.unmount());
 });

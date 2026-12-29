@@ -15,7 +15,7 @@ log = logging.getLogger(__name__)
 
 def scope(user, account, business, context, screen):
     match = re.fullmatch(r'project:(ledger|trip|project):(\d{1,18}):(pt|es):[a-f0-9]{16}', screen)
-    if (not match or not account or account.user_id != user.pk or business or
+    if (not match or not account or account.deleted_at or account.user_id != user.pk or business or
             account.account_type != 'personal' or (context or {}).get('is_employee')):
         raise ValueError('Proyecto no disponible.')
     kind, pk, lang = match.groups()
@@ -24,6 +24,8 @@ def scope(user, account, business, context, screen):
         book = FioProject.objects.filter(account=account, kind=kind, pk=pk).first()
         if not book:
             raise ValueError('Proyecto no disponible.')
+    elif FioProject.objects.filter(account=account).count() >= 20:
+        raise ValueError('Limite de 20 projetos.' if lang == 'pt' else 'Límite de 20 proyectos.')
     return kind, book, lang == 'pt'
 
 
@@ -43,6 +45,9 @@ def parse(raw, kind, book, pt):
     if book:
         draft.update(id=str(book.pk), version=book.updated_at.isoformat())
     if obj['action'] == 'entry':
+        if book and len(book.entries) >= 500:
+            return ('Limite de 500 registros. Crie outro projeto.' if pt else
+                    'Límite de 500 registros. Crea otro proyecto.'), None
         if kind == 'ledger' and type(obj.get('amount')) in (float, int):
             obj['amount'] = str(obj['amount'])
         item = validate_entry(kind, obj)
@@ -62,6 +67,7 @@ def answer(project, viewer, conversation, message, turn, photo, remaining, trans
     start = time.monotonic()
     usage = engine.TurnResult(reply='')
     draft = None
+    history = []
     try:
         previous = AssistantTurn.objects.filter(user=turn.user, conversation=conversation, screen=turn.screen,
             pk__lt=turn.pk, reply_message__isnull=False, user_message__isnull=False
@@ -87,7 +93,9 @@ Only latest ten saved items are visible. Balance covers all. Reply in """ + ('Br
         model = conf.get('CONFIO_ASSISTANT_MODEL')
         if photo:
             photos.keep(message,photo)
-        pictures = {message.pk:photo} if photo else photos.for_history(history)
+        # A follow-up refers to the most recent receipt, never an older one.
+        last_photo = next((m for m in reversed(history) if photos.is_photo(m)), None)
+        pictures = {message.pk:photo} if photo else photos.for_history([last_photo] if last_photo else [])
         items = engine.history_items(history+[message], photos=pictures)
         items.insert(0, dict(role='user', content='Notebook data: '+json.dumps(context, ensure_ascii=False)))
         data = engine._openai_post(dict(model=model, instructions=instructions, input=items,
@@ -100,15 +108,18 @@ Only latest ten saved items are visible. Balance covers all. Reply in """ + ('Br
             text = ('Nada foi salvo. Diga o que quer registrar.' if pt else
                     'No guardé nada. Dime qué quieres registrar.')
     except Exception as exc:
+        if isinstance(exc, engine.AssistantUnavailable):
+            photos.forget([*history, message])
         turn.error = 'project: '+type(exc).__name__
         log.warning('project draft unavailable: %s', type(exc).__name__)
-        text = ('Não salvei nada. Confira a data e a moeda e tente de novo.' if pt else
-                'No guardé nada. Revisa la fecha y la moneda e inténtalo de nuevo.')
+        text = ('Não consegui preparar o registro. Nada foi salvo. Tente de novo.' if pt else
+                'No pude preparar el registro. No guardé nada. Inténtalo de nuevo.')
     else:
         turn.error = ''
     service._meter_partial(turn, usage)
     turn.latency_ms = int((time.monotonic()-start)*1000)
-    taken = service._team_took_over(turn.user, conversation, message)
+    # A project note is never a request for staff assistance.
+    taken = service.is_human_mode(conversation)
     if not taken:
         turn.reply_message = service._append(conversation, sender_type='AGENT', body=text.strip(),
                                               metadata={'ai': True, 'project_chat': True})

@@ -475,6 +475,8 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
     screen = (screen or '')[:64]
     project = None
     if screen.startswith('project:'):
+        if pending_message is not None:
+            raise ValueError('Proyecto no disponible.')
         from . import project_chat
         project = project_chat.scope(user, account, business, jwt_context, screen)
     remembering = not project and memory.screen_on(request_meta)
@@ -489,6 +491,8 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
             raise ValueError('Fío no está disponible.')
         remaining = remaining_turns(user)
         turn = None
+        if project and remaining <= 0:
+            raise ValueError(LIMIT_REPLY)
         if audio:
             # Transcription is paid work, even when people answer: always metered.
             if remaining <= 0:
@@ -571,10 +575,10 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
                                              'screen': screen, **({'project_chat': True} if project else {})})
             if remembering:
                 memory.saw(conversation, user_message)
-            # A proposal lives for exactly one user message, whatever path it takes.
-            proposal = take_pending_categorization(conversation)
-            pending_watch = take_pending_watch(conversation)
-            pending_action = confirm.take(conversation)
+            # Notebook turns never answer or consume questions in the general thread.
+            proposal = None if project else take_pending_categorization(conversation)
+            pending_watch = None if project else take_pending_watch(conversation)
+            pending_action = None if project else confirm.take(conversation)
         if turn is not None:
             turn.user_message = user_message
             turn.save(update_fields=['user_message'])
@@ -1643,7 +1647,7 @@ def append_voice_transcript(conversation, user, entries):
 
 def _last_message(conversation):
     # A WhatsApp notice the server posted (whatsapp_link/chat.py) answers nobody: it never hides their last message.
-    return conversation.messages.exclude(sender_type='SYSTEM').exclude(metadata__has_key='whatsapp').order_by(
+    return conversation.messages.exclude(sender_type='SYSTEM').exclude(metadata__has_key='project_chat').exclude(metadata__has_key='whatsapp').order_by(
         '-created_at', '-id').first()
 
 

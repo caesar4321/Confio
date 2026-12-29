@@ -699,6 +699,11 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const [mode, setMode] = useState<'AI' | 'HUMAN'>('AI');
   const [draft, setDraft] = useState('');
   const [project,setProject]=useState<Scope>();
+  const currentProject=useRef<Scope | undefined>(undefined);
+  currentProject.current=project;
+  const [projectMessages,setProjectMessages]=useState<AssistantMessage[]>([]);
+  const projectLock=useRef(false);
+  const [projectBusy,setProjectBusy]=useState(false);
   const projectImport=useRef<{screen:string;body:string}|null>(null);
   const [chatTask, setChatTask] = useState<ChatTask>();
   const shopping = chatTask === 'shopping' ? shoppingDraft(draft, fioBr) : null;
@@ -802,10 +807,10 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const lastMessageId = messages[messages.length - 1]?.id;
   useEffect(() => {
     // Only while the support chat itself is on screen (not Julian or News).
-    if (isOpen && channelReady && channel === 'ia' && lastMessageId && !lastMessageId.startsWith('pending-')) {
+    if (!project && isOpen && channelReady && channel === 'ia' && lastMessageId && !lastMessageId.startsWith('pending-')) {
       void markSeen({ variables: { channelId: 'soporte' } }).catch(() => {});
     }
-  }, [isOpen, channelReady, channel, lastMessageId, markSeen]);
+  }, [project, isOpen, channelReady, channel, lastMessageId, markSeen]);
 
   React.useLayoutEffect(() => {
     const thread = data?.assistantThread;
@@ -857,7 +862,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     if (consumePlus() && plan?.isPlus) {
       setShowPlus(true);
     }
-    if (consumeCall()) {
+    if (consumeCall() && !project) {
       void beginCall();
     }
     if (consumeVoiceNote() && aiEnabled && isVoiceNoteAvailable) {
@@ -927,6 +932,9 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     returningRef.current = false;
     setReturning(false);
     projectImport.current=null;
+    projectLock.current=false;
+    setProjectBusy(false);
+    setProjectMessages([]);
     setProject(undefined);
     setChatTask(undefined);
     setDraft('');
@@ -999,10 +1007,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       task?: ChatTask;
     }) => {
       const body = input.body?.trim();
-      if ((!body && !input.voice && !input.photo) || thinking || smartContext) {
+      if ((!body && !input.voice && !input.photo) || thinking || smartContext || projectLock.current) {
         return;
       }
       const gen = accountGen.current;
+      const updateThread = project ? setProjectMessages : setMessages;
+      if(project)projectLock.current=true;
       // A send that did not go through gives the photo (and its words) back,
       // to the account it was sent from: never to the one switched to since.
       const giveBack = () => {
@@ -1018,7 +1028,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       setSentThisOpen(true);
       const visit = openSeqRef.current;
       const tempId = `pending-${Date.now()}`;
-      setMessages((prev) => [
+      updateThread((prev) => [
         ...prev,
         {
           id: tempId,
@@ -1064,19 +1074,19 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         const payload = result?.askAssistant;
         guideReply?.finish(!!payload?.success && !!payload.reply);
         if (!payload?.success) {
-          setMessages((prev) => prev.filter((m) => m.id !== tempId));
+          updateThread((prev) => prev.filter((m) => m.id !== tempId));
           setError(payload?.error || 'No pude enviar tu mensaje.');
           giveBack();
           return;
         }
         if(project){
           setProject(current=>current?.screen!==project.screen?current:payload.mode==='HUMAN'?undefined:
-            {...project,ids:[...(project.ids||[]),payload.userMessage?.id,payload.reply?.id].filter(Boolean),saved:false,proposal:proposalFor(project,payload.projectDraft)});
+            {...project,saved:false,proposal:proposalFor(project,payload.projectDraft)});
         }
         if (input.photo && payload.userMessage?.id) {
           sentPhotos.set(payload.userMessage.id, input.photo.uri);
         }
-        setMessages((prev) => {
+        updateThread((prev) => {
           // A poll may already have brought these in: merge by server id.
           const fresh = [payload.userMessage, payload.reply].filter(Boolean) as AssistantMessage[];
           const known = new Set(prev.map((m) => m.id));
@@ -1130,11 +1140,14 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         }
       } catch (e) {
         if (gen !== accountGen.current) return;
-        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        updateThread((prev) => prev.filter((m) => m.id !== tempId));
         setError('Sin conexión con Fío. Revisa tu conexión y el historial antes de volver a intentarlo.');
         giveBack();
       } finally {
-        if (gen === accountGen.current) setThinking(false);
+        if (gen === accountGen.current) {
+          if(project)projectLock.current=false;
+          setThinking(false);
+        }
       }
     },
     [project, ask, askWithPhoto, personalViewer, fioProfile?.id, embedded, route, runAction, thinking, showNavNote, smartContext, homeGuide.beginReply, refetch],
@@ -1168,6 +1181,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   },[project,isOpen,thinking,send]);
 
   const submitDraft = () => {
+    if(projectLock.current || thinking) return;
     if (shopping && (!shopping.product.trim() || draft.trim().length > 400)) return;
     const body = draft;
     const attached = photo;
@@ -1181,7 +1195,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   // message; picking again replaces it.
   const attachPhoto = async (camera = false) => {
     const gen = accountGen.current;
-    const active = () => mountedRef.current && isOpenRef.current && gen === accountGen.current && channelRef.current === 'ia';
+    const active = () => currentProject.current?.screen===project?.screen && mountedRef.current && isOpenRef.current && gen === accountGen.current && channelRef.current === 'ia';
     setError(null);
     let picked;
     try {
@@ -1224,7 +1238,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     // reads the code and the server prepares the payment, which arrives in
     // the conversation as a card to review and approve.
     // A QR printed on a receipt or screenshot is part of the document.
-    const code = readingDocument ? null : await paymentCodeInImage(asset.uri);
+    const code = (project || readingDocument) ? null : await paymentCodeInImage(asset.uri);
     if (!active()) return;
     if (code) {
       setThinking(true);
@@ -1520,7 +1534,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const grow = progress.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] });
 
   const mood: MascotMood = callLive ? callMood(call.state, call.muted) : recordingMs !== null ? 'listening' : thinking ? 'thinking' : speaking ? 'talking' : error ? 'concerned' : 'idle';
-  const reversed = useMemo(() => (project ? messages.filter(m=>m.pending||project.ids?.includes(m.id)) : [...messages]).reverse(), [messages,project]);
+  const reversed = useMemo(() => [...(project ? projectMessages : messages)].reverse(), [messages,project,projectMessages]);
   // The newest message offers WhatsApp replies or holds a reply's card (whatsapp_link/chat.py): that is the one
   // thing to do now. The default chips and cards would push it up and compete with it.
   const awaitingWhatsApp = !!reversed[0]?.actions?.some((a) => a.type === 'whatsapp_link' || a.type === 'whatsapp_reply' || a.type === 'whatsapp_other'
@@ -1824,7 +1838,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       setDraft(fioBr ? 'Fío, me ajude a escrever um e-mail para ' : 'Fío, ayúdame a redactar un correo para ');
       requestAnimationFrame(() => chatInput.current?.focus());
     } : undefined;
-  const workPanel = fioAvailable && (embedded || (!guideStep && !homeGuide.pending && !awaitingWhatsApp)) && !thinking
+  const workPanel = !projectBusy && fioAvailable && (embedded || (!guideStep && !homeGuide.pending && !awaitingWhatsApp)) && !thinking
     && !error && recordingMs === null
     ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} foreground={appActive} accountKey={String(activeAccount?.id)} resume={resumeChat} br={fioBr} lastId={lastMessageId}
         inline={!project && !awaitingWhatsApp && !draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
@@ -1844,6 +1858,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
           const gen=accountGen.current;
           const start=()=>{
             if(gen!==accountGen.current||!mountedRef.current)return;
+            if(projectLock.current)return;
+            setProjectMessages([]);
             projectImport.current=invoice?{screen:next.screen,body:invoice}:null;
             setChatTask(undefined);setPhoto(null);setDraft('');setError(null);setProject(next);
             requestAnimationFrame(()=>chatInput.current?.focus());
@@ -1856,6 +1872,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
           const fill = () => {
             if (!mountedRef.current || gen !== accountGen.current) return;
             setPhoto(image ? {base64:image,type:'image/jpeg',uri:'data:image/jpeg;base64,'+image} : null);
+            if(projectLock.current)return;
+            setProjectMessages([]);
             setProject(undefined);
             setChatTask(task);
             setDraft(text);
@@ -2131,13 +2149,14 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               <Pressable accessibilityRole="button" style={{paddingHorizontal:18,minHeight:44,justifyContent:'center'}} onPress={()=>{Keyboard.dismiss();setNewSeq(n=>n+1);}}>
                <Text style={{fontWeight:'700',color:EMERALD_DARK}}>{fioBr?'+ Nova tarefa':'+ Nueva tarea'}</Text>
               </Pressable></View>}
-            {project && <ProjectChat key={project.screen} scope={project} br={fioBr} camera={()=>void attachPhoto(true)}
+            {project && <ProjectChat key={project.screen} scope={project} br={fioBr}
+              lock={projectLock} onBusy={setProjectBusy}
               blocked={thinking||recordingMs!==null} composing={!!draft.trim()||!!photo}
               change={next=>{
-                if(!next){setDraft('');setPhoto(null);}
+                if(!next){setDraft('');setPhoto(null);setError(null);setProjectMessages([]);}
                 setProject(current=>current?.screen===project.screen?next:current);
               }}/>}
-            <View style={styles.homeComposer}>
+            <View pointerEvents={projectBusy?'none':'auto'} style={styles.homeComposer}>
               {recordingMs !== null ? (
                 <>
                   <Pressable onPress={cancelRecording} style={styles.homeIcon} accessibilityRole="button"
@@ -2180,7 +2199,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                       placeholderTextColor="#4B5563"
                       multiline
                       maxLength={2000}
-                      editable={!thinking}
+                      editable={!thinking && !projectBusy}
                     />
                     {isVoiceNoteAvailable && !shopping && !ready ? (
                       <Pressable onPress={() => void toggleRecording()} style={[styles.homeMic, thinking && styles.disabled]}
@@ -2189,7 +2208,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                       </Pressable>
                     ) : null}
                   </View>
-                  {shopping || ready || !primary ? (
+                  {project && !ready ? (
+                    <Pressable onPress={()=>void attachPhoto(true)} disabled={thinking||!canAttach} accessibilityRole="button"
+                      accessibilityLabel={fioBr?'Tirar foto':'Tomar foto'} style={styles.homeSend}>
+                      <Icon name="camera" size={21} color="#FFFFFF"/>
+                    </Pressable>
+                  ) : shopping || ready || !primary ? (
                     <Pressable onPress={submitDraft} style={[styles.homeSend, (!ready || thinking) && styles.disabled]}
                       disabled={!ready || thinking} accessibilityRole="button" accessibilityLabel="Enviar">
                       <Icon name="send" size={20} color="#FFFFFF" />

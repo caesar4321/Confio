@@ -121,7 +121,7 @@ def validate_entry(kind,data):
 @transaction.atomic
 def apply(user, account, op, data, pt=False):
     from .daily_brief import _local_now
-    if account.user_id != user.pk or account.account_type != 'personal' or not isinstance(data,dict):
+    if not account or account.deleted_at or account.user_id != user.pk or account.account_type != 'personal' or not isinstance(data,dict):
         raise ValueError
     books = FioProject.objects.filter(account=account)
     if op == 'list':
@@ -134,6 +134,11 @@ def apply(user, account, op, data, pt=False):
         key = uuid.UUID(data['nonce'])
         found = books.filter(nonce=key).first()
         if found:
+            if (found.kind != data.get('kind') or found.title != clean(data['title'],80)
+                    or found.currency != data.get('currency','')
+                    or ('note' in data and (not found.entries or any(
+                        found.entries[0].get(k) != v for k,v in validate_entry(found.kind,data).items())))):
+                raise GraphQLError('FIO_REFRESH')
             return summary(found)
         new = apply(user,account,'create',data,pt)
         if 'note' not in data:

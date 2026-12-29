@@ -718,7 +718,7 @@ class Query(fio_schema.Query):
         user, account, business, _ = get_context_models(info)
         conversation = get_or_create_support_conversation(user, account, business)
         limit = min(max(int(limit or 30), 1), 50)
-        queryset = conversation.messages.select_related('sender_user').order_by('-id')
+        queryset = conversation.messages.exclude(metadata__has_key='project_chat').select_related('sender_user').order_by('-id')
         if before_id:
             queryset = queryset.filter(id__lt=int(before_id))
         page = list(queryset[:limit + 1])
