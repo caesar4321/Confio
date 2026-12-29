@@ -6,7 +6,7 @@ jest.mock('react-native-share', () => ({open: jest.fn()}));
 // The conversation as Inicio: the same chat as the floating box, drawn inline
 // (docs/designs/ai-assistant-first-redesign.md 7.3-7.5).
 import React from 'react';
-import { Image, Modal, ScrollView, Text as RNText, TextInput as RNTextInput } from 'react-native';
+import { BackHandler, Image, Modal, ScrollView, Text as RNText, TextInput as RNTextInput } from 'react-native';
 import renderer, { act } from 'react-test-renderer';
 
 const mockAsk = jest.fn();
@@ -329,6 +329,7 @@ describe('an empty thread', () => {
     mockThreadLoading = true;
     let tree = await mount();
     expect(texts(tree)).not.toContain('Hola, Ana. Soy Fío.');
+    expect(tree.root.findAll(n => n.props.scene === 'listen' && n.props.waiting && n.props.size === 124).length).toBeGreaterThan(0);
     // Pagar is there even before the conversation is.
     expect(button(tree, 'Pagar con QR')).toBeTruthy();
     await act(async () => tree.unmount());
@@ -856,6 +857,19 @@ describe('a photo', () => {
     } } });
   });
 
+  it('shows Fío throughout delayed selection, ignores duplicate taps and clears on cancel', async () => {
+    const tree = await mount();
+    let resolve!: (v: unknown) => void;
+    mockPick.mockClear().mockReturnValueOnce(new Promise(r => {resolve = r;}));
+    const press = button(tree, 'Adjuntar una foto').props.onPress;
+    await act(async () => { press(); press(); });
+    expect(mockPick).toHaveBeenCalledTimes(1);
+    expect(tree.root.findByProps({testID:'fio-attaching'})).toBeTruthy();
+    await act(async () => { resolve({didCancel:true}); });
+    expect(tree.root.findAllByProps({testID:'fio-attaching'})).toHaveLength(0);
+    await act(async () => tree.unmount());
+  });
+
   it('the image button opens the phone\'s photos; the photo waits above the field and goes with the message', async () => {
     const tree = await mount();
     await act(async () => { button(tree, 'Adjuntar una foto').props.onPress(); });
@@ -1068,4 +1082,54 @@ it('keeps project messages out of the home thread, using the same composer for n
   expect(texts(tree)).not.toContain('¿A qué hora vas?');
   expect(texts(tree)).toContain('Conversación anterior');
   await act(async()=>tree.unmount());
+});
+
+it('Android back leaves the active project without closing Inicio', async () => {
+  const spy = jest.spyOn(BackHandler, 'addEventListener');
+  const tree = await mountThenLoad(thread([message('1','assistant','Conversación anterior')]));
+  try {
+    const Panel = require('../FioWorkPanel').default;
+    await act(async () => tree.root.findByType(Panel).props.onProject({id:'33',kind:'trip',title:'Guadalajara',currency:'',version:'v1',entries:[]}));
+    const handler = spy.mock.calls.filter(([event]) => event === 'hardwareBackPress').slice(-1)[0][1];
+    await act(async () => { expect(handler()).toBe(true); });
+    expect(texts(tree)).toContain('Conversación anterior');
+    expect(buttons(tree)).not.toContain('Salir del proyecto');
+  } finally {
+    await act(async () => tree.unmount());
+    spy.mockRestore();
+  }
+});
+
+it('camera handoff keeps progress visible until a project photo is available', async () => {
+  Object.defineProperty(globalThis,'crypto',{configurable:true,value:{getRandomValues:(a:Uint8Array)=>a}});
+  const tree = await mount();
+  const Panel = require('../FioWorkPanel').default;
+  await act(async () => tree.root.findByType(Panel).props.onProject({id:'9',kind:'ledger',title:'Caja',currency:'MXN',version:'v1',entries:[]}));
+  let finish!: (v: unknown) => void;
+  require('react-native-image-picker').launchCamera.mockReturnValueOnce(new Promise(r => {finish = r;}));
+  await act(async () => {button(tree,'Tomar foto').props.onPress();});
+  expect(tree.root.findByProps({testID:'fio-attaching'})).toBeTruthy();
+  await act(async () => {finish({assets:[{uri:'file:///test.jpg',base64:'QUJD',type:'image/jpeg'}]});});
+  expect(tree.root.findAllByProps({testID:'fio-attaching'})).toHaveLength(0);
+  expect(buttons(tree)).toContain('Cambiar la foto');
+  expect(mockPaymentCode).not.toHaveBeenCalled();
+  await act(async () => tree.unmount());
+});
+
+it('Android back asks before discarding a task draft and never sends it', async () => {
+  const spy = jest.spyOn(BackHandler, 'addEventListener');
+  const alert = jest.spyOn(require('react-native').Alert,'alert').mockImplementation(() => {});
+  const tree = await mount();
+  try {
+    const Panel = require('../FioWorkPanel').default;
+    await act(async () => tree.root.findByType(Panel).props.onDraft('Dividir',undefined,'split'));
+    const handler = spy.mock.calls.filter(([event]) => event === 'hardwareBackPress').slice(-1)[0][1];
+    await act(async () => {expect(handler()).toBe(true);});
+    expect(alert).toHaveBeenCalledWith('¿Descartar el borrador?',undefined,expect.any(Array));
+    expect(mockAsk).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => tree.unmount());
+    alert.mockRestore();
+    spy.mockRestore();
+  }
 });

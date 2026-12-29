@@ -10,6 +10,7 @@ import {JobList, ResultDetail, type Job} from './FioDesk';
 import React, {useEffect, useRef, useState} from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Image,
   Alert,
   Keyboard,
@@ -31,6 +32,7 @@ import {gql, useMutation, useQuery} from '@apollo/client';
 import QRCode from 'react-native-qrcode-svg';
 import ViewShot from 'react-native-view-shot';
 import Share from 'react-native-share';
+import PhotoProgress from './PhotoProgress';
 import FioScene, {type Scene} from './FioScene';
 import {fioCopy, cents, clock, formatParts, type Work} from './fioTasks';
 import {buildInviteLink} from '../utils/inviteLinks';
@@ -321,6 +323,16 @@ export default function FioWorkPanel({
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const invoiceTransfer = useRef<ReturnType<typeof invoiceDraft>>(undefined);
+  const [attaching, setAttaching] = useState(false);
+  const panelBack = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!page || !foreground || !embedded) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      panelBack.current?.();
+      return true;
+    });
+    return () => sub.remove();
+  }, [page, foreground, embedded]);
   const projectBack = useRef<(() => boolean) | null>(null);
   const scroller = useRef<ScrollView>(null);
   const retry = useRef({key: '', nonce: ''});
@@ -518,6 +530,7 @@ export default function FioWorkPanel({
   useEffect(() => {
     if (embedded && board && !page && !busy) return listenImport(importTask);
   }, [embedded, !!board, page, busy]);
+  panelBack.current = () => setPage('');
   if (!board && embedded)
     return (
       <>
@@ -621,6 +634,7 @@ export default function FioWorkPanel({
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
+    setAttaching(true);
     try {
       if (camera && Platform.OS === 'android') {
         const permission = PermissionsAndroid.PERMISSIONS.CAMERA;
@@ -656,6 +670,7 @@ export default function FioWorkPanel({
     } finally {
       lock.current = false;
       setBusy(false);
+      setAttaching(false);
     }
   };
   const analyze = () =>
@@ -705,6 +720,7 @@ export default function FioWorkPanel({
     }
     go(page === 'home' ? '' : 'home');
   };
+  panelBack.current = back;
   const leaveFor = (run: () => void) => {
     if (lock.current) return;
     if (Platform.OS === 'ios') afterDismiss.current = run;
@@ -1043,6 +1059,7 @@ export default function FioWorkPanel({
               <Text style={s.kicker}>{page === 'home' ? l('Cerrar', 'Fechar') : l('Volver', 'Voltar')}</Text>
             </Pressable>
           </View>
+          {attaching && <PhotoProgress br={br} />}
           <ScrollView
             key={page + (answer || calculation ? '-result' : '')}
             ref={scroller}
@@ -1684,7 +1701,7 @@ export default function FioWorkPanel({
                   <Button label={l('Compartir…', 'Compartilhar…')} run={external} />
                 </>
               )}
-              {busy && <ActivityIndicator color="#086655" />}
+              {!attaching && busy && <ActivityIndicator color="#086655" />}
             </View>
           </ScrollView>
           </SafeAreaView>

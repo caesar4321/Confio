@@ -4,6 +4,7 @@ import {openConnections, openWhatsAppFromNotification} from './connections/store
 import {useAppLanguage} from '../i18n/useAppLanguage';
 import { chatPose, cueLabel } from './fioSignals';
 import { gql } from '@apollo/client';
+import PhotoProgress from './PhotoProgress';
 import FioScene from './FioScene';
 import { FioDock } from './FioArrival';
 import FioCompanion from './FioCompanion';
@@ -18,6 +19,7 @@ import {
   ActivityIndicator,
   Animated,
   AppState,
+  BackHandler,
   ScrollView,
   Easing,
   FlatList,
@@ -714,6 +716,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const [speaking, setSpeaking] = useState(false);
   const [recordingMs, setRecordingMs] = useState<number | null>(null);
   // One photo, picked and waiting to go with the next message.
+  const [attaching, setAttaching] = useState(false);
+  const picking = useRef(false);
   const [photo, setPhoto] = useState<PickedPhoto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const autoStopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1180,8 +1184,32 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     void send({body:pending.body});
   },[project,isOpen,thinking,send]);
 
+  useEffect(() => {
+    if (!embedded || !isOpen || project || (!chatTask && !draft.trim() && !photo && !attaching)) return;
+    const gen = accountGen.current;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (thinking || picking.current || recordingMs !== null) return true;
+      const leave = () => {
+        if (gen !== accountGen.current || !mountedRef.current || !isOpenRef.current || currentProject.current) return;
+        Keyboard.dismiss();
+        setChatTask(undefined);
+        setPhoto(null);
+        setDraft('');
+        setError(null);
+      };
+      if (draft.trim() || photo) {
+        Alert.alert(fioBr ? 'Descartar o rascunho?' : '¿Descartar el borrador?', undefined, [
+          {text:'Cancelar',style:'cancel'},
+          {text:fioBr?'Sair':'Salir',onPress:leave},
+        ]);
+      } else leave();
+      return true;
+    });
+    return () => sub.remove();
+  }, [embedded, isOpen, project, chatTask, draft, photo, attaching, thinking, recordingMs, fioBr, contextKey]);
+
   const submitDraft = () => {
-    if(projectLock.current || thinking) return;
+    if(projectLock.current || picking.current || thinking) return;
     if (shopping && (!shopping.product.trim() || draft.trim().length > 400)) return;
     const body = draft;
     const attached = photo;
@@ -1194,6 +1222,21 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   // The phone's own photo picker (no permission to ask for). One photo per
   // message; picking again replaces it.
   const attachPhoto = async (camera = false) => {
+    if (picking.current || thinking || projectLock.current) return;
+    const gen = accountGen.current;
+    picking.current = true;
+    setAttaching(true);
+    try {
+      await preparePhoto(camera);
+    } catch {
+      if (gen === accountGen.current && mountedRef.current && isOpenRef.current)
+        setError(fioBr ? 'Não consegui preparar a foto.' : 'No pude preparar la foto.');
+    } finally {
+      picking.current = false;
+      if (mountedRef.current) setAttaching(false);
+    }
+  };
+  const preparePhoto = async (camera: boolean) => {
     const gen = accountGen.current;
     const active = () => currentProject.current?.screen===project?.screen && mountedRef.current && isOpenRef.current && gen === accountGen.current && channelRef.current === 'ia';
     setError(null);
@@ -1840,7 +1883,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     } : undefined;
   const workPanel = !projectBusy && fioAvailable && (embedded || (!guideStep && !homeGuide.pending && !awaitingWhatsApp)) && !thinking
     && !error && recordingMs === null
-    ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} foreground={appActive} accountKey={String(activeAccount?.id)} resume={resumeChat} br={fioBr} lastId={lastMessageId}
+    ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} foreground={appActive && isOpen} accountKey={String(activeAccount?.id)} resume={resumeChat} br={fioBr} lastId={lastMessageId}
         inline={!project && !awaitingWhatsApp && !draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
         recommendations={!project && canOfferTasks ? starters.map(item => ({id:item.id, label:item.text, run:()=>void send({body:item.prompt || item.text})})) : undefined}
         choiceMode={choiceMode} onMoney={home?.onMoney} onMovements={home?.onMovements}
@@ -1858,7 +1901,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
           const gen=accountGen.current;
           const start=()=>{
             if(gen!==accountGen.current||!mountedRef.current)return;
-            if(projectLock.current)return;
+            if(projectLock.current||picking.current)return;
             setProjectMessages([]);
             projectImport.current=invoice?{screen:next.screen,body:invoice}:null;
             setChatTask(undefined);setPhoto(null);setDraft('');setError(null);setProject(next);
@@ -1871,8 +1914,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
           const gen = accountGen.current;
           const fill = () => {
             if (!mountedRef.current || gen !== accountGen.current) return;
+            if(projectLock.current||picking.current)return;
             setPhoto(image ? {base64:image,type:'image/jpeg',uri:'data:image/jpeg;base64,'+image} : null);
-            if(projectLock.current)return;
             setProjectMessages([]);
             setProject(undefined);
             setChatTask(task);
@@ -2006,7 +2049,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             {firstLoad ? (
               <View style={styles.homeCenter}>
                 <FioDock key="waiting" waiting size={124} active={isOpen && appActive}>
-                  <View style={styles.homeCenter}><ActivityIndicator color={EMERALD_DARK} /></View>
+                  <FioScene scene="listen" size={124} slideIn={false} waiting active={isOpen && appActive} />
                 </FioDock>
                 <Text style={styles.fioName}>Fío</Text>
               </View>
@@ -2093,9 +2136,9 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               </Pressable>
             ) : null}
 
-            {photo && recordingMs === null ? <AttachedPhoto uri={photo.uri} onRemove={() => setPhoto(null)} /> : null}
+            {attaching ? <PhotoProgress br={fioBr} /> : photo && recordingMs === null ? <AttachedPhoto uri={photo.uri} onRemove={() => setPhoto(null)} /> : null}
 
-            {readingDocument && recordingMs === null && !photo && (
+            {readingDocument && !attaching && recordingMs === null && !photo && (
               <View style={styles.documentActions}>
                 <Pressable accessibilityRole="button" disabled={thinking} style={styles.documentAction}
                   onPress={() => void attachPhoto(true)}>
@@ -2151,12 +2194,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               </Pressable></View>}
             {project && <ProjectChat key={project.screen} scope={project} br={fioBr}
               lock={projectLock} onBusy={setProjectBusy}
-              blocked={thinking||recordingMs!==null} composing={!!draft.trim()||!!photo}
+              backActive={isOpen} blocked={attaching||thinking||recordingMs!==null} composing={!!draft.trim()||!!photo}
               change={next=>{
                 if(!next){setDraft('');setPhoto(null);setError(null);setProjectMessages([]);}
                 setProject(current=>current?.screen===project.screen?next:current);
               }}/>}
-            <View pointerEvents={projectBusy?'none':'auto'} style={styles.homeComposer}>
+            <View pointerEvents={projectBusy||attaching?'none':'auto'} style={styles.homeComposer}>
               {recordingMs !== null ? (
                 <>
                   <Pressable onPress={cancelRecording} style={styles.homeIcon} accessibilityRole="button"
@@ -2199,7 +2242,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                       placeholderTextColor="#4B5563"
                       multiline
                       maxLength={2000}
-                      editable={!thinking && !projectBusy}
+                      editable={!thinking && !projectBusy && !attaching}
                     />
                     {isVoiceNoteAvailable && !shopping && !ready ? (
                       <Pressable onPress={() => void toggleRecording()} style={[styles.homeMic, thinking && styles.disabled]}
@@ -2405,11 +2448,11 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             </View>
           ) : (
             <>
-            {photo ? <AttachedPhoto uri={photo.uri} onRemove={() => setPhoto(null)} /> : null}
-            <View style={styles.composer}>
+            {attaching ? <PhotoProgress br={fioBr} /> : photo ? <AttachedPhoto uri={photo.uri} onRemove={() => setPhoto(null)} /> : null}
+            <View pointerEvents={attaching ? 'none' : 'auto'} style={styles.composer}>
               {aiEnabled && mode === 'AI' ? (
                 <Pressable onPress={() => void attachPhoto()} style={[styles.iconButton, thinking && styles.disabled]}
-                  disabled={thinking} hitSlop={6} accessibilityRole="button"
+                  disabled={thinking || attaching} hitSlop={6} accessibilityRole="button"
                   accessibilityLabel={photo ? 'Cambiar la foto' : 'Adjuntar una foto'}>
                   <Icon name="image" size={20} color="#374151" />
                 </Pressable>
@@ -2424,13 +2467,13 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 placeholderTextColor="#9CA3AF"
                 multiline
                 maxLength={2000}
-                editable={!thinking}
+                editable={!thinking && !attaching}
               />
               {draft.trim() || photo || !isVoiceNoteAvailable ? (
                 <Pressable
                   onPress={submitDraft}
                   style={[styles.sendButton, ((!draft.trim() && !photo) || thinking) && styles.disabled]}
-                  disabled={(!draft.trim() && !photo) || thinking}
+                  disabled={(!draft.trim() && !photo) || thinking || attaching}
                   accessibilityRole="button"
                   accessibilityLabel="Enviar"
                 >

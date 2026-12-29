@@ -1,5 +1,5 @@
 import React, {useRef, useState} from 'react';
-import {Alert, Pressable, StyleSheet, Text, View} from 'react-native';
+import {Alert, BackHandler, Pressable, StyleSheet, Text, View} from 'react-native';
 import {useApolloClient} from '@apollo/client';
 import {mime, shareProject, exportError} from './projectExport';
 import Icon from 'react-native-vector-icons/Feather';
@@ -52,6 +52,7 @@ export function ProjectChat({
   br,
   blocked,
   composing,
+  backActive = false,
   lock: sharedLock,
   onBusy,
   change,
@@ -60,6 +61,7 @@ export function ProjectChat({
   br: boolean;
   blocked: boolean;
   composing: boolean;
+  backActive?: boolean;
   lock?: React.MutableRefObject<boolean>;
   onBusy?: (busy: boolean) => void;
   change: (s?: Scope) => void;
@@ -143,6 +145,14 @@ export function ProjectChat({
           ],
         )
       : change();
+  React.useEffect(() => {
+    if (!backActive) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!blocked && !lock.current) close();
+      return true;
+    });
+    return () => sub.remove();
+  }, [backActive, blocked, lock, close]);
   const hint =
     book.kind === 'ledger'
       ? l(
