@@ -1,10 +1,10 @@
 import React, {useRef, useState} from 'react';
 import {Alert, Pressable, StyleSheet, Text, View} from 'react-native';
 import {useApolloClient} from '@apollo/client';
-import Share from 'react-native-share';
+import {mime, shareProject, exportError} from './projectExport';
 import Icon from 'react-native-vector-icons/Feather';
 import {colors as c} from '../config/theme';
-import {type Book, PROJECT, nonce, mime} from './FioProjects';
+import {type Book, PROJECT, nonce} from './FioProjects';
 
 type Proposal = Pick<Book, 'title' | 'kind' | 'currency'> &
   Partial<Pick<Book, 'id' | 'version'>> & {
@@ -107,17 +107,16 @@ export function ProjectChat({
       if (!active.current) return;
       const result = JSON.parse(response.data.fioProject.result);
       if (format) {
-        await Share.open({
-          url: 'data:' + mime[format] + ';base64,' + result.file,
-          type: mime[format],
-          filename: 'Fio-' + book.kind + '-' + book.id,
-          failOnCancel: false,
-        });
+        await shareProject(format, result.file, book.kind);
       } else {
         change({...openProject(result, br), saved: true});
       }
-    } catch {
+    } catch (error) {
       if (!active.current) return;
+      if (format) {
+        Alert.alert('Fío', exportError(error, br));
+        return;
+      }
       Alert.alert(
         'Fío',
         l(

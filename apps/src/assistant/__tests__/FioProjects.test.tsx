@@ -1,6 +1,7 @@
 jest.mock('react-native-vector-icons/Feather', () => 'Icon');
 import React from 'react';
-import {Pressable, Text} from 'react-native';
+import {shareProject, exportError, mime} from '../projectExport';
+import {Platform, Pressable, Text} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 import {
   invoiceDraft,
@@ -70,6 +71,7 @@ it('exports a blank workbook separately from an invitation', async () => {
   }
   expect(mockMutate.mock.calls[1][0].variables.op).toBe('export');
   expect(mockExport.mock.calls[0][0].url).toContain(';base64,YWJj');
+  expect(mockExport.mock.calls[0][0].useInternalStorage).toBe(true);
   expect(invite).not.toHaveBeenCalled();
   act(() => tree.unmount());
 });
@@ -204,5 +206,49 @@ it('saves the current proposal once, only after a tap, and keeps exporting in ch
     });
   }
   expect(mockExport).toHaveBeenCalledTimes(3);
+  for (const [opts] of mockExport.mock.calls) {
+    expect(opts.useInternalStorage).toBe(true);
+    expect(opts.failOnCancel).toBe(false);
+  }
   act(() => tree.unmount());
+});
+
+it.each(['xlsx', 'pdf', 'csv'] as const)(
+  'uses private cache and one extension for %s',
+  async format => {
+    const os = Platform.OS;
+    try {
+      for (const device of ['android', 'ios'] as const) {
+        Object.assign(Platform, {OS: device});
+        mockExport.mockResolvedValueOnce({dismissedAction: true});
+        await shareProject(format, 'YWJj', 'ledger');
+        const opts = mockExport.mock.calls[mockExport.mock.calls.length - 1][0];
+        expect(opts).toMatchObject({
+          type: mime[format],
+          url: 'data:' + mime[format] + ';base64,YWJj',
+          useInternalStorage: true,
+          failOnCancel: false,
+        });
+        expect(opts.filename.split('.').slice(1)).toEqual(
+          device === 'ios' ? [format] : [],
+        );
+      }
+    } finally {
+      Object.assign(Platform, {OS: os});
+    }
+  },
+);
+
+it('distinguishes a failed handoff from a stale or absent document', async () => {
+  mockExport.mockClear();
+  await expect(shareProject('csv', '')).rejects.toThrow('FIO_NO_FILE');
+  expect(mockExport).not.toHaveBeenCalled();
+  mockExport.mockRejectedValueOnce(new Error('private path'));
+  await expect(shareProject('pdf', 'YWJj')).rejects.toThrow('FIO_SHARE_FAILED');
+  expect(exportError(new Error('FIO_SHARE_FAILED'), false)).toContain(
+    'menú para compartir',
+  );
+  expect(exportError(new Error('FIO_REFRESH'), true)).toContain(
+    'projeto mudou',
+  );
 });

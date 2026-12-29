@@ -11,7 +11,7 @@ import {
 import {gql, useApolloClient} from '@apollo/client';
 import Icon from 'react-native-vector-icons/Feather';
 import {colors as c} from '../config/theme';
-import Share from 'react-native-share';
+import {mime, shareProject, exportError} from './projectExport';
 export const PROJECT = gql`
   mutation FioProject($op: String!, $data: JSONString!, $pt: Boolean!) {
     fioProject(op: $op, data: $data, pt: $pt) {
@@ -29,21 +29,10 @@ export type Book = {
   reminder: string;
   kind: string;
 };
-export const mime = {
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  csv: 'text/csv',
-  pdf: 'application/pdf',
-};
 export const nonce = () =>
   Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), v =>
     v.toString(16).padStart(2, '0'),
   ).join('');
-function today() {
-  const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60000)
-    .toISOString()
-    .slice(0, 10);
-}
 export function projectNote(text: string) {
   // A project entry is one line. Never split a Unicode character at the length limit.
   const line = text
@@ -156,13 +145,9 @@ export function FioProjects({
       }
       if (op === 'export') {
         const fmt = fields.format as keyof typeof mime;
+        await shareProject(fmt, result.file, book?.kind);
+        if (!active.current) return;
         setGenerated(result.work);
-        await Share.open({
-          url: 'data:' + mime[fmt] + ';base64,' + result.file,
-          type: mime[fmt],
-          filename: 'Fio-' + book?.kind + '-' + today(),
-          failOnCancel: false,
-        });
         refresh();
         return;
       }
@@ -176,7 +161,12 @@ export function FioProjects({
       setBooks(prev => [result, ...prev.filter(b => b.id !== result.id)]);
       select(result.id);
       refresh();
-    } catch {
+    } catch (error) {
+      if (op === 'export' && active.current) {
+        setStatus(exportError(error, br));
+        setRetryable(true);
+        return;
+      }
       if (active.current) setRetryable(true);
       if (active.current)
         setStatus(
