@@ -243,6 +243,7 @@ it('a timeout shows the path before requesting another code', () => {
   mockLink = link({state: 'failed', reason: 'timeout'});
   const {words} = open();
   expect(words()).toContain('Retoma la conexión');
+  expect(words()).toContain('Pedir un código nuevo');
   expect(words()).toContain('Usa solo el código nuevo');
   expect(mockMutate).not.toHaveBeenCalled();
 });
@@ -251,6 +252,7 @@ it('never displays or counts a stale pairing code', () => {
   mockLink = link({state:'pairing', code:'ABCD-EFGH', pairingUntil:new Date(Date.now()-5000).toISOString()});
   const {words} = open();
   expect(words()).toContain('Sesión vencida');
+  expect(words()).toContain('Comprobar conexión');
   expect(words()).not.toContain('Solo copiar');
   expect(mockFunnel).not.toHaveBeenCalledWith('whatsapp_link_funnel',{stage:'code_visible'});
 });

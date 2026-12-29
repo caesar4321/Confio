@@ -21,6 +21,12 @@ def deposit_stage(row, item):
         stage = 'En revisión. No confirmar abono ni devolución.'
     elif credited(row):
         stage = 'Abono confirmado en tu saldo de Confío.'
+        from .fio_receipt import breakdown
+        detail_rows = breakdown(row)
+        if detail_rows:
+            item['desglose'] = detail_rows
+            item['que_hacer'] = ('Distingue estimación y abono real. Explica el cambio, envío y abono '
+                                 'por separado. Nunca atribuyas diferencias sin identificar a una comisión.')
     elif row.status == 'COMPLETED':
         stage = ('Transferencia recibida en la red. Falta confirmar el abono a tu saldo.'
                  if (row.metadata or {}).get('bsc_arrival_tx_hash') else
@@ -45,11 +51,20 @@ def deposit_stage(row, item):
 
 
 DRIVING = re.compile(r'\b(?:conduzco|conduciendo|conducir|conduces|manejando|al volante|android auto|carplay|dirigindo|driving|while i drive)\b', re.I)
-NEWS = re.compile(r'actualizaci[oó]n|actualizaciones|novedades.*(?:app|conf[ií]o)|qu[eé] (?:ha )?cambi[oó]|atualizaç|what.s new|app updates?', re.I)
+NEWS = re.compile(r'qu[eé] hay de nuevo|qu[eé] me perd[ií]|hace (?:mucho|meses).*entr|qu[eé] trae|what did i miss|faz tempo.*entr|actualizaci[oó]n|actualizaciones|novedades.*(?:app|conf[ií]o)|qu[eé] (?:ha )?cambi[oó]|atualizaç|what.s new|app updates?', re.I)
 
 
 def context(viewer, question):
     note = ''
+    if re.search(r'gan(?:ar|o|ó) (?:dinero|plata)|hacer (?:dinero|plata)|ganhar dinheiro|make money|earn money', question, re.I):
+        note += ('\nSi busca ingresos sin especificar, pregunta si quiere trabajo, vender algo, '
+                 'invertir o saber de invitaciones. No presupongas una ni sugieras trading. '
+                 'Si ya lo aclaró, responde solo a ese objetivo. No prometas ganancias ni bonos.')
+    if re.search(r'diseñ|design|afiche|flyer|logo\b|exportador|propuesta|estrategia|plan de negocio|programar|crear una web', question, re.I):
+        note += ('\nPara trabajo creativo, técnico o de estrategia entrega ahora un primer resultado '
+                 'utilizable con supuestos explícitos: texto del anuncio y composición, código de ejemplo '
+                 'o propuesta con primer paso verificable. Si faltan datos, usa marcadores y haz una sola '
+                 'pregunta al final. No inventes adjuntos, cifras ni acciones externas.')
     if DRIVING.search(question):
         note += ('\nSeguridad vial: primero pide estacionar en un lugar seguro antes de mirar o tocar el teléfono. '
                  'Nunca indiques acciones durante la conducción. No diagnostiques con certeza a distancia.')

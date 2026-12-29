@@ -1586,6 +1586,9 @@ def topup_status_data(viewer: Viewer, days=30):
                 item['completada'] = f'{timezone.localtime(row.completed_at, viewer.tz):%Y-%m-%d %H:%M}'
         from .fio_review import deposit_stage
         deposit_stage(row, item)
+        if 'desglose' in item and not any('desglose' in prior for prior in out):
+            from .fio_receipt import conversion
+            conversion(row.metadata, item['desglose'])
         twin = _paid_twin(row, listed)
         if twin is not None:
             # A failed order with a completed one of the same amount just before it: the payment the person
@@ -1753,7 +1756,7 @@ def exchange_rate_data(viewer: Viewer, currency=None):
             stale = not row.fetched_at or row.fetched_at < timezone.now() - timedelta(days=2)
             return {
                 'disponible': True,
-                'moneda': code,
+                'moneda': code, 'stale': stale,
                 'un_dolar_son': (f'{Decimal(row.rate).normalize():f}'.replace('.', ',')
                                  + f' {CURRENCY_NAMES_ES.get(code, code)}'),
                 'tipo': RATE_TYPES_ES[kind],
@@ -5024,6 +5027,10 @@ def run_turn(viewer: Viewer, history, *, first_name, account_label, country, ana
     belt.earlier_user_messages = ' · '.join(m for m in said[-4:-1] if not is_tapped_text(m))
     belt.payment_texts = payment_texts(history)
     belt.store_texts = payment_texts(history, spoken=True)
+    if not waiting_for_team and not photos and history and getattr(history[-1], 'sender_type', None) == 'USER':
+        from .fio_followup import prepare
+        if prepare(belt, history, result):
+            return result
     try:
         done = _run_turn(belt, result, viewer, history, first_name=first_name, account_label=account_label,
                          country=country)

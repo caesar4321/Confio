@@ -60,8 +60,7 @@ def quote(amount: Decimal) -> dict:
         'ves_amount': str(math.ceil(Decimal(str(payload['vesAmount'])) * PAGO_MOVIL_CUSHION)),
         'rate': str(payload.get('rate') or payload.get('bcvRate') or ''),
         'estimated_usdt': format(net, 'f'),
-        # Everything VEXPay keeps (pay-in fee, conversion spread, BEP20
-        # payout fee), from the account's live terms.
+        # Estimated difference including FX and delivery, not a settled fee.
         'processor_fee_usd': format(max(amount - gross, Decimal('0')), 'f'),
         'confio_fee_usd': format(max(gross - net, Decimal('0')), 'f'),
         'min_usd': str(minimum),

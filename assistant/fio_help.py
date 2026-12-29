@@ -90,6 +90,9 @@ def pairing_tip(link):
                   if failures >= 2 else '')
         if 'open_failed' in stages:
             return prefix + 'Abre a mano la app que usa ese número, WhatsApp o WhatsApp Business. '
+        if 'returned' in stages and 'code_copied' in stages:
+            return prefix + ('El código anterior ya venció. En Dispositivos vinculados comprueba primero si '
+                             'Confío ya aparece. Si no, usa el nuevo en Vincular con el número de teléfono, nunca en un chat. ')
         if 'code_rotated' in stages or 'code_copied' in stages:
             return prefix + 'No reutilices el código que copiaste. El nuevo va en Dispositivos vinculados, nunca en un chat. '
         if 'whatsapp_opened' in stages:
@@ -216,6 +219,9 @@ def enrich(viewer, text, result, history):
             return reply + '\n\n' + note, 'receive'
     from .fio_alerts import concise
     if concise(viewer):
+        return reply, ''
+    from .fio_followup import unresolved
+    if 'get_topup_status' in tools or unresolved(text, reply):
         return reply, ''
     if 'next' in recent or result.actions or '?' in reply or '¿' in reply or len(reply)>620 or re.search(r'pendiente|falló|error|no pude|no puedo|verific|cancel|problema|failed|não consegui', reply, re.I):
         return reply, ''

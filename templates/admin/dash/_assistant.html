@@ -51,6 +51,10 @@
       <section class="panel"><h3>People active on multiple days</h3>
       <p>Opened app · {{ o.visits }}</p><p>Completed deposits or payouts · {{ o.money }}</p>
       <p>Completed Fío tasks · {{ o.repeat }}</p><p class="ia-sub">Separate overlapping groups. La Paz dates. App visits cover 30 calendar days including today. Other events use a rolling 30 days.</p></section>
+      <section class="panel"><h3>WhatsApp · after linking</h3>
+      <table><tr><th>Linked</th><th>First group summary</th><th>First sent reply</th><th>Used on 2+ days</th></tr>
+      <tr><td>{{ o.wa_outcomes.linked }}</td><td>{{ o.wa_outcomes.summary }}</td><td>{{ o.wa_outcomes.reply }}</td><td>{{ o.wa_outcomes.reuse }}</td></tr></table>
+      <p>Real people linked in the last 30 days. Independent outcomes during those links. Reuse counts group summaries, searches and sent replies on distinct La Paz days. Automatic alerts excluded.</p></section>
       <section class="panel"><h3>WhatsApp pairing</h3>
       <table><tr><th>Step</th><th>People</th><th>Events</th></tr>
       {% for name,n,total in o.pairing %}<tr><td>{{ name }}</td><td>{{ n }}</td><td>{{ total }}</td></tr>{% endfor %}</table>

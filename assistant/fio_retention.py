@@ -1,6 +1,6 @@
 """Distinct-day usage and downstream referral outcomes, measured independently."""
 from collections import defaultdict, Counter
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.db.models import F, Q
 from users.activity_tracking import ACTIVITY_DAY_TZ
@@ -124,6 +124,54 @@ def report(now, people, paid, support):
         taps = FioShare.objects.filter(kind=kind,tapped_at__range=(since,now),user_id__in=people)
         projects.append((kind,len(events),len(set(u for u,_ in events)),len(seconds(events)),taps.count()))
     from .fio_review import ledger_funnel
-    return dict(ledger_steps=ledger_funnel(people, since, now), projects=projects, visits=sum(len(v)>1 for v in days.values()), money=len(seconds(money)), support=len(support-done),
+    return dict(wa_outcomes=wa_outcomes(people, since, now), ledger_steps=ledger_funnel(people, since, now), projects=projects, visits=sum(len(v)>1 for v in days.values()), money=len(seconds(money)), support=len(support-done),
                 done=len(done), repeat=len(second), advocates=advocates, signups=signups,
                 pairing=[(stage,len(users[stage]),stages[stage]) for stage in order])
+
+
+def wa_outcomes(people, since, now):
+    """People linked during the window. Count only actions during a valid link."""
+    from whatsapp_link.models import WhatsAppDraft, WhatsAppLinkRecord
+    from .models import FioWork
+    intervals = defaultdict(list)
+    for uid, start, end in WhatsAppLinkRecord.objects.filter(
+            linked_at__range=(since, now)).values_list('user_id', 'linked_at', 'ended_at'):
+        if uid in people:
+            intervals[uid].append((start, end))
+    dates = defaultdict(set)
+    summaries, replies = set(), set()
+
+    def record(uid, at, kind):
+        if any(start <= at and (end is None or at < end) for start, end in intervals.get(uid, ())):
+            dates[uid].add(day(at))
+            if kind == 'group':
+                summaries.add(uid)
+            if kind == 'sent':
+                replies.add(uid)
+
+    work = FioWork.objects.filter(user_id__in=list(intervals), kind__in=['group', 'search'],
+        account__account_type='personal', account__user_id=F('user_id'),
+        message__metadata__whatsapp_read=True, created_at__range=(since, now))
+    for event in work.values_list('user_id', 'created_at', 'kind'):
+        record(*event)
+    sent = WhatsAppDraft.objects.filter(link__user_id__in=list(intervals), status='sent',
+        errand__isnull=True, sending_at__range=(since, now))
+    for uid, at in sent.values_list('link__user_id', 'sending_at'):
+        record(uid, at, 'sent')
+    # Sent drafts expire. A success notice is durable and excludes errands.
+    # Failures also carry whatsapp-sent tags, so never count a tag by itself.
+    from inbox.models import SupportMessage
+    notices = SupportMessage.objects.filter(
+        conversation__user_id__in=list(intervals), conversation__account__user_id=F('conversation__user_id'),
+        conversation__account__account_type='personal', conversation__business__isnull=True,
+        sender_type='AGENT', metadata__ai=True, metadata__notice__startswith='whatsapp-sent:',
+        body='Listo, lo envié desde tu WhatsApp.', created_at__range=(since, now))
+    for uid, at, meta in notices.values_list('conversation__user_id', 'created_at', 'metadata'):
+        try:
+            tap = datetime.fromtimestamp(float(meta['notice'].rsplit(':', 1)[1]), tz=at.tzinfo)
+        except (ValueError, OverflowError, OSError, IndexError):
+            continue
+        if since <= tap <= at:
+            record(uid, tap, 'sent')
+    return dict(linked=len(intervals), summary=len(summaries), reply=len(replies),
+                reuse=sum(len(values) >= 2 for values in dates.values()))

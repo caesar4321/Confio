@@ -17,6 +17,30 @@ class RetentionTests(TestCase):
         self.user = User.objects.create_user(username='real-fio', firebase_uid='real-fio', onboarded_at=self.now)
         self.account = Account.objects.create(user=self.user, account_type='personal', account_index=0)
 
+    def test_wa_window(self):
+        from inbox.models import SupportMessage, SupportConversation
+        from whatsapp_link.models import WhatsAppLinkRecord
+        from .models import FioWork
+        from .fio_retention import wa_outcomes
+        now = self.now
+        start = now - timedelta(days=5)
+        WhatsAppLinkRecord.objects.create(user=self.user, linked_at=start, ended_at=now,
+            consent_version=1, phone='+10000', phone_key='mock', phone_hint='0000')
+        conv = SupportConversation.objects.create(user=self.user, account=self.account)
+        msg = SupportMessage.objects.create(conversation=conv, sender_type='AGENT', body='Resumen',
+            metadata={'whatsapp_read': True})
+        work = FioWork.objects.create(user=self.user, account=self.account, message=msg, kind='group', dedupe='first')
+        FioWork.objects.filter(pk=work.pk).update(created_at=start + timedelta(minutes=2))
+        tap = now - timedelta(hours=1)
+        reply = SupportMessage.objects.create(conversation=conv, sender_type='AGENT',
+            body='No se envió.', metadata={'ai': True, 'notice': f'whatsapp-sent:mock:{tap.timestamp()}'})
+        q = SupportMessage.objects.filter(pk=reply.pk)
+        q.update(created_at=tap)
+        self.assertEqual(wa_outcomes({self.user.pk}, start, now)['reply'], 0)
+        q.update(body='Listo, lo envié desde tu WhatsApp.')
+        self.assertEqual(wa_outcomes({self.user.pk}, start, now), dict(linked=1, summary=1, reply=1, reuse=1))
+        self.assertEqual(wa_outcomes(set(), start, now)['linked'], 0)
+
     def test_edges(self):
         day = timedelta(days=1)
         t = self.now - 4*day

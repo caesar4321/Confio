@@ -533,6 +533,9 @@ export default function VePagoMovilReceiveScreen() {
           <View style={styles.reviewRow}>
             <Text style={styles.reviewLabel}>{credited ? 'Recibiste' : 'Recibes aprox.'}</Text>
             <Text style={styles.reviewValueHighlight}>{formatUsd(credited ? current.deliveredUsdt : current.estimatedUsdt)}</Text>
+            {credited && current.estimatedUsdt && current.deliveredUsdt && Math.abs(Number(current.estimatedUsdt) - Number(current.deliveredUsdt)) >= 0.01 ? (
+              <Text style={styles.quoteNote}>Estimación inicial: {formatUsd(current.estimatedUsdt)}. Pídele a Fío el desglose de esta recarga.</Text>
+            ) : null}
           </View>
           {!credited ? <ActivityIndicator color={colors.primary} accessibilityLabel="Recarga en proceso" /> : null}
         </View>
@@ -583,7 +586,7 @@ export default function VePagoMovilReceiveScreen() {
               </View>
               {quote.processorFeeUsd ? (
                 <View style={styles.quoteRow}>
-                  <Text style={styles.quoteLabel}>{'Comisión del\nprocesador de pagos'}</Text>
+                  <Text style={styles.quoteLabel}>{'Costos estimados del\nprocesador y cambio'}</Text>
                   <Text style={styles.quoteValue}>− {formatUsd(quote.processorFeeUsd)}</Text>
                 </View>
               ) : null}
@@ -600,7 +603,7 @@ export default function VePagoMovilReceiveScreen() {
               </View>
               <View style={styles.disclaimerPill}>
                 <Icon name="info" size={14} color={colors.primaryDark} />
-                <Text style={styles.quoteNote}>Estimado: el monto final se fija al convertir tu pago.</Text>
+                <Text style={styles.quoteNote}>El cambio se fija al procesar tu pago. En montos pequeños el costo puede pesar más. Revisa cuánto recibirías antes de transferir.</Text>
               </View>
             </View>
           ) : null}

@@ -60,7 +60,7 @@ REVERSAL_CHECK_EVERY = timedelta(hours=1)
 STALE_SUBMISSION = timedelta(minutes=5)
 ONWARD_IN_FLIGHT = {'pending', 'converting', 'waiting_release', 'sending'}
 PAYMENT_DEAD = {'FAILED', 'CANCELED'}
-FEE_TERMS_CACHE_KEY = 'vexpay:fee_terms'
+FEE_TERMS_CACHE_KEY = 'vexpay:fee_terms:v2'
 RESERVE_LOCK = 'vexpay:onramp:reserve'
 
 
@@ -119,6 +119,11 @@ def fee_terms(client: VexPayClient) -> dict:
         'payin_fee_percent': str(balance.get('feePercent') or '0'),
         'payin_fee_fixed_usd': str(balance.get('feeFixedUsd') or '0'),
         'spread_percent': str((settings_payload.get('spreadPercent') or {}).get('VES') or '0'),
+        # Conservative preview only. Recent VES conversions show a ~$1.50
+        # minimum difference vs market and BEP20 arrivals up to $0.10
+        # below reported payout. Neither is a contractual charge.
+        'preview_fx_floor': str(getattr(settings, 'VEXPAY_PREVIEW_FX_FLOOR', '1.50')),
+        'preview_arrival_gap': str(getattr(settings, 'VEXPAY_PREVIEW_ARRIVAL_GAP', '0.10')),
         'minimum_conversion_usdt': str(settings_payload.get('minimumUsdt') or '0'),
         'payout_fee_usdt': str(bep20.get('payoutFee') or '0'),
         'minimum_payout_usdt': str(bep20.get('minPayout') or '0'),
@@ -146,7 +151,9 @@ def _converted_usdt(usd_amount: Decimal, terms: dict) -> Decimal:
 
 def estimate_usdt(usd_amount: Decimal, terms: dict) -> Decimal:
     """USDT the wallet should receive for a top-up of `usd_amount`."""
-    net = _converted_usdt(usd_amount, terms) - Decimal(terms['payout_fee_usdt'])
+    market = usd_amount * (1 - Decimal(terms['payin_fee_percent']) / 100) - _fixed_fee(terms)
+    converted = min(_converted_usdt(usd_amount, terms), market - Decimal(terms.get('preview_fx_floor', '0')))
+    net = converted - Decimal(terms['payout_fee_usdt']) - Decimal(terms.get('preview_arrival_gap', '0'))
     return max(net, Decimal('0')).quantize(CENT, rounding=ROUND_DOWN)
 
 

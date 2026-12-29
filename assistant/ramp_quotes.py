@@ -53,7 +53,7 @@ SPEC = {
 }
 
 NOTE = ('Cifras del proveedor en este momento, para este monto: cambian con el mercado y la app muestra el monto '
-        'exacto antes de confirmar. Da cada costo y lo que llega tal como vienen, en sus monedas; no los '
+        'a pagar antes de confirmar. El abono de Pago Móvil es estimado. Da cada costo y el abono en sus monedas; no los '
         'recalcules ni los pases a otra moneda. Si hay más de una vía disponible, da todas, aunque nombre una; '
         'compáralas solo con estas cifras, y si una dice "al menos" (un mínimo garantizado), dilo al comparar.')
 LOCAL_ACCOUNT_RAILS = {'BRL': 'Pix', 'COP': 'Bre-B', 'MXN': 'CLABE (SPEI)', 'ARS': 'CVU'}
@@ -280,7 +280,8 @@ def _koywe(viewer, direction, amount, code, wanted):
 VES_TOPUP = 'Pago Móvil (Recibir → Pago Móvil)'
 # The Pago Móvil screen asks for dollars and shows the bolívares: the chat says which dollar amount to type.
 VES_SCREEN_NOTE = ('La pantalla de Pago Móvil pide el monto en dólares: dile que escriba ahí "monto_en_la_app" y la app '
-                   'le muestra los bolívares exactos a pagar.')
+                   'le muestra los bolívares exactos a pagar. El neto y los costos son estimaciones. '
+                   'La conversión se fija al procesar el pago y puede llegar menos. No garantices el abono.')
 
 
 def _ve_gate(viewer):
@@ -359,7 +360,7 @@ def _vexpay(viewer, ves=None, usd=None):
     paid, received = Decimal(terms['ves_amount']), Decimal(terms['estimated_usdt'])
     out = {'via': VES_TOPUP, 'disponible': True, 'medio': 'Pago Móvil', 'monto_en_la_app': _usd(usd),
            'pagas': _local(paid, 'VES'), 'recibes_en_tu_saldo': _usd(received, down=True), '_recibe': received,
-           'comision_del_proveedor': _usd(terms['processor_fee_usd']), 'nota_pantalla': VES_SCREEN_NOTE}
+           'costos_estimados_con_cambio_y_envío': _usd(terms['processor_fee_usd']), 'nota_pantalla': VES_SCREEN_NOTE}
     if terms.get('rate'):
         out['tipo_de_cambio_del_proveedor'] = _rate(terms['rate'], 'VES')
         margin = _money((PAGO_MOVIL_CUSHION - 1) * 100, 1).removesuffix(',0')
@@ -368,7 +369,7 @@ def _vexpay(viewer, ves=None, usd=None):
     if Decimal(terms['confio_fee_usd']) > 0:
         out['comision_de_confio'] = _usd(terms['confio_fee_usd'])
     if paid > 0 and received > 0:
-        out['cambio_final_con_todo_incluido'] = _rate(paid / received, 'VES')
+        out['cambio_estimado_con_todo_incluido'] = _rate(paid / received, 'VES')
     if viewer.user is not None and not is_identity_verified(viewer.user):
         out['antes_de_recargar'] = 'Para crear la recarga primero tiene que verificar su identidad.'
     return out
@@ -625,13 +626,15 @@ def _solve(route, target, rate):
     reaching = [(p, q) for p, q in usable if q['_recibe'] >= target]
     if reaching:
         paid, quote = min(reaching, key=lambda item: item[0])
-        return dict(quote, para_que_lleguen=_usd(target), nota_objetivo=TARGET_NOTE.format(target=_usd(target)))
+        note = ('Objetivo aproximado, no garantizado. El abono puede ser menor al procesarse el cambio.'
+                if quote.get('via') == VES_TOPUP else TARGET_NOTE.format(target=_usd(target)))
+        return dict(quote, para_que_lleguen=_usd(target), nota_objetivo=note)
     if not usable:
         return quote
     # Nothing reached it: the closest below, never labelled as reaching.
     paid, quote = max(usable, key=lambda item: item[1]['_recibe'])
     return dict(quote, nota_objetivo=(f'Con este monto no llegan {_usd(target)}: di lo que pagaría y lo que llega, '
-                                      'y que la app muestra el monto exacto antes de confirmar.'))
+                                      'y que la app muestra el monto a pagar antes de confirmar.'))
 
 
 def _target_data(viewer, target, code, method):

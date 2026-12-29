@@ -115,15 +115,20 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
     }
   }, [client, refetch]);
 
+  const [returned, setReturned] = useState(false);
+  const [openFailed, setOpenFailed] = useState(false);
   // Back from WhatsApp: the code may have changed meanwhile, and the poll slept with the app.
   const pairing = link?.state === 'pairing';
   useEffect(() => {
     if (!pairing) {
+      setReturned(false);
+      setOpenFailed(false);
       return undefined;
     }
     const back = AppState.addEventListener('change', (next) => {
       if (next === 'active') {
         setTick(Date.now());
+        setReturned(true);
         track('returned');
         refetch().catch(() => undefined);
       }
@@ -297,6 +302,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
         const opened = await openWhatsApp(business);
         track(opened ? 'whatsapp_opened' : 'open_failed');
         if (open.current) {
+          setOpenFailed(!opened);
           setMessage(opened ? null : business
             ? 'Código copiado. Abre WhatsApp Business manualmente y sigue los pasos de abajo.'
             : NOT_OPENED);
@@ -305,9 +311,21 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
       hero = { title: code ? 'Escribe el código en WhatsApp' : 'Pidiendo tu código', chip: 'Paso 2 de 2' };
       if (remaining === 0) hero = {title: 'Sesión vencida', chip: 'Paso 2 de 2'};
       content = remaining === 0 ? (
-        <Text style={styles.text}>La sesión terminó. Verificando la conexión… Si no se vinculó, pide otro código.</Text>
+        <>
+          <Text style={styles.text}>La sesión terminó. Verificando la conexión… Si no se vinculó, pide otro código.</Text>
+          <Pill label="Comprobar conexión" icon="refresh-cw" onPress={() => void refetch().catch(() => setMessage('Sin conexión. Intenta de nuevo.'))} />
+        </>
       ) : code ? (
         <>
+          {(returned || openFailed) && (
+            <View style={styles.changed} accessibilityLiveRegion="polite">
+              <Icon name="smartphone" size={18} color={colors.primaryDeep} />
+              <Text style={styles.changedText}>{openFailed ? 'Abre WhatsApp manualmente.' : '¿Volviste sin vincular?'}
+                {'\n'}{Platform.OS === 'ios' ? 'Configuración' : 'Menú ⋮'} → Dispositivos vinculados → Vincular un dispositivo.
+                {'\n'}Debajo del QR, toca «Vincular con el número de teléfono». Ingresa el código actual allí. Nunca lo pegues en un chat.
+              </Text>
+            </View>
+          )}
           <View style={styles.codeCard}>
             <Text style={styles.codeLabel}>Tu código</Text>
             <View
@@ -327,7 +345,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
                 <Icon name="refresh-cw" size={16} color={colors.primaryDeep} />
                 <Text style={styles.changedText}>El código cambió. El que copiaste ya no sirve: usa este.</Text>
               </View>
-            ) : copied === code ? (
+            ) : returned || openFailed ? null : copied === code ? (
               <View style={styles.changed} accessibilityLiveRegion="polite">
                 <Icon name="check-circle" size={16} color={colors.primaryDeep} />
                 <Text style={styles.changedText}>Código copiado. En WhatsApp toca «Ingresa el código». Si ves la cámara, busca «Vincular con el número de teléfono» debajo. Nunca lo pegues en un chat.</Text>
@@ -415,7 +433,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
           {link.reason === 'timeout' ? (
             <View style={styles.changed}>
               <Icon name="clock" size={16} color={colors.primaryDeep} />
-              <Text style={styles.changedText}>{link.reasonMessage || 'La sesión venció.'}{'\n'}Antes de pedir otro código, abre WhatsApp o Business → Dispositivos vinculados → Vincular un dispositivo → Vincular con el número de teléfono. Usa solo el código nuevo.</Text>
+              <Text style={styles.changedText}>{copied ? 'El código que copiaste ya venció. No lo reutilices.' : link.reasonMessage || 'La sesión venció.'}{'\n'}Antes de pedir otro código, abre WhatsApp o Business → Dispositivos vinculados → Vincular un dispositivo → Vincular con el número de teléfono. Usa solo el código nuevo.</Text>
             </View>
           ) : link.reasonMessage ? (
             <View style={styles.alert}>
@@ -429,7 +447,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
       footer = outdatedApp ? null : (
         <>
           <Action
-            label={again ? 'Vincular otra vez' : 'Vincular WhatsApp'}
+            label={link.reason === 'timeout' ? 'Pedir un código nuevo' : again ? 'Vincular otra vez' : 'Vincular WhatsApp'}
             onPress={() => { track('start_tapped'); if (link.reason === 'timeout') track('retry_timeout'); startLink(); }}
             disabled={busy || !phoneReady}
           />
