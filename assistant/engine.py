@@ -1584,6 +1584,8 @@ def topup_status_data(viewer: Viewer, days=30):
         if row.status == 'COMPLETED':
             if row.completed_at:
                 item['completada'] = f'{timezone.localtime(row.completed_at, viewer.tz):%Y-%m-%d %H:%M}'
+        from .fio_review import deposit_stage
+        deposit_stage(row, item)
         twin = _paid_twin(row, listed)
         if twin is not None:
             # A failed order with a completed one of the same amount just before it: the payment the person
@@ -1691,8 +1693,9 @@ def _paid_twin(row, listed):
     """The completed top-up of the same amount and currency created up to 3 h before this failed one, or None."""
     if row.status != 'FAILED' or row.direction != 'on_ramp' or row.fiat_amount is None:
         return None
+    from .fio_review import credited
     for other in listed:
-        if (other is not row and other.direction == 'on_ramp' and other.status == 'COMPLETED'
+        if (other is not row and other.direction == 'on_ramp' and credited(other)
                 and other.fiat_amount == row.fiat_amount and other.fiat_currency == row.fiat_currency
                 and timedelta(0) <= row.created_at - other.created_at <= timedelta(hours=3)):
             return other
@@ -5000,6 +5003,8 @@ def run_turn(viewer: Viewer, history, *, first_name, account_label, country, ana
         guide_note = (guide_note or '') + guidance(history[-1].body or '')
         from .fio_help import BALANCE, MISSING
         question = history[-1].body or ''
+        from .fio_review import context as review_context
+        guide_note += review_context(viewer, question)
         if getattr(viewer, 'account_type', None) == 'personal' and BALANCE.search(question) and MISSING.search(question):
             guide_note += ('\nConsulta get_portfolio antes de responder. Distingue $CONFIO comprado, ganado, '
                            'bono anterior no acreditado, billetera anterior, cUSD y cUSD+. Si no queda claro '
@@ -5059,6 +5064,9 @@ def run_turn(viewer: Viewer, history, *, first_name, account_label, country, ana
         _keep_show_me_promise(done)
         from . import pay_later
         pay_later.keep_pasted_code(belt, done)
+        from .fio_review import DRIVING, driving_warning
+        if DRIVING.search(belt.last_user_message) and not waiting_for_team:
+            done.reply = driving_warning(done.reply, belt.language())
         return done
     except AssistantUnavailable as exc:
         # Usage already spent (a search, an analysis) is still billed: the

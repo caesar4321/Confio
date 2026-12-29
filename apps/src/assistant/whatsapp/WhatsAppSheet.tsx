@@ -415,7 +415,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
           {link.reason === 'timeout' ? (
             <View style={styles.changed}>
               <Icon name="clock" size={16} color={colors.primaryDeep} />
-              <Text style={styles.changedText}>La sesión venció. Comprueba que el número sea el de tu WhatsApp o Business. Antes de pedir otro código, ubica Dispositivos vinculados en esa app. Usa solo el código nuevo.</Text>
+              <Text style={styles.changedText}>{link.reasonMessage || 'La sesión venció.'}{'\n'}Antes de pedir otro código, abre WhatsApp o Business → Dispositivos vinculados → Vincular un dispositivo → Vincular con el número de teléfono. Usa solo el código nuevo.</Text>
             </View>
           ) : link.reasonMessage ? (
             <View style={styles.alert}>

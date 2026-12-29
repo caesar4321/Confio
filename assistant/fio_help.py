@@ -72,17 +72,31 @@ def pairing_tip(link):
     try:
         from users.models_analytics import FunnelEvent
         rows = FunnelEvent.objects.filter(user_id=link.user_id, event_name='whatsapp_link_funnel',
-                                          created_at__gte=timezone.now()-timedelta(minutes=25))
+                                          created_at__gte=timezone.now()-timedelta(hours=24))
         stages = []
-        for props in rows.order_by('-created_at').values_list('properties', flat=True)[:60]:
+        failures = 0
+        latest = True
+        for props in rows.order_by('-created_at','-pk').values_list('properties', flat=True)[:160]:
             stage = props.get('stage')
-            if stage == 'code_asked':
+            if stage == 'linked':
                 break
-            stages.append(stage)
+            if stage == 'failed' and props.get('reason') == 'timeout':
+                failures += 1
+            if stage == 'code_asked':
+                latest = False
+            elif latest:
+                stages.append(stage)
+        prefix = ('Ya vencieron varios intentos. Comprueba si ese número usa WhatsApp normal o Business. '
+                  if failures >= 2 else '')
         if 'open_failed' in stages:
-            return 'Abre a mano la app que usa ese número, WhatsApp o WhatsApp Business. '
+            return prefix + 'Abre a mano la app que usa ese número, WhatsApp o WhatsApp Business. '
         if 'code_rotated' in stages or 'code_copied' in stages:
-            return 'No reutilices el código que copiaste. El nuevo va en Dispositivos vinculados, nunca en un chat. '
+            return prefix + 'No reutilices el código que copiaste. El nuevo va en Dispositivos vinculados, nunca en un chat. '
+        if 'whatsapp_opened' in stages:
+            return prefix + 'En WhatsApp busca el aviso «Ingresa el código» y confirma el dispositivo. '
+        if 'code_visible' in stages:
+            return prefix + 'Copia el código nuevo antes de salir de Confío. No lo compartas. '
+        return prefix
     except Exception:
         logger.warning('Pairing history unavailable', exc_info=True)
     return ''
@@ -126,6 +140,11 @@ def pairing_reply(viewer, text, jwt_context):
         return None
     if WhatsAppLink.objects.filter(user=viewer.user, state=WhatsAppLink.State.LINKED).exists():
         return None
+    if reply.startswith('Revisa'):
+        failed = WhatsAppLink.objects.filter(user=viewer.user, state='failed', reason='timeout').first()
+        if failed:
+            reply = pairing_tip(failed) + 'El intento anterior venció. Abre Dispositivos vinculados antes de pedir otro código.'
+    service._track(viewer.user.pk, 'chat_requested')
     return TurnResult(reply=reply, actions=[dict(type='whatsapp_link', target='connect', label=label)])
 
 

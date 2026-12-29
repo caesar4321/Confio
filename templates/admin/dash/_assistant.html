@@ -37,7 +37,10 @@
     <section class="panel"><h3>Fío projects · 30 days</h3>
     <table><thead><tr><th>Result</th><th>Saved / generated</th><th>People</th><th>2+ days</th><th>Invite taps</th></tr></thead>
     <tbody>{% for kind,n,users,repeat,taps in o.projects %}<tr><td>{{ kind }}</td><td>{{ n }}</td><td>{{ users }}</td><td>{{ repeat }}</td><td>{{ taps }}</td></tr>{% endfor %}</tbody></table>
-    <p>Confirmed entries and generated documents. File delivery and external shares are unverified.</p></section>
+    <h3>Bookkeeping requests · 30 days</h3>
+    <table><thead><tr><th>Asked in chat</th><th>Created ledger</th><th>Saved entry</th><th>Excel generated</th><th>Received in app</th></tr></thead>
+    <tbody><tr>{% for n in o.ledger_steps %}<td>{{ n }}</td>{% endfor %}</tr></tbody></table>
+    <p class="ia-note">Distinct people mentioning bookkeeping, followed in order on the same new ledger. Tracking from rollout. Older apps cannot confirm receipt. Saving or sharing outside the app is unverified.</p></section>
     <div class="ia-head"><h2>Repeat work → new members · 30 days</h2>
     <p>Personal accounts only. Both sides exclude staff, official, preview, banned and test accounts. Shows sequence, not causal attribution.</p></div>
     <div class="ia-grid">

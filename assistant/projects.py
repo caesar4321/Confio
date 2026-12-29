@@ -7,7 +7,9 @@ import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
+from django.core import signing
 from django.db import transaction
+from users.funnel import emit_event
 from django.utils import timezone
 from graphql import GraphQLError
 
@@ -81,12 +83,24 @@ def validate_entry(kind,data):
     return item
 
 
+def _progress(user, book, stage):
+    if book.kind == 'ledger':
+        emit_event('fio_ledger_progress', user=user, source_type='project',
+                   properties={'stage': stage, 'book': book.pk})
+
+
 @transaction.atomic
 def apply(user, account, op, data, pt=False):
     from .daily_brief import _local_now
     if not account or account.deleted_at or account.user_id != user.pk or account.account_type != 'personal' or not isinstance(data,dict):
         raise ValueError
     books = FioProject.objects.filter(account=account)
+    if op == 'received':
+        uid, aid, bid = signing.loads(data['receipt'], salt='fio.xlsx', max_age=900)
+        if (uid, aid) != (user.pk, account.pk):
+            raise ValueError
+        _progress(user, books.get(pk=bid, kind='ledger'), 'received')
+        return {}
     if op == 'list':
         return [summary(p) for p in books.order_by('-updated_at')]
     from .service import lock_user
@@ -139,7 +153,9 @@ def apply(user, account, op, data, pt=False):
         if (kind not in ('ledger','trip','project') or books.count() >= 20 or
                 (kind == 'ledger' and not re.fullmatch('[A-Z]{3}',currency))):
             raise ValueError
-        return summary(books.create(account=account,title=clean(data['title'],80),kind=kind,currency=currency,nonce=key))
+        book = books.create(account=account, title=clean(data['title'],80), kind=kind, currency=currency, nonce=key)
+        _progress(user, book, 'created')
+        return summary(book)
     p = books.select_for_update().get(pk=int(data['id']))
     if data['version'] != p.updated_at.isoformat():
         raise GraphQLError('FIO_REFRESH')
@@ -232,11 +248,16 @@ def apply(user, account, op, data, pt=False):
         content = render(p,data['format'],pt)
         work,_ = FioWork.objects.get_or_create(user=user, account=account, kind='document',
             dedupe='doc:'+p.nonce.hex+':'+(p.entries[-1]['key'] if p.entries else 'blank'))
-        return dict(file=content,work=str(work.pk))
+        result = dict(file=content, work=str(work.pk))
+        if p.kind == 'ledger' and p.entries and data['format'] == 'xlsx':
+            _progress(user, p, 'xlsx')
+            result['receipt'] = signing.dumps([user.pk, account.pk, p.pk], salt='fio.xlsx')
+        return result
     else:
         raise ValueError
     p.save()
     if op == 'add':
+        _progress(user, p, 'entry')
         FioWork.objects.create(user=user,account=account,kind='ledger' if p.kind=='ledger' else 'project',
                                dedupe='entry:'+str(uuid.uuid4()))
     return summary(p)

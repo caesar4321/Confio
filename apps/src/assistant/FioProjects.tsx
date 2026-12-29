@@ -146,6 +146,14 @@ export function FioProjects({
       }
       if (op === 'export') {
         const fmt = fields.format as keyof typeof mime;
+        // File reached the app. The share sheet cannot attest to a save or delivery.
+        if (result.receipt && result.file) {
+          void client.mutate({
+            mutation: PROJECT,
+            variables: {op: 'received', data: JSON.stringify({receipt: result.receipt}), pt: br},
+            fetchPolicy: 'no-cache',
+          }).catch(() => undefined);
+        }
         await shareProject(fmt, result.file, book?.kind);
         if (!active.current) return;
         setGenerated(result.work);

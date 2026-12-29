@@ -46,10 +46,15 @@ def important(rows, today=''):
     her local date and time ("2026-12-07 (lunes) 14:05"), for "mañana a las 5". `when` is the model's own words,
     read by `due`. Provider errors propagate."""
     verdicts = [None] * len(rows)
-    for start in range(0, len(rows), MAX_ROWS):
-        part = rows[start:start + MAX_ROWS]
+    active = [i for i, row in enumerate(rows) if not quiet_update(row['conversation'])]
+    for start in range(0, len(active), MAX_ROWS):
+        part = [rows[i] for i in active[start:start + MAX_ROWS]]
         found = _ask(
-            DATA_RULE + 'Cada elemento es un chat de WhatsApp de la persona ("ella") con un contacto: su nombre y la '
+            DATA_RULE + 'No vuelvas a avisar por un asunto antiguo sin información nueva relevante. '
+            'Un saludo, acuse de recibo o cifra sin contexto no merece alerta. Una petición de préstamo '
+            '(por ejemplo «me empresta 100») no confirma ni cobra una deuda: usa reply si requiere respuesta, '
+            'sin sugerir que acepte o envíe dinero. '
+            'Cada elemento es un chat de WhatsApp de la persona ("ella") con un contacto: su nombre y la '
             'conversación de las últimas horas, de la más antigua a la más nueva; "nuevo" marca lo que acaba de '
             'llegar. Juzga lo nuevo leyendo toda la conversación (los mensajes partidos en varios son uno solo; un '
             '"hola" seguido de una pregunta es la pregunta). Decide si la persona querría que se lo avisen ahora: '
@@ -80,11 +85,21 @@ def important(rows, today=''):
         for item in found.get('items') or []:
             if not isinstance(item, dict) or not isinstance(item.get('i'), int) or not 0 <= item['i'] < len(part):
                 continue
-            if item.get('kind') in KINDS:
-                verdicts[start + item['i']] = {'kind': item['kind'], 'summary': _line(item.get('summary'), MAX_SUMMARY),
-                                               'replies': suggestions(item.get('replies')),
-                                               'waits': item.get('espera') is True or item['kind'] == 'reply',
-                                               'when': str(item.get('cuando') or '')[:40]}
+            kind = item.get('kind')
+            if kind not in KINDS:
+                continue
+            idx = active[start + item['i']]
+            new_text = ' '.join(str(line.get('texto') or '') for line in rows[idx]['conversation']
+                                if line.get('nuevo') and line.get('de') == 'contacto')
+            # Asking to borrow money is not evidence of a debt or an incoming payment.
+            loan = re.search(r'\b(?:me empresta|me prestas|pr[eé]stame|can you lend me)\b', new_text, re.I)
+            if loan and kind == 'payment':
+                verdicts[idx] = dict(kind='reply', summary='', replies=[], waits=True, when='')
+                continue
+            verdicts[idx] = {'kind': kind, 'summary': _line(item.get('summary'), MAX_SUMMARY),
+                             'replies': suggestions(item.get('replies')),
+                             'waits': item.get('espera') is True or kind == 'reply',
+                             'when': str(item.get('cuando') or '')[:40]}
     return verdicts
 
 
@@ -200,3 +215,24 @@ def digest(name, lines, today='') -> dict:
         if cleaned:
             out[key] = cleaned
     return out
+
+
+def quiet_update(lines):
+    """Ignore stale context relabelled as news. Preserve explicit questions and urgent replies."""
+    fresh = [line for line in lines if line.get('nuevo') and line.get('de') == 'contacto']
+    if not fresh:
+        return False
+    text = ' '.join(str(line.get('texto') or '') for line in fresh).casefold()
+    if '?' in text or '🆘' in text:
+        return False
+    plain = ' '.join(re.findall(r'\w+', text))
+    if re.fullmatch(r'(?:ok(?:ay)?|vale|dale|gracias|obrigad[oa]|thanks|hola|oi|buenas|bom dia|'
+                    r'hola bien y (?:tu|tú|vos)|todo bien y (?:tu|tú|vos)|bien y (?:tu|tú|vos))'
+                    r'(?: (?:ok|vale|dale|gracias|thanks))*', plain):
+        return True
+    if re.fullmatch(r'\s*\d+(?:[.,]\d+)?\s*', text):
+        previous = next((line for line in reversed(lines) if not line.get('nuevo')), {})
+        return not (previous.get('de') == 'ella' and re.search(
+            r'cu[aá]nt|quanto|how much|precio|valor|importe|monto|a qu[eé] hora|what time',
+            str(previous.get('texto') or ''), re.I))
+    return False

@@ -420,6 +420,9 @@ def status(user) -> dict:
         else:
             result.update(code=_unseal(link.sealed_code), code_at=link.code_at,
                           pairing_until=link.session_expires_at)
+    if result['reason'] == 'timeout':
+        from assistant.fio_help import pairing_tip
+        result['reason_message'] = pairing_tip(link) or REASONS['timeout']
     if link.state != WhatsAppLink.State.LINKED:
         return result
     result['consent_outdated'] = link.consent_version < CONSENT_VERSION

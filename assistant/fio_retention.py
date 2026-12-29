@@ -114,7 +114,7 @@ def report(now, people, paid, support):
         if isinstance(stage,str):
             stages[stage] += 1
             users[stage].add(uid)
-    order = ('sheet_opened','start_tapped','refused','code_asked','code_shown','code_visible','code_copied',
+    order = ('chat_requested','sheet_opened','start_tapped','refused','code_asked','code_shown','code_visible','code_copied',
              'whatsapp_opened','open_failed','returned','code_rotated','timeout','retry_timeout','failed','cancelled','linked','gone','unlinked')
     from .models import FioShare
     projects = []
@@ -123,6 +123,7 @@ def report(now, people, paid, support):
             account__account_type='personal',created_at__range=(since,now)).values_list('user_id','created_at') if uid in people]
         taps = FioShare.objects.filter(kind=kind,tapped_at__range=(since,now),user_id__in=people)
         projects.append((kind,len(events),len(set(u for u,_ in events)),len(seconds(events)),taps.count()))
-    return dict(projects=projects, visits=sum(len(v)>1 for v in days.values()), money=len(seconds(money)), support=len(support-done),
+    from .fio_review import ledger_funnel
+    return dict(ledger_steps=ledger_funnel(people, since, now), projects=projects, visits=sum(len(v)>1 for v in days.values()), money=len(seconds(money)), support=len(support-done),
                 done=len(done), repeat=len(second), advocates=advocates, signups=signups,
                 pairing=[(stage,len(users[stage]),stages[stage]) for stage in order])
