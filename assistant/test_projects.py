@@ -55,3 +55,25 @@ class Projects(TestCase):
         with self.assertRaises(FioProject.DoesNotExist):
             apply(other,account,'delete',self.p)
         self.assertEqual(apply(other,account,'list',{}),[])
+
+    def test_opt_in_reminder_private_and_once(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from inbox.models import SupportMessage
+        from .projects import remind
+        tomorrow = (timezone.now()+timedelta(days=1)).replace(hour=15)
+        with patch('assistant.daily_brief._local_now', side_effect=lambda user, stamp: stamp), \
+                patch('assistant.daily_brief._banned',return_value=False), \
+                patch('assistant.daily_brief._quiet',return_value=False):
+            remind(tomorrow)
+            notes = SupportMessage.objects.filter(conversation__user=self.user,metadata__notice__startswith='project-reminder:')
+            self.assertFalse(notes.exists())
+            enabled = self.call('remind',dict(self.p,enabled=True))
+            self.call('remind',dict(enabled,enabled=False))
+            remind(tomorrow)
+            self.assertFalse(notes.exists())
+            self.call('remind',dict(self.call('list',{})[0],enabled=True))
+            remind(tomorrow)
+            remind(tomorrow)
+            self.assertEqual(notes.count(),1)
+            self.assertNotIn('Taller',notes.get().body)

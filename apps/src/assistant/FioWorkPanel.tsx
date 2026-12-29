@@ -1434,7 +1434,8 @@ export default function FioWorkPanel({
                           key={v.id}
                           accessibilityRole="button"
                           onPress={() => {
-                            if (!embedded || ['project','document','ledger'].includes(v.kind)) return share(v.id);
+                            if (!embedded) return share(v.id);
+                            if (['project','document','ledger'].includes(v.kind)) return go('projects');
                             setSelected(v);
                             setPage('result');
                           }}
