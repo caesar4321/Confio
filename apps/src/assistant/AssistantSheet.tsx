@@ -13,6 +13,7 @@ import {ProjectChat,openProject,proposalFor,type Scope} from './ProjectChat';
 import FioWorkPanel, {type ChatTask} from './FioWorkPanel';
 // The Confio Assistant chat: typed text or voice notes in, answers plus screen
 // actions out. The same thread the team answers in after a handoff.
+import { PagoMovilRecovery } from './PagoMovilRecovery';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -415,6 +416,8 @@ function Bubble({ focused, grouped, message, onAction, onWalk, roomy, onPrepared
       {ai && !message.pending && message.actions.filter(a => a.type === 'whatsapp_checkout' && a.target).slice(0,5)
         .map(a => <MerchantReview key={a.target} token={String(a.target)} label={a.label || 'WhatsApp'}
           br={br} onPrepared={onPrepared}/>)}
+      {ai && !message.pending && message.actions.some(a => a.type === 've_recovery')
+        ? <PagoMovilRecovery key={message.id} messageId={message.id} /> : null}
       {message.pending ? null : <WhatsAppReplyChips actions={message.actions} />}
       {message.pending ? null : <WhatsAppConsentChip actions={message.actions} />}
       {message.pending ? null : <WhatsAppLinkChip actions={message.actions} where={roomy ? 'home' : 'box'} />}

@@ -1016,6 +1016,18 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
                 # Something above replaced the question: a yes to other words never approves it.
                 result.pending_action = None
                 metadata.pop('asked', None)
+            receipt = getattr(result, 've_receipt', None)
+            if (receipt and photo_url and not later and not waiting and not business and not result.declined
+                    and not (result.payment_intent or result.rule_proposal or result.pending_action
+                             or result.pending_watch or result.pending_categorization or result.writes)):
+                from users.number_format import format_amount
+                ves = format_amount(receipt['ves'], user, decimals=2, trim=False)
+                body = (f"Encontré una recarga cerrada que coincide con tu comprobante de Bs. {ves} "
+                        f"del {receipt['date']} (referencia …{receipt['reference'][-6:]}). "
+                        "No pagues de nuevo. Al confirmar, comprobaré el ingreso con el banco y, si coincide, "
+                        "se convertirá a la tasa vigente con las comisiones aplicables.")
+                metadata['ve_receipt'] = receipt
+                result.actions = metadata['actions'] = [{'type': 've_recovery'}]
             # The first-steps card shows `reply` alone: its answers stay whole.
             parts = (_split_reply(body, metadata, result, viewer.request_meta)
                      if not waiting and not guide_step else [body])

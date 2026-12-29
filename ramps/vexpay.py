@@ -608,6 +608,10 @@ def _claim(ramp: RampTransaction, method: str, **values) -> RampTransaction:
         return (current.status == 'PENDING' and _section(current).get('method') == method
                 and (_section(current).get('phase') or 'created') == 'created')
     with transaction.atomic():
+        if method == 'pago_movil' and values.get('reference') and values.get('date_movement'):
+            from .vexpay_recovery import check_duplicate
+            _lock_reservations()
+            check_duplicate(values['reference'], values['date_movement'], exclude=ramp.pk)
         current = RampTransaction.objects.select_for_update().get(pk=ramp.pk)
         if not free(current):
             raise VexPayRampError('Esta recarga ya se está confirmando o ya no acepta datos.')
@@ -626,6 +630,9 @@ def _claim(ramp: RampTransaction, method: str, **values) -> RampTransaction:
 
 def _release(ramp: RampTransaction) -> None:
     """A definite rejection: the user may correct the data and try again."""
+    if _section(ramp).get('recovery_message'):
+        _record_failure(ramp, 'recovery_unmatched', require=lambda c: _phase(c) == 'submitting')
+        return
     _update(ramp.pk, require=lambda c: c.status == 'PENDING' and _phase(c) == 'submitting', phase='created')
 
 
@@ -781,6 +788,11 @@ def verify_pago_movil(ramp: RampTransaction, reference: str, client: VexPayClien
         # Nothing was sent yet: the user can simply try again.
         _release(ramp)
         raise VexPayRampError('No pudimos consultar la tasa. Intenta de nuevo en unos segundos.')
+    return submit_verification(ramp, client, usd_amount, wait=wait)
+
+
+def submit_verification(ramp, client, usd_amount, *, wait=None):
+    section = _section(ramp)
     _update(ramp.pk, verify_usd_amount=format(usd_amount, 'f'))
     warn_if_below_provider_minimum(ramp, usd_amount, client)
     if wait is None:
@@ -877,6 +889,13 @@ def _retry_lost_verification(ramp: RampTransaction, client: VexPayClient) -> Ram
     VEXPay (a by-reference lookup finds nothing). Replay it, a bounded number
     of times, then hand it to ops without ever releasing the order."""
     section = _section(ramp)
+    # A recovery must not reprice or submit another payout after an uncertain write.
+    if section.get('recovery_message'):
+        if not ramp.status_detail.startswith('needs_review'):
+            ramp = _update(ramp.pk, require=lambda c: c.status in OPEN_STATUSES and not c.provider_order_id,
+                           detail='needs_review:recovery_unconfirmed') or ramp
+            ensure_alerted(ramp)
+        return ramp
     retries = int(section.get('verify_retries') or 0)
     if retries >= VERIFY_MAX_RETRIES:
         if not ramp.status_detail.startswith('needs_review'):

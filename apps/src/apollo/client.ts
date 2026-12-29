@@ -244,7 +244,7 @@ const requestLifetimeLink = new ApolloLink((operation, forward) =>
 // Venezuelan top-up: bank payment keys (OTP), payer cédula and phone, and
 // bank references. An error body can echo them back, so both the variables
 // and the error text are redacted.
-const VE_PAGOMOVIL_SENSITIVE_OPERATIONS = ['CreateVePagoMovilTopUp', 'ConfirmVePagoMovilTopUpKey', 'VerifyVePagoMovilTopUp', 'CreateVePagoMovilSend'];
+const VE_PAGOMOVIL_SENSITIVE_OPERATIONS = ['RecoverPagoMovil', 'CreateVePagoMovilTopUp', 'ConfirmVePagoMovilTopUpKey', 'VerifyVePagoMovilTopUp', 'CreateVePagoMovilSend'];
 
 // Operations that carry a recipient's phone number, or the person's contact
 // numbers: never echoed into error logs.
@@ -455,6 +455,7 @@ const authLink = setContext(async (operation, previousContext) => {
     // Capability, not authorization. Legacy builds omit it and remain
     // operational with their old gross-output withdrawal semantics.
     'X-Confio-Fee-Capable': '1',
+    'X-Confio-VE-Recovery': '1',
   };
 
   // 1. ALWAYS Try to attach Firebase App Check header (Public or Private)

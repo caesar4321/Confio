@@ -587,7 +587,22 @@ class Query(graphene.ObjectType):
         return _send_payload(ramp) if ramp else None
 
 
+class RecoverPagoMovil(graphene.Mutation):
+    class Arguments:
+        message_id = graphene.ID(required=True)
+
+    Output = VePagoMovilTopUpOrderType
+
+    def mutate(self, info, message_id):
+        from .vexpay_recovery import recover
+        def run():
+            user, account = _preflight(info, TOPUP)
+            return _topup_payload(recover(user, account, message_id))
+        return _guard(VePagoMovilTopUpOrderType, run)
+
+
 class Mutation(graphene.ObjectType):
+    recover_pago_movil = RecoverPagoMovil.Field()
     create_ve_pagomovil_top_up = CreateVePagoMovilTopUp.Field()
     confirm_ve_pagomovil_top_up_key = ConfirmVePagoMovilTopUpKey.Field()
     verify_ve_pagomovil_top_up = VerifyVePagoMovilTopUp.Field()

@@ -858,6 +858,11 @@ def handle_ramp_transaction_save(sender, instance, created, **kwargs):
             'ramp %s: failed to sync unified transaction',
             getattr(instance, 'pk', '?'),
         )
+    if (instance.provider == 'vexpay' and instance.direction == 'on_ramp'
+            and ((instance.metadata or {}).get('vexpay') or {}).get('recovery_message')
+            and instance.status == 'COMPLETED' and instance.conversion_id and instance.final_amount):
+        from .vexpay_recovery import notify_credit
+        transaction.on_commit(lambda: notify_credit(instance.pk), robust=True)
     previous_status = getattr(instance, '_previous_status', None)
     try:
         _notify_ramp_status(instance, created=created, previous_status=previous_status)
