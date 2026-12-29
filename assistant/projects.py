@@ -42,63 +42,19 @@ def render(book, fmt, pt):
     out = io.BytesIO()
     table = list(rows(book, pt))
     ledger = book.kind == 'ledger'
-    title = safe(book.title) + '   ' + book.currency
-    totals = [sum(r[i] for r in table[1:]) for i in (2, 3)] if ledger else []
+    from .project_reports import Report, document, spreadsheet
+    report = Report(book, table, pt)
     if fmt == 'xlsx':
-        from openpyxl import Workbook
-        from openpyxl.styles import Font, PatternFill
-        wb = Workbook()
-        sheet = wb.active
-        sheet.title = 'Fío'
-        sheet.freeze_panes = 'A3'
-        sheet.append([title])
-        for row in table:
-            sheet.append(row)
-        for key, width in zip('ABCD', [16, 60, 18, 18]):
-            sheet.column_dimensions[key].width = width
-        for cell in sheet[2]:
-            cell.fill = PatternFill('solid', fgColor='065F50')
-            cell.font = Font(color='FFFFFF', bold=True)
-        if ledger:
-            sheet['F2'], sheet['G2'] = 'Total', book.currency
-            for i, (label, formula) in enumerate(zip([*table[0][2:], 'Saldo'], ['=SUM(C3:C10002)', '=SUM(D3:D10002)', '=G3-G4']), 3):
-                sheet[f'F{i}'], sheet[f'G{i}'] = label, formula
-        wb.save(out)
+        spreadsheet(out, report)
     elif fmt == 'csv':
+        table = [report.header, *report.rows]
         text = io.StringIO()
         if ledger:
-            table[0][2:] = [h+' '+book.currency for h in table[0][2:]]
+            table[0][2:4] = [h+' '+book.currency for h in table[0][2:4]]
         csv.writer(text, delimiter=';').writerows(table)
         out.write(text.getvalue().encode('utf-8-sig'))
     elif fmt == 'pdf':
-        from reportlab.pdfgen.canvas import Canvas
-        from reportlab.lib.utils import simpleSplit
-        pdf = Canvas(out, pagesize=(595,842))
-        def start():
-            pdf.setFillColorRGB(.02,.35,.29)
-            pdf.setFont('Helvetica-Bold',14)
-            pdf.drawString(30,800,'Fío  /  Confío')
-            pdf.setFont('Helvetica',11)
-            y = 776
-            for line in simpleSplit(title,'Helvetica',11,525):
-                pdf.drawString(30,y,line)
-                y -= 16
-            pdf.setFillColorRGB(.1,.16,.2)
-            return y-12
-        y = start()
-        for row in table + ([['','Total',*totals],['','Saldo',totals[0]-totals[1]]] if ledger else []):
-            lines = simpleSplit(row[1],'Helvetica',11,260 if ledger else 420)
-            if y < 48 + len(lines)*14:
-                pdf.showPage()
-                y = start()
-            pdf.drawString(30,y,row[0])
-            for j,v in enumerate(row[2:]):
-                pdf.drawRightString(465+95*j,y,str(v))
-            for line in lines:
-                pdf.drawString(115,y,line)
-                y -= 14
-            y -= 9
-        pdf.save()
+        document(out, report)
     else:
         raise ValueError
     return base64.b64encode(out.getvalue()).decode('ascii')

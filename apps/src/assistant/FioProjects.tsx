@@ -204,8 +204,8 @@ export function FioProjects({
       ink: c.primaryDeep,
       example: l('Caja de mi taller', 'Caixa da oficina'),
       intro: l(
-        'Registra ingresos y gastos. Descarga el saldo y los movimientos en Excel.',
-        'Anote entradas e saídas. Baixe o saldo e os lançamentos em Excel.',
+        'Registra ingresos y gastos. Fío organiza tus gastos por categoría y por mes.',
+        'Anote entradas e saídas. O Fío organiza suas despesas por categoria e por mês.',
       ),
       hint: l('Compra de materiales', 'Compra de materiais'),
     },
@@ -698,9 +698,9 @@ export function FioProjects({
                 </Text>
                 <Text style={s.sub}>
                   {format === 'xlsx'
-                    ? l('Para editar y calcular', 'Para editar e calcular')
+                    ? ledger ? l('Resumen y movimientos editables', 'Resumo e lançamentos editáveis') : l('Para editar y ordenar', 'Para editar e ordenar')
                     : format === 'pdf'
-                      ? l('Para leer o imprimir', 'Para ler ou imprimir')
+                      ? ledger ? l('Informe de gastos y saldo', 'Relatório de despesas e saldo') : l('Para leer o imprimir', 'Para ler ou imprimir')
                       : l(
                           'Para importar en otra app',
                           'Para importar em outro app',

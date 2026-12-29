@@ -31,7 +31,9 @@ class Projects(TestCase):
             if fmt=='pdf':
                 self.assertTrue(data.startswith(b'%PDF'))
             elif fmt=='xlsx':
-                sheet = load_workbook(io.BytesIO(data)).active
+                wb = load_workbook(io.BytesIO(data))
+                self.assertEqual(wb.active.title,'Resumen')
+                sheet = wb['Movimientos']
                 self.assertEqual(sheet['B3'].data_type,'s')
                 self.assertEqual(sheet['D3'].value,15.3)
             else:
@@ -192,3 +194,51 @@ class Projects(TestCase):
             second=service.ask(self.user,self.account,None,ctx,'Hola',screen=screen)
             self.assertNotIn('input_image',str(post.call_args))
             self.assertEqual(second.reply_message.body,'Hola')
+
+
+class ProjectReportTests(TestCase):
+    def test_summary_preview_formulas_duplicates_and_locale(self):
+        import csv
+        from types import SimpleNamespace
+        from openpyxl import load_workbook
+        from .projects import render
+        book = SimpleNamespace(kind='ledger', currency='MXN', title='Caja', entries=[
+            dict(date='2026-12-24', note='Oxxo', amount='-500.00'),
+            dict(date='2026-11-01', note='Cobro', amount='1200.50'),
+            dict(date='2026-12-24', note=' OXXO', amount='-500'),
+            dict(date='2026-12-26', note='Taxi', amount='-12.50'),
+            dict(date='2026-12-27', note='@test', amount='-3'),
+        ])
+        for pt in (True, False):
+            data = base64.b64decode(render(book,'xlsx',pt))
+            live = load_workbook(io.BytesIO(data))
+            self.assertEqual(live.active['C5'].value,'=A5-B5')
+            self.assertEqual(len(live.active._images),1)
+            self.assertEqual(live.worksheets[1]['F5'].value,'Possível duplicata' if pt else 'Posible duplicado')
+            preview = load_workbook(io.BytesIO(data),data_only=True).active
+            self.assertEqual([c.value for c in preview[5]], [1200.5,1015.5,185,5])
+            self.assertEqual(preview['D21'].value,1200.5)
+            self.assertEqual(preview['D22'].value,-1015.5)
+            self.assertEqual(preview['B12'].value,1000)
+            self.assertEqual(preview['B16'].value,3)
+            csvdata = base64.b64decode(render(book,'csv',pt)).decode('utf-8-sig')
+            rows = list(csv.reader(io.StringIO(csvdata),delimiter=';'))
+            self.assertEqual(len(rows),6)
+            self.assertTrue(all(len(x)==6 for x in rows))
+            self.assertEqual(rows[-1][1],"'@test")
+            self.assertEqual(rows[3][-1],live.worksheets[1]['F5'].value)
+            self.assertTrue(base64.b64decode(render(book,'pdf',pt)).startswith(b'%PDF'))
+
+    def test_nonfinancial_long_notes_and_blank_template(self):
+        from types import SimpleNamespace
+        from openpyxl import load_workbook
+        from .projects import render
+        book = SimpleNamespace(kind='ledger', currency='BRL', title='Caixa', entries=[])
+        wb = load_workbook(io.BytesIO(base64.b64decode(render(book,'xlsx',True))),data_only=True)
+        self.assertEqual(wb.active['C5'].value,0)
+        book.kind, book.currency = 'trip',''
+        book.entries = [dict(date='2026-12-22',note='W'*220)]*24
+        self.assertTrue(base64.b64decode(render(book,'pdf',False)).startswith(b'%PDF'))
+        detail = load_workbook(io.BytesIO(base64.b64decode(render(book,'xlsx',False)))).active
+        self.assertEqual(detail.max_column,2)
+        self.assertEqual(detail['B3'].value,'W'*220)

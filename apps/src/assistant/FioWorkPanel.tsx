@@ -210,7 +210,7 @@ const taskIcons: Record<string, string> = {
   brief: 'sun',
 };
 
-function TaskRow({icon, label, run, subtitle}: Choice & {icon: string; subtitle?: string}) {
+function TaskRow({icon, label, run}: Choice & {icon: string}) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -220,8 +220,7 @@ function TaskRow({icon, label, run, subtitle}: Choice & {icon: string; subtitle?
       <View style={s.icon}>
         <Icon name={icon} size={19} color={c.primaryDeep} />
       </View>
-      {subtitle ? <View style={s.flex}><Text style={s.title}>{label}</Text><Text style={s.small}>{subtitle}</Text></View>
-        : <Text style={s.taskName}>{label}</Text>}
+      <Text style={s.taskName}>{label}</Text>
       <Icon name="chevron-right" size={18} color={c.textSecondary} />
     </Pressable>
   );
@@ -1424,7 +1423,6 @@ export default function FioWorkPanel({
                                   key={k}
                                   icon={money.tasks[k]?.icon || (k === 'stocks' ? 'trending-up' : taskIcons[k])}
                                   label={taskLabel(k)}
-                                  subtitle={k === 'bookkeeping' ? l('Libro de caja · Facturas y Excel', 'Livro-caixa · Notas fiscais e Excel') : undefined}
                                   run={() => action(k)}
                                 />
                               ))}
