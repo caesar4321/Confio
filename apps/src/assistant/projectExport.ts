@@ -14,7 +14,7 @@ function today() {
 }
 
 export async function shareProject(
-  format: keyof typeof mime,
+  format: keyof typeof mime | 'zip',
   file: string,
   kind?: string,
 ) {
@@ -27,9 +27,10 @@ export async function shareProject(
     today() +
     '-' +
     Date.now();
+  const type = format === 'zip' ? 'application/zip' : mime[format];
   const options = {
-    url: 'data:' + mime[format] + ';base64,' + file,
-    type: mime[format],
+    url: 'data:' + type + ';base64,' + file,
+    type,
     filename: Platform.OS === 'ios' ? name + '.' + format : name,
     // RNShareFileProvider exposes cache-path, not external-cache-path.
     useInternalStorage: true,

@@ -14,6 +14,7 @@ class MediaPickerModule(private val reactContext: ReactApplicationContext) :
   private var requestCode: Int = 0
 
   companion object {
+    private const val REQ_LEDGER = 52003
     private const val REQ_PICK_IMAGE = 52001
     private const val REQ_PICK_VIDEO = 52002
   }
@@ -34,6 +35,11 @@ class MediaPickerModule(private val reactContext: ReactApplicationContext) :
     launchPicker("video/*", REQ_PICK_VIDEO, promise)
   }
 
+  @ReactMethod
+  fun pickLedger(promise: Promise) {
+    launchPicker("*/*", REQ_LEDGER, promise)
+  }
+
   private fun launchPicker(mimeType: String, code: Int, promise: Promise) {
     val activity: Activity? = currentActivity
     if (activity == null) {
@@ -50,7 +56,13 @@ class MediaPickerModule(private val reactContext: ReactApplicationContext) :
     requestCode = code
 
     try {
-      val intent: Intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val intent: Intent = if (code == REQ_LEDGER) {
+        Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+          addCategory(Intent.CATEGORY_OPENABLE)
+          type = "*/*"
+          putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/xml", "application/xml", "text/csv", "text/plain", "application/vnd.ms-excel"))
+        }
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Intent(MediaStore.ACTION_PICK_IMAGES).apply {
           type = mimeType
         }
@@ -93,6 +105,25 @@ class MediaPickerModule(private val reactContext: ReactApplicationContext) :
       return
     }
 
+    if (requestCode == REQ_LEDGER) {
+      Thread {
+        try {
+          require(uri.scheme == "content")
+          val out = java.io.ByteArrayOutputStream()
+          requireNotNull(reactContext.contentResolver.openInputStream(uri)).use { stream ->
+            val block = ByteArray(8192)
+            while (true) {
+              val count = stream.read(block)
+              if (count <= 0) break
+              require(out.size() + count <= 524288)
+              out.write(block, 0, count)
+            }
+          }
+          promise.resolve(android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP))
+        } catch (_: Exception) { promise.reject("FILE", "Invalid file") }
+      }.start()
+      return
+    }
     promise.resolve(uri.toString())
   }
 

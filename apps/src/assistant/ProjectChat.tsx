@@ -1,12 +1,21 @@
+import LedgerTools, {type Detail, details} from './LedgerTools';
 import React, {useRef, useState} from 'react';
-import {Alert, BackHandler, Pressable, StyleSheet, Text, View} from 'react-native';
+import {
+  Alert,
+  BackHandler,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import {useApolloClient} from '@apollo/client';
 import {mime, shareProject, exportError} from './projectExport';
 import Icon from 'react-native-vector-icons/Feather';
 import {colors as c} from '../config/theme';
 import {type Book, PROJECT, nonce} from './FioProjects';
 
-type Proposal = Pick<Book, 'title' | 'kind' | 'currency'> &
+type Proposal = Detail &
+  Pick<Book, 'title' | 'kind' | 'currency'> &
   Partial<Pick<Book, 'id' | 'version'>> & {
     date?: string;
     note?: string;
@@ -115,6 +124,13 @@ export function ProjectChat({
       }
     } catch (error) {
       if (!active.current) return;
+      if (String(error).includes('FIO_DUPLICATE')) {
+        Alert.alert(
+          'Fío',
+          l('Esta factura ya está en la caja.', 'Esta nota já está no caixa.'),
+        );
+        return;
+      }
       if (format) {
         Alert.alert('Fío', exportError(error, br));
         return;
@@ -198,27 +214,74 @@ export function ProjectChat({
         !blocked &&
         !composing &&
         (p ? (
-          <View style={s.row}>
-            <Text style={s.hint}>
-              {p.duplicate
-                ? l('Posible duplicado. ', 'Possível duplicata. ')
-                : ''}
-              {l('Corrige por voz o texto.', 'Corrija por voz ou texto.')}
-            </Text>
-            <Pressable
-              disabled={busy}
-              style={s.save}
-              accessibilityRole="button"
-              onPress={() => void run()}>
-              <Text style={s.white}>
+          <>
+            {book.kind === 'ledger' && p.amount && (
+              <>
+                <Text style={s.hint}>
+                  {p.date} · {p.note} · {p.currency} {p.amount}
+                </Text>
+                <Text style={s.hint}>{details(p, br)}</Text>
+                <View style={s.row}>
+                  {(['business', 'personal'] as const).map(x => (
+                    <Pressable
+                      key={x}
+                      style={s.touch}
+                      onPress={() =>
+                        change({...scope, proposal: {...p, purpose: x}})
+                      }>
+                      <Text style={s.link}>
+                        {p.purpose === x ? '✓ ' : ''}
+                        {x === 'business'
+                          ? l('Negocio', 'Negócio')
+                          : l('Personal', 'Pessoal')}
+                      </Text>
+                    </Pressable>
+                  ))}
+                  <Pressable
+                    style={s.touch}
+                    onPress={() =>
+                      change({...scope, proposal: {...p, pending: !p.pending}})
+                    }>
+                    <Text style={s.link}>
+                      {p.pending
+                        ? l('Pendiente', 'Pendente')
+                        : l('Liquidado', 'Quitado')}
+                    </Text>
+                  </Pressable>
+                </View>
+              </>
+            )}
+            <View style={s.row}>
+              <Text style={s.hint}>
                 {p.duplicate
-                  ? l('Guardar otra vez', 'Salvar de novo')
-                  : l('Guardar', 'Salvar')}
+                  ? l('Posible duplicado. ', 'Possível duplicata. ')
+                  : ''}
+                {l('Corrige por voz o texto.', 'Corrija por voz ou texto.')}
               </Text>
-            </Pressable>
-          </View>
+              <Pressable
+                disabled={busy}
+                style={s.save}
+                accessibilityRole="button"
+                onPress={() => void run()}>
+                <Text style={s.white}>
+                  {p.duplicate
+                    ? l('Guardar otra vez', 'Salvar de novo')
+                    : l('Guardar', 'Salvar')}
+                </Text>
+              </Pressable>
+            </View>
+          </>
         ) : (
           <>
+            {book.kind === 'ledger' && (
+              <LedgerTools
+                book={book}
+                br={br}
+                blocked={blocked || busy}
+                propose={proposal => change({...scope, proposal})}
+                update={b => change({...scope, book: b})}
+              />
+            )}
             <Text style={s.hint}>
               {hint}{' '}
               {l(

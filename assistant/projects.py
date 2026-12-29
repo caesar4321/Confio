@@ -11,6 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 from graphql import GraphQLError
 
+from . import ledger
 from .models import FioProject, FioWork
 
 
@@ -51,6 +52,9 @@ def render(book, fmt, pt):
         text = io.StringIO()
         if ledger:
             table[0][2:4] = [h+' '+book.currency for h in table[0][2:4]]
+        if ledger and report.enriched:
+            from .ledger import audit_rows
+            table = list(audit_rows(report))
         csv.writer(text, delimiter=';').writerows(table)
         out.write(text.getvalue().encode('utf-8-sig'))
     elif fmt == 'pdf':
@@ -71,6 +75,7 @@ def validate_entry(kind,data):
         if not re.fullmatch(r'-?[0-9]{1,12}(?:[.][0-9]{1,2})?',data['amount']) or not Decimal(data['amount']):
             raise ValueError
         item['amount'] = data['amount']
+        item.update(ledger.metadata(data))
     return item
 
 
@@ -85,6 +90,27 @@ def apply(user, account, op, data, pt=False):
     from .service import lock_user
     lock_user(user)
     today = _local_now(user, timezone.now()).date()
+    if op == 'xml':
+        try:
+            if len(data['file']) > 700000:
+                raise ValueError
+            row = ledger.invoice(base64.b64decode(data['file'],validate=True))
+            item = validate_entry('ledger',row)
+        except Exception:
+            raise GraphQLError('FIO_XML') from None
+        draft = dict(item,kind='ledger',title='Caixa' if pt else 'Caja',currency=row['currency'])
+        if data.get('id'):
+            book = books.get(pk=int(data['id']),kind='ledger')
+            if book.updated_at.isoformat()!=data['version']:
+                raise GraphQLError('FIO_REFRESH')
+            if book.currency != row['currency']:
+                raise GraphQLError('FIO_CURRENCY')
+            ledger.preference(book,draft)
+            draft.update(id=str(book.pk),title=book.title,version=data['version'],
+                         duplicate=any(e.get('invoice')==row['invoice'] or
+                           (e['date']==row['date'] and abs(Decimal(e['amount']))==abs(Decimal(row['amount'])))
+                           for e in book.entries))
+        return draft
     if op == 'start':
         # One transaction for the first line and its parent. Retry never appends again.
         key = uuid.UUID(data['nonce'])
@@ -114,6 +140,36 @@ def apply(user, account, op, data, pt=False):
     p = books.select_for_update().get(pk=int(data['id']))
     if data['version'] != p.updated_at.isoformat():
         raise GraphQLError('FIO_REFRESH')
+    if op in ('analysis','package','review','feedback','settle','classify'):
+        if p.kind != 'ledger':
+            raise ValueError
+        if op == 'analysis':
+            return dict(ledger.analyze(p.entries,today),today=str(today),
+                        matches=ledger.matches(p,_local_now(user,timezone.now()).tzinfo))
+        if op == 'package':
+            return ledger.package(p,pt,today,data['scope'])
+        if op in ('feedback','review'):
+            if len(data['file']) > 700000:
+                raise ValueError
+            notes = ledger.comments(base64.b64decode(data['file'],validate=True),p)
+            if op=='review':
+                return notes
+            for row in p.entries:
+                if row['key'] in notes:
+                    row['comment'] = notes[row['key']]
+        else:
+            row = next(e for e in p.entries if e['key']==data['key'])
+            if op=='settle':
+                if not row.get('pending') or date.fromisoformat(row['date'])>today:
+                    raise ValueError
+                row.update(pending=False,issued=row['date'],date=str(today))
+            else:
+                values = ledger.metadata({k:data[k] for k in ('purpose','category') if k in data})
+                if not values:
+                    raise ValueError
+                row.update(values,corrected=True)
+        p.save()
+        return summary(p)
     if op == 'delete':
         p.delete()
         return {}
@@ -123,12 +179,15 @@ def apply(user, account, op, data, pt=False):
         if len(p.entries) >= 500:
             raise ValueError
         item = dict(validate_entry(p.kind,data),key=uuid.uuid4().hex)
+        if item.get('invoice') and any(x.get('invoice')==item['invoice'] for x in p.entries):
+            raise GraphQLError('FIO_DUPLICATE')
         p.entries.append(item)
     elif op == 'undo' and p.entries:
         p.entries.pop()
     elif op == 'export':
         if not p.entries and (p.kind != 'ledger' or data['format'] != 'xlsx'):
             raise ValueError
+        p.today = today
         content = render(p,data['format'],pt)
         work,_ = FioWork.objects.get_or_create(user=user, account=account, kind='document',
             dedupe='doc:'+p.nonce.hex+':'+(p.entries[-1]['key'] if p.entries else 'blank'))
@@ -147,21 +206,38 @@ def remind(now):
     from .service import post_system_note, lock_user
     from notifications.models import NotificationType
     from notifications.utils import create_notification, send_push_notification
-    due = FioProject.objects.filter(remind_on__lte=now.date()+timedelta(days=1), account__deleted_at=None,
+    from django.db.models import Q
+    due = FioProject.objects.filter(Q(remind_on__lte=now.date()+timedelta(days=1)) |
+            Q(kind='ledger',entries__contains=[{'pending':True}]), account__deleted_at=None,
             account__account_index=0,account__account_type="personal", account__user__is_active=True, account__user__deleted_at=None)
     for p in due.select_related('account__user'):
         user = p.account.user
         local = _local_now(user,now)
-        if not 9 <= local.hour < 20 or local.date() < p.remind_on or _banned(user) or _quiet(user):
+        if not 9 <= local.hour < 20 or _banned(user) or _quiet(user):
             continue
         with transaction.atomic():
             lock_user(user)
-            if not due.filter(pk=p.pk,remind_on=p.remind_on).update(remind_on=None):
+            current = due.select_for_update().filter(pk=p.pk).first()
+            if not current:
+                continue
+            outstanding = [e for e in current.entries if e.get('pending') and e.get('due')
+                           and e['due']<=str(local.date()) and not e.get('notified')]
+            regular = current.remind_on and current.remind_on<=local.date()
+            if not regular and not outstanding:
                 continue
             pt = _lang(user)=='pt'
             text = ('Você pediu um lembrete. Abra Minhas tarefas → Projetos para continuar.' if pt else
                     'Me pediste un recordatorio. Abre Mis tareas → Proyectos para continuar.')
-            _, created = post_system_note(user,text,'project-reminder:'+str(p.remind_on),extra={'fio_alert':True})
+            if outstanding:
+                text = ('Há vencimentos em aberto. Confira seu livro-caixa no Fío.' if pt else
+                        'Tienes vencimientos pendientes. Revisa tu libro de caja con Fío.')
+                for e in outstanding:
+                    e['notified'] = True
+            if regular:
+                current.remind_on = None
+            current.save(update_fields=['entries','remind_on'])
+            tag = 'project-reminder:'+str(local.date())+(':due' if outstanding else '')
+            _, created = post_system_note(user,text,tag,extra={'fio_alert':True})
             if created:
                 notice = create_notification(send_push=False,user=user,account=p.account,notification_type=NotificationType.SYSTEM,
                     title='Fío · Confío',message=text,data={'type':'fio_alert','screen':'AssistantThread','fio_event':'task'},

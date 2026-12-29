@@ -1,3 +1,4 @@
+from datetime import timedelta
 import io, uuid, base64
 from django.test import TestCase
 from django.utils import timezone
@@ -242,3 +243,110 @@ class ProjectReportTests(TestCase):
         detail = load_workbook(io.BytesIO(base64.b64decode(render(book,'xlsx',False)))).active
         self.assertEqual(detail.max_column,2)
         self.assertEqual(detail['B3'].value,'W'*220)
+
+
+class LedgerTests(TestCase):
+    def setUp(self):
+        self.user=User.objects.create_user(username='ledger29',email='ledger29@example.com',firebase_uid='ledger29',onboarded_at=timezone.now())
+        self.account=Account.objects.create(user=self.user,account_type='personal',account_index=0)
+        self.b=apply(self.user,self.account,'create',dict(kind='ledger',title='Caja',currency='USD',nonce=str(uuid.uuid4())))
+
+    def op(self,op,**kwargs):
+        return apply(self.user,self.account,op,dict(id=self.b['id'],version=self.b['version'],**kwargs))
+
+    def test_files_pending_and_review(self):
+        import csv
+        from zipfile import ZipFile
+        from openpyxl import load_workbook
+        self.b=self.op('add',note='Private',date='2025-01-01',amount='490',purpose='personal')
+        self.b=self.op('add',note='Taxi',date='2025-01-10',amount='-12',purpose='business',pending=True,due='2025-01-20',taxes={'IVA':'2'},subtotal='10',vendor='Taxi')
+        stats=self.op('analysis')
+        self.assertEqual(stats['payable'],'12')
+        self.assertFalse(stats['matches'])
+        z=ZipFile(io.BytesIO(base64.b64decode(self.op('package',scope='business')['file'])))
+        self.assertNotIn(b'Private',z.read('Confio-Fio.csv'))
+        self.assertIn(b'IVA 2',z.read('Confio-Fio.csv'))
+        wb=load_workbook(io.BytesIO(z.read('Confio-Fio.xlsx')),data_only=True)
+        self.assertEqual(wb.active['C5'].value,0)
+        self.assertIn('Registro',wb.sheetnames)
+        self.assertTrue(z.read('Confio-Fio.pdf').startswith(b'%PDF'))
+        rows=list(csv.reader(io.StringIO(z.read('Revision.csv').decode('utf-8-sig')),delimiter=';'))
+        rows[1][-1]='Revisar IVA'
+        f=io.StringIO()
+        csv.writer(f,delimiter=';').writerows(rows)
+        file=base64.b64encode(f.getvalue().encode()).decode()
+        key=self.b['entries'][1]['key']
+        self.assertEqual(self.op('review',file=file),{key:'Revisar IVA'})
+        self.b=self.op('feedback',file=file)
+        self.assertEqual(self.b['entries'][1]['comment'],'Revisar IVA')
+        self.b=self.op('settle',key=key)
+        self.assertEqual(self.op('analysis')['payable'],'0')
+        with self.assertRaises(ValueError):
+            self.op('settle',key=key)
+        self.b=self.op('classify',key=key,category='food',purpose='business')
+        from .project_chat import parse
+        book=FioProject.objects.get(pk=self.b['id'])
+        draft=parse('{"action":"entry","amount":"-10","date":"2026-01-10","currency":"USD","note":"Comida","vendor":"Taxi"}','ledger',book,False)[1]
+        self.assertEqual(draft['category'],'food')
+        self.assertEqual(draft['purpose'],'business')
+
+    def test_xml(self):
+        xml=b'''<Comprobante xmlns="http://www.sat.gob.mx/cfd/4" Version="4.0" TipoDeComprobante="I" Fecha="2026-12-01T11:20:00" Moneda="USD" Total="116" SubTotal="100">
+        <Emisor Nombre="Demo"/><Impuestos><Traslados><Traslado Impuesto="002" Importe="16.00"/></Traslados></Impuestos>
+        <Complemento><TimbreFiscalDigital xmlns="http://www.sat.gob.mx/TimbreFiscalDigital" UUID="11111111-1111-1111-1111-111111111111"/></Complemento></Comprobante>'''
+        draft=self.op('xml',file=base64.b64encode(xml).decode())
+        self.assertEqual(draft['taxes'],{'IVA':'16.00'})
+        self.assertEqual(draft['amount'],'-116')
+        self.assertFalse(FioProject.objects.get(pk=self.b['id']).entries)
+        for bad in [b'<!DOCTYPE a>'+xml,xml.replace(b'USD',b'MXN'),b'bad']:
+            with self.assertRaises(GraphQLError):
+                self.op('xml',file=base64.b64encode(bad).decode())
+        self.b=apply(self.user,self.account,'add',draft)
+        with self.assertRaises(GraphQLError):
+            apply(self.user,self.account,'add',dict(draft,version=self.b['version']))
+        from .ledger import invoice
+        br=b'<NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe versao="4.00" Id="NFe'+b'1'*44+b'"><ide><dhEmi>2026-02-01</dhEmi></ide><emit><xNome>Loja</xNome></emit><total><ICMSTot><vNF>99.00</vNF><vICMS>5</vICMS></ICMSTot></total></infNFe></NFe>'
+        self.assertEqual(invoice(br)['taxes'],{'ICMS':'5'})
+
+    def test_months_and_alert(self):
+        from .ledger import analyze
+        from datetime import date
+        data=analyze([dict(date='2026-11-20',amount='-10',purpose='business'),
+                      dict(date='2026-12-01',amount='-21',purpose='business'),
+                      dict(date='2026-12-02',amount='-40',purpose='personal'),
+                      dict(date='2026-12-02',amount='90',pending=True)],date(2026,12,10))
+        self.assertEqual(data['months'][0]['net'],'-21')
+        self.assertTrue(data['months'][0]['spike'])
+        self.assertEqual(data['receivable'],'90')
+
+    def test_match_owner_currency_and_duplicate(self):
+        from payments.models import Invoice, PaymentTransaction
+        from .daily_brief import _local_now
+        other=User.objects.create_user(username='ledger30',email='ledger30@example.com',firebase_uid='ledger30')
+        merchant=Account.objects.create(user=other,account_type='personal',account_index=0)
+        invoice=Invoice.objects.create(merchant_account=merchant,created_by_user=other,amount=12,
+            token_type='CUSD',expires_at=timezone.now()+timedelta(days=1))
+        tx=PaymentTransaction.objects.create(invoice=invoice,payer_account=self.account,payer_user=self.user,
+            merchant_account=merchant,token_type='CUSD',amount=12,status='PENDING',transaction_hash=uuid.uuid4().hex)
+        day=str(_local_now(self.user,tx.created_at).date())
+        self.b=self.op('add',date=day,amount='-12',note='Taxi')
+        self.assertEqual(self.op('analysis')['matches'],{})
+        PaymentTransaction.objects.filter(pk=tx.pk).update(status='CONFIRMED')
+        self.assertEqual(list(self.op('analysis')['matches'].values()),['possible'])
+        self.b=self.op('add',date=day,amount='-12',note='Uber')
+        self.assertEqual(list(self.op('analysis')['matches'].values()),['ambiguous','ambiguous'])
+        with self.assertRaises(FioProject.DoesNotExist):
+            apply(other,merchant,'analysis',self.b)
+
+    def test_due_once_no_sensitive_push(self):
+        from unittest.mock import patch
+        from .projects import remind
+        from inbox.models import SupportMessage
+        now=timezone.now().replace(hour=14)
+        self.b=self.op('add',date=str(now.date()),note='No personal detail',amount='30',pending=True,due=str(now.date()))
+        with patch('assistant.daily_brief._local_now',side_effect=lambda user,stamp:stamp), patch('assistant.daily_brief._banned',return_value=False), patch('assistant.daily_brief._quiet',return_value=False):
+            remind(now)
+            remind(now+timedelta(days=1))
+        notes=SupportMessage.objects.filter(conversation__user=self.user,metadata__notice__startswith='project-reminder:')
+        self.assertEqual(notes.count(),1)
+        self.assertNotIn('No personal detail',notes.get().body)

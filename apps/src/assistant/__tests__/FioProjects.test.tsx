@@ -252,3 +252,28 @@ it('distinguishes a failed handoff from a stale or absent document', async () =>
     'projeto mudou',
   );
 });
+
+it('shows business tax details and the due date before saving', () => {
+  const {details} = require('../LedgerTools');
+  const row = {
+    purpose: 'business',
+    taxes: {IVA: '16.00'},
+    pending: true,
+    due: '2027-01-09',
+  };
+  expect(details(row, false)).toBe(
+    'Negocio · IVA 16.00 · Pendiente 2027-01-09',
+  );
+  expect(details(row, true)).toContain('Negócio');
+});
+
+it('shares the accountant package as a private cached zip', async () => {
+  await shareProject('zip', 'YWJj', 'ledger');
+  expect(mockExport).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      type: 'application/zip',
+      url: 'data:application/zip;base64,YWJj',
+      useInternalStorage: true,
+    }),
+  );
+});

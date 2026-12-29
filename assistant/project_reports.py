@@ -34,6 +34,10 @@ class Report:
         self.title = book.title
         self.header = table[0]
         self.rows = sorted((list(row) for row in table[1:]), key=lambda r: r[0])
+        self.records = sorted(getattr(book,'entries',[]), key=lambda e:e['date']) if self.ledger else []
+        self.cash = [e for e in self.records if not e.get('pending')]
+        if self.records:
+            self.rows = [row for row,e in zip(self.rows,self.records) if not e.get('pending')]
         self.period = ''
         if self.rows:
             days = [date.fromisoformat(r[0]).strftime('%d/%m/%Y') for r in self.rows]
@@ -49,7 +53,10 @@ class Report:
         self.other = t('Sin clasificar', 'Sem categoria')
         self.header = self.header + [t('Categoría sugerida', 'Categoria sugerida'), t('Revisión', 'Revisão')]
         seen = set()
-        for row in self.rows:
+        from .ledger import analyze,category as suggested
+        self.analytics = analyze(self.records,getattr(book,'today',date.today()))
+        self.enriched = any(any(k in e for k in ('pending','purpose','category','taxes','vendor','subtotal','comment','invoice')) for e in self.records)
+        for i,row in enumerate(self.rows):
             day, note, inc, out = row
             text = normalized(note)
             key = (day, text, inc, out)
@@ -58,6 +65,12 @@ class Report:
             seen.add(key)
             category = next((t(es, br) for es, br, pattern in RULES
                              if re.search(r'\b(?:' + pattern + r')\b', text)), self.other) if out else t('Ingreso','Receita')
+            if out and self.cash:
+                e = self.cash[i]
+                if e.get('category')=='other':
+                    category = self.other
+                else:
+                    category = suggested(e,pt) or category
             row.extend([category, t('Posible duplicado', 'Possível duplicata') if repeated else ''])
             if out:
                 self.categories[category] += out
@@ -192,6 +205,22 @@ def spreadsheet(out, r):
                     cell(s,y,x,f'=SUMIFS({ref}{letter}3:{letter}10002,{ref}A3:A10002,">="&A{y},{ref}A3:A10002,"<"&DATE(YEAR(A{y}),MONTH(A{y})+1,1))',PAPER,fmt=money)
                 cell(s,y,4,f'=B{y}-C{y}',MINT,fmt=money)
         s.freeze_panes='A6'
+        if r.enriched:
+            from .ledger import audit_rows
+            sheets = [(t('Negocio','Negócio'),business_rows(r),[22,23,23,24,22,20]),
+                      (t('Registro','Registro'),list(audit_rows(r)),[17,36,21,20,20,18,32,19,40,25,40,32])]
+            for title,table,widths in sheets:
+                extra = wb.create_sheet(title)
+                extra.sheet_view.showGridLines = False
+                extra.freeze_panes='B3'
+                extra.sheet_properties.tabColor=TEAL
+                banner(extra,widths)
+                heading(extra,2,table[0])
+                for y,values in enumerate(table[1:],3):
+                    extra.row_dimensions[y].height = 112 if title=='Registro' else 26
+                    for x,v in enumerate(values,1):
+                        cell(extra,y,x,v,PAPER if y%2 else 'FFFFFF',fmt=money if isinstance(v,Decimal) else None)
+                extra.auto_filter.ref = f'A2:{col(len(widths))}{len(table)+1}'
         save_cached(wb, out, cache)
     else:
         wb.save(out)
@@ -216,6 +245,16 @@ def save_cached(wb, out, values):
                         v.text = str(values[c.attrib['r']])
                 data = ET.tostring(root,encoding='utf-8')
             dst.writestr(path,data)
+
+
+def business_rows(r):
+    t = r.t
+    result = [[t('Mes','Mês'), *r.labels, t('Gasto vs. mes','Gasto vs. mês'), t('Alerta','Alerta')]]
+    for m in r.analytics['months']:
+        result.append([m['month'],Decimal(m['income']),Decimal(m['expense']),Decimal(m['net']),
+                       m['change']+'%' if m['change'] is not None else '-',
+                       t('Alza >= 50%', 'Alta >= 50%') if m['spike'] else ''])
+    return result
 
 
 def document(out,r):
@@ -332,4 +371,58 @@ def document(out,r):
             for x,v,w in zip([337,443,555],[inc,exp,balance],[76,99,106]):
                 text(x,y,money(v) if v or x==555 else '-',10,TEAL if x==337 else INK,x==555,True,w)
         y -= h
+    if r.ledger and r.enriched:
+        c.showPage()
+        y = page()
+        text(33,y,t('Negocio · Resultado estimado de caja','Negócio · Resultado estimado de caixa'),15,INK,True)
+        y -= 21
+        text(33,y,t('Solo cobros y pagos clasificados como negocio. No es una declaración fiscal.',
+                    'Só recebimentos e pagamentos do negócio. Não é uma declaração fiscal.'),10,GRAY)
+        y -= 32
+        y = header(y,t('Mes  /  variación de gastos','Mês  /  variação de despesas'))
+        for m,inc,exp,net,pct,flag in business_rows(r)[1:]:
+            if y < 66:
+                c.showPage()
+                y = header(page(),t('Mes','Mês'))
+            text(41,y,m+'     '+pct+'    '+flag,10,TEAL,True)
+            for x,v in zip([337,443,555],[inc,exp,net]):
+                text(x,y,money(v),10,INK,False,True,99)
+            y-=19
+        if y<135:
+            c.showPage()
+            y=page()
+        y-=18
+        text(33,y,t('Pendientes · Todos los usos','Pendentes · Todos os usos'),13,INK,True)
+        y-=22
+        text(33,y,t('Por cobrar','A receber')+'   '+money(Decimal(r.analytics['receivable']))+
+             '      /      '+t('Por pagar','A pagar')+'   '+money(Decimal(r.analytics['payable'])),11,TEAL,True)
+        y-=24
+        for e in r.records:
+            if not e.get('pending'):
+                continue
+            if y<65:
+                c.showPage()
+                y=page()
+            text(33,y,e.get('due','-'),9,GRAY)
+            text(108,y,e['note'],10,width=315)
+            text(560,y,money(Decimal(e['amount'])),10,INK,True,True,125)
+            y-=18
+        taxes=Counter()
+        for e in r.cash:
+            for name,value in e.get('taxes',{}).items():
+                taxes[(name,Decimal(e['amount'])<0)] += Decimal(value)
+        if taxes:
+            if y<117:
+                c.showPage()
+                y=page()
+            y-=18
+            text(33,y,t('Impuestos registrados · Todos los usos','Impostos registrados · Todos os usos'),13,INK,True)
+            y-=22
+            for (name,expense),value in sorted(taxes.items()):
+                if y<65:
+                    c.showPage()
+                    y=page()
+                text(33,y,name+'  /  '+r.labels[int(expense)],10,GRAY)
+                text(560,y,money(value),10,INK,True,True)
+                y-=18
     c.save()
