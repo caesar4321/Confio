@@ -77,3 +77,26 @@ class Projects(TestCase):
             remind(tomorrow)
             self.assertEqual(notes.count(),1)
             self.assertNotIn('Taller',notes.get().body)
+
+    def test_real_excel_question(self):
+        from .fio_choices import ledger_answer
+        q = 'Si escaneo facturas, puedes hacer contabilidad y darme Excel archivo?'
+        build = {'HTTP_X_FIO_PROJECTS':'1'}
+        self.assertIn('XLSX',ledger_answer(q,build))
+        self.assertIn('No detecté',ledger_answer(q,{}))
+        self.assertIn('Caixa',ledger_answer('Pode fazer planilha de despesas?',build))
+        for task in ['¿Puedes pagar la factura de Excel?', 'Puedes enviar mis facturas de excel', '¿Puedes ver la factura 123 en Excel?']:
+            self.assertIsNone(ledger_answer(task,build))
+
+    def test_chat_to_ledger_routing(self):
+        from unittest.mock import patch
+        from . import service
+        ctx = {'account_type':'personal','account_index':0,'business_id':None}
+        with patch('assistant.service.run_turn') as model:
+            for flag, phrase in [('1','XLSX'), ('','No detecté')]:
+                response = service.ask(self.user,self.account,None,ctx,
+                    'Si escaneo facturas, puedes hacer contabilidad y darme Excel archivo?',
+                    request_meta={'HTTP_X_FIO_PROJECTS':flag,'HTTP_X_CONFIO_HOME':'conversation'})
+                self.assertIn(phrase, response.reply_message.body)
+            model.assert_not_called()
+        self.assertFalse(FioWork.objects.exists())

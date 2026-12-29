@@ -33,3 +33,25 @@ def guidance(text):
         return ('\nSi pregunta por Confío, presenta a Fío como asistente personal. Sé breve, ofrece una '
                 'tarea concreta sin vincular cuentas y explica que la billetera sigue disponible. Usa su idioma.')
     return ''
+
+
+def ledger_answer(text, meta):
+    """Standalone invoice capability questions only. Never intercept a real invoice or transfer."""
+    if len(text) > 220 or re.search(r'[0-9@:/]|\b(?:pagar|paga|env[ií]a|manda|compartir|enviar|pague|transferir|cobrar|cancelar|no|não)\b', text, re.I):
+        return
+    words = ''.join(c for c in unicodedata.normalize('NFD', text.casefold()) if not unicodedata.combining(c))
+    if not (re.search(r'\b(?:excel|xlsx|planilha)\b', words)
+            and re.search(r'\b(?:facturas?|recibos?|contabilidad|contabilidade|notas? fiscais|nota fiscal|libro de caja|gastos|despesas)\b', words)
+            and re.search(r'\b(?:puedes|podes|podrias|puedo|se puede|sabes|consigo|consegue|pode|posso)\b', words)):
+        return
+    pt = bool(re.search(r'\b(?:voce|pode|posso|consegue|planilha|consigo|contabilidade)\b', words))
+    available = (meta or {}).get('HTTP_X_FIO_PROJECTS') == '1'
+    if pt:
+        return ('Sim. Envie a foto de uma nota por vez. Vou identificar data, estabelecimento e total para você conferir. '
+                + ('Abra Minhas tarefas → Projetos → Caixa, confira a moeda e se é entrada ou saída, confirme cada lançamento e toque em XLSX.'
+                   if available else 'A exportação para Excel fica em Projetos → Caixa nas versões compatíveis. Não detectei esse recurso aqui. Posso organizar os dados em uma tabela no chat.')
+                + ' É um controle simples, sem escrituração fiscal automática.')
+    return ('Sí. Envíame una foto por factura. Te ayudo a identificar fecha, comercio y total. '
+            + ('Abre Mis tareas → Proyectos → Caja. Revisa la moneda, el importe y si es entrada o salida. Confirma cada registro y toca XLSX para obtener el Excel.'
+               if available else 'La exportación a Excel está en Proyectos → Caja en versiones compatibles. No detecté esa función en este dispositivo. Mientras tanto puedo organizar los datos en una tabla aquí.')
+            + ' Es un registro sencillo, sin contabilidad fiscal automática.')

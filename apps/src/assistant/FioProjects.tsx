@@ -52,9 +52,30 @@ export function projectNote(text: string) {
     .trim();
   return line.slice(0, 220).replace(/[\ud800-\udbff]$/, '');
 }
+export function invoiceDraft(text: string) {
+  const lines = text
+    .split('\n')
+    .filter(line => /^(Caja|Caixa) *\|/i.test(line.trim()));
+  if (lines.length !== 1) return;
+  const fields = lines[0].split('|').map(t => t.trim());
+  if (fields.length !== 5) return;
+  const [, date, note, currency, amount] = fields;
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    !Number.isFinite(Date.parse(date)) ||
+    new Date(date).toISOString().slice(0, 10) !== date ||
+    !note ||
+    note.length > 120 ||
+    !/^[A-Z]{3}$/.test(currency) ||
+    !/^\d{1,12}([.,]\d{1,2})?$/.test(amount) ||
+    Number(amount.replace(',', '.')) <= 0
+  )
+    return;
+  return {date, note, currency, amount: amount.replace(',', '.')};
+}
 export function projectType(text: string) {
   if (
-    /contabil|contas do meu|libro de caja|cobr[eé] |gast[eé] |recebi |gastei |registrar (un )?(ingreso|gasto)/i.test(
+    /facturas?|nota fiscal|notas fiscais|contabil|contas do meu|libro de caja|cobr[eé] |gast[eé] |recebi |gastei |registrar (un )?(ingreso|gasto)/i.test(
       text,
     )
   )
@@ -84,9 +105,14 @@ export function FioProjects({
   const l = (es: string, pt: string) => (br ? pt : es);
   const [books, setBooks] = useState<Book[]>([]);
   const [id, select] = useState('');
-  const [kind, setKind] = useState(projectType(source) || 'project');
+  const invoice = invoiceDraft(answer);
+  const [kind, setKind] = useState(
+    invoice ? 'ledger' : projectType(source) || 'project',
+  );
   const [title, setTitle] = useState('');
-  const [currency, setCurrency] = useState(br ? 'BRL' : 'USD');
+  const [currency, setCurrency] = useState(
+    invoice?.currency || (br ? 'BRL' : 'USD'),
+  );
   const [note, setNote] = useState('');
   const [date, setDate] = useState(today);
   const [amount, setAmount] = useState('');
@@ -280,7 +306,35 @@ export function FioProjects({
             </Text>
           ))}
           <View style={s.row}>
-            {source
+            {ledger &&
+              invoice &&
+              button(
+                l('Revisar factura', 'Revisar nota fiscal') +
+                  ' · ' +
+                  invoice.currency +
+                  ' ' +
+                  invoice.amount,
+                () => {
+                  if (book.currency !== invoice.currency) {
+                    setStatus(
+                      l('Elige una caja en ', 'Escolha um caixa em ') +
+                        invoice.currency,
+                    );
+                    return;
+                  }
+                  setNote(projectNote(invoice.note));
+                  setAmount(invoice.amount);
+                  setDate(invoice.date);
+                  setExpense(true);
+                  setStatus(
+                    l(
+                      'Verifica fecha, comercio, importe y entrada o salida antes de guardar.',
+                      'Confira a data, o estabelecimento, o valor e a entrada ou saída antes de salvar.',
+                    ),
+                  );
+                },
+              )}
+            {source && !(ledger && invoice)
               ? button(l('Usar mi mensaje', 'Usar minha mensagem'), () => {
                   setNote(projectNote(source));
                   if (source.length > 220)

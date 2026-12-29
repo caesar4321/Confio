@@ -1,4 +1,4 @@
-import {FioProjects,projectType} from './FioProjects';
+import {FioProjects,projectType,invoiceDraft} from './FioProjects';
 import {moneyMenu} from './fioMoney';
 import FioControls from './FioControls';
 import {openDestination} from './destinations';
@@ -930,7 +930,7 @@ export default function FioWorkPanel({
   const date = (v: Work) => new Date(v.createdAt).toLocaleDateString(br ? 'pt-BR' : 'es-MX');
   return (
     <>
-      {embedded && inline && !page && !activeJob && !!contextRequest && !!projectType(contextRequest) &&
+      {embedded && inline && !page && !activeJob && (!!contextRequest && !!projectType(contextRequest) || !!invoiceDraft(lastBody || '')) &&
         <Button label={l('Guardar en Proyectos · Excel / PDF','Salvar em Projetos · Excel / PDF')} run={()=>go('projects')} />}
       {embedded && inline && !page && !activeJob && !!contextRequest && /(?:pasar|enviar|transferir|mandar|pagar).*(?:saldo|otra persona|otro|usuario|outra pessoa|quién|quem)/i.test(contextRequest) &&
         <View style={s.row}>

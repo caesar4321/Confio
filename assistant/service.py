@@ -686,7 +686,7 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
     # The photo sent just now is seen even if the cache lost it.
     seen_photos = {**photos.for_history(history), **({user_message.id: photo_url} if photo_url else {})}
     try:
-        from .fio_choices import choice
+        from .fio_choices import choice, ledger_answer
         from .engine import TurnResult
         quick = choice(clean) if (not waiting and not business and not photo_url and not guide_step
                                   and not mail_unsent and not viewer.is_employee) else None
@@ -694,7 +694,8 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         if quick:
             quick = TurnResult(reply=quick[1], actions=[{'type': 'fio_choices', 'target': quick[0]}])
         elif can_navigate and not (waiting or business or photo_url or guide_step or mail_unsent or remembered or pending_message):
-            quick = pairing_reply(viewer, clean, jwt_context)
+            ledger = ledger_answer(clean, viewer.request_meta) if not (viewer.is_employee or seen_photos) else None
+            quick = TurnResult(reply=ledger) if ledger else pairing_reply(viewer, clean, jwt_context)
         result = quick or run_turn(
             viewer, history,
             first_name=user.first_name,
