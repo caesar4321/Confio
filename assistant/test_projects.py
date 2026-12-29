@@ -100,3 +100,50 @@ class Projects(TestCase):
                 self.assertIn(phrase, response.reply_message.body)
             model.assert_not_called()
         self.assertFalse(FioWork.objects.exists())
+
+    def test_scoped_chat_and_confirmation(self):
+        from unittest.mock import patch
+        from . import service
+        ctx = {'account_type':'personal','account_index':0,'business_id':None}
+        screen = 'project:ledger:'+self.p['id']+':es:0123456789abcdef'
+        with patch('assistant.engine._openai_post') as model, patch('assistant.service.run_turn') as general:
+            model.return_value = dict(output_text='{"action":"entry","note":"Taxi","date":"2026-12-29","currency":"USD","amount":"-25"}')
+            r = service.ask(self.user,self.account,None,ctx,'Gasté 25 en taxi',screen=screen)
+            self.assertEqual(r.project_draft['amount'],'-25',r.reply_message.body)
+            self.assertEqual(model.call_args.args[0]['tools'],[])
+            self.assertEqual(self.call('list',{})[0]['entries'],[])
+            self.assertEqual(len(self.call('add',r.project_draft)['entries']),1)
+            model.return_value = dict(output_text='{"action":"answer","text":"Sí, puedes exportar a Excel."}')
+            r = service.ask(self.user,self.account,None,ctx,'¿Puedes hacer Excel?',screen='project:trip:0:es:1234567890abcdef')
+            self.assertIsNone(r.project_draft)
+            self.assertNotIn('Taxi',str(model.call_args))
+            general.assert_not_called()
+            with self.assertRaises(ValueError):
+                service.ask(self.user,self.account,None,ctx,'hola',screen=screen.replace('ledger','trip'))
+
+    def test_atomic_start(self):
+        data = dict(self.input,nonce=str(uuid.uuid4()),date='2026-12-29',note='Comida',amount='0')
+        with self.assertRaises(ValueError):
+            self.call('start',data)
+        self.assertEqual(len(self.call('list',{})),1)
+        data['amount']='-40'
+        self.assertEqual(self.call('start',data),self.call('start',data))
+        self.assertEqual(len(self.call('start',data)['entries']),1)
+
+    def test_project_media_and_followup_stay_in_scope(self):
+        from unittest.mock import patch
+        from . import service
+        ctx = {'account_type':'personal','account_index':0,'business_id':None}
+        screen='project:ledger:'+self.p['id']+':pt:0123456789abcdef'
+        with patch('assistant.engine._openai_post') as post, patch('assistant.photos.prepare',return_value='data:image/jpeg;base64,YWJj'), patch('assistant.service.transcribe',return_value=('Ontem',2)):
+            post.return_value = dict(output_text='{"action":"answer","text":"Qual é a data?"}')
+            response = service.ask(self.user,self.account,None,ctx,photo=('abc','image/jpeg'),screen=screen)
+            self.assertIn('input_image',str(post.call_args))
+            self.assertIsNone(response.project_draft)
+            post.return_value = dict(output_text='{"action":"entry","date":"2026-12-28","note":"Loja","amount":"-2","currency":"USD"}')
+            result = service.ask(self.user,self.account,None,ctx,audio=('abc','audio/m4a',2000),screen=screen)
+            self.assertEqual(result.project_draft['note'],'Loja')
+            self.assertIn('Qual é a data?',str(post.call_args))
+            self.assertIn('Ontem',str(post.call_args))
+            self.assertEqual([m.sender_type for m in service._recent(response.user_message.conversation,5)], ['SYSTEM'])
+            self.assertFalse(self.call('list',{})[0]['entries'])

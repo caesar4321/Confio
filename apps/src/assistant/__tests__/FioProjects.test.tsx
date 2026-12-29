@@ -50,15 +50,13 @@ it('exports a blank workbook separately from an invitation', async () => {
     tree = renderer.create(
       <FioProjects
         br={false}
-        source=""
-        answer=""
-        draft={jest.fn()}
+        chat={jest.fn()}
         invite={invite}
         refresh={jest.fn()}
       />,
     );
   });
-  for (const label of ['Taller', 'Plantilla Excel']) {
+  for (const label of ['Ver', 'Plantilla Excel']) {
     const b = tree.root
       .findAllByType(Pressable)
       .find(x =>
@@ -98,95 +96,79 @@ it('routes the actual invoice question to Caja and leaves uncertain totals blank
     expect(invoiceDraft(bad)).toBeUndefined();
 });
 
-it('walks from a blank list to invoice review, explicit save, and export without an automatic invite', async () => {
-  const answer = 'Caja | 2026-12-05 | Taller | MXN | 350.50';
-  const book = {
-    id: '4',
-    title: 'Ventas',
-    entries: [],
-    currency: 'MXN',
-    kind: 'ledger',
-    version: 'v1',
-  };
-  const reply = (data: any) => ({
-    data: {fioProject: {result: JSON.stringify(data)}},
-  });
-  mockMutate
-    .mockClear()
-    .mockResolvedValueOnce(reply([]))
-    .mockResolvedValueOnce(reply(book))
-    .mockResolvedValueOnce(
-      reply({
-        ...book,
-        version: 'v2',
-        entries: [{date: '2026-12-05', note: 'Taller', amount: '-350.50'}],
-      }),
-    );
-  const invite = jest.fn();
-  const back = {current: null} as React.MutableRefObject<
-    null | (() => boolean)
-  >;
+import {openProject, proposalFor, ProjectChat} from '../ProjectChat';
+it('saves the current proposal once, only after a tap, and keeps exporting in chat', async () => {
   Object.defineProperty(globalThis, 'crypto', {
     configurable: true,
     value: {getRandomValues: (a: Uint8Array) => a},
   });
+  const book = {
+    kind: 'trip',
+    id: '',
+    entries: [],
+    currency: '',
+    title: 'Viaje',
+    version: '',
+    reminder: '',
+  };
+  const scope = openProject(book, false);
+  expect(scope.screen).toMatch(/^project:trip:0:es:/);
+  expect(
+    proposalFor(scope, JSON.stringify({...book, id: '4'})),
+  ).toBeUndefined();
+  expect(
+    proposalFor(
+      scope,
+      'Si escaneo facturas, puedes hacer contabilidad y darme Excel archivo?',
+    ),
+  ).toBeUndefined();
+  const proposal = proposalFor(
+    scope,
+    JSON.stringify({
+      kind: 'trip',
+      title: 'Guadalajara',
+      date: '2026-12-29',
+      note: 'Mercado a las 9',
+    }),
+  );
+  const result = {
+    ...book,
+    title: 'Guadalajara',
+    entries: [proposal],
+    id: '3',
+    version: 'v1',
+  };
+  mockMutate
+    .mockClear()
+    .mockResolvedValueOnce({
+      data: {fioProject: {result: JSON.stringify(result)}},
+    });
+  const change = jest.fn();
   let tree!: renderer.ReactTestRenderer;
   await act(async () => {
     tree = renderer.create(
-      <FioProjects
+      <ProjectChat
+        scope={{...scope, proposal}}
+        blocked={false}
+        composing={false}
         br={false}
-        backRef={back}
-        source=""
-        answer={answer}
-        draft={jest.fn()}
-        invite={invite}
-        refresh={jest.fn()}
+        camera={jest.fn()}
+        change={change}
       />,
     );
   });
-  const tap = async (label: string) => {
-    const b = tree.root
-      .findAllByType(Pressable)
-      .find(x =>
-        x
-          .findAllByType(Text)
-          .some(t => String(t.props.children).includes(label)),
-      );
-    expect(b).toBeDefined();
-    await act(async () => {
-      b!.props.onPress();
-    });
-  };
-  await tap('Caja');
-  act(() =>
-    tree.root
-      .findByProps({accessibilityLabel: 'Nombre'})
-      .props.onChangeText('Ventas'),
-  );
-  await tap('Crear · Caja');
-  expect(JSON.parse(mockMutate.mock.calls[1][0].variables.data).currency).toBe(
-    'MXN',
-  );
-  await tap('Revisar factura');
-  expect(mockMutate).toHaveBeenCalledTimes(2);
-  await tap('Confirmar y guardar');
-  expect(JSON.parse(mockMutate.mock.calls[2][0].variables.data)).toMatchObject({
-    date: '2026-12-05',
-    note: 'Taller',
-    amount: '-350.50',
+  expect(mockMutate).not.toHaveBeenCalled();
+  const save = tree.root
+    .findAllByType(Pressable)
+    .find(b =>
+      b.findAllByType(Text).some(t => t.props.children === 'Guardar'),
+    )!;
+  await act(async () => {
+    save.props.onPress();
+    save.props.onPress();
   });
-  await tap('Exportar a Excel');
-  expect(
-    tree.root
-      .findAllByType(Text)
-      .some(x => x.props.children === 'Excel · XLSX'),
-  ).toBe(true);
-  act(() => {
-    back.current!();
-  });
-  expect(
-    tree.root.findAllByType(Text).some(x => x.props.children === 'Ventas'),
-  ).toBe(true);
-  expect(invite).not.toHaveBeenCalled();
+  expect(mockMutate).toHaveBeenCalledTimes(1);
+  expect(mockMutate.mock.calls[0][0].variables.op).toBe('start');
+  expect(change.mock.calls[0][0].book).toEqual(result);
   act(() => tree.unmount());
 });

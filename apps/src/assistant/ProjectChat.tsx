@@ -1,0 +1,248 @@
+import React, {useRef, useState} from 'react';
+import {Alert, Pressable, StyleSheet, Text, View} from 'react-native';
+import {useApolloClient} from '@apollo/client';
+import Share from 'react-native-share';
+import Icon from 'react-native-vector-icons/Feather';
+import {colors as c} from '../config/theme';
+import {type Book, PROJECT, nonce, mime} from './FioProjects';
+
+type Proposal = Pick<Book, 'title' | 'kind' | 'currency'> &
+  Partial<Pick<Book, 'id' | 'version'>> & {
+    date?: string;
+    note?: string;
+    amount?: string;
+    duplicate?: boolean;
+  };
+export type Scope = {
+  book: Book;
+  screen: string;
+  key: string;
+  proposal?: Proposal;
+  saved?: boolean;
+  ids?: string[];
+};
+export function openProject(book: Book, br: boolean): Scope {
+  const key = nonce();
+  return {
+    book,
+    key,
+    screen: [
+      'project',
+      book.kind,
+      book.id || '0',
+      br ? 'pt' : 'es',
+      key.slice(0, 16),
+    ].join(':'),
+  };
+}
+export function proposalFor(scope: Scope, raw?: string): Proposal | undefined {
+  if (!raw) return;
+  try {
+    const row = JSON.parse(raw);
+    if (
+      row.kind === scope.book.kind &&
+      (row.id || '') === scope.book.id &&
+      row.title &&
+      (!row.id || row.version)
+    )
+      return row;
+  } catch {}
+}
+export function ProjectChat({
+  scope,
+  br,
+  blocked,
+  composing,
+  camera,
+  change,
+}: {
+  scope: Scope;
+  br: boolean;
+  blocked: boolean;
+  composing: boolean;
+  camera: () => void;
+  change: (s?: Scope) => void;
+}) {
+  const l = (es: string, pt: string) => (br ? pt : es);
+  const {book, proposal: p} = scope;
+  const client = useApolloClient();
+  const lock = useRef(false);
+  const active = useRef(true);
+  React.useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  const [busy, setBusy] = useState(false);
+  const run = async (format?: keyof typeof mime) => {
+    if (lock.current || blocked || (!format && !p)) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      const data = format
+        ? {id: book.id, version: book.version, format}
+        : {...p, nonce: scope.key};
+      const response = await client.mutate({
+        mutation: PROJECT,
+        variables: {
+          op: format ? 'export' : book.id ? 'add' : 'start',
+          data: JSON.stringify(data),
+          pt: br,
+        },
+        fetchPolicy: 'no-cache',
+      });
+      if (!active.current) return;
+      const result = JSON.parse(response.data.fioProject.result);
+      if (format) {
+        await Share.open({
+          url: 'data:' + mime[format] + ';base64,' + result.file,
+          type: mime[format],
+          filename: 'Fio-' + book.kind + '-' + book.id,
+          failOnCancel: false,
+        });
+      } else change({...openProject(result, br), ids: scope.ids, saved: true});
+    } catch {
+      Alert.alert(
+        'Fío',
+        l(
+          'No pude completar la acción. Vuelve a abrir el proyecto y revisa los registros antes de repetirla.',
+          'Não consegui concluir. Reabra o projeto e confira os registros antes de tentar de novo.',
+        ),
+      );
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
+  const close = () =>
+    p || composing
+      ? Alert.alert(
+          l('¿Salir del proyecto?', 'Sair do projeto?'),
+          l('El borrador no se guardará.', 'O rascunho não será salvo.'),
+          [
+            {text: 'Cancelar', style: 'cancel'},
+            {text: l('Salir', 'Sair'), onPress: () => change()},
+          ],
+        )
+      : change();
+  const hint =
+    book.kind === 'ledger'
+      ? l(
+          '“Gasté 80 MXN en un taxi” o envía una factura.',
+          '“Gastei 80 BRL em um táxi” ou envie uma nota.',
+        )
+      : book.kind === 'trip'
+        ? l(
+            '“Mañana a las 9, visita al mercado”',
+            '“Amanhã às 9, visita ao mercado”',
+          )
+        : l(
+            '“Anota que debo llamar a Ana mañana”',
+            '“Anote que devo ligar para Ana amanhã”',
+          );
+  return (
+    <View style={s.box}>
+      <View style={s.row}>
+        <Icon name="folder" size={17} color={c.primaryDeep} />
+        <Text style={s.head} numberOfLines={1}>
+          {scope.saved ? l('Guardado · ', 'Salvo · ') : 'Fío · '}
+          {p?.title || book.title} {p?.currency || book.currency}
+        </Text>
+        <Pressable
+          disabled={blocked || busy}
+          accessibilityRole="button"
+          accessibilityLabel={l('Salir del proyecto', 'Sair do projeto')}
+          onPress={close}
+          style={s.touch}>
+          <Icon name="x" size={20} color={c.primaryDeep} />
+        </Pressable>
+      </View>
+      {!blocked &&
+        !composing &&
+        (p ? (
+          <View style={s.row}>
+            <Text style={s.hint}>
+              {p.duplicate
+                ? l('Posible duplicado. ', 'Possível duplicata. ')
+                : ''}
+              {l('Corrige por voz o texto.', 'Corrija por voz ou texto.')}
+            </Text>
+            <Pressable
+              disabled={busy}
+              style={s.save}
+              accessibilityRole="button"
+              onPress={() => void run()}>
+              <Text style={s.white}>
+                {p.duplicate
+                  ? l('Guardar otra vez', 'Salvar de novo')
+                  : l('Guardar', 'Salvar')}
+              </Text>
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            <Text style={s.hint}>
+              {hint}{' '}
+              {l(
+                'Se guarda el registro, no la foto.',
+                'Só o registro é salvo, sem a foto.',
+              )}
+            </Text>
+            <View style={s.row}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={camera}
+                style={s.touch}>
+                <Icon name="camera" size={20} color={c.primaryDeep} />
+              </Pressable>
+              {(Object.keys(mime) as (keyof typeof mime)[]).map(f =>
+                book.id &&
+                (book.entries.length > 0 ||
+                  (book.kind === 'ledger' && f === 'xlsx')) ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    key={f}
+                    disabled={busy}
+                    onPress={() => void run(f)}
+                    style={s.touch}>
+                    <Text style={s.link}>
+                      {f === 'xlsx' ? 'Excel' : f.toUpperCase()}
+                    </Text>
+                  </Pressable>
+                ) : null,
+              )}
+            </View>
+          </>
+        ))}
+    </View>
+  );
+}
+const s = StyleSheet.create({
+  box: {
+    marginHorizontal: 14,
+    borderRadius: 18,
+    backgroundColor: c.flowIn.chip,
+    paddingHorizontal: 14,
+    paddingBottom: 6,
+  },
+  row: {flexDirection: 'row', alignItems: 'center', gap: 8},
+  head: {flex: 1, color: c.primaryDeep, fontWeight: '800', fontSize: 16},
+  hint: {flexShrink: 1, color: c.primaryDeep, fontSize: 14, lineHeight: 19},
+  touch: {
+    minHeight: 42,
+    minWidth: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  save: {
+    backgroundColor: c.primaryDeep,
+    paddingHorizontal: 16,
+    borderRadius: 22,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  white: {color: 'white', fontWeight: '700'},
+  link: {color: c.primaryDeep, fontWeight: '700'},
+});

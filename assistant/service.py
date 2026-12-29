@@ -68,6 +68,7 @@ class AskOutcome:
     data_changed: bool = False
     # A plain answer sent as several messages (assistant/split.py): the ones before reply_message, in order.
     lead_parts: list = field(default_factory=list)
+    project_draft: dict | None = None
 
 
 def _resolve_tz(tz_name, phone_country):
@@ -421,7 +422,7 @@ def _recent(conversation, count):
     along with their last piece, so splitting never shortens what the model remembers."""
     from .split import MAX_PIECES
     kept, counted = [], 0
-    for message in conversation.messages.order_by('-created_at', '-id')[:count * MAX_PIECES]:
+    for message in conversation.messages.exclude(metadata__has_key='project_chat').order_by('-created_at', '-id')[:count * MAX_PIECES]:
         if not (message.metadata or {}).get('lead_part'):
             if counted == count:
                 break
@@ -472,7 +473,11 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
     Raises ValueError (bad input) / AssistantUnavailable (transcription down).
     """
     screen = (screen or '')[:64]
-    remembering = memory.screen_on(request_meta)
+    project = None
+    if screen.startswith('project:'):
+        from . import project_chat
+        project = project_chat.scope(user, account, business, jwt_context, screen)
+    remembering = not project and memory.screen_on(request_meta)
     photo = photo if photo and not audio else None
     # 1. Reserve (short lock).
     with transaction.atomic():
@@ -480,6 +485,8 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         conversation = get_or_create_support_conversation(user, account, business)
         state = thread_state(conversation)
         human = is_human_mode(conversation, state) or not conf.get('CONFIO_ASSISTANT_ENABLED')
+        if project and human:
+            raise ValueError('Fío no está disponible.')
         remaining = remaining_turns(user)
         turn = None
         if audio:
@@ -539,6 +546,8 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         lock_user(user)
         state = thread_state(conversation)
         human = is_human_mode(conversation, state) or not conf.get('CONFIO_ASSISTANT_ENABLED')
+        if project and human:
+            raise ValueError('Fío no está disponible.')
         if pending_message is not None:
             # Re-checked under the lock: a second tap, or a reply that landed
             # meanwhile, means there is nothing left to answer.
@@ -559,7 +568,7 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
                 raise ValueError(photos.TEAM_CANNOT_SEE if human else photos.NO_TURNS)
             user_message = _append(conversation, sender_type='USER', sender_user=user, body=clean,
                                    metadata={'modality': photos.MODALITY if photo_url else modality,
-                                             'screen': screen})
+                                             'screen': screen, **({'project_chat': True} if project else {})})
             if remembering:
                 memory.saw(conversation, user_message)
             # A proposal lives for exactly one user message, whatever path it takes.
@@ -593,6 +602,8 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
                                   transcript=transcript)
         if turn is None:
             remaining = remaining_turns(user)
+            if project and remaining <= 0:
+                raise ValueError(LIMIT_REPLY)
             if remaining <= 0 and not human:
                 # No turn left: "no lo pagues" under a card is still honoured (no model is needed for it).
                 transaction.on_commit(lambda: _withdraw_while_human(user, account, conversation, clean,
@@ -611,7 +622,7 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
             turn = AssistantTurn.objects.create(user=user, conversation=conversation, user_message=user_message,
                                                 screen=screen, modality=modality, error='pending')
 
-    if photo_url:
+    if photo_url and not project:
         # Held for follow-up questions only once its turn is reserved, and
         # outside the lock (a slow cache must not hold the person's row).
         photos.keep(user_message, photo_url)
@@ -619,6 +630,8 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
     # 4. Answer (no lock; analyses reserve their own slot).
     viewer = _viewer(user, account, business, jwt_context, screen=screen, tz_name=tz_name,
                      request_meta=request_meta)
+    if project:
+        return project_chat.answer(project, viewer, conversation, user_message, turn, photo_url, remaining, transcript)
     if remembering and memory.asks_to_forget(conversation, clean):
         # "ok olvida todo" is not the yes to a pending question; "olvídalo" to code's question is its no.
         proposal = pending_watch = None

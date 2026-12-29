@@ -109,6 +109,15 @@ def summary(p):
                 entries=p.entries, reminder=str(p.remind_on or ''), version=p.updated_at.isoformat())
 
 
+def validate_entry(kind,data):
+    item = dict(date=date.fromisoformat(data['date']).isoformat(), note=clean(data['note'],220))
+    if kind == 'ledger':
+        if not re.fullmatch(r'-?[0-9]{1,12}(?:[.][0-9]{1,2})?',data['amount']) or not Decimal(data['amount']):
+            raise ValueError
+        item['amount'] = data['amount']
+    return item
+
+
 @transaction.atomic
 def apply(user, account, op, data, pt=False):
     from .daily_brief import _local_now
@@ -120,6 +129,16 @@ def apply(user, account, op, data, pt=False):
     from .service import lock_user
     lock_user(user)
     today = _local_now(user, timezone.now()).date()
+    if op == 'start':
+        # One transaction for the first line and its parent. Retry never appends again.
+        key = uuid.UUID(data['nonce'])
+        found = books.filter(nonce=key).first()
+        if found:
+            return summary(found)
+        new = apply(user,account,'create',data,pt)
+        if 'note' not in data:
+            return new
+        return apply(user,account,'add',dict(data,id=new['id'],version=new['version']),pt)
     if op == 'create':
         key = uuid.UUID(data['nonce'])
         found = books.filter(nonce=key).first()
@@ -142,11 +161,7 @@ def apply(user, account, op, data, pt=False):
     elif op == 'add':
         if len(p.entries) >= 500:
             raise ValueError
-        item = dict(key=uuid.uuid4().hex, date=date.fromisoformat(data['date']).isoformat(), note=clean(data['note'],220))
-        if p.kind == 'ledger':
-            if not re.fullmatch(r'-?[0-9]{1,12}(?:[.][0-9]{1,2})?',data['amount']) or not Decimal(data['amount']):
-                raise ValueError
-            item['amount'] = data['amount']
+        item = dict(validate_entry(p.kind,data),key=uuid.uuid4().hex)
         p.entries.append(item)
     elif op == 'undo' and p.entries:
         p.entries.pop()

@@ -1,4 +1,4 @@
-import {FioProjects,projectType,invoiceDraft} from './FioProjects';
+import {type Book,FioProjects,projectType,invoiceDraft} from './FioProjects';
 import {moneyMenu} from './fioMoney';
 import FioControls from './FioControls';
 import {openDestination} from './destinations';
@@ -184,6 +184,7 @@ type Props = {
   lastBody?: string;
   newSeq?: number;
   onJump?: (id: string) => void;
+  onProject?: (book:Book,invoice?:string)=>void;
   onDraft: (text: string, image?: string, task?: ChatTask) => void;
   inline: boolean;
 };
@@ -290,7 +291,7 @@ export default function FioWorkPanel({
   lastId,
   lastBody,
   openSeq,
-  onDraft,
+  onDraft,onProject,
   onJump,
   newSeq = 0,
   inline,
@@ -319,6 +320,7 @@ export default function FioWorkPanel({
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const invoiceTransfer = useRef<ReturnType<typeof invoiceDraft>>(undefined);
   const projectBack = useRef<(() => boolean) | null>(null);
   const scroller = useRef<ScrollView>(null);
   const retry = useRef({key: '', nonce: ''});
@@ -615,7 +617,7 @@ export default function FioWorkPanel({
     } catch {}
     Alert.alert(l('Vuelve a compartir el archivo.', 'Compartilhe o arquivo novamente.'));
   };
-  const pick = async (camera = false, invoice = false) => {
+  const pick = async (camera = false) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
@@ -643,14 +645,6 @@ export default function FioWorkPanel({
       if (result.didCancel) return;
       const value = result.assets?.[0]?.base64;
       if (!value || value.length > 2400000) throw new Error();
-      if (invoice) {
-        lock.current = false;
-        leaveFor(() => onDraft(l(
-          'Fío, lee esta factura para mi caja. Prepara la fecha, el comercio, la moneda y el total para que los revise. No hagas pagos.',
-          'Fío, leia esta nota fiscal para o meu caixa. Prepare a data, o estabelecimento, a moeda e o total para eu conferir. Não faça pagamentos.'
-        ), value));
-        return;
-      }
       if (page === 'split') {
         setTotal('');
         setReviewed(false);
@@ -702,6 +696,7 @@ export default function FioWorkPanel({
       }
     });
   const back = () => {
+    if (page==='bookkeeping') invoiceTransfer.current=undefined;
     if (lock.current || ((page === 'projects' || page === 'bookkeeping') && projectBack.current?.())) return;
     if (example && dismiss) {
       if (page === 'preview') setPage(example);
@@ -749,7 +744,7 @@ export default function FioWorkPanel({
     else fill();
   }
   const action = (key: string) => {
-    if (personalMoney && key === 'bookkeeping') return go('bookkeeping');
+    if (personalMoney && key === 'bookkeeping') {invoiceTransfer.current=undefined; return go('bookkeeping');}
     if (personalMoney && key === 'watches') return go(key);
     if (personalMoney && money.tasks[key]) {
       const fill = () => onDraft(money.tasks[key].prompt, undefined, 'money');
@@ -945,8 +940,8 @@ export default function FioWorkPanel({
     <>
       {embedded && inline && !page && !activeJob && (!!contextRequest && !!projectType(contextRequest) || !!invoiceDraft(lastBody || '')) &&
         (personalMoney && (invoiceDraft(lastBody || '') || projectType(contextRequest || '') === 'ledger')
-          ? <Button label={l('Abrir libro de caja · Excel','Abrir livro-caixa · Excel')} run={()=>go('bookkeeping')} />
-          : <Button label={l('Guardar en Proyectos · Excel / PDF','Salvar em Projetos · Excel / PDF')} run={()=>go('projects')} />)}
+          ? <Button label={invoiceDraft(lastBody||'')?l('Revisar esta factura en Caja','Conferir esta nota no Caixa'):l('Abrir libro de caja · Excel','Abrir livro-caixa · Excel')} run={()=>{invoiceTransfer.current=invoiceDraft(lastBody||'');go('bookkeeping');}} />
+          : <Button label={l('Abrir Proyectos · Excel / PDF','Abrir Projetos · Excel / PDF')} run={()=>go('projects')} />)}
       {embedded && inline && !page && !activeJob && !!contextRequest && /(?:pasar|enviar|transferir|mandar|pagar).*(?:saldo|otra persona|otro|usuario|outra pessoa|quién|quem)/i.test(contextRequest) &&
         <View style={s.row}>
           <Button label={l('Elegir contacto','Escolher contato')} run={()=>openDestination('send')} />
@@ -1262,8 +1257,16 @@ export default function FioWorkPanel({
               )}
               {(page === 'projects' || (page === 'bookkeeping' && personalMoney)) && embedded && <FioProjects ledgerOnly={page === 'bookkeeping'} br={br} backRef={projectBack} mascot={<TaskFio compact br={br} scene="brief" />}
                 toTop={()=>scroller.current?.scrollTo({y:0,animated:false})}
-                photo={camera=>void pick(camera,true)} source={contextRequest||''} answer={lastBody||''}
-                draft={text=>leaveFor(()=>onDraft(text))} invite={id=>share(id)} refresh={()=>void refetch().catch(()=>{})} />}
+                chat={book=>{
+                  const invoice=page==='bookkeeping'?invoiceTransfer.current:undefined;
+                  if(!invoice) return leaveFor(()=>onProject?.(book));
+                  if(book.currency && book.currency!==invoice.currency) return Alert.alert('Fío',l('Elige una caja en ','Escolha um caixa em ')+invoice.currency);
+                  const line=[invoice.date,invoice.note,invoice.currency,invoice.amount].join(' · ');
+                  Alert.alert(book.title,line,[
+                    {text:'Cancelar',style:'cancel'},
+                    {text:l('Revisar con Fío','Conferir com Fío'),onPress:()=>leaveFor(()=>onProject?.(book,l('Prepara este gasto: ','Prepare esta despesa: ')+line))}
+                  ]);
+                }} invite={id=>share(id)} refresh={()=>void refetch().catch(()=>{})} />}
               {page === 'watches' && personalMoney && (
                 <PriceWatches br={br} shop={() => startChat('shopping')} />
               )}

@@ -8,6 +8,7 @@ import FioScene from './FioScene';
 import { FioDock } from './FioArrival';
 import FioCompanion from './FioCompanion';
 import {shoppingDraft} from './fioShopping';
+import {ProjectChat,openProject,proposalFor,type Scope} from './ProjectChat';
 import FioWorkPanel, {type ChatTask} from './FioWorkPanel';
 // The Confio Assistant chat: typed text or voice notes in, answers plus screen
 // actions out. The same thread the team answers in after a handoff.
@@ -697,6 +698,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const [askOther, setAskOther] = useState(false);
   const [mode, setMode] = useState<'AI' | 'HUMAN'>('AI');
   const [draft, setDraft] = useState('');
+  const [project,setProject]=useState<Scope>();
+  const projectImport=useRef<{screen:string;body:string}|null>(null);
   const [chatTask, setChatTask] = useState<ChatTask>();
   const shopping = chatTask === 'shopping' ? shoppingDraft(draft, fioBr) : null;
   const readingDocument = chatTask === 'split' || chatTask === 'screen';
@@ -923,6 +926,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     setThinking(false);
     returningRef.current = false;
     setReturning(false);
+    projectImport.current=null;
+    setProject(undefined);
     setChatTask(undefined);
     setDraft('');
     stopRecordingNow();
@@ -1001,6 +1006,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       // A send that did not go through gives the photo (and its words) back,
       // to the account it was sent from: never to the one switched to since.
       const giveBack = () => {
+        if(project && gen===accountGen.current && body) setDraft(current=>current||body);
         if (input.photo && gen === accountGen.current) {
           const lost = input.photo;
           setPhoto((current) => current ?? lost);
@@ -1028,7 +1034,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
       ]);
       setThinking(true);
       // Written while a first step was being said: the answer keeps to it.
-      const guideReply = homeGuide.beginReply();
+      const guideReply = project ? undefined : homeGuide.beginReply();
       try {
         const { data: result } = input.photo ? await askWithPhoto({
           context: { headers: { 'X-Fio-Chat': '1' } },
@@ -1036,7 +1042,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             body: body || null,
             photoBase64: input.photo.base64,
             photoMimeType: input.photo.type,
-            screen: route ?? null,
+            screen: project?.screen ?? route ?? null,
             timezone: deviceTimezone() ?? null,
             guideStep: guideReply?.step ?? null,
           },
@@ -1047,7 +1053,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             audioBase64: input.voice?.base64 ?? null,
             audioMimeType: input.voice?.mimeType ?? null,
             audioDurationMs: input.voice?.durationMs ?? null,
-            screen: route ?? null,
+            screen: project?.screen ?? route ?? null,
             timezone: deviceTimezone() ?? null,
             guideStep: guideReply?.step ?? null,
           },
@@ -1062,6 +1068,10 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
           setError(payload?.error || 'No pude enviar tu mensaje.');
           giveBack();
           return;
+        }
+        if(project){
+          setProject(current=>current?.screen!==project.screen?current:payload.mode==='HUMAN'?undefined:
+            {...project,ids:[...(project.ids||[]),payload.userMessage?.id,payload.reply?.id].filter(Boolean),saved:false,proposal:proposalFor(project,payload.projectDraft)});
         }
         if (input.photo && payload.userMessage?.id) {
           sentPhotos.set(payload.userMessage.id, input.photo.uri);
@@ -1127,7 +1137,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         if (gen === accountGen.current) setThinking(false);
       }
     },
-    [ask, askWithPhoto, personalViewer, fioProfile?.id, embedded, route, runAction, thinking, showNavNote, smartContext, homeGuide.beginReply, refetch],
+    [project, ask, askWithPhoto, personalViewer, fioProfile?.id, embedded, route, runAction, thinking, showNavNote, smartContext, homeGuide.beginReply, refetch],
   );
 
   useEffect(() => {
@@ -1149,6 +1159,13 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, openSeq]);
+
+  useEffect(()=>{
+    const pending=projectImport.current;
+    if(!pending||!isOpen||thinking||pending.screen!==project?.screen)return;
+    projectImport.current=null;
+    void send({body:pending.body});
+  },[project,isOpen,thinking,send]);
 
   const submitDraft = () => {
     if (shopping && (!shopping.product.trim() || draft.trim().length > 400)) return;
@@ -1503,7 +1520,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const grow = progress.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] });
 
   const mood: MascotMood = callLive ? callMood(call.state, call.muted) : recordingMs !== null ? 'listening' : thinking ? 'thinking' : speaking ? 'talking' : error ? 'concerned' : 'idle';
-  const reversed = useMemo(() => [...messages].reverse(), [messages]);
+  const reversed = useMemo(() => (project ? messages.filter(m=>m.pending||project.ids?.includes(m.id)) : [...messages]).reverse(), [messages,project]);
   // The newest message offers WhatsApp replies or holds a reply's card (whatsapp_link/chat.py): that is the one
   // thing to do now. The default chips and cards would push it up and compete with it.
   const awaitingWhatsApp = !!reversed[0]?.actions?.some((a) => a.type === 'whatsapp_link' || a.type === 'whatsapp_reply' || a.type === 'whatsapp_other'
@@ -1802,7 +1819,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const contextual = resumeChat && recentRequest?.role === 'user' ? recentRequest.body : '';
   const canOfferTasks = !awaitingWhatsApp && !protectedPayment && embedded && (showStarters || (!!choiceMode && !guideStep && !homeGuide.pending && mode === 'AI')) && !probe && !draft.trim() && !photo && recordingMs === null;
   // Never overwrite work in progress or send an email on a navigation tap.
-  const firstMailDraft = fioActive && !draft.trim() && !photo && !chatTask && !thinking
+  const firstMailDraft = !project && fioActive && !draft.trim() && !photo && !chatTask && !thinking
     && !protectedPayment && recordingMs === null && !speaking ? () => {
       setDraft(fioBr ? 'Fío, me ajude a escrever um e-mail para ' : 'Fío, ayúdame a redactar un correo para ');
       requestAnimationFrame(() => chatInput.current?.focus());
@@ -1810,10 +1827,10 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const workPanel = fioAvailable && (embedded || (!guideStep && !homeGuide.pending && !awaitingWhatsApp)) && !thinking
     && !error && recordingMs === null
     ? <FioWorkPanel key={String(activeAccount?.id)} embedded={embedded} foreground={appActive} accountKey={String(activeAccount?.id)} resume={resumeChat} br={fioBr} lastId={lastMessageId}
-        inline={!awaitingWhatsApp && !draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
-        recommendations={canOfferTasks ? starters.map(item => ({id:item.id, label:item.text, run:()=>void send({body:item.prompt || item.text})})) : undefined}
+        inline={!project && !awaitingWhatsApp && !draft.trim() && (!embedded || !guideStep) && (showStarters || !messages.length || reversed[0]?.role === 'assistant')}
+        recommendations={!project && canOfferTasks ? starters.map(item => ({id:item.id, label:item.text, run:()=>void send({body:item.prompt || item.text})})) : undefined}
         choiceMode={choiceMode} onMoney={home?.onMoney} onMovements={home?.onMovements}
-        contextRequest={!draft.trim() && !photo && recordingMs === null && !guideStep ? contextual : ''}
+        contextRequest={!project && !draft.trim() && !photo && recordingMs === null && !guideStep ? contextual : ''}
         showShopping={personalViewer}
         showStocks={!!activeAccount && !activeAccount.isEmployee}
         connect={embedded && fioProfile?.id ? () => openConnections(String(fioProfile.id),'home') : undefined}
@@ -1822,16 +1839,29 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
           openConnections(String(fioProfile.id),'home');
         } : undefined}
         lastBody={reversed[0]?.role === 'assistant' ? reversed[0].body : undefined}
+        onProject={(book,invoice)=>{
+          const next=openProject(book,fioBr);
+          const gen=accountGen.current;
+          const start=()=>{
+            if(gen!==accountGen.current||!mountedRef.current)return;
+            projectImport.current=invoice?{screen:next.screen,body:invoice}:null;
+            setChatTask(undefined);setPhoto(null);setDraft('');setError(null);setProject(next);
+            requestAnimationFrame(()=>chatInput.current?.focus());
+          };
+          if(!draft.trim()&&!photo&&!project?.proposal)return start();
+          Alert.alert(fioBr?'Descartar o rascunho?':'¿Descartar el borrador?',undefined,[{text:'Cancelar',style:'cancel'},{text:'OK',onPress:start}]);
+        }}
         openSeq={workSeq} newSeq={newSeq} onJump={jumpToMessage} onDraft={(text,image,task) => {
           const gen = accountGen.current;
           const fill = () => {
             if (!mountedRef.current || gen !== accountGen.current) return;
             setPhoto(image ? {base64:image,type:'image/jpeg',uri:'data:image/jpeg;base64,'+image} : null);
+            setProject(undefined);
             setChatTask(task);
             setDraft(text);
             requestAnimationFrame(() => chatInput.current?.focus());
           };
-          if (!draft.trim() && !photo) return fill();
+          if (!draft.trim() && !photo && !project?.proposal) return fill();
           Alert.alert(fioBr ? 'Substituir o rascunho e os anexos?' : '¿Reemplazar el borrador y los adjuntos?', undefined, [
             {text:'Cancelar',style:'cancel'},
             {text:fioBr ? 'Substituir' : 'Reemplazar', onPress:fill},
@@ -1863,7 +1893,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                   onPrepared={() => { void refetch(); }} /></View>
               )}
               contentContainerStyle={styles.list}
-              onEndReached={loadOlder}
+              onEndReached={project?undefined:loadOlder}
               onEndReachedThreshold={0.3}
               initialNumToRender={20}
               maxToRenderPerBatch={10}
@@ -1873,7 +1903,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 // The chips sit under the last message (the list is inverted)
                 // and scroll with it, so they never cover the conversation.
                 <>
-                {(!embedded || !awaitingWhatsApp) && workPanel}{guideEl ? guideEl : showStarters && !awaitingWhatsApp ? (
+                {(!embedded || !awaitingWhatsApp) && workPanel}{project && !thinking ? null : !project && guideEl ? guideEl : !project && showStarters && !awaitingWhatsApp ? (
                   <View style={styles.starters}>
                     {/* The start of a visit on Inicio: the same open question
                         as an empty thread, over this person's own chips. */}
@@ -1911,7 +1941,11 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 ) : null}</>
               }
               ListFooterComponent={
-                loading && !messages.length ? <ActivityIndicator style={styles.loader} color={EMERALD} /> : loadingMore ? (
+                project ? <View style={{paddingHorizontal:18,paddingVertical:14,gap:8}}>
+                  <Text style={{color:EMERALD_DARK,fontWeight:'800',fontSize:19}}>{project.book.title}</Text>
+                  {project.book.entries.slice(-3).map((e,i)=><Text key={i} style={{color:EMERALD_DARK}}>{e.date} · {e.note} {e.amount ? project.book.currency+' '+e.amount : ''}</Text>)}
+                  {!project.book.entries.length && <Text style={{color:EMERALD_DARK}}>{fioBr?'O que vamos organizar? Pode começar por voz, texto ou foto.':'¿Qué vamos a organizar? Empieza con voz, texto o una foto.'}</Text>}
+                </View> : loading && !messages.length ? <ActivityIndicator style={styles.loader} color={EMERALD} /> : loadingMore ? (
                   <ActivityIndicator style={styles.loader} color={EMERALD} />
                 ) : null
               }
@@ -1965,7 +1999,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                   <Text style={starterTextStyle}>Reintentar</Text>
                 </Pressable>
               </View>
-            ) : empty ? (
+            ) : empty && !project ? (
               // Scrolls: the opening question with its chips is taller than a
               // small phone, and far taller than what the keyboard leaves.
               <ScrollView
@@ -2087,7 +2121,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 </Text>
               </View>
             )}
-            {!!workPanel && !awaitingWhatsApp && !shopping && !readingDocument && !guideStep && !recordingMs && (!canOfferTasks || resumeChat) &&
+            {!project && !!workPanel && !awaitingWhatsApp && !shopping && !readingDocument && !guideStep && !recordingMs && (!canOfferTasks || resumeChat) &&
               <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}>
               <Pressable accessibilityRole="button" onPress={()=>{Keyboard.dismiss();setWorkSeq(n=>n+1);}}
                 style={{alignSelf:'flex-start',flexDirection:'row',alignItems:'center',gap:7,paddingHorizontal:18,minHeight:44}}>
@@ -2097,6 +2131,12 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               <Pressable accessibilityRole="button" style={{paddingHorizontal:18,minHeight:44,justifyContent:'center'}} onPress={()=>{Keyboard.dismiss();setNewSeq(n=>n+1);}}>
                <Text style={{fontWeight:'700',color:EMERALD_DARK}}>{fioBr?'+ Nova tarefa':'+ Nueva tarea'}</Text>
               </Pressable></View>}
+            {project && <ProjectChat key={project.screen} scope={project} br={fioBr} camera={()=>void attachPhoto(true)}
+              blocked={thinking||recordingMs!==null} composing={!!draft.trim()||!!photo}
+              change={next=>{
+                if(!next){setDraft('');setPhoto(null);}
+                setProject(current=>current?.screen===project.screen?next:current);
+              }}/>}
             <View style={styles.homeComposer}>
               {recordingMs !== null ? (
                 <>
@@ -2115,7 +2155,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 </>
               ) : (
                 <>
-                  {answeredByAi && plan?.voiceCallsEnabled && mode === 'AI' ? (
+                  {!project && answeredByAi && plan?.voiceCallsEnabled && mode === 'AI' ? (
                     <Pressable onPress={beginCall} style={styles.homeIcon} accessibilityRole="button"
                       accessibilityLabel="Llamar a Fío">
                       <Icon name="phone" size={20} color={EMERALD} />
@@ -2136,7 +2176,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                       onChangeText={value => {setDraft(value); if (!value && !photo) setChatTask(undefined);}}
                       // Short on purpose: the field shares the row with the main
                       // button, and the mic inside it already says "audio".
-                      placeholder={askOther ? '¿Para qué lo usarías?' : photo ? 'Agrega un mensaje' : (fioBr?'Peça algo ao Fío':'Pídele algo a Fío')}
+                      placeholder={project ? (fioBr?'Fale com o Fío':'Cuéntale a Fío') : askOther ? '¿Para qué lo usarías?' : photo ? 'Agrega un mensaje' : (fioBr?'Peça algo ao Fío':'Pídele algo a Fío')}
                       placeholderTextColor="#4B5563"
                       multiline
                       maxLength={2000}
@@ -2354,7 +2394,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
                 style={styles.input}
                 value={draft}
                 onChangeText={value => {setDraft(value); if (!value && !photo) setChatTask(undefined);}}
-                placeholder={askOther ? 'Cuéntame para qué te gustaría usarlo'
+                placeholder={project ? (fioBr?'Fale com o Fío':'Cuéntale a Fío') : askOther ? 'Cuéntame para qué te gustaría usarlo'
                   : photo ? 'Agrega un mensaje'
                   : isVoiceNoteAvailable ? 'Escríbeme o mándame un audio' : 'Escríbeme'}
                 placeholderTextColor="#9CA3AF"

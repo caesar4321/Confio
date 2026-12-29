@@ -152,7 +152,7 @@ def _older(conversation, history):
     room = conf.get('CONFIO_ASSISTANT_CONTEXT_MESSAGES') - len(history)
     if room <= 0:
         return []
-    older = list(conversation.messages.filter(created_at__lte=history[0].created_at)
+    older = list(conversation.messages.exclude(metadata__has_key='project_chat').filter(created_at__lte=history[0].created_at)
                  .exclude(id__in=[m.id for m in history]).order_by('-created_at', '-id')[:room])
     return older[::-1]
 

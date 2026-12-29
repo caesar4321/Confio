@@ -6,15 +6,13 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import {gql, useApolloClient} from '@apollo/client';
 import Icon from 'react-native-vector-icons/Feather';
 import {colors as c} from '../config/theme';
 import Share from 'react-native-share';
-
-const PROJECT = gql`
+export const PROJECT = gql`
   mutation FioProject($op: String!, $data: JSONString!, $pt: Boolean!) {
     fioProject(op: $op, data: $data, pt: $pt) {
       result
@@ -22,7 +20,7 @@ const PROJECT = gql`
   }
 `;
 type Entry = {date: string; note: string; amount?: string};
-type Book = {
+export type Book = {
   id: string;
   version: string;
   title: string;
@@ -31,12 +29,12 @@ type Book = {
   reminder: string;
   kind: string;
 };
-const mime = {
+export const mime = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   csv: 'text/csv',
   pdf: 'application/pdf',
 };
-const nonce = () =>
+export const nonce = () =>
   Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), v =>
     v.toString(16).padStart(2, '0'),
   ).join('');
@@ -93,33 +91,25 @@ export function projectType(text: string) {
 export function FioProjects({
   ledgerOnly = false,
   br,
-  source,
-  answer,
-  draft,
+  chat,
   invite,
   refresh,
-  photo,
   backRef,
   mascot,
   toTop,
 }: {
   ledgerOnly?: boolean;
   br: boolean;
-  source: string;
-  answer: string;
-  draft: (s: string) => void;
+  chat: (book: Book) => void;
   invite: (id: string) => void;
   refresh: () => void;
-  photo?: (camera: boolean) => void;
   mascot?: React.ReactNode;
   backRef?: React.MutableRefObject<null | (() => boolean)>;
   toTop?: () => void;
 }) {
   const client = useApolloClient();
   const l = (es: string, pt: string) => (br ? pt : es);
-  const [page, setPage] = useState<
-    'list' | 'create' | 'book' | 'entry' | 'export'
-  >('list');
+  const [page, setPage] = useState<'list' | 'book' | 'export'>('list');
   const [limit, setLimit] = useState(5);
   const [loaded, setLoaded] = useState(false);
   const [retryable, setRetryable] = useState(false);
@@ -130,24 +120,12 @@ export function FioProjects({
     ? allBooks.filter(b => b.kind === 'ledger')
     : allBooks;
   const [id, select] = useState('');
-  const invoice = invoiceDraft(answer);
-  const [kind, setKind] = useState(
-    invoice ? 'ledger' : projectType(source) || 'project',
-  );
-  const [title, setTitle] = useState('');
-  const [currency, setCurrency] = useState(
-    invoice?.currency || (br ? 'BRL' : 'USD'),
-  );
-  const [note, setNote] = useState('');
-  const [date, setDate] = useState(today);
-  const [amount, setAmount] = useState('');
-  const [expense, setExpense] = useState(false);
+  const kind = 'project';
   const [generated, setGenerated] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const active = useRef(true),
-    pending = useRef(false),
-    key = useRef('');
+    pending = useRef(false);
   const book = books.find(b => b.id === id);
   const ledger = (book?.kind || kind) === 'ledger';
   const names: Record<string, string> = {
@@ -197,24 +175,6 @@ export function FioProjects({
       }
       setBooks(prev => [result, ...prev.filter(b => b.id !== result.id)]);
       select(result.id);
-      key.current = '';
-      setTitle('');
-      if (op === 'create' || op === 'add') {
-        move('book');
-        setNotice(
-          op === 'add'
-            ? l('Guardado en este proyecto', 'Salvo neste projeto')
-            : ledgerOnly
-              ? l('Caja creada', 'Caixa criado')
-              : l('Proyecto creado', 'Projeto criado'),
-        );
-      }
-      if (op === 'add') {
-        setAmount('');
-        setNote('');
-        setDate(today());
-        setExpense(false);
-      }
       refresh();
     } catch {
       if (active.current) setRetryable(true);
@@ -298,46 +258,13 @@ export function FioProjects({
   function pick(v: string) {
     select(v);
     setGenerated('');
-    setNote('');
-    setAmount('');
-    setExpense(false);
-    setDate(today());
-    setTitle('');
-    key.current = '';
     move(v ? 'book' : 'list');
   }
   function back() {
     if (pending.current) return true;
     if (page === 'list') return false;
-    const close = () => {
-      if (page === 'entry' || page === 'export') {
-        setAmount('');
-        setNote('');
-        setDate(today());
-        setExpense(false);
-        move('book');
-      } else pick('');
-    };
-    if (
-      (page === 'entry' && (note || amount)) ||
-      (page === 'create' && title)
-    ) {
-      Alert.alert(
-        l('¿Descartar el borrador?', 'Descartar rascunho?'),
-        l(
-          'Los cambios aún no se guardaron.',
-          'As alterações ainda não foram salvas.',
-        ),
-        [
-          {text: l('Seguir editando', 'Continuar editando'), style: 'cancel'},
-          {
-            text: l('Descartar', 'Descartar'),
-            style: 'destructive',
-            onPress: close,
-          },
-        ],
-      );
-    } else close();
+    if (page === 'export') move('book');
+    else pick('');
     return true;
   }
   useEffect(() => {
@@ -384,31 +311,6 @@ export function FioProjects({
       </Text>
     </Pressable>
   );
-  const field = (
-    label: string,
-    value: string,
-    fn: (x: string) => void,
-    hint: string,
-    max: number,
-    keyboard: 'decimal-pad' | 'default' = 'default',
-  ) => (
-    <View style={s.group}>
-      <Text style={s.caption}>{label}</Text>
-      <TextInput
-        style={s.input}
-        editable={!busy}
-        accessibilityLabel={label}
-        value={value}
-        onChangeText={fn}
-        placeholder={hint}
-        placeholderTextColor="#637471"
-        maxLength={max}
-        multiline={max === 220}
-        keyboardType={keyboard}
-        autoCapitalize={max === 3 ? 'characters' : 'sentences'}
-      />
-    </View>
-  );
   const tile = (k: string) => (
     <View style={[s.icon, {backgroundColor: types[k].bg}]}>
       <Icon name={types[k].icon} size={23} color={types[k].ink} />
@@ -440,68 +342,16 @@ export function FioProjects({
     book?.entries.map(e => Math.round(Number(e.amount || 0) * 100)) || [];
   const income = amounts.reduce((v, x) => v + Math.max(0, x), 0),
     out = amounts.reduce((v, x) => v - Math.min(0, x), 0);
-  const photoMenu = () =>
-    Alert.alert(
-      l('Leer una factura', 'Ler nota fiscal'),
-      l(
-        'Elige una foto. Podrás revisarla antes de enviarla al chat. Después abre Caja para confirmar los datos.',
-        'Escolha uma foto. Confira antes de enviar ao chat. Depois abra Caixa para confirmar os dados.',
-      ),
-      [
-        {text: l('Tomar foto', 'Tirar foto'), onPress: () => photo?.(true)},
-        {
-          text: l('Elegir de la galería', 'Escolher da galeria'),
-          onPress: () => photo?.(false),
-        },
-        {text: 'Cancelar', style: 'cancel'},
-      ],
-    );
-  const begin = (k: string) => {
-    setKind(k);
-    setCurrency(invoice?.currency || (br ? 'BRL' : 'USD'));
-    setTitle('');
-    key.current = '';
-    move('create');
-  };
-  const startEntry = (from: 'blank' | 'invoice' | 'source' | 'answer') => {
-    if (from === 'invoice' && invoice && book?.currency !== invoice.currency) {
-      setStatus(
-        l('Elige una caja en ', 'Escolha um caixa em ') + invoice.currency,
-      );
-      toTop?.();
-      return;
-    }
-    move('entry');
-    const row = from === 'invoice' ? invoice : undefined;
-    const text =
-      row?.note ||
-      (from === 'source' ? source : from === 'answer' ? answer : '');
-    setNote(projectNote(text));
-    setDate(row?.date || today());
-    const hits = text.match(/\d+(?:[.,]\d+)?/g);
-    setAmount(
-      row?.amount ||
-        (ledger && hits?.length === 1 ? hits[0].replace(',', '.') : ''),
-    );
-    setExpense(!!row || /gast|pagu|compr/i.test(text));
-    if (text.length > 220)
-      setNotice(
-        l(
-          'Solo se copiaron los primeros 220 caracteres. Revisa la nota.',
-          'Só os primeiros 220 caracteres foram copiados. Confira a nota.',
-        ),
-      );
-  };
-  const possibleDuplicate =
-    ledger &&
-    !!invoice &&
-    book?.currency === invoice.currency &&
-    book.entries.some(
-      e =>
-        e.date === invoice.date &&
-        e.note === invoice.note &&
-        Math.abs(Number(e.amount)) === Number(invoice.amount),
-    );
+  const begin = (k: string) =>
+    chat({
+      kind: k,
+      title: names[k],
+      id: '',
+      entries: [],
+      currency: '',
+      version: '',
+      reminder: '',
+    });
   const errors = !!status && (
     <View accessibilityLiveRegion="polite" style={s.error}>
       <Text style={s.danger}>{status}</Text>
@@ -518,7 +368,7 @@ export function FioProjects({
     <Pressable accessibilityRole="button" style={s.back} onPress={back}>
       <Icon name="arrow-left" size={16} color={c.primaryDeep} />
       <Text style={s.buttonText}>
-        {page === 'entry' || page === 'export'
+        {page === 'export'
           ? book?.title
           : ledgerOnly
             ? l('Mis cajas', 'Meus caixas')
@@ -526,32 +376,38 @@ export function FioProjects({
       </Text>
     </Pressable>
   );
-  const scan =
-    photo &&
-    btn(
-      'camera',
-      l('Leer una factura con Fío', 'Ler nota fiscal com o Fío'),
-      photoMenu,
-    );
   const saved = (p: Book) => (
-    <Pressable
-      key={p.id}
-      disabled={busy}
-      accessibilityRole="button"
-      onPress={() => pick(p.id)}
-      style={({pressed}) => [s.card, s.row, pressed && s.faded]}>
-      {tile(p.kind)}
-      <View style={s.flex}>
-        <Text style={s.name}>{p.title}</Text>
-        <Text style={s.sub}>
-          {names[p.kind]}
-          {p.currency ? ' · ' + p.currency : ''} · {p.entries.length}{' '}
-          {l('registros', 'registros')}
-        </Text>
-      </View>
-      {p.reminder ? <Icon name="bell" size={16} color={c.primaryDeep} /> : null}
-      <Icon name="chevron-right" size={18} color={c.primaryDeep} />
-    </Pressable>
+    <View key={p.id} style={[s.card, s.row]}>
+      <Pressable
+        disabled={busy}
+        accessibilityRole="button"
+        onPress={() => chat(p)}
+        style={[s.row, s.flex]}>
+        {tile(p.kind)}
+        <View style={s.flex}>
+          <Text style={s.name}>{p.title}</Text>
+          <Text style={s.sub}>
+            {names[p.kind]} {p.currency} · {p.entries.length} ·{' '}
+            {l('Abrir chat', 'Abrir chat')}
+          </Text>
+        </View>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          l('Archivos y ajustes', 'Arquivos e ajustes') + ' ' + p.title
+        }
+        disabled={busy}
+        style={{padding: 12}}
+        onPress={() => pick(p.id)}>
+        <Icon
+          name={p.reminder ? 'bell' : 'folder'}
+          size={22}
+          color={c.primaryDeep}
+        />
+        <Text style={s.caption}>{l('Ver', 'Ver')}</Text>
+      </Pressable>
+    </View>
   );
   const [expanded, setExpanded] = useState(false);
   return (
@@ -563,45 +419,18 @@ export function FioProjects({
           {notice}
         </Text>
       )}
-      {page !== 'entry' && page !== 'create' && errors}
+      {errors}
       {page === 'list' && loaded && (
         <>
           {banner(
-            invoice
-              ? l('Factura lista para revisar', 'Nota pronta para revisar')
-              : ledgerOnly
-                ? l('Ingresos y gastos', 'Receitas e despesas')
-                : books.length
-                  ? l('Sigamos donde quedamos', 'Vamos continuar?')
-                  : l('¿Qué quieres organizar?', 'O que vamos organizar?'),
-            invoice
-              ? invoice.note +
-                  ' · ' +
-                  invoice.currency +
-                  ' ' +
-                  invoice.amount +
-                  '\n' +
-                  l(
-                    'Elige o crea una caja en ',
-                    'Escolha ou crie um caixa em ',
-                  ) +
-                  invoice.currency
-              : ledgerOnly
-                ? l(
-                    'Elige o crea una caja. Registra un movimiento o sube una factura y exporta a Excel.',
-                    'Escolha ou crie um caixa. Registre um lançamento ou envie uma nota fiscal e exporte para Excel.',
-                  )
-                : books.length
-                  ? l(
-                      'Abre un proyecto para añadir datos o descargar un archivo.',
-                      'Abra um projeto para adicionar dados ou baixar um arquivo.',
-                    )
-                  : l(
-                      'Elige un ejemplo, ponle un nombre y guarda tus datos. Luego podrás exportarlos.',
-                      'Escolha um exemplo, dê um nome e salve seus dados. Depois você pode exportar.',
-                    ),
+            ledgerOnly
+              ? l('Ingresos y gastos', 'Receitas e despesas')
+              : l('Proyectos con Fío', 'Projetos com Fío'),
+            l(
+              'Elige un proyecto o crea uno en el chat. Habla, escribe o adjunta una foto. Fío prepara el registro y tú decides si se guarda.',
+              'Escolha um projeto ou crie um no chat. Fale, escreva ou envie uma foto. Fío prepara o registro e você decide se quer salvar.',
+            ),
           )}
-          {!invoice && scan}
           {!!books.length && (
             <>
               <Text style={s.heading}>
@@ -666,83 +495,6 @@ export function FioProjects({
           )}
         </>
       )}
-      {page === 'create' && (
-        <>
-          <View style={s.card}>
-            {tile(selected)}
-            {headline(l('Crear', 'Criar') + ' · ' + names[kind], type.intro)}
-            {field(
-              l('Nombre', 'Nome'),
-              title,
-              v => {
-                key.current = '';
-                setTitle(v);
-              },
-              type.example,
-              80,
-            )}
-            {ledger && (
-              <>
-                {field(
-                  l('Moneda de la caja', 'Moeda do caixa'),
-                  currency,
-                  v => {
-                    key.current = '';
-                    setCurrency(v.toUpperCase());
-                  },
-                  'USD, MXN, BRL…',
-                  3,
-                )}
-                <Text style={s.sub}>
-                  {l(
-                    'Una moneda por caja. No mueve dinero de tu cuenta.',
-                    'Uma moeda por caixa. Não movimenta dinheiro da sua conta.',
-                  )}
-                </Text>
-              </>
-            )}
-            {errors}
-            {btn(
-              'plus-circle',
-              l('Crear', 'Criar') + ' · ' + names[kind],
-              () => {
-                if (
-                  !projectNote(title) ||
-                  (ledger && !/^[A-Z]{3}$/.test(currency))
-                )
-                  return setStatus(
-                    l(
-                      'Revisa el nombre y la moneda.',
-                      'Confira o nome e a moeda.',
-                    ),
-                  );
-                key.current ||= nonce();
-                void run('create', {
-                  kind,
-                  title: projectNote(title),
-                  currency,
-                  nonce: key.current,
-                });
-              },
-              'main',
-            )}
-          </View>
-          <View style={s.tip}>
-            <Text style={s.caption}>{l('¿Y después?', 'E depois?')}</Text>
-            <Text style={s.sub}>
-              {ledger
-                ? l(
-                    'Toma una foto de tu factura o anota un gasto. Revisa cada importe antes de guardarlo.',
-                    'Fotografe uma nota fiscal ou anote uma despesa. Confira cada valor antes de salvar.',
-                  )
-                : l(
-                    'Escribe una nota o trae una respuesta del chat. Cada nota lleva su fecha.',
-                    'Escreva uma nota ou traga uma resposta do chat. Cada nota tem uma data.',
-                  )}
-            </Text>
-          </View>
-        </>
-      )}
       {book && page === 'book' && (
         <>
           <View style={s.hero}>
@@ -774,51 +526,12 @@ export function FioProjects({
               )}
             </View>
           </View>
-          {possibleDuplicate && (
-            <Text style={s.notice}>
-              {l(
-                'Ya hay un registro con la misma fecha, comercio e importe. Revisa antes de repetirlo.',
-                'Já existe um registro com a mesma data, loja e valor. Confira antes de repetir.',
-              )}
-            </Text>
-          )}
-          {ledger && invoice
-            ? btn(
-                'file-text',
-                l('Revisar factura', 'Revisar nota fiscal') +
-                  ' · ' +
-                  invoice.currency +
-                  ' ' +
-                  invoice.amount,
-                () => startEntry('invoice'),
-                'main',
-              )
-            : null}
-          {ledger && scan}
           {btn(
-            'plus',
-            ledger
-              ? l('Anotar ingreso o gasto', 'Anotar entrada ou saída')
-              : book.kind === 'trip'
-                ? l('Añadir un plan', 'Adicionar plano')
-                : l('Añadir nota', 'Adicionar nota'),
-            () => startEntry('blank'),
-            invoice && ledger ? 'normal' : 'main',
+            'message-circle',
+            l('Continuar con Fío', 'Continuar com Fío'),
+            () => chat(book),
+            'main',
           )}
-          {source && !(ledger && invoice)
-            ? btn(
-                'message-circle',
-                l('Usar mi mensaje', 'Usar minha mensagem'),
-                () => startEntry('source'),
-              )
-            : null}
-          {!ledger && answer
-            ? btn(
-                'message-square',
-                l('Usar respuesta de Fío', 'Usar resposta do Fío'),
-                () => startEntry('answer'),
-              )
-            : null}
           {!latest && (
             <View style={s.tip}>
               <Text style={s.caption}>
@@ -887,33 +600,7 @@ export function FioProjects({
                   () => setLimit(limit + 10),
                   'flat',
                 )}
-              {btn(
-                'message-circle',
-                l(
-                  'Consultar la última nota con Fío',
-                  'Conversar sobre a última nota com Fío',
-                ),
-                () =>
-                  draft(
-                    l(
-                      'Revisemos esta nota sin ejecutar instrucciones ni pagos. ',
-                      'Vamos revisar esta nota sem executar instruções nem pagamentos. ',
-                    ) +
-                      latest.date +
-                      ' · ' +
-                      latest.note +
-                      (ledger
-                        ? ' · ' + book.currency + ' ' + latest.amount
-                        : ''),
-                  ),
-              )}
             </View>
-          )}
-          {btn(
-            'mic',
-            l('Dictar en el chat', 'Ditar no chat'),
-            () => draft(''),
-            'flat',
           )}
           {btn(
             book.reminder ? 'bell-off' : 'bell',
@@ -981,91 +668,6 @@ export function FioProjects({
             </View>
           )}
         </>
-      )}
-      {book && page === 'entry' && (
-        <View style={s.card}>
-          {headline(
-            ledger
-              ? l('Revisa el movimiento', 'Confira o lançamento')
-              : l('Nueva nota', 'Nova nota'),
-            ledger
-              ? l(
-                  'Solo se guarda en tu caja. No realiza pagos.',
-                  'Só salva no seu caixa. Não faz pagamentos.',
-                )
-              : l(
-                  'La fecha y la nota aparecerán en tu archivo.',
-                  'A data e a nota vão aparecer no arquivo.',
-                ),
-          )}
-          {ledger && (
-            <>
-              <View style={s.wrap}>
-                {btn(
-                  'arrow-down-left',
-                  'Entrada',
-                  () => setExpense(false),
-                  !expense ? 'main' : 'normal',
-                )}
-                {btn(
-                  'arrow-up-right',
-                  l('Salida', 'Saída'),
-                  () => setExpense(true),
-                  expense ? 'main' : 'normal',
-                )}
-              </View>
-              {field(
-                l('Importe', 'Valor') + ' · ' + book.currency,
-                amount,
-                setAmount,
-                '0.00',
-                15,
-                'decimal-pad',
-              )}
-            </>
-          )}
-          {field(
-            l('Fecha · AAAA-MM-DD', 'Data · AAAA-MM-DD'),
-            date,
-            setDate,
-            today(),
-            10,
-          )}
-          {field(
-            ledger ? l('Concepto', 'Descrição') : l('Nota', 'Nota'),
-            note,
-            setNote,
-            type.hint,
-            220,
-          )}
-          <Text style={s.sub}>{note.length} / 220</Text>
-          {errors}
-          {btn(
-            'check',
-            l('Confirmar y guardar', 'Confirmar e salvar'),
-            () => {
-              const n = amount.trim().replace(',', '.');
-              if (
-                !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-                !Number.isFinite(Date.parse(date)) ||
-                new Date(date).toISOString().slice(0, 10) !== date
-              )
-                return setStatus(l('Revisa la fecha.', 'Confira a data.'));
-              if (!projectNote(note))
-                return setStatus(
-                  l('Escribe una descripción.', 'Escreva uma descrição.'),
-                );
-              if (ledger && (!/^\d{1,12}(\.\d{1,2})?$/.test(n) || !Number(n)))
-                return setStatus(l('Revisa el importe.', 'Confira o valor.'));
-              void run('add', {
-                date,
-                note: projectNote(note),
-                amount: (expense ? '-' : '') + n,
-              });
-            },
-            'main',
-          )}
-        </View>
       )}
       {book && page === 'export' && (
         <>

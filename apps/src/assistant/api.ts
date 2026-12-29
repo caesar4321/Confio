@@ -142,6 +142,7 @@ export const ASK_ASSISTANT = gql`
       mode
       remainingTurns
       dataChanged
+      projectDraft
     }
   }
 `;
@@ -174,6 +175,7 @@ export const ASK_ASSISTANT_WITH_PHOTO = gql`
       mode
       remainingTurns
       dataChanged
+      projectDraft
     }
   }
 `;

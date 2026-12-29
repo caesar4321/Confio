@@ -757,6 +757,7 @@ class AskAssistant(graphene.Mutation):
     actions = graphene.List(graphene.NonNull(AssistantActionType), required=True)
     mode = graphene.String(required=True)
     remaining_turns = graphene.Int()
+    project_draft = graphene.JSONString()
     data_changed = graphene.Boolean(description='The reply changed the user\'s data: refresh money views')
 
     @classmethod
@@ -794,6 +795,7 @@ class AskAssistant(graphene.Mutation):
             mode=outcome.mode,
             remaining_turns=outcome.remaining_turns,
             data_changed=outcome.data_changed,
+            project_draft=outcome.project_draft,
         )
 
 

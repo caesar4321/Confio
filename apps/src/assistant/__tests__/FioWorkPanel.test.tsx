@@ -396,9 +396,9 @@ it.each(['discovery','credit'] as const)('presents three usable choices for %s',
 });
 
 it.each([false,true])('opens shared cash books directly from the task menu, pt=%s',async br=>{
-  const draft=jest.fn();
+  const draft=jest.fn(),chat=jest.fn();
   let tree!:renderer.ReactTestRenderer;
-  await act(async()=>{tree=renderer.create(<FioWorkPanel embedded inline br={br} openSeq={0} recommendations={[]} onDraft={draft} showShopping />);});
+  await act(async()=>{tree=renderer.create(<FioWorkPanel embedded inline br={br} openSeq={0} recommendations={[]} onDraft={draft} onProject={chat} showShopping />);});
   const tap=async(label:string)=>{
     const button=tree.root.findAllByType(Pressable).find(b=>b.findAllByType(Text).some(t=>String(t.props.children).includes(label)));
     expect(button).toBeDefined();
@@ -411,7 +411,8 @@ it.each([false,true])('opens shared cash books directly from the task menu, pt=%
   expect(labels).not.toContain('Cusco Express');
   expect(labels).toContain(br?'Criar caixa':'Crear caja');
   await tap('Taller Azul');
-  await tap(br?'Anotar entrada ou saída':'Anotar ingreso o gasto');
+  act(()=>tree.root.findByType(Modal).props.onDismiss());
+  expect(chat).toHaveBeenCalledWith(expect.objectContaining({title:'Taller Azul'}));
   expect(draft).not.toHaveBeenCalled();
   act(()=>tree.unmount());
 });
