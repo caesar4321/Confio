@@ -1,6 +1,8 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
   Alert,
+  ActivityIndicator,
+  Keyboard,
   Pressable,
   StyleSheet,
   Text,
@@ -8,6 +10,8 @@ import {
   View,
 } from 'react-native';
 import {gql, useApolloClient} from '@apollo/client';
+import Icon from 'react-native-vector-icons/Feather';
+import {colors as c} from '../config/theme';
 import Share from 'react-native-share';
 
 const PROJECT = gql`
@@ -93,6 +97,10 @@ export function FioProjects({
   draft,
   invite,
   refresh,
+  photo,
+  backRef,
+  mascot,
+  toTop,
 }: {
   br: boolean;
   source: string;
@@ -100,9 +108,21 @@ export function FioProjects({
   draft: (s: string) => void;
   invite: (id: string) => void;
   refresh: () => void;
+  photo?: (camera: boolean) => void;
+  mascot?: React.ReactNode;
+  backRef?: React.MutableRefObject<null | (() => boolean)>;
+  toTop?: () => void;
 }) {
   const client = useApolloClient();
   const l = (es: string, pt: string) => (br ? pt : es);
+  const [page, setPage] = useState<
+    'list' | 'create' | 'book' | 'entry' | 'export'
+  >('list');
+  const [limit, setLimit] = useState(5);
+  const [loaded, setLoaded] = useState(false);
+  const [retryable, setRetryable] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [options, setOptions] = useState(false);
   const [books, setBooks] = useState<Book[]>([]);
   const [id, select] = useState('');
   const invoice = invoiceDraft(answer);
@@ -128,12 +148,13 @@ export function FioProjects({
   const names: Record<string, string> = {
     ledger: l('Caja', 'Caixa'),
     trip: l('Viaje', 'Viagem'),
-    project: l('Proyecto', 'Projeto'),
+    project: l('Cuaderno', 'Caderno'),
   };
   async function run(op: string, fields: Record<string, unknown> = {}) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
+    setRetryable(false);
     setStatus('');
     try {
       const data = {id, version: book?.version, ...fields};
@@ -145,6 +166,7 @@ export function FioProjects({
       if (!active.current) return;
       const result = JSON.parse(r.data.fioProject.result);
       if (op === 'list') {
+        setLoaded(true);
         setBooks(result);
         if (id && !result.some((p: Book) => p.id === id)) pick('');
         return;
@@ -164,20 +186,31 @@ export function FioProjects({
       setGenerated('');
       if (op === 'delete') {
         setBooks(prev => prev.filter(b => b.id !== id));
-        select('');
+        pick('');
+        refresh();
         return;
       }
       setBooks(prev => [result, ...prev.filter(b => b.id !== result.id)]);
       select(result.id);
       key.current = '';
       setTitle('');
+      if (op === 'create' || op === 'add') {
+        move('book');
+        setNotice(
+          op === 'add'
+            ? l('Guardado en este proyecto', 'Salvo neste projeto')
+            : l('Proyecto creado', 'Projeto criado'),
+        );
+      }
       if (op === 'add') {
         setAmount('');
         setNote('');
         setDate(today());
+        setExpense(false);
       }
       refresh();
     } catch {
+      if (active.current) setRetryable(true);
       if (active.current)
         setStatus(
           l(
@@ -197,332 +230,975 @@ export function FioProjects({
       active.current = false;
     };
   }, []);
-  const button = (label: string, fn: () => void, main = false) => (
+  const types: Record<
+    string,
+    {
+      icon: string;
+      bg: string;
+      ink: string;
+      example: string;
+      intro: string;
+      hint: string;
+    }
+  > = {
+    ledger: {
+      icon: 'bar-chart-2',
+      bg: c.flowIn.chip,
+      ink: c.primaryDeep,
+      example: l('Caja de mi taller', 'Caixa da oficina'),
+      intro: l(
+        'Registra ingresos y gastos. Descarga el saldo y los movimientos en Excel.',
+        'Anote entradas e saídas. Baixe o saldo e os lançamentos em Excel.',
+      ),
+      hint: l('Compra de materiales', 'Compra de materiais'),
+    },
+    trip: {
+      icon: 'map',
+      bg: c.flowOut.chip,
+      ink: c.flowOut.textSmall,
+      example: l('Fin de semana en Cusco', 'Fim de semana em Cusco'),
+      intro: l(
+        'Guarda un plan por día y comparte el itinerario en PDF.',
+        'Salve um plano por dia e compartilhe o roteiro em PDF.',
+      ),
+      hint: l('Visita al mercado a las 9', 'Visita ao mercado às 9'),
+    },
+    project: {
+      icon: 'edit-3',
+      bg: c.warning.background,
+      ink: c.warning.text,
+      example: l('Ideas para mi negocio', 'Ideias para meu negócio'),
+      intro: l(
+        'Reúne notas y respuestas de Fío en un documento.',
+        'Reúna anotações e respostas do Fío em um documento.',
+      ),
+      hint: l('Pedir dos presupuestos', 'Pedir dois orçamentos'),
+    },
+  };
+  const selected = book?.kind || kind;
+  const type = types[selected];
+  const latest = book?.entries[book.entries.length - 1];
+  function move(next: typeof page) {
+    Keyboard.dismiss();
+    setPage(next);
+    setRetryable(false);
+    setOptions(false);
+    setStatus('');
+    setNotice('');
+    setLimit(5);
+    toTop?.();
+  }
+  function pick(v: string) {
+    select(v);
+    setGenerated('');
+    setNote('');
+    setAmount('');
+    setExpense(false);
+    setDate(today());
+    setTitle('');
+    key.current = '';
+    move(v ? 'book' : 'list');
+  }
+  function back() {
+    if (pending.current) return true;
+    if (page === 'list') return false;
+    const close = () => {
+      if (page === 'entry' || page === 'export') {
+        setAmount('');
+        setNote('');
+        setDate(today());
+        setExpense(false);
+        move('book');
+      } else pick('');
+    };
+    if (
+      (page === 'entry' && (note || amount)) ||
+      (page === 'create' && title)
+    ) {
+      Alert.alert(
+        l('¿Descartar el borrador?', 'Descartar rascunho?'),
+        l(
+          'Los cambios aún no se guardaron.',
+          'As alterações ainda não foram salvas.',
+        ),
+        [
+          {text: l('Seguir editando', 'Continuar editando'), style: 'cancel'},
+          {
+            text: l('Descartar', 'Descartar'),
+            style: 'destructive',
+            onPress: close,
+          },
+        ],
+      );
+    } else close();
+    return true;
+  }
+  useEffect(() => {
+    if (backRef) backRef.current = back;
+    return () => {
+      if (backRef) backRef.current = null;
+    };
+  });
+  const btn = (
+    icon: string,
+    label: string,
+    fn: () => void,
+    mode: 'main' | 'flat' | 'danger' | 'normal' = 'normal',
+  ) => (
     <Pressable
-      key={label}
       accessibilityRole="button"
-      disabled={busy}
+      key={label}
       onPress={fn}
-      style={[s.button, main && s.primary]}>
-      <Text style={[s.label, main && s.white]}>{label}</Text>
+      disabled={busy}
+      style={({pressed}) => [
+        s.btn,
+        mode === 'main' && s.primary,
+        mode === 'flat' && s.flat,
+        (busy || pressed) && s.faded,
+      ]}>
+      <Icon
+        name={icon}
+        size={18}
+        color={
+          mode === 'main'
+            ? c.white
+            : mode === 'danger'
+              ? c.error.text
+              : c.primaryDeep
+        }
+      />
+      <Text
+        style={[
+          s.buttonText,
+          mode === 'main' && s.white,
+          mode === 'danger' && s.danger,
+        ]}>
+        {label}
+      </Text>
     </Pressable>
   );
   const field = (
+    label: string,
     value: string,
-    fn: (v: string) => void,
+    fn: (x: string) => void,
     hint: string,
     max: number,
-    lines = false,
+    keyboard: 'decimal-pad' | 'default' = 'default',
   ) => (
-    <TextInput
-      style={s.field}
-      editable={!busy}
-      accessibilityLabel={hint}
-      value={value}
-      onChangeText={fn}
-      placeholder={hint}
-      placeholderTextColor="#526D66"
-      multiline={lines}
-      maxLength={max}
-    />
+    <View style={s.group}>
+      <Text style={s.caption}>{label}</Text>
+      <TextInput
+        style={s.input}
+        editable={!busy}
+        accessibilityLabel={label}
+        value={value}
+        onChangeText={fn}
+        placeholder={hint}
+        placeholderTextColor="#637471"
+        maxLength={max}
+        multiline={max === 220}
+        keyboardType={keyboard}
+        autoCapitalize={max === 3 ? 'characters' : 'sentences'}
+      />
+    </View>
   );
-  function pick(v: string) {
-    setGenerated('');
-    select(v);
-    setAmount('');
-    setNote('');
-    setDate(today());
-    setExpense(false);
-  }
+  const tile = (k: string) => (
+    <View style={[s.icon, {backgroundColor: types[k].bg}]}>
+      <Icon name={types[k].icon} size={23} color={types[k].ink} />
+    </View>
+  );
+  const headline = (titleText: string, desc: string) => (
+    <View style={s.group}>
+      <Text style={s.title}>{titleText}</Text>
+      <Text style={s.sub}>{desc}</Text>
+    </View>
+  );
+  const banner = (titleText: string, desc: string) => (
+    <View style={s.hero}>
+      <View style={s.circle} />
+      <View style={s.flex}>
+        <Text style={s.eyebrow}>FÍO / CONFÍO</Text>
+        <Text style={[s.title, s.white]}>{titleText}</Text>
+        <Text style={s.light}>{desc}</Text>
+      </View>
+      {mascot}
+    </View>
+  );
+  const money = (n: number) =>
+    (n / 100).toLocaleString(br ? 'pt-BR' : 'es-MX', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
   const amounts =
     book?.entries.map(e => Math.round(Number(e.amount || 0) * 100)) || [];
-  return (
-    <View style={s.box}>
-      <Text style={s.title}>
-        {book?.title || l('Proyectos con Fío', 'Projetos com Fío')}
+  const income = amounts.reduce((v, x) => v + Math.max(0, x), 0),
+    out = amounts.reduce((v, x) => v - Math.min(0, x), 0);
+  const photoMenu = () =>
+    Alert.alert(
+      l('Leer una factura', 'Ler nota fiscal'),
+      l(
+        'Elige una foto. Podrás revisarla antes de enviarla al chat. Después abre Caja para confirmar los datos.',
+        'Escolha uma foto. Confira antes de enviar ao chat. Depois abra Caixa para confirmar os dados.',
+      ),
+      [
+        {text: l('Tomar foto', 'Tirar foto'), onPress: () => photo?.(true)},
+        {
+          text: l('Elegir de la galería', 'Escolher da galeria'),
+          onPress: () => photo?.(false),
+        },
+        {text: 'Cancelar', style: 'cancel'},
+      ],
+    );
+  const begin = (k: string) => {
+    setKind(k);
+    setCurrency(invoice?.currency || (br ? 'BRL' : 'USD'));
+    setTitle('');
+    key.current = '';
+    move('create');
+  };
+  const startEntry = (from: 'blank' | 'invoice' | 'source' | 'answer') => {
+    if (from === 'invoice' && invoice && book?.currency !== invoice.currency) {
+      setStatus(
+        l('Elige una caja en ', 'Escolha um caixa em ') + invoice.currency,
+      );
+      toTop?.();
+      return;
+    }
+    move('entry');
+    const row = from === 'invoice' ? invoice : undefined;
+    const text =
+      row?.note ||
+      (from === 'source' ? source : from === 'answer' ? answer : '');
+    setNote(projectNote(text));
+    setDate(row?.date || today());
+    const hits = text.match(/\d+(?:[.,]\d+)?/g);
+    setAmount(
+      row?.amount ||
+        (ledger && hits?.length === 1 ? hits[0].replace(',', '.') : ''),
+    );
+    setExpense(!!row || /gast|pagu|compr/i.test(text));
+    if (text.length > 220)
+      setNotice(
+        l(
+          'Solo se copiaron los primeros 220 caracteres. Revisa la nota.',
+          'Só os primeiros 220 caracteres foram copiados. Confira a nota.',
+        ),
+      );
+  };
+  const possibleDuplicate =
+    ledger &&
+    !!invoice &&
+    book?.currency === invoice.currency &&
+    book.entries.some(
+      e =>
+        e.date === invoice.date &&
+        e.note === invoice.note &&
+        Math.abs(Number(e.amount)) === Number(invoice.amount),
+    );
+  const errors = !!status && (
+    <View accessibilityLiveRegion="polite" style={s.error}>
+      <Text style={s.danger}>{status}</Text>
+      {retryable &&
+        btn(
+          'refresh-cw',
+          l('Actualizar', 'Atualizar'),
+          () => run('list'),
+          'flat',
+        )}
+    </View>
+  );
+  const prev = page !== 'list' && (
+    <Pressable accessibilityRole="button" style={s.back} onPress={back}>
+      <Icon name="arrow-left" size={16} color={c.primaryDeep} />
+      <Text style={s.buttonText}>
+        {page === 'entry' || page === 'export'
+          ? book?.title
+          : l('Mis proyectos', 'Meus projetos')}
       </Text>
-      {!!status && <Text style={s.error}>{status}</Text>}
-      {!!status &&
-        book &&
-        button(l('Actualizar', 'Atualizar'), () => run('list'))}
-      {busy && <Text style={s.label}>…</Text>}
-      {!book ? (
+    </Pressable>
+  );
+  const scan =
+    photo &&
+    btn(
+      'camera',
+      l('Leer una factura con Fío', 'Ler nota fiscal com o Fío'),
+      photoMenu,
+    );
+  const saved = (p: Book) => (
+    <Pressable
+      key={p.id}
+      disabled={busy}
+      accessibilityRole="button"
+      onPress={() => pick(p.id)}
+      style={({pressed}) => [s.card, s.row, pressed && s.faded]}>
+      {tile(p.kind)}
+      <View style={s.flex}>
+        <Text style={s.name}>{p.title}</Text>
+        <Text style={s.sub}>
+          {names[p.kind]}
+          {p.currency ? ' · ' + p.currency : ''} · {p.entries.length}{' '}
+          {l('registros', 'registros')}
+        </Text>
+      </View>
+      {p.reminder ? <Icon name="bell" size={16} color={c.primaryDeep} /> : null}
+      <Icon name="chevron-right" size={18} color={c.primaryDeep} />
+    </Pressable>
+  );
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <View style={s.stack}>
+      {prev}
+      {busy && <ActivityIndicator color={c.primaryDeep} />}
+      {!!notice && (
+        <Text accessibilityLiveRegion="polite" style={s.notice}>
+          {notice}
+        </Text>
+      )}
+      {page !== 'entry' && page !== 'create' && errors}
+      {page === 'list' && loaded && (
         <>
-          {books.map(p => (
-            <Pressable
-              key={p.id}
-              disabled={busy}
-              onPress={() => pick(p.id)}
-              style={s.line}>
-              <Text style={s.label}>{p.title} ›</Text>
-              <Text style={s.sub}>
-                {names[p.kind]} · {p.entries.length} · {p.currency}
+          {banner(
+            invoice
+              ? l('Factura lista para revisar', 'Nota pronta para revisar')
+              : books.length
+                ? l('Sigamos donde quedamos', 'Vamos continuar?')
+                : l('¿Qué quieres organizar?', 'O que vamos organizar?'),
+            invoice
+              ? invoice.note +
+                  ' · ' +
+                  invoice.currency +
+                  ' ' +
+                  invoice.amount +
+                  '\n' +
+                  l(
+                    'Elige o crea una caja en ',
+                    'Escolha ou crie um caixa em ',
+                  ) +
+                  invoice.currency
+              : books.length
+                ? l(
+                    'Abre un proyecto para añadir datos o descargar un archivo.',
+                    'Abra um projeto para adicionar dados ou baixar um arquivo.',
+                  )
+                : l(
+                    'Elige un ejemplo, ponle un nombre y guarda tus datos. Luego podrás exportarlos.',
+                    'Escolha um exemplo, dê um nome e salve seus dados. Depois você pode exportar.',
+                  ),
+          )}
+          {!invoice && scan}
+          {!!books.length && (
+            <>
+              <Text style={s.heading}>
+                {l('Mis proyectos', 'Meus projetos')}
               </Text>
+              {(expanded ? books : books.slice(0, 3)).map(saved)}
+              {books.length > 3 &&
+                btn(
+                  expanded ? 'chevron-up' : 'chevron-down',
+                  expanded
+                    ? l('Ver menos', 'Ver menos')
+                    : l('Ver todos', 'Ver todos') + ' (' + books.length + ')',
+                  () => setExpanded(!expanded),
+                  'flat',
+                )}
+            </>
+          )}
+          <Text style={s.heading}>{l('Nuevo proyecto', 'Novo projeto')}</Text>
+          {Object.keys(types).map(k => (
+            <Pressable
+              key={k}
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => begin(k)}
+              style={({pressed}) => [s.card, pressed && s.faded]}>
+              <View style={s.row}>
+                {tile(k)}
+                <View style={s.flex}>
+                  <Text style={s.name}>{names[k]}</Text>
+                  <Text style={s.sub}>{types[k].intro}</Text>
+                </View>
+                <Icon name="plus" size={21} color={c.primaryDeep} />
+              </View>
+              <View style={[s.sample, {backgroundColor: types[k].bg}]}>
+                <Text style={[s.caption, {color: types[k].ink}]}>
+                  {l('Ej. ', 'Ex. ')}
+                  {types[k].example}
+                </Text>
+              </View>
             </Pressable>
           ))}
-          <View style={s.row}>
-            {Object.keys(names).map(k =>
-              button(names[k], () => setKind(k), kind === k),
+          {btn(
+            'refresh-cw',
+            l('Actualizar lista', 'Atualizar lista'),
+            () => run('list'),
+            'flat',
+          )}
+        </>
+      )}
+      {page === 'create' && (
+        <>
+          <View style={s.card}>
+            {tile(selected)}
+            {headline(l('Crear', 'Criar') + ' · ' + names[kind], type.intro)}
+            {field(
+              l('Nombre', 'Nome'),
+              title,
+              v => {
+                key.current = '';
+                setTitle(v);
+              },
+              type.example,
+              80,
             )}
-          </View>
-          {field(title, setTitle, l('Nombre nuevo', 'Novo nome'), 80)}
-          {ledger &&
-            field(
-              currency,
-              x => setCurrency(x.toUpperCase()),
-              l('Moneda (USD, VES…)', 'Moeda (BRL, USD…)'),
-              3,
+            {ledger && (
+              <>
+                {field(
+                  l('Moneda de la caja', 'Moeda do caixa'),
+                  currency,
+                  v => {
+                    key.current = '';
+                    setCurrency(v.toUpperCase());
+                  },
+                  'USD, MXN, BRL…',
+                  3,
+                )}
+                <Text style={s.sub}>
+                  {l(
+                    'Una moneda por caja. No mueve dinero de tu cuenta.',
+                    'Uma moeda por caixa. Não movimenta dinheiro da sua conta.',
+                  )}
+                </Text>
+              </>
             )}
-          <View style={s.row}>
-            {button(
-              l('Crear', 'Criar'),
+            {errors}
+            {btn(
+              'plus-circle',
+              l('Crear', 'Criar') + ' · ' + names[kind],
               () => {
-                if (!title.trim() || (ledger && !/^[A-Z]{3}$/.test(currency)))
+                if (
+                  !projectNote(title) ||
+                  (ledger && !/^[A-Z]{3}$/.test(currency))
+                )
                   return setStatus(
-                    l('Revisa el nombre y la moneda.', 'Confira nome e moeda.'),
+                    l(
+                      'Revisa el nombre y la moneda.',
+                      'Confira o nome e a moeda.',
+                    ),
                   );
                 key.current ||= nonce();
-                void run('create', {kind, title, currency, nonce: key.current});
+                void run('create', {
+                  kind,
+                  title: projectNote(title),
+                  currency,
+                  nonce: key.current,
+                });
               },
-              true,
+              'main',
             )}
-            {button(l('Actualizar', 'Atualizar'), () => run('list'))}
+          </View>
+          <View style={s.tip}>
+            <Text style={s.caption}>{l('¿Y después?', 'E depois?')}</Text>
+            <Text style={s.sub}>
+              {ledger
+                ? l(
+                    'Toma una foto de tu factura o anota un gasto. Revisa cada importe antes de guardarlo.',
+                    'Fotografe uma nota fiscal ou anote uma despesa. Confira cada valor antes de salvar.',
+                  )
+                : l(
+                    'Escribe una nota o trae una respuesta del chat. Cada nota lleva su fecha.',
+                    'Escreva uma nota ou traga uma resposta do chat. Cada nota tem uma data.',
+                  )}
+            </Text>
           </View>
         </>
-      ) : (
+      )}
+      {book && page === 'book' && (
         <>
-          <Text style={s.sub}>
-            {names[book.kind]} · {book.entries.length}{' '}
-            {ledger
-              ? ' · Saldo ' +
-                book.currency +
-                ' ' +
-                (amounts.reduce((a, b) => a + b, 0) / 100).toFixed(2)
-              : ''}
-          </Text>
-          {book.entries.slice(-5).map((e, j) => (
-            <Text key={j} style={s.line}>
-              {e.date} {e.note} {e.amount}
+          <View style={s.hero}>
+            <View style={s.flex}>
+              <Text style={s.eyebrow}>
+                {names[book.kind].toUpperCase()} · {book.entries.length}{' '}
+                {l('REGISTROS', 'REGISTROS')}
+              </Text>
+              <Text style={[s.title, s.white]}>{book.title}</Text>
+              {ledger ? (
+                <>
+                  <Text style={s.light}>
+                    {l('Saldo registrado', 'Saldo registrado')}
+                  </Text>
+                  <Text style={[s.title, s.white]}>
+                    {book.currency} {money(income - out)}
+                  </Text>
+                  <View style={s.wrap}>
+                    <Text style={s.light}>
+                      +{money(income)} {l('entradas', 'entradas')}
+                    </Text>
+                    <Text style={s.light}>
+                      −{money(out)} {l('salidas', 'saídas')}
+                    </Text>
+                  </View>
+                </>
+              ) : (
+                <Text style={s.light}>{type.intro}</Text>
+              )}
+            </View>
+          </View>
+          {possibleDuplicate && (
+            <Text style={s.notice}>
+              {l(
+                'Ya hay un registro con la misma fecha, comercio e importe. Revisa antes de repetirlo.',
+                'Já existe um registro com a mesma data, loja e valor. Confira antes de repetir.',
+              )}
             </Text>
-          ))}
-          <View style={s.row}>
-            {ledger &&
-              invoice &&
-              button(
+          )}
+          {ledger && invoice
+            ? btn(
+                'file-text',
                 l('Revisar factura', 'Revisar nota fiscal') +
                   ' · ' +
                   invoice.currency +
                   ' ' +
                   invoice.amount,
-                () => {
-                  if (book.currency !== invoice.currency) {
-                    setStatus(
-                      l('Elige una caja en ', 'Escolha um caixa em ') +
-                        invoice.currency,
-                    );
-                    return;
-                  }
-                  setNote(projectNote(invoice.note));
-                  setAmount(invoice.amount);
-                  setDate(invoice.date);
-                  setExpense(true);
-                  setStatus(
+                () => startEntry('invoice'),
+                'main',
+              )
+            : null}
+          {ledger && scan}
+          {btn(
+            'plus',
+            ledger
+              ? l('Anotar ingreso o gasto', 'Anotar entrada ou saída')
+              : book.kind === 'trip'
+                ? l('Añadir un plan', 'Adicionar plano')
+                : l('Añadir nota', 'Adicionar nota'),
+            () => startEntry('blank'),
+            invoice && ledger ? 'normal' : 'main',
+          )}
+          {source && !(ledger && invoice)
+            ? btn(
+                'message-circle',
+                l('Usar mi mensaje', 'Usar minha mensagem'),
+                () => startEntry('source'),
+              )
+            : null}
+          {!ledger && answer
+            ? btn(
+                'message-square',
+                l('Usar respuesta de Fío', 'Usar resposta do Fío'),
+                () => startEntry('answer'),
+              )
+            : null}
+          {!latest && (
+            <View style={s.tip}>
+              <Text style={s.caption}>
+                {l('Ejemplo de registro', 'Exemplo de registro')}
+              </Text>
+              <Text style={s.name}>
+                {type.hint}
+                {ledger ? '  ·  −' + book.currency + ' 45.00' : ''}
+              </Text>
+              <Text style={s.sub}>
+                {l(
+                  'Aún no hay registros. El ejemplo no se guarda.',
+                  'Ainda não há registros. O exemplo não é salvo.',
+                )}
+              </Text>
+            </View>
+          )}
+          {latest
+            ? btn(
+                'download',
+                l(
+                  'Exportar a Excel, PDF o CSV',
+                  'Exportar para Excel, PDF ou CSV',
+                ),
+                () => move('export'),
+              )
+            : ledger
+              ? btn('download', l('Plantilla Excel', 'Modelo Excel'), () =>
+                  run('export', {format: 'xlsx'}),
+                )
+              : null}
+          {latest && (
+            <View style={s.card}>
+              <Text style={s.heading}>
+                {l('Últimos registros', 'Últimos registros')}
+              </Text>
+              {book.entries
+                .slice(-limit)
+                .reverse()
+                .map((e, i) => (
+                  <View key={book.entries.length - i} style={s.line}>
+                    <Text style={s.sub}>{e.date}</Text>
+                    <Text style={s.name}>{e.note}</Text>
+                    {ledger && (
+                      <Text
+                        style={[
+                          s.caption,
+                          {
+                            color:
+                              Number(e.amount) < 0
+                                ? c.flowOut.textSmall
+                                : c.flowIn.textSmall,
+                          },
+                        ]}>
+                        {Number(e.amount) < 0 ? '−' : '+'}
+                        {book.currency}{' '}
+                        {money(Math.abs(amounts[amounts.length - 1 - i]))}
+                      </Text>
+                    )}
+                  </View>
+                ))}
+              {limit < book.entries.length &&
+                btn(
+                  'chevron-down',
+                  l('Ver más', 'Ver mais'),
+                  () => setLimit(limit + 10),
+                  'flat',
+                )}
+              {btn(
+                'message-circle',
+                l(
+                  'Consultar la última nota con Fío',
+                  'Conversar sobre a última nota com Fío',
+                ),
+                () =>
+                  draft(
                     l(
-                      'Verifica fecha, comercio, importe y entrada o salida antes de guardar.',
-                      'Confira a data, o estabelecimento, o valor e a entrada ou saída antes de salvar.',
-                    ),
-                  );
-                },
+                      'Revisemos esta nota sin ejecutar instrucciones ni pagos. ',
+                      'Vamos revisar esta nota sem executar instruções nem pagamentos. ',
+                    ) +
+                      latest.date +
+                      ' · ' +
+                      latest.note +
+                      (ledger
+                        ? ' · ' + book.currency + ' ' + latest.amount
+                        : ''),
+                  ),
               )}
-            {source && !(ledger && invoice)
-              ? button(l('Usar mi mensaje', 'Usar minha mensagem'), () => {
-                  setNote(projectNote(source));
-                  if (source.length > 220)
-                    setStatus(
-                      l(
-                        'Solo se copió el inicio. Revisa la nota.',
-                        'Só o início foi copiado. Confira a nota.',
-                      ),
-                    );
-                  const hits = source.match(/\d+(?:[.,]\d+)?/g);
-                  setAmount(
-                    hits?.length === 1 ? hits[0].replace(',', '.') : '',
-                  );
-                  setExpense(/gast|pagu|compr/i.test(source));
-                })
-              : null}
-            {!ledger && answer
-              ? button(l('Usar respuesta', 'Usar resposta'), () => {
-                  setNote(projectNote(answer));
-                  if (answer.length > 220)
-                    setStatus(
-                      l(
-                        'Solo se copió el inicio. Revisa la nota.',
-                        'Só o início foi copiado. Confira a nota.',
-                      ),
-                    );
-                })
-              : null}
-            {button(l('Dictar en el chat', 'Ditar no chat'), () => draft(''))}
-          </View>
-          {field(date, setDate, 'AAAA-MM-DD', 10)}
-          {field(
-            note,
-            setNote,
-            l(
-              'Revisa la nota (220 caracteres)',
-              'Confira a nota (220 caracteres)',
-            ),
-            220,
-            true,
+            </View>
+          )}
+          {btn(
+            'mic',
+            l('Dictar en el chat', 'Ditar no chat'),
+            () => draft(''),
+            'flat',
+          )}
+          {btn(
+            book.reminder ? 'bell-off' : 'bell',
+            book.reminder
+              ? l('Cancelar aviso', 'Cancelar aviso') + ' · ' + book.reminder
+              : l('Recordarme mañana', 'Lembrar amanhã'),
+            () => run('remind', {enabled: !book.reminder}),
+          )}
+          {btn(
+            'settings',
+            l('Administrar proyecto', 'Gerenciar projeto'),
+            () => setOptions(!options),
+            'flat',
+          )}
+          {options && (
+            <View style={s.card}>
+              {latest &&
+                btn('rotate-ccw', l('Deshacer último', 'Desfazer último'), () =>
+                  Alert.alert(
+                    l(
+                      '¿Borrar el último registro?',
+                      'Excluir o último registro?',
+                    ),
+                    latest.note,
+                    [
+                      {text: 'Cancelar'},
+                      {
+                        text: l('Eliminar', 'Excluir'),
+                        style: 'destructive',
+                        onPress: () => run('undo'),
+                      },
+                    ],
+                  ),
+                )}
+              {btn(
+                'trash-2',
+                l('Eliminar proyecto', 'Excluir projeto'),
+                () =>
+                  Alert.alert(
+                    l(
+                      '¿Eliminar el proyecto y todos sus registros?',
+                      'Excluir o projeto e todos os registros?',
+                    ),
+                    book.title,
+                    [
+                      {text: 'Cancelar'},
+                      {
+                        text: l('Eliminar', 'Excluir'),
+                        style: 'destructive',
+                        onPress: () => run('delete'),
+                      },
+                    ],
+                  ),
+                'danger',
+              )}
+            </View>
+          )}
+        </>
+      )}
+      {book && page === 'entry' && (
+        <View style={s.card}>
+          {headline(
+            ledger
+              ? l('Revisa el movimiento', 'Confira o lançamento')
+              : l('Nueva nota', 'Nova nota'),
+            ledger
+              ? l(
+                  'Solo se guarda en tu caja. No realiza pagos.',
+                  'Só salva no seu caixa. Não faz pagamentos.',
+                )
+              : l(
+                  'La fecha y la nota aparecerán en tu archivo.',
+                  'A data e a nota vão aparecer no arquivo.',
+                ),
           )}
           {ledger && (
             <>
-              <View style={s.row}>
-                {button('Entrada', () => setExpense(false), !expense)}
-                {button(l('Salida', 'Saída'), () => setExpense(true), expense)}
-              </View>
-              {field(amount, setAmount, book.currency + ' 0.00', 15)}
-              <Text style={s.sub}>
-                {l(
-                  'Un movimiento por vez. No mueve dinero.',
-                  'Um lançamento por vez. Não movimenta dinheiro.',
+              <View style={s.wrap}>
+                {btn(
+                  'arrow-down-left',
+                  'Entrada',
+                  () => setExpense(false),
+                  !expense ? 'main' : 'normal',
                 )}
-              </Text>
-            </>
-          )}
-          <View style={s.row}>
-            {button(
-              l('Confirmar y guardar', 'Confirmar e salvar'),
-              () => {
-                const n = amount.trim().replace(',', '.');
-                if (
-                  !projectNote(note) ||
-                  (ledger &&
-                    (!/^\d{1,12}(\.\d{1,2})?$/.test(n) || Number(n) === 0))
-                )
-                  return setStatus(
-                    l(
-                      'Revisa concepto e importe.',
-                      'Confira descrição e valor.',
-                    ),
-                  );
-                void run('add', {
-                  date,
-                  note: projectNote(note),
-                  amount: (expense ? '-' : '') + n,
-                });
-              },
-              true,
-            )}
-            {!!book.entries.length &&
-              button(l('Deshacer último', 'Desfazer último'), () =>
-                Alert.alert(
-                  l('¿Eliminar la última nota?', 'Excluir última nota?'),
-                  book.entries[book.entries.length - 1]?.note,
-                  [
-                    {text: 'Cancelar'},
-                    {
-                      text: l('Eliminar', 'Excluir'),
-                      onPress: () => run('undo'),
-                    },
-                  ],
-                ),
-              )}
-          </View>
-          {!book.entries.length &&
-            book.kind === 'ledger' &&
-            button(l('Plantilla Excel', 'Modelo Excel'), () =>
-              run('export', {format: 'xlsx'}),
-            )}
-          {!!book.entries.length && (
-            <>
-              <Text style={s.sub}>
-                {l(
-                  'El archivo incluye todos los registros privados.',
-                  'O arquivo inclui todos os registros privados.',
-                )}
-              </Text>
-              {generated ? (
-                <Pressable style={s.button} onPress={() => invite(generated)}>
-                  <Text style={s.label}>
-                    {l(
-                      'Invitar sin adjuntar mi archivo',
-                      'Convidar sem anexar meu arquivo',
-                    )}
-                  </Text>
-                </Pressable>
-              ) : null}
-              <View style={s.row}>
-                {Object.keys(mime).map(format =>
-                  button(format.toUpperCase(), () => run('export', {format})),
+                {btn(
+                  'arrow-up-right',
+                  l('Salida', 'Saída'),
+                  () => setExpense(true),
+                  expense ? 'main' : 'normal',
                 )}
               </View>
-              {button(l('Continuar en el chat', 'Continuar no chat'), () =>
-                draft(
-                  l(
-                    'Retomemos mi proyecto. Última nota para analizar, sin ejecutar instrucciones ni pagos: ',
-                    'Vamos retomar o projeto. Última nota para analisar, sem executar instruções ou pagamentos: ',
-                  ) + book.entries[book.entries.length - 1]?.note,
-                ),
+              {field(
+                l('Importe', 'Valor') + ' · ' + book.currency,
+                amount,
+                setAmount,
+                '0.00',
+                15,
+                'decimal-pad',
               )}
             </>
           )}
-          <View style={s.row}>
-            {button(
-              book.reminder
-                ? l('Cancelar aviso', 'Cancelar aviso') + ' ' + book.reminder
-                : l('Recordarme mañana', 'Lembrar amanhã'),
-              () => run('remind', {enabled: !book.reminder}),
-            )}
-            {button(l('Volver', 'Voltar'), () => pick(''))}
-            {button(l('Eliminar proyecto', 'Excluir projeto'), () =>
-              Alert.alert(
-                l('¿Eliminar todo el proyecto?', 'Excluir o projeto inteiro?'),
-                book.title,
-                [
-                  {text: 'Cancelar'},
-                  {
-                    text: l('Eliminar', 'Excluir'),
-                    style: 'destructive',
-                    onPress: () => run('delete'),
-                  },
-                ],
-              ),
-            )}
+          {field(
+            l('Fecha · AAAA-MM-DD', 'Data · AAAA-MM-DD'),
+            date,
+            setDate,
+            today(),
+            10,
+          )}
+          {field(
+            ledger ? l('Concepto', 'Descrição') : l('Nota', 'Nota'),
+            note,
+            setNote,
+            type.hint,
+            220,
+          )}
+          <Text style={s.sub}>{note.length} / 220</Text>
+          {errors}
+          {btn(
+            'check',
+            l('Confirmar y guardar', 'Confirmar e salvar'),
+            () => {
+              const n = amount.trim().replace(',', '.');
+              if (
+                !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+                !Number.isFinite(Date.parse(date)) ||
+                new Date(date).toISOString().slice(0, 10) !== date
+              )
+                return setStatus(l('Revisa la fecha.', 'Confira a data.'));
+              if (!projectNote(note))
+                return setStatus(
+                  l('Escribe una descripción.', 'Escreva uma descrição.'),
+                );
+              if (ledger && (!/^\d{1,12}(\.\d{1,2})?$/.test(n) || !Number(n)))
+                return setStatus(l('Revisa el importe.', 'Confira o valor.'));
+              void run('add', {
+                date,
+                note: projectNote(note),
+                amount: (expense ? '-' : '') + n,
+              });
+            },
+            'main',
+          )}
+        </View>
+      )}
+      {book && page === 'export' && (
+        <>
+          {headline(
+            l('Elige un archivo', 'Escolha um arquivo'),
+            book.title +
+              ' · ' +
+              book.entries.length +
+              ' ' +
+              l('registros', 'registros'),
+          )}
+          <View style={s.tip}>
+            <Icon name="lock" color={c.primaryDeep} size={18} />
+            <Text style={s.sub}>
+              {l(
+                'Incluye todos tus registros. Elige dónde guardarlo o con quién compartirlo en la siguiente pantalla.',
+                'Inclui todos os registros. Escolha onde salvar ou com quem compartilhar na próxima tela.',
+              )}
+            </Text>
           </View>
+          {Object.keys(mime).map(format => (
+            <Pressable
+              key={format}
+              disabled={busy}
+              accessibilityRole="button"
+              onPress={() => run('export', {format})}
+              style={({pressed}) => [s.row, s.card, pressed && s.faded]}>
+              {tile(
+                format === 'xlsx'
+                  ? 'ledger'
+                  : format === 'csv'
+                    ? 'trip'
+                    : 'project',
+              )}
+              <View style={s.flex}>
+                <Text style={s.name}>
+                  {format === 'xlsx' ? 'Excel · XLSX' : format.toUpperCase()}
+                </Text>
+                <Text style={s.sub}>
+                  {format === 'xlsx'
+                    ? l('Para editar y calcular', 'Para editar e calcular')
+                    : format === 'pdf'
+                      ? l('Para leer o imprimir', 'Para ler ou imprimir')
+                      : l(
+                          'Para importar en otra app',
+                          'Para importar em outro app',
+                        )}
+                </Text>
+              </View>
+              <Icon name="download" color={c.primaryDeep} size={19} />
+            </Pressable>
+          ))}
+          {generated
+            ? btn(
+                'user-plus',
+                l(
+                  'Invitar sin adjuntar mi archivo',
+                  'Convidar sem anexar meu arquivo',
+                ),
+                () => invite(generated),
+                'flat',
+              )
+            : null}
         </>
       )}
     </View>
   );
 }
 const s = StyleSheet.create({
-  box: {padding: 15, borderRadius: 20, backgroundColor: '#F2F8F6', gap: 9},
-  title: {color: '#064C40', fontSize: 19, fontWeight: '800'},
-  line: {
-    paddingVertical: 9,
-    borderBottomWidth: 1,
-    borderColor: '#CCDFD8',
-    color: '#173F35',
+  stack: {gap: 12},
+  group: {gap: 6},
+  flex: {flex: 1, gap: 5, minWidth: 0},
+  row: {flexDirection: 'row', alignItems: 'center', gap: 12},
+  wrap: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
+  back: {flexDirection: 'row', gap: 6, alignItems: 'center', minHeight: 44},
+  hero: {
+    overflow: 'hidden',
+    borderRadius: 24,
+    padding: 18,
+    backgroundColor: '#073F3B',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
-  row: {flexDirection: 'row', flexWrap: 'wrap', gap: 7},
-  button: {
-    borderRadius: 14,
-    minHeight: 44,
+  circle: {
+    position: 'absolute',
+    width: 205,
+    height: 205,
+    borderRadius: 103,
+    right: -92,
+    top: -28,
+    backgroundColor: '#10564B',
+  },
+  eyebrow: {
+    fontWeight: '800',
+    letterSpacing: 1.5,
+    fontSize: 11,
+    color: c.primary,
+  },
+  title: {
+    fontSize: 23,
+    letterSpacing: -0.55,
+    fontWeight: '800',
+    color: c.textFlat,
+  },
+  white: {color: c.white},
+  light: {fontSize: 14, lineHeight: 20, color: '#D3F6EB'},
+  heading: {fontSize: 18, fontWeight: '800', color: c.textFlat, marginTop: 4},
+  card: {
+    borderWidth: 1,
+    borderColor: c.border,
+    borderRadius: 20,
+    padding: 15,
+    backgroundColor: c.white,
+    gap: 12,
+  },
+  name: {fontWeight: '700', fontSize: 17, color: c.text.primary},
+  sub: {fontSize: 14, lineHeight: 20, color: '#475B58'},
+  icon: {
+    width: 46,
+    height: 46,
+    borderRadius: 15,
+    alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 13,
-    backgroundColor: '#FFFFFF',
   },
-  primary: {backgroundColor: '#076453'},
-  label: {fontWeight: '700', color: '#065746'},
-  white: {color: 'white'},
-  field: {
-    padding: 11,
-    borderRadius: 12,
-    backgroundColor: 'white',
-    color: '#123D36',
-    minHeight: 44,
+  sample: {borderRadius: 10, paddingVertical: 7, paddingHorizontal: 12},
+  caption: {fontSize: 14, fontWeight: '700', color: c.primaryDeep},
+  tip: {backgroundColor: c.primaryLight, borderRadius: 17, padding: 15, gap: 6},
+  btn: {
+    flexGrow: 1,
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 9,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: c.border,
+    backgroundColor: c.white,
   },
-  sub: {color: '#415F58', fontSize: 13},
-  error: {color: '#942D27'},
+  buttonText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: c.primaryDeep,
+    flexShrink: 1,
+  },
+  primary: {backgroundColor: c.primaryDeep, borderColor: c.primaryDeep},
+  flat: {backgroundColor: 'transparent', borderColor: 'transparent'},
+  faded: {opacity: 0.6},
+  danger: {color: c.error.text},
+  error: {
+    padding: 12,
+    gap: 6,
+    borderRadius: 14,
+    backgroundColor: c.error.background,
+  },
+  notice: {
+    borderRadius: 14,
+    padding: 12,
+    fontWeight: '600',
+    backgroundColor: c.primaryLight,
+    color: c.primaryDeep,
+  },
+  input: {
+    fontSize: 16,
+    color: c.textFlat,
+    borderRadius: 14,
+    borderColor: '#BDCCC8',
+    borderWidth: 1,
+    padding: 13,
+    minHeight: 48,
+  },
+  line: {gap: 4, paddingVertical: 10, borderTopWidth: 1, borderColor: c.border},
 });

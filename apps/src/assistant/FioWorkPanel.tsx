@@ -318,6 +318,8 @@ export default function FioWorkPanel({
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const projectBack = useRef<(() => boolean) | null>(null);
+  const scroller = useRef<ScrollView>(null);
   const retry = useRef({key: '', nonce: ''});
   const shot = useRef<ViewShot>(null);
   const seenSeq = useRef(openSeq);
@@ -612,7 +614,7 @@ export default function FioWorkPanel({
     } catch {}
     Alert.alert(l('Vuelve a compartir el archivo.', 'Compartilhe o arquivo novamente.'));
   };
-  const pick = async (camera = false) => {
+  const pick = async (camera = false, invoice = false) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
@@ -640,6 +642,14 @@ export default function FioWorkPanel({
       if (result.didCancel) return;
       const value = result.assets?.[0]?.base64;
       if (!value || value.length > 2400000) throw new Error();
+      if (invoice) {
+        lock.current = false;
+        leaveFor(() => onDraft(l(
+          'Fío, lee esta factura para mi caja. Prepara la fecha, el comercio, la moneda y el total para que los revise. No hagas pagos.',
+          'Fío, leia esta nota fiscal para o meu caixa. Prepare a data, o estabelecimento, a moeda e o total para eu conferir. Não faça pagamentos.'
+        ), value));
+        return;
+      }
       if (page === 'split') {
         setTotal('');
         setReviewed(false);
@@ -691,6 +701,7 @@ export default function FioWorkPanel({
       }
     });
   const back = () => {
+    if (lock.current || (page === 'projects' && projectBack.current?.())) return;
     if (example && dismiss) {
       if (page === 'preview') setPage(example);
       else dismiss();
@@ -1035,6 +1046,7 @@ export default function FioWorkPanel({
           </View>
           <ScrollView
             key={page + (answer || calculation ? '-result' : '')}
+            ref={scroller}
             testID="fio-task-scroll"
             style={s.viewport}
             contentContainerStyle={s.pad}
@@ -1244,7 +1256,9 @@ export default function FioWorkPanel({
                   <Button label={shareLabel} run={() => share(answer.item.id, answer.result)} />
                 </>
               )}
-              {page === 'projects' && embedded && <FioProjects br={br} source={contextRequest||''} answer={lastBody||''}
+              {page === 'projects' && embedded && <FioProjects br={br} backRef={projectBack} mascot={<TaskFio compact br={br} scene="brief" />}
+                toTop={()=>scroller.current?.scrollTo({y:0,animated:false})}
+                photo={camera=>void pick(camera,true)} source={contextRequest||''} answer={lastBody||''}
                 draft={text=>leaveFor(()=>onDraft(text))} invite={id=>share(id)} refresh={()=>void refetch().catch(()=>{})} />}
               {page === 'watches' && personalMoney && (
                 <PriceWatches br={br} shop={() => startChat('shopping')} />
@@ -1336,7 +1350,12 @@ export default function FioWorkPanel({
                   {embedded && <FioControls key={accountKey} br={br} money={!!personalMoney}
                     draft={text => leaveFor(() => onDraft(text))}
                     open={key => leaveFor(() => { if (!openDestination(key)) Alert.alert('Fío', l('No disponible', 'Indisponível')); })} />}
-                  {embedded && <Button label={l('Proyectos · Caja, viajes y archivos','Projetos · Caixa, viagens e arquivos')} run={()=>go('projects')} />}
+                  {embedded && <Pressable accessibilityRole="button" onPress={()=>go('projects')} style={({pressed})=>[s.card,s.taskRow,pressed && {opacity:0.7}]}>
+                    <View style={{padding:11,borderRadius:14,backgroundColor:c.primaryLight}}><Icon name="folder" size={23} color={c.primaryDeep}/></View>
+                    <View style={s.flex}><Text style={s.title}>{l('Proyectos','Projetos')}</Text>
+                    <Text style={s.small}>{l('Lleva tus cuentas, organiza viajes y exporta a Excel o PDF.','Organize suas contas e viagens e exporte para Excel ou PDF.')}</Text></View>
+                    <Icon name="chevron-right" size={20} color={c.primaryDeep}/>
+                  </Pressable>}
                   {embedded && history && (
                     <JobList jobs={jobs} br={br} open={openJob} retry={retryJob} refresh={() => refetch()} />
                   )}
