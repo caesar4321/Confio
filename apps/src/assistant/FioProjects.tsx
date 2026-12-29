@@ -19,8 +19,9 @@ export const PROJECT = gql`
     }
   }
 `;
-type Entry = {date: string; note: string; amount?: string};
+type Entry = {pending?: boolean; date: string; note: string; amount?: string};
 export type Book = {
+  openAnalysis?: boolean;
   id: string;
   version: string;
   title: string;
@@ -330,8 +331,9 @@ export function FioProjects({
     });
   const amounts =
     book?.entries.map(e => Math.round(Number(e.amount || 0) * 100)) || [];
-  const income = amounts.reduce((v, x) => v + Math.max(0, x), 0),
-    out = amounts.reduce((v, x) => v - Math.min(0, x), 0);
+  const settled = amounts.filter((_, i) => !book?.entries[i].pending);
+  const income = settled.reduce((v, x) => v + Math.max(0, x), 0),
+    out = settled.reduce((v, x) => v - Math.min(0, x), 0);
   const begin = (k: string) =>
     chat({
       kind: k,
@@ -491,13 +493,13 @@ export function FioProjects({
             <View style={s.flex}>
               <Text style={s.eyebrow}>
                 {names[book.kind].toUpperCase()} · {book.entries.length}{' '}
-                {l('REGISTROS', 'REGISTROS')}
+                {book.entries.length === 1 ? 'REGISTRO' : 'REGISTROS'}
               </Text>
               <Text style={[s.title, s.white]}>{book.title}</Text>
               {ledger ? (
                 <>
                   <Text style={s.light}>
-                    {l('Saldo registrado', 'Saldo registrado')}
+                    {l('Saldo sin pendientes', 'Saldo sem pendências')}
                   </Text>
                   <Text style={[s.title, s.white]}>
                     {book.currency} {money(income - out)}
@@ -522,6 +524,13 @@ export function FioProjects({
             () => chat(book),
             'main',
           )}
+          {ledger &&
+            !!latest &&
+            btn(
+              'bar-chart-2',
+              l('Análisis y contador', 'Análise e contador'),
+              () => chat({...book, openAnalysis: true}),
+            )}
           {!latest && (
             <View style={s.tip}>
               <Text style={s.caption}>
@@ -576,6 +585,7 @@ export function FioProjects({
                                 : c.flowIn.textSmall,
                           },
                         ]}>
+                        {e.pending ? l('Pendiente · ', 'Pendente · ') : ''}
                         {Number(e.amount) < 0 ? '−' : '+'}
                         {book.currency}{' '}
                         {money(Math.abs(amounts[amounts.length - 1 - i]))}
@@ -698,9 +708,19 @@ export function FioProjects({
                 </Text>
                 <Text style={s.sub}>
                   {format === 'xlsx'
-                    ? ledger ? l('Resumen y movimientos editables', 'Resumo e lançamentos editáveis') : l('Para editar y ordenar', 'Para editar e ordenar')
+                    ? ledger
+                      ? l(
+                          'Resumen y movimientos editables',
+                          'Resumo e lançamentos editáveis',
+                        )
+                      : l('Para editar y ordenar', 'Para editar e ordenar')
                     : format === 'pdf'
-                      ? ledger ? l('Informe de gastos y saldo', 'Relatório de despesas e saldo') : l('Para leer o imprimir', 'Para ler ou imprimir')
+                      ? ledger
+                        ? l(
+                            'Informe de gastos y saldo',
+                            'Relatório de despesas e saldo',
+                          )
+                        : l('Para leer o imprimir', 'Para ler ou imprimir')
                       : l(
                           'Para importar en otra app',
                           'Para importar em outro app',

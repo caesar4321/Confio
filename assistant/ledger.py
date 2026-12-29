@@ -56,6 +56,8 @@ def metadata(data):
 
 def category(row,pt):
     key = row.get('category')
+    if key == 'other':
+        return 'Outros' if pt else 'Otros'
     if key in CATEGORIES[:-1]:
         rule = RULES[CATEGORIES.index(key)]
         return rule[int(pt)]
@@ -65,12 +67,25 @@ def category(row,pt):
 def preference(book, row):
     # Only learn explicit owner corrections for this merchant and this book.
     vendor = normalized(row.get('vendor') or row['note'])
-    for old in reversed(book.entries if book else []):
-        if old.get('corrected') and normalized(old.get('vendor') or old['note']) == vendor:
-            for k in ('purpose','category'):
-                if old.get(k):
-                    row[k] = old[k]
-            break
+    for field in ('purpose','category'):
+        candidates = [e for e in (book.entries if book else [])
+                      if e.get('learned', {}).get(field) and
+                      normalized(e.get('vendor') or e['note']) == vendor]
+        if candidates:
+            row[field] = max(candidates, key=lambda e:e['learned'][field])[field]
+
+
+def remember(row, fields):
+    from django.utils import timezone
+    for field in ('purpose','category'):
+        if field in fields:
+            row.setdefault('learned', {})[field] = timezone.now().isoformat()
+
+
+def revision(row):
+    import hashlib, json
+    stable = {k:v for k,v in row.items() if k not in ('notified','learned','corrected')}
+    return hashlib.sha256(json.dumps(stable,sort_keys=True).encode()).hexdigest()[:24]
 
 
 def analyze(entries, today):
@@ -91,7 +106,7 @@ def analyze(entries, today):
         periods[day.isoformat()[:7]]
     series = []
     for m,(inc,out) in sorted(periods.items(),reverse=True):
-        prev = (date.fromisoformat(m+'-01')-timedelta(days=1)).isoformat()[:7]
+        prev = (date.fromisoformat(m+'-01')-timedelta(days=1)).isoformat()[:7] if m!='0001-01' else ''
         previous = periods.get(prev,(0,0))[1]
         delta = round((out/previous-1)*100,1) if previous else None
         series.append(dict(month=m,income=str(inc),expense=str(out),net=str(inc-out),
@@ -144,6 +159,7 @@ def invoice(raw):
     mx = '{http://www.sat.gob.mx/cfd/4}'
     br = '{http://www.portalfiscal.inf.br/nfe}'
     tax = Counter()
+    due = None
     if node.tag == mx+'Comprobante' and node.get('Version') == '4.0' and node.get('TipoDeComprobante')=='I':
         vendor = node.find(mx+'Emisor').attrib['Nombre']
         stamp = node.find(mx+'Complemento/{http://www.sat.gob.mx/TimbreFiscalDigital}TimbreFiscalDigital')
@@ -167,6 +183,9 @@ def invoice(raw):
         vendor = info.findtext(br+'emit/'+br+'xNome')
         day,cur = info.findtext(br+'ide/'+br+'dhEmi')[:10], 'BRL'
         totals = info.find(br+'total/'+br+'ICMSTot')
+        dates = info.findall(br+'cobr/'+br+'dup/'+br+'dVenc')
+        if len(dates)==1:
+            due = dates[0].text
         total,sub = totals.findtext(br+'vNF'),None
         for k in ('ICMS','IPI','PIS','COFINS'):
             v = totals.findtext(br+'v'+k)
@@ -175,7 +194,7 @@ def invoice(raw):
     if not re.fullmatch('[A-Z]{3}',cur) or not vendor:
         raise ValueError
     return dict(note=vendor,date=day,currency=cur,amount='-'+amount(total),vendor=vendor,
-                invoice=key,subtotal=sub,taxes={k:str(v) for k,v in tax.items()})
+                invoice=key,pending=True,due=due,subtotal=sub,taxes={k:str(v) for k,v in tax.items()})
 
 
 def package(book,pt,today,scope):
@@ -194,8 +213,8 @@ def package(book,pt,today,scope):
         writer = csv.writer(data,delimiter=';')
         writer.writerow(['Ref','Data' if pt else 'Fecha','Descrição' if pt else 'Concepto',book.currency,'Comentario'])
         for row in rows:
-            ref = signing.dumps([book.pk,row['key']],salt='fio-review')
-            writer.writerow([ref,row['date'],safe(row['note']),row['amount'],''])
+            ref = signing.dumps([book.pk,row['key'],revision(row)],salt='fio-review')
+            writer.writerow([ref,row['date'],safe(row['note'][:55]),row['amount'],''])
         z.writestr('Revision.csv',data.getvalue().encode('utf-8-sig'))
     return dict(file=base64.b64encode(buf.getvalue()).decode('ascii'))
 
@@ -210,8 +229,8 @@ def comments(raw,book):
     for ref,day,note,n,comment in data:
         if not comment.strip():
             continue
-        pk,key = signing.loads(ref,salt='fio-review',max_age=90*86400)
-        if pk!=book.pk or key not in entries or key in notes:
+        pk,key,stamp = signing.loads(ref,salt='fio-review',max_age=90*86400)
+        if pk!=book.pk or key not in entries or key in notes or stamp != revision(entries[key]):
             raise ValueError
         notes[key] = clean(comment,220)
     if not notes:
@@ -224,11 +243,11 @@ def audit_rows(r):
     t=r.t
     yield [t('Fecha','Data'),t('Concepto','Descrição'),r.currency,t('Uso','Uso'),
            t('Estado','Estado'),t('Vencimiento','Vencimento'),t('Proveedor','Fornecedor'),
-           'Subtotal',t('Impuestos','Impostos'),t('Categoría','Categoria'),t('Comentario','Comentário'),'ID']
+           'Subtotal',t('Impuestos','Impostos'),t('Categoría','Categoria'),t('Comentario','Comentário'),'ID',t('Emisión','Emissão')]
     for row in r.records:
         yield [row['date'],safe(row['note']),Decimal(row['amount']),
                {'business':t('Negocio','Negócio'),'personal':t('Personal','Pessoal')}.get(row.get('purpose'),'-'),
                t('Pendiente','Pendente') if row.get('pending') else t('Liquidado','Quitado'),
                row.get('due',''),safe(row.get('vendor','')),Decimal(row['subtotal']) if row.get('subtotal') else '',
                ' / '.join(k+' '+v for k,v in row.get('taxes',{}).items()),category(row,r.pt) or '-',
-               safe(row.get('comment','')),safe(row.get('invoice',''))]
+               safe(row.get('comment','')),safe(row.get('invoice','')),row.get('issued',row['date'])]

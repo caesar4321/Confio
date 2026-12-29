@@ -297,6 +297,7 @@ class LedgerTests(TestCase):
         draft=self.op('xml',file=base64.b64encode(xml).decode())
         self.assertEqual(draft['taxes'],{'IVA':'16.00'})
         self.assertEqual(draft['amount'],'-116')
+        self.assertTrue(draft['pending'])
         self.assertFalse(FioProject.objects.get(pk=self.b['id']).entries)
         for bad in [b'<!DOCTYPE a>'+xml,xml.replace(b'USD',b'MXN'),b'bad']:
             with self.assertRaises(GraphQLError):
@@ -307,6 +308,7 @@ class LedgerTests(TestCase):
         from .ledger import invoice
         br=b'<NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe versao="4.00" Id="NFe'+b'1'*44+b'"><ide><dhEmi>2026-02-01</dhEmi></ide><emit><xNome>Loja</xNome></emit><total><ICMSTot><vNF>99.00</vNF><vICMS>5</vICMS></ICMSTot></total></infNFe></NFe>'
         self.assertEqual(invoice(br)['taxes'],{'ICMS':'5'})
+        self.assertEqual(invoice(br.replace(b'<total>',b'<cobr><dup><dVenc>2026-05-01</dVenc></dup></cobr><total>'))['due'],'2026-05-01')
 
     def test_months_and_alert(self):
         from .ledger import analyze
@@ -350,3 +352,66 @@ class LedgerTests(TestCase):
         notes=SupportMessage.objects.filter(conversation__user=self.user,metadata__notice__startswith='project-reminder:')
         self.assertEqual(notes.count(),1)
         self.assertNotIn('No personal detail',notes.get().body)
+
+    def test_chat_edit_scoped_and_versioned(self):
+        import json
+        from .project_chat import scope, parse
+        self.b=self.op('add',date='2025-01-02',amount='-10',purpose='personal',note='Taxi')
+        screen='project:ledger:'+self.b['id']+':es:aaaaaaaaaaaaaaaa'
+        for suffix in ('',':v2'):
+            kind,book,pt=scope(self.user,self.account,None,{},screen+suffix)
+        response=json.dumps({'action':'edit','index':1,'changes':{'amount':'-18','category':'transport'}})
+        _,draft=parse(response,kind,book,pt)
+        self.assertEqual(draft['before']['amount'],'-10')
+        self.assertEqual(self.op('analysis')['payable'],'0')
+        for op,d in [('add',draft),('edit',dict(draft,editKey='unknown')),('edit',dict(draft,currency='BRL'))]:
+            with self.assertRaises((ValueError,StopIteration)):
+                apply(self.user,self.account,op,d)
+        self.b=apply(self.user,self.account,'edit',draft)
+        self.assertEqual(len(self.b['entries']),1)
+        self.assertEqual(self.b['entries'][0]['amount'],'-18')
+        self.assertEqual(set(self.b['entries'][0]['learned']),{'category'})
+        with self.assertRaises(GraphQLError):
+            apply(self.user,self.account,'edit',draft)
+        book.refresh_from_db()
+        _,new=parse('{"action":"entry","currency":"USD","amount":"-11","note":"Taxi","date":"2025-01-03"}',kind,book,pt)
+        self.assertEqual(new['category'],'transport')
+        self.assertNotIn('purpose',new)
+
+    def test_date_edges_and_pending_only(self):
+        from openpyxl import load_workbook
+        from .ledger import revision
+        for d in ('0001-01-01','9999-01-01'):
+            with self.assertRaises(ValueError):
+                self.op('add',date=d,amount='-12',note='Taxi')
+        self.b=self.op('add',date='2025-01-02',amount='-12',note='Taxi',pending=True)
+        data=self.op('export',format='xlsx')
+        w=load_workbook(io.BytesIO(base64.b64decode(data['file'])),data_only=True)
+        self.assertIn('1 pendientes',w.active['A2'].value)
+        row=self.b['entries'][0]
+        self.b=self.op('settle',key=row['key'])
+        self.assertNotEqual(revision(row),revision(self.b['entries'][0]))
+        data=self.op('export',format='xlsx')
+        w=load_workbook(io.BytesIO(base64.b64decode(data['file'])),data_only=True)
+        self.assertEqual(w['Registro']['M3'].value,'2025-01-02')
+
+    def test_reopen_and_stale_review(self):
+        import json
+        from .project_chat import parse
+        from .ledger import revision
+        self.b=self.op('add',date='2025-01-02',amount='-12',note='Taxi',pending=True,taxes={'IVA':'2'},subtotal='10')
+        row=self.b['entries'][0]
+        self.assertEqual(revision(row),revision(dict(row,notified=True)))
+        self.b=self.op('settle',key=row['key'])
+        def draft(fields):
+            book=FioProject.objects.get(pk=self.b['id'])
+            return parse(json.dumps(dict(action='edit',index=1,changes=fields)),'ledger',book,False)[1]
+        with self.assertRaises(ValueError):
+            apply(self.user,self.account,'edit',draft(dict(date='2024-12-31')))
+        self.b=apply(self.user,self.account,'edit',draft(dict(pending=True)))
+        self.assertEqual(self.b['entries'][0]['date'],'2025-01-02')
+        self.b=self.op('settle',key=row['key'])
+        self.assertEqual(self.b['entries'][0]['issued'],'2025-01-02')
+        self.b=apply(self.user,self.account,'edit',draft(dict(amount=-24)))
+        self.assertNotIn('taxes',self.b['entries'][0])
+        self.assertNotIn('subtotal',self.b['entries'][0])

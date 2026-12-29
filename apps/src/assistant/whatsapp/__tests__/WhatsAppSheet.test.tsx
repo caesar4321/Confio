@@ -267,3 +267,21 @@ it('rechecks expiry before copying even between ticks', async () => {
     clock.mockRestore();
   }
 });
+
+it('shows the session clock while waiting and switches warnings before expiry', () => {
+  jest.useFakeTimers();
+  try {
+    mockLink = link({state:'pairing',code:'ABCD-EFGH',pairingUntil:new Date(Date.now()+61000).toISOString()});
+    const {words}=open();
+    expect(words()).toContain('01:01');
+    expect(words()).toContain('Tiempo para vincular');
+    act(()=>{jest.advanceTimersByTime(1000);});
+    expect(words()).toContain('Último minuto');
+    act(()=>{jest.advanceTimersByTime(45000);});
+    expect(words()).toContain('Últimos segundos');
+    expect(words()).toContain('00:15');
+    act(()=>{jest.advanceTimersByTime(15000);});
+    expect(words()).toContain('Tiempo agotado');
+    expect(words()).not.toContain('Solo copiar');
+  } finally {jest.useRealTimers();}
+});

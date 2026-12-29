@@ -277,3 +277,134 @@ it('shares the accountant package as a private cached zip', async () => {
     }),
   );
 });
+
+it('separates open amounts from the book balance and labels unpaid rows', async () => {
+  const book = {
+    id: '7',
+    version: 'v7',
+    title: 'Caja',
+    kind: 'ledger',
+    currency: 'MXN',
+    entries: [
+      {date: '2026-01-10', note: 'Trabajo', amount: '300'},
+      {date: '2026-01-11', note: 'Taxi', amount: '-70', pending: true},
+    ],
+  };
+  mockMutate.mockReset().mockResolvedValueOnce({
+    data: {fioProject: {result: JSON.stringify([book])}},
+  });
+  let view!: renderer.ReactTestRenderer;
+  await act(async () => {
+    view = renderer.create(
+      <FioProjects
+        br={false}
+        chat={jest.fn()}
+        invite={jest.fn()}
+        refresh={jest.fn()}
+      />,
+    );
+  });
+  await act(async () => {
+    view.root
+      .findAllByType(Pressable)
+      .find(b => b.findAllByType(Text).some(t => t.props.children === 'Ver'))!
+      .props.onPress();
+  });
+  const rows = view.root
+    .findAllByType(Text)
+    .map(t => React.Children.toArray(t.props.children).join(''));
+  expect(rows.some(x => x.includes('MXN 300.00'))).toBe(true);
+  expect(rows.some(x => x.includes('Pendiente'))).toBe(true);
+  expect(rows.some(x => x.includes('230.00'))).toBe(false);
+});
+
+it('confirms a correction in chat without adding another expense', async () => {
+  const before = {date: '2026-01-10', note: 'Taxi', amount: '-80', key: 'k'};
+  const book = {
+    id: '7',
+    version: 'v7',
+    title: 'Caja',
+    kind: 'ledger',
+    currency: 'MXN',
+    entries: [before],
+    reminder: '',
+  };
+  const proposal = {...book, before, editKey: 'k', ...before, amount: '-90'};
+  const scope = {...openProject(book, false), proposal};
+  expect(scope.screen.endsWith(':v2')).toBe(true);
+  mockMutate.mockReset().mockResolvedValueOnce({
+    data: {fioProject: {result: JSON.stringify(book)}},
+  });
+  let view!: renderer.ReactTestRenderer;
+  await act(async () => {
+    view = renderer.create(
+      <ProjectChat
+        scope={scope}
+        br={false}
+        change={jest.fn()}
+        blocked={false}
+        composing={false}
+      />,
+    );
+  });
+  expect(mockMutate).not.toHaveBeenCalled();
+  await act(async () => {
+    view.root
+      .findAllByType(Pressable)
+      .find(b =>
+        b.findAllByType(Text).some(t => t.props.children === 'Corregir'),
+      )!
+      .props.onPress();
+  });
+  expect(mockMutate.mock.calls[0][0].variables.op).toBe('edit');
+});
+
+it('opens analysis once from the book and releases the chat lock', async () => {
+  const book = {
+    id: '7',
+    version: 'v7',
+    title: 'Caja',
+    kind: 'ledger',
+    currency: 'MXN',
+    entries: [],
+    reminder: '',
+    openAnalysis: true,
+  };
+  const scope = openProject(book, false);
+  const lock = {current: false};
+  const stats = {
+    months: [],
+    unknown: 0,
+    matches: {},
+    payable: '0',
+    receivable: '0',
+  };
+  mockMutate
+    .mockReset()
+    .mockResolvedValueOnce({
+      data: {fioProject: {result: JSON.stringify(stats)}},
+    });
+  let view!: renderer.ReactTestRenderer;
+  const render = (blocked: boolean) => (
+    <ProjectChat
+      scope={scope}
+      lock={lock}
+      br={false}
+      change={jest.fn()}
+      blocked={blocked}
+      composing={false}
+    />
+  );
+  await act(async () => {
+    view = renderer.create(render(false));
+  });
+  expect(mockMutate.mock.calls[0][0].variables.op).toBe('analysis');
+  expect(lock.current).toBe(false);
+  await act(async () => {
+    view.update(render(true));
+  });
+  await act(async () => {
+    view.update(render(false));
+  });
+  expect(mockMutate).toHaveBeenCalledTimes(1);
+});

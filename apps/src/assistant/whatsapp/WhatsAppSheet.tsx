@@ -13,6 +13,7 @@ import Icon from 'react-native-vector-icons/Feather';
 import WhatsAppLogo from '../../assets/svg/WhatsApp.svg';
 
 import { Text, TextInput } from '../../components/common/AppText';
+import { getLanguage, subscribeLanguage } from '../../i18n/language';
 import { colors } from '../../config/theme';
 import { AnalyticsService } from '../../services/analyticsService';
 import { openWhatsApp } from './openWhatsApp';
@@ -308,7 +309,6 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
       ) : code ? (
         <>
           <View style={styles.codeCard}>
-            {remaining != null && <Text style={styles.codeNote}>Sesión · {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,'0')} · el código puede cambiar antes</Text>}
             <Text style={styles.codeLabel}>Tu código</Text>
             <View
               style={styles.cells}
@@ -445,6 +445,9 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
         <View style={styles.screen}>
           <BrandField hero={hero} onClose={onClose} />
           <KeyboardAvoidingView style={styles.sheet} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            {pairing && remaining !== null && (
+              <PairingClock key={deadline} seconds={remaining} />
+            )}
             {/* flex: 1 so it shrinks to what the pinned footer leaves, and scrolls: without it, it grew to its
                 content and pushed the footer and the rest off the bottom (seen on device). */}
             <ScrollView
@@ -474,6 +477,38 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
 type Hero = { title: string; chip: string | null; live?: boolean };
 
 /** The brand field every Confío setup screen opens with: Confío and WhatsApp, linked. */
+// The session deadline is distinct from an individual code's rotation time.
+function PairingClock({ seconds }: { seconds: number }) {
+  const pt = React.useSyncExternalStore(subscribeLanguage, getLanguage) === 'pt';
+  const urgent = seconds <= 15;
+  const soon = seconds <= 60;
+  const ink = urgent ? colors.error.text : soon ? colors.warning.text : colors.primaryDeep;
+  const bg = urgent ? colors.error.background : soon ? colors.warning.background : colors.successLight;
+  const label = !seconds ? (pt ? 'Tempo esgotado' : 'Tiempo agotado')
+    : urgent ? (pt ? 'Últimos segundos' : 'Últimos segundos')
+    : soon ? (pt ? 'Último minuto' : 'Último minuto')
+    : (pt ? 'Tempo para vincular' : 'Tiempo para vincular');
+  const time = [Math.floor(seconds / 60), seconds % 60].map(v => String(v).padStart(2, '0')).join(':');
+  // Keep the elapsed fraction stable across code refreshes, even on a late return.
+  const duration = useRef(Math.max(600, seconds)).current;
+  return (
+    <View style={[styles.clock, { backgroundColor: bg }]}>
+      <View style={styles.clockRow}>
+        <Icon name={urgent ? 'alert-circle' : 'clock'} size={21} color={ink} />
+        <Text style={[styles.clockLabel, { color: ink }]} accessibilityLiveRegion="polite">{label}</Text>
+        <Text style={[styles.clockDigits, { color: ink }]} maxFontSizeMultiplier={1.25}
+          accessibilityRole="timer">{time}</Text>
+      </View>
+      <View style={styles.clockTrack} accessible={false}>
+        <View style={[styles.clockFill, { backgroundColor: ink, width: (Math.min(1, seconds / duration) * 100 + '%') as `${number}%` }]} />
+      </View>
+      {seconds > 0 && <Text style={[styles.clockNote, { color: ink }]}>
+        {pt ? 'O código pode mudar antes. Use o mais recente.' : 'El código puede cambiar antes. Usa el más reciente.'}
+      </Text>}
+    </View>
+  );
+}
+
 function BrandField({ hero, onClose }: { hero: Hero; onClose: () => void }) {
   return (
     <View style={styles.brandField}>
@@ -680,6 +715,13 @@ const styles = StyleSheet.create({
   detail: { flex: 1, fontSize: 13, color: colors.textSecondary, lineHeight: 18 },
   fine: { fontSize: 12, color: colors.textSecondary, textAlign: 'center' },
 
+  clock: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 10, gap: 5 },
+  clockRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  clockLabel: { flex: 1, fontSize: 16, fontWeight: '800' },
+  clockDigits: { fontSize: 30, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  clockTrack: { height: 6, backgroundColor: colors.background, borderRadius: 6, overflow: 'hidden' },
+  clockFill: { height: 6, borderRadius: 6 },
+  clockNote: { fontSize: 13, fontWeight: '500' },
   codeCard: {
     borderRadius: 20, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: 16, gap: 14,
   },

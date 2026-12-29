@@ -74,6 +74,8 @@ def validate_entry(kind,data):
     if kind == 'ledger':
         if not re.fullmatch(r'-?[0-9]{1,12}(?:[.][0-9]{1,2})?',data['amount']) or not Decimal(data['amount']):
             raise ValueError
+        if item['date'] < '1900-01-01' or ('pending' in data and type(data['pending']) is not bool):
+            raise ValueError
         item['amount'] = data['amount']
         item.update(ledger.metadata(data))
     return item
@@ -107,6 +109,7 @@ def apply(user, account, op, data, pt=False):
                 raise GraphQLError('FIO_CURRENCY')
             ledger.preference(book,draft)
             draft.update(id=str(book.pk),title=book.title,version=data['version'],
+                         alreadySaved=any(e.get('invoice')==row['invoice'] for e in book.entries),
                          duplicate=any(e.get('invoice')==row['invoice'] or
                            (e['date']==row['date'] and abs(Decimal(e['amount']))==abs(Decimal(row['amount'])))
                            for e in book.entries))
@@ -140,6 +143,39 @@ def apply(user, account, op, data, pt=False):
     p = books.select_for_update().get(pk=int(data['id']))
     if data['version'] != p.updated_at.isoformat():
         raise GraphQLError('FIO_REFRESH')
+    if op == 'edit':
+        if p.kind != 'ledger' or p.currency != data['currency']:
+            raise ValueError
+        old = next(e for e in p.entries if e['key']==data['editKey'])
+        item = validate_entry('ledger',data)
+        if not item.get('pending') and item['date']>str(today):
+            raise ValueError
+        # An edit cannot replace an imported document or its source amounts.
+        if old.get('invoice') != item.get('invoice') or (old.get('invoice') and any(
+                old.get(k)!=item.get(k) for k in ('amount','vendor','taxes','subtotal'))):
+            raise ValueError
+        if old.get('pending') and not item.get('pending'):
+            item['issued'] = old.get('issued',old['date'])
+        issued = old.get('issued') or item.get('issued') or (old['date'] if old.get('invoice') else None)
+        if issued:
+            item['issued'] = issued
+            if item.get('pending'):
+                item['date'] = issued
+            elif item['date'] < issued:
+                raise ValueError
+        if old['amount'] != item['amount'] and (old.get('taxes') or old.get('subtotal')):
+            if 'taxes' in item or 'subtotal' in item:
+                raise ValueError
+            old.pop('taxes',None)
+            old.pop('subtotal',None)
+        if old.get('due') != item.get('due') or not item.get('pending'):
+            old.pop('notified',None)
+        for k in ('pending','due'):
+            old.pop(k,None)
+        ledger.remember(old,{k for k in item if item[k]!=old.get(k)})
+        old.update(item)
+        p.save()
+        return summary(p)
     if op in ('analysis','package','review','feedback','settle','classify'):
         if p.kind != 'ledger':
             raise ValueError
@@ -162,12 +198,13 @@ def apply(user, account, op, data, pt=False):
             if op=='settle':
                 if not row.get('pending') or date.fromisoformat(row['date'])>today:
                     raise ValueError
-                row.update(pending=False,issued=row['date'],date=str(today))
+                row.update(pending=False,issued=row.get('issued',row['date']),date=str(today))
             else:
                 values = ledger.metadata({k:data[k] for k in ('purpose','category') if k in data})
                 if not values:
                     raise ValueError
-                row.update(values,corrected=True)
+                ledger.remember(row,values)
+                row.update(values)
         p.save()
         return summary(p)
     if op == 'delete':
@@ -176,9 +213,13 @@ def apply(user, account, op, data, pt=False):
     if op == 'remind':
         p.remind_on = today + timedelta(days=1) if data['enabled'] is True else None
     elif op == 'add':
+        if data.get('editKey') or (p.kind=='ledger' and data.get('currency',p.currency)!=p.currency):
+            raise ValueError
         if len(p.entries) >= 500:
             raise ValueError
         item = dict(validate_entry(p.kind,data),key=uuid.uuid4().hex)
+        if p.kind=='ledger' and not item.get('pending') and item['date']>str(today):
+            raise ValueError
         if item.get('invoice') and any(x.get('invoice')==item['invoice'] for x in p.entries):
             raise GraphQLError('FIO_DUPLICATE')
         p.entries.append(item)

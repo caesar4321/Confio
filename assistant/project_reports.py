@@ -42,6 +42,9 @@ class Report:
         if self.rows:
             days = [date.fromisoformat(r[0]).strftime('%d/%m/%Y') for r in self.rows]
             self.period = days[0] if days[0] == days[-1] else days[0] + ' - ' + days[-1]
+        if self.records:
+            pending = len(self.records) - len(self.cash)
+            self.period += ('   /   ' if self.period else '') + str(len(self.cash)) + self.t(' liquidados',' quitados') + ' · ' + str(pending) + self.t(' pendientes',' pendentes')
         self.months = defaultdict(lambda: [Decimal(0), Decimal(0)])
         self.categories = Counter()
         self.income = self.expense = Decimal(0)
@@ -67,10 +70,7 @@ class Report:
                              if re.search(r'\b(?:' + pattern + r')\b', text)), self.other) if out else t('Ingreso','Receita')
             if out and self.cash:
                 e = self.cash[i]
-                if e.get('category')=='other':
-                    category = self.other
-                else:
-                    category = suggested(e,pt) or category
+                category = suggested(e,pt) or category
             row.extend([category, t('Posible duplicado', 'Possível duplicata') if repeated else ''])
             if out:
                 self.categories[category] += out
@@ -165,7 +165,7 @@ def spreadsheet(out, r):
     if r.ledger:
         cache = dict(zip(['A5','B5','C5','D5'], [*r.totals,len(r.rows)]))
         counts = Counter(row[4] for row in r.rows if row[3])
-        names = [t(es,br) for es,br,_ in RULES]+[r.other]
+        names = [t(es,br) for es,br,_ in RULES]+[r.other,t('Otros','Outros')]
         dv = DataValidation(type='list',formula1='"'+','.join(names+[t('Ingreso','Receita')])+'"',allow_blank=True)
         detail.add_data_validation(dv)
         dv.add('E3:E10002')
@@ -191,7 +191,7 @@ def spreadsheet(out, r):
             cell(s,y,2,f'=SUMIF({ref}E3:E10002,A{y},{ref}D3:D10002)',bg,fmt=money)
             cell(s,y,3,f'=IFERROR(B{y}/B5,0)',bg,fmt='0.0%')
             cell(s,y,4,f'=COUNTIFS({ref}E3:E10002,A{y},{ref}D3:D10002,">0")',bg,fmt='0')
-        s.conditional_formatting.add('C10:C16',DataBarRule(start_type='num',start_value=0,end_type='num',end_value=1,color='63D8AE'))
+        s.conditional_formatting.add('C10:C17',DataBarRule(start_type='num',start_value=0,end_type='num',end_value=1,color='63D8AE'))
         cell(s,18,1,t('Al exportar','Na exportação')+'   /   '+r.insight(), 'FFF2DB' if r.repeats else MINT,INK,True,span=4)
         s.row_dimensions[18].height=35
         if r.months:
@@ -208,13 +208,14 @@ def spreadsheet(out, r):
         if r.enriched:
             from .ledger import audit_rows
             sheets = [(t('Negocio','Negócio'),business_rows(r),[22,23,23,24,22,20]),
-                      (t('Registro','Registro'),list(audit_rows(r)),[17,36,21,20,20,18,32,19,40,25,40,32])]
+                      (t('Registro','Registro'),list(audit_rows(r)),[17,36,21,20,20,18,32,19,40,25,40,32,18])]
             for title,table,widths in sheets:
                 extra = wb.create_sheet(title)
                 extra.sheet_view.showGridLines = False
                 extra.freeze_panes='B3'
                 extra.sheet_properties.tabColor=TEAL
                 banner(extra,widths)
+                extra['B1'].value += t(' · Foto al exportar',' · Retrato na exportação')
                 heading(extra,2,table[0])
                 for y,values in enumerate(table[1:],3):
                     extra.row_dimensions[y].height = 112 if title=='Registro' else 26
@@ -300,7 +301,7 @@ def document(out,r):
             c.drawImage(str(FACE),493,760,70,70,mask='auto')
         text(32,813,'Confío    /    Fío',14,MINT,True)
         text(32,781,r.title,23,'FFFFFF',True,width=444)
-        text(32,729,r.period+'     /     '+str(len(r.rows))+' '+t('registros','registros'),10,GRAY)
+        text(32,729,(r.period if r.records else r.period+'     /     '+str(len(r.rows))+' '+t('registros','registros')),10,GRAY,width=460)
         text(563,729,r.currency,11,TEAL,True,True)
         box(32,40,531,1,MINT)
         text(32,23,t('Preparado por Fío','Preparado pelo Fío')+'   ·   confio.lat',9,GRAY)
@@ -400,13 +401,17 @@ def document(out,r):
         for e in r.records:
             if not e.get('pending'):
                 continue
-            if y<65:
+            lines = wrap(e['note'],310)
+            if y<65+14*len(lines):
                 c.showPage()
                 y=page()
+                text(33,y,t('Pendientes · Vencimiento','Pendentes · Vencimento'),12,TEAL,True)
+                y-=22
             text(33,y,e.get('due','-'),9,GRAY)
-            text(108,y,e['note'],10,width=315)
+            for j,line in enumerate(lines):
+                text(108,y-14*j,line,10,width=315)
             text(560,y,money(Decimal(e['amount'])),10,INK,True,True,125)
-            y-=18
+            y-=14*len(lines)+6
         taxes=Counter()
         for e in r.cash:
             for name,value in e.get('taxes',{}).items():

@@ -1275,7 +1275,7 @@ export default function FioWorkPanel({
                 toTop={()=>scroller.current?.scrollTo({y:0,animated:false})}
                 chat={book=>{
                   const invoice=page==='bookkeeping'?invoiceTransfer.current:undefined;
-                  if(!invoice) return leaveFor(()=>onProject?.(book));
+                  if(book.openAnalysis || !invoice) return leaveFor(()=>onProject?.(book));
                   if(book.currency && book.currency!==invoice.currency) return Alert.alert('Fío',l('Elige una caja en ','Escolha um caixa em ')+invoice.currency);
                   const line=[invoice.date,invoice.note,invoice.currency,invoice.amount].join(' · ');
                   Alert.alert(book.title,line,[

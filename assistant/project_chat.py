@@ -15,7 +15,7 @@ log = logging.getLogger(__name__)
 
 
 def scope(user, account, business, context, screen):
-    match = re.fullmatch(r'project:(ledger|trip|project):(\d{1,18}):(pt|es):[a-f0-9]{16}', screen)
+    match = re.fullmatch(r'project:(ledger|trip|project):(\d{1,18}):(pt|es):[a-f0-9]{16}(?::v2)?', screen)
     if (not match or not account or account.deleted_at or account.user_id != user.pk or business or
             account.account_type != 'personal' or (context or {}).get('is_employee')):
         raise ValueError('Proyecto no disponible.')
@@ -34,6 +34,37 @@ def parse(raw, kind, book, pt):
     obj = json.loads(raw.strip().removeprefix('```json').removeprefix('```').removesuffix('```').strip())
     if obj['action'] == 'answer':
         return clean(obj['text'].replace('\n', ' '), 600), None
+    if obj['action']=='edit' and book and kind=='ledger':
+        pos = obj['index']
+        if type(pos) is not int or not max(1,len(book.entries)-9)<=pos<=len(book.entries):
+            raise ValueError
+        old = book.entries[pos-1]
+        patch = obj['changes']
+        if not patch or not set(patch).issubset({'note','category','purpose','amount','date','pending','due'}):
+            raise ValueError
+        if old.get('invoice') and 'amount' in patch:
+            raise ValueError
+        if old.get('pending') and patch.get('pending') is False and 'date' not in patch:
+            raise ValueError
+        if type(patch.get('amount')) in (int,float):
+            patch['amount'] = str(patch['amount'])
+        if 'amount' in patch and Decimal(patch['amount']) == Decimal(old['amount']):
+            patch['amount'] = old['amount']
+        item = validate_entry(kind,{**old,**patch})
+        if item['amount'] != old['amount']:
+            item.pop('taxes',None)
+            item.pop('subtotal',None)
+        if item.get('pending') and (old.get('issued') or old.get('invoice')):
+            item['date'] = old.get('issued',old['date'])
+        before = validate_entry(kind,old)
+        if before==item:
+            raise ValueError
+        draft=dict(item,kind=kind,id=str(book.pk),version=book.updated_at.isoformat(),
+                   currency=book.currency,title=book.title,editKey=old['key'],before=before)
+        msg = 'Confira a alteração' if pt else 'Revisa el cambio'
+        if old.get('taxes') and not item.get('taxes') or old.get('subtotal') and not item.get('subtotal'):
+            msg += ' · Remove impostos e subtotal antigos' if pt else ' · Se quitarán los impuestos y el subtotal anteriores'
+        return f"{msg} · {old['note']} {old['amount']} → {item['note']} {item['amount']} {book.currency}",draft
     if obj['action'] not in ('entry', 'create') or (book and obj['action'] == 'create'):
         raise ValueError
     draft = dict(kind=kind, title=book.title if book else clean(obj['title'], 80),
@@ -79,9 +110,12 @@ def answer(project, viewer, conversation, message, turn, photo, remaining, trans
             ).select_related('user_message','reply_message').order_by('-pk')[:4]
         history = [m for t in reversed(list(previous)) for m in (t.user_message, t.reply_message)]
         context = {'type':kind, 'today':str(timezone.now().astimezone(viewer.tz).date()), 'new':book is None}
+        if kind=='ledger':
+            from .daily_brief import _local_now
+            context['today'] = str(_local_now(turn.user,timezone.now()).date())
         if book:
             context.update(title=book.title, currency=book.currency,
-                           latest=[{k:v for k,v in row.items() if k not in ('key','invoice','comment','notified')} for row in book.entries[-10:]])
+                           latest=[dict(index=i,**{k:v for k,v in row.items() if k not in ('key','invoice','comment','notified','learned')}) for i,row in enumerate(book.entries[-10:],max(1,len(book.entries)-9))])
             if kind == 'ledger':
                 context['balance'] = str(sum(Decimal(e['amount']) for e in book.entries if not e.get('pending')))
                 stats = ledger.analyze(book.entries, date.fromisoformat(context['today']))
@@ -105,6 +139,14 @@ For unpaid bills use pending true, optional due YYYY-MM-DD, positive receivable 
 Use the supplied business-only cash estimate for profit questions, mention unclassified count and exclude pending.
 Never claim tax compliance. For settlement or saved corrections direct to the analysis button in the ledger.
 Only latest ten saved items are visible. Balance covers all. Reply in """ + ('Brazilian Portuguese' if pt else 'Latin American Spanish')
+        if kind=='ledger' and book and turn.screen.endswith(':v2'):
+            instructions += """
+For an explicit request to change one unambiguous SAVED ledger row, override the direction to analysis.
+Return {"action":"edit","index":1,"changes":{"amount":"-80"}} using its supplied index.
+Only include changed fields: note, signed amount, date, category, purpose, pending, due.
+For payment of a pending item set pending false AND date to payment date (today if just paid).
+Do not edit imported invoice amounts or convert currencies. Ask if ambiguous. Never append a correction.
+For corrections outside the latest ten direct to analysis. For an unpaid future amount set pending true."""
         model = conf.get('CONFIO_ASSISTANT_MODEL')
         if photo:
             photos.keep(message,photo)
@@ -117,6 +159,8 @@ Only latest ten saved items are visible. Balance covers all. Reply in """ + ('Br
                                        tools=[], store=False, max_output_tokens=1200))
         engine._meter(usage, data, model)
         text, draft = parse(engine._output_text(data), kind, book, pt)
+        if draft and draft.get('editKey') and not turn.screen.endswith(':v2'):
+            raise ValueError
         if draft and (service.TRUNCATED_INPUT_NOTE in message.body or
                       (not photo and message.body.strip().endswith('?'))):
             draft = None

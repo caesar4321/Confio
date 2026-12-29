@@ -1905,7 +1905,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
             setProjectMessages([]);
             projectImport.current=invoice?{screen:next.screen,body:invoice}:null;
             setChatTask(undefined);setPhoto(null);setDraft('');setError(null);setProject(next);
-            requestAnimationFrame(()=>chatInput.current?.focus());
+            if(!book.openAnalysis) requestAnimationFrame(()=>chatInput.current?.focus());
           };
           if(!draft.trim()&&!photo&&!project?.proposal)return start();
           Alert.alert(fioBr?'Descartar o rascunho?':'¿Descartar el borrador?',undefined,[{text:'Cancelar',style:'cancel'},{text:'OK',onPress:start}]);
@@ -2004,7 +2004,7 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
               ListFooterComponent={
                 project ? <View style={{paddingHorizontal:18,paddingVertical:14,gap:8}}>
                   <Text style={{color:EMERALD_DARK,fontWeight:'800',fontSize:19}}>{project.book.title}</Text>
-                  {project.book.entries.slice(-3).map((e,i)=><Text key={i} style={{color:EMERALD_DARK}}>{e.date} · {e.note} {e.amount ? project.book.currency+' '+e.amount : ''}</Text>)}
+                  {project.book.entries.slice(-3).map((e,i)=><Text key={i} style={{color:EMERALD_DARK}}>{e.pending ? (fioBr?'Pendente · ':'Pendiente · ') : ''}{e.date} · {e.note} {e.amount ? project.book.currency+' '+e.amount : ''}</Text>)}
                   {!project.book.entries.length && <Text style={{color:EMERALD_DARK}}>{fioBr?'O que vamos organizar? Pode começar por voz, texto ou foto.':'¿Qué vamos a organizar? Empieza con voz, texto o una foto.'}</Text>}
                 </View> : loading && !messages.length ? <ActivityIndicator style={styles.loader} color={EMERALD} /> : loadingMore ? (
                   <ActivityIndicator style={styles.loader} color={EMERALD} />

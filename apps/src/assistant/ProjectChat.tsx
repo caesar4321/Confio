@@ -4,6 +4,7 @@ import {
   Alert,
   BackHandler,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -21,6 +22,8 @@ type Proposal = Detail &
     note?: string;
     amount?: string;
     duplicate?: boolean;
+    editKey?: string;
+    before?: Detail & {note: string; date: string; amount: string};
   };
 export type Scope = {
   book: Book;
@@ -39,7 +42,7 @@ export function openProject(book: Book, br: boolean): Scope {
       book.kind,
       book.id || '0',
       br ? 'pt' : 'es',
-      key.slice(0, 16),
+      key.slice(0, 16) + (book.kind === 'ledger' ? ':v2' : ''),
     ].join(':'),
   };
 }
@@ -78,6 +81,7 @@ export function ProjectChat({
   const l = (es: string, pt: string) => (br ? pt : es);
   const {book, proposal: p} = scope;
   const client = useApolloClient();
+  const initialAnalysis = useRef(!!book.openAnalysis);
   const localLock = useRef(false);
   const lock = sharedLock || localLock;
   const active = useRef(true);
@@ -109,7 +113,13 @@ export function ProjectChat({
       const response = await client.mutate({
         mutation: PROJECT,
         variables: {
-          op: format ? 'export' : book.id ? 'add' : 'start',
+          op: format
+            ? 'export'
+            : book.id
+              ? p?.editKey
+                ? 'edit'
+                : 'add'
+              : 'start',
           data: JSON.stringify(data),
           pt: br,
         },
@@ -124,6 +134,16 @@ export function ProjectChat({
       }
     } catch (error) {
       if (!active.current) return;
+      if (String(error).includes('FIO_REFRESH')) {
+        Alert.alert(
+          'Fío',
+          l(
+            'La caja cambió. Vuelve a abrirla antes de guardar.',
+            'O caixa mudou. Abra novamente antes de salvar.',
+          ),
+        );
+        return;
+      }
       if (String(error).includes('FIO_DUPLICATE')) {
         Alert.alert(
           'Fío',
@@ -193,7 +213,7 @@ export function ProjectChat({
       <View style={s.row}>
         <Icon name="folder" size={17} color={c.primaryDeep} />
         <Text style={s.head} numberOfLines={1}>
-          {scope.saved ? l('Guardado · ', 'Salvo · ') : 'Fío · '}
+          {!p && scope.saved ? l('Guardado · ', 'Salvo · ') : 'Fío · '}
           {p?.title || book.title} {p?.currency || book.currency}
         </Text>
         <Pressable
@@ -216,7 +236,18 @@ export function ProjectChat({
         (p ? (
           <>
             {book.kind === 'ledger' && p.amount && (
-              <>
+              <ScrollView style={{maxHeight: 175}} nestedScrollEnabled>
+                {p.before && (
+                  <Text style={s.hint}>
+                    {l('Antes', 'Antes')} · {p.before.date} · {p.before.note} ·{' '}
+                    {p.currency} {p.before.amount} · {details(p.before, br)}
+                  </Text>
+                )}
+                {p.editKey && (
+                  <Text style={s.link}>
+                    {l('Cambio propuesto', 'Alteração proposta')}
+                  </Text>
+                )}
                 <Text style={s.hint}>
                   {p.date} · {p.note} · {p.currency} {p.amount}
                 </Text>
@@ -237,36 +268,51 @@ export function ProjectChat({
                       </Text>
                     </Pressable>
                   ))}
-                  <Pressable
-                    style={s.touch}
-                    onPress={() =>
-                      change({...scope, proposal: {...p, pending: !p.pending}})
-                    }>
-                    <Text style={s.link}>
-                      {p.pending
-                        ? l('Pendiente', 'Pendente')
-                        : l('Liquidado', 'Quitado')}
-                    </Text>
-                  </Pressable>
+                  {!p.editKey && (
+                    <Pressable
+                      style={s.touch}
+                      onPress={() =>
+                        change({
+                          ...scope,
+                          proposal: {...p, pending: !p.pending},
+                        })
+                      }>
+                      <Text style={s.link}>
+                        {p.pending
+                          ? l('Pendiente → liquidar', 'Pendente → quitar')
+                          : l('Liquidado → pendiente', 'Quitado → pendente')}
+                      </Text>
+                    </Pressable>
+                  )}
                 </View>
-              </>
+              </ScrollView>
             )}
             <View style={s.row}>
               <Text style={s.hint}>
                 {p.duplicate
                   ? l('Posible duplicado. ', 'Possível duplicata. ')
                   : ''}
-                {l('Corrige por voz o texto.', 'Corrija por voz ou texto.')}
+                {p.invoice
+                  ? l('Verifica el estado de pago.', 'Confira o pagamento.')
+                  : l('Corrige por voz o texto.', 'Corrija por voz ou texto.')}
               </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => change({...scope, proposal: undefined})}
+                style={s.touch}>
+                <Text style={s.link}>{l('Descartar', 'Descartar')}</Text>
+              </Pressable>
               <Pressable
                 disabled={busy}
                 style={s.save}
                 accessibilityRole="button"
                 onPress={() => void run()}>
                 <Text style={s.white}>
-                  {p.duplicate
-                    ? l('Guardar otra vez', 'Salvar de novo')
-                    : l('Guardar', 'Salvar')}
+                  {p.editKey
+                    ? l('Corregir', 'Corrigir')
+                    : p.duplicate
+                      ? l('Guardar otra vez', 'Salvar de novo')
+                      : l('Guardar', 'Salvar')}
                 </Text>
               </Pressable>
             </View>
@@ -277,6 +323,9 @@ export function ProjectChat({
               <LedgerTools
                 book={book}
                 br={br}
+                initialAnalysis={initialAnalysis}
+                sharedLock={lock}
+                onBusy={onBusy}
                 blocked={blocked || busy}
                 propose={proposal => change({...scope, proposal})}
                 update={b => change({...scope, book: b})}
@@ -320,7 +369,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 14,
     paddingBottom: 6,
   },
-  row: {flexDirection: 'row', alignItems: 'center', gap: 8},
+  row: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8},
   head: {flex: 1, color: c.primaryDeep, fontWeight: '800', fontSize: 16},
   hint: {flexShrink: 1, color: c.primaryDeep, fontSize: 14, lineHeight: 19},
   touch: {
