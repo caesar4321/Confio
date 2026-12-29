@@ -348,7 +348,7 @@ class Query(graphene.ObjectType):
     def resolve_fio_events(self, info):
         return recent_events(*personal(info))
 
-    fio_board = graphene.Field(Board, comparisons=graphene.Boolean(default_value=False))
+    fio_board = graphene.Field(Board, projects=graphene.Boolean(default_value=False), comparisons=graphene.Boolean(default_value=False))
     fio_result = graphene.String(work_id=graphene.ID(required=True))
 
     @login_required
@@ -362,12 +362,15 @@ class Query(graphene.ObjectType):
 
 
     @login_required
-    def resolve_fio_board(self, info, comparisons=False):
+    def resolve_fio_board(self, info, comparisons=False, projects=False):
         from django.db.models import F
         from whatsapp_link.models import WhatsAppErrand
         from agent_mail.models import MailErrand
         user, account = personal(info)
         rows = work.works(user, account)
+        private_kinds = ('project','document','ledger')
+        if not projects:
+            rows = rows.exclude(kind__in=private_kinds)
         if not comparisons:
             rows = rows.exclude(kind='comparison')
         recent = list(rows[:20])
@@ -381,8 +384,8 @@ class Query(graphene.ObjectType):
                                      expires_at__gt=timezone.now()).exists():
             pending.append('mail')
         from .fio_intake import path
-        return Board(entry_path=path(user), recent=recent, week=[Total(kind=k, count=v) for k,v in work.week(user, account).items() if comparisons or k != "comparison"],
-                     pending=pending, suggested=invite.kind if invite else None, username=user.username)
+        return Board(entry_path=path(user), recent=recent, week=[Total(kind=k, count=v) for k,v in work.week(user, account).items() if (comparisons or k != "comparison") and (projects or k not in private_kinds)],
+                     pending=pending, suggested=invite.kind if invite and (projects or invite.kind not in private_kinds) else None, username=user.username)
 
 
 @transaction.atomic
@@ -579,7 +582,29 @@ class MailReplyPreview(graphene.Mutation):
         return cls(sender=sender, draft=draft)
 
 
+class ProjectAction(graphene.Mutation):
+    class Arguments:
+        op = graphene.String(required=True)
+        data = graphene.JSONString(required=True)
+        pt = graphene.Boolean(default_value=False)
+
+    result = graphene.JSONString()
+
+    @classmethod
+    @login_required
+    def mutate(cls, root, info, op, data, pt=False):
+        from .projects import apply
+        user, account = personal(info)
+        try:
+            return cls(result=apply(user,account,op,data,pt))
+        except GraphQLError:
+            raise
+        except Exception:
+            raise GraphQLError('FIO_PROJECT_UNAVAILABLE') from None
+
+
 class Mutation(graphene.ObjectType):
+    fio_project = ProjectAction.Field()
     fio_save_preferences = SavePreferences.Field()
     fio_follow_price = FollowPrice.Field()
     fio_stop_price = StopPrice.Field()

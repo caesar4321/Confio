@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 LOAN = re.compile(r'\b(?:pr[eé]stamos?|empr[eé]stimos?|cr[eé]ditos?|loans?|prestar dinero)\b', re.I)
 BALANCE = re.compile(r'\b(?:saldo|balance|dinero|bono|tokens?|recompensa|ahorros?)\b', re.I)
 MISSING = re.compile(r'qu[eé] (?:pas[oó]|fue)|desapare|perd[ií]|d[oó]nde|no (?:veo|aparece|está)|ten[ií]a|sumiu|cadê|missing|where', re.I)
-RECEIVE = re.compile(r'\b(?:recib\w*|receb\w*|receive|me (?:env[ií]\w*|mand\w*)|send me)\b', re.I)
+RECEIVE = re.compile(r'\b(?:recib\w*|receb\w*|receive|me (?:env[ií]\w*|mand\w*|pueden pagar|pagan)|send me)\b', re.I)
 ABROAD = re.compile(r'extranjer|internacional|otro pa[ií]s|otros pa[ií]ses|exterior|abroad|another country|(?:desde|de|from|dos?) (?:los |outro |the )?(?:estados unidos|ee\.? ?uu|usa|us\b|united states|canad[aá]|espa[ñn]a|colombia|brasil|brazil|chile|m[eé]xico|venezuela|argentina|per[uú]|bolivia|ecuador|panam[aá]|uruguay|paraguay|pa[ií]ses)', re.I)
 
 
@@ -184,10 +184,10 @@ def enrich(viewer, text, result, history):
     if MISSING.search(text) or re.search(r'error|estafa|fraud|cancel|rechaz|no puedo|no quiero|no me|no funciona|no llegó|bloque|perdí|sin enlace', text, re.I):
         return reply, ''
     # Outbound questions only. Never confuse the sender's invite with a payment destination.
-    if ('receive' not in recent and not result.actions and ABROAD.search(text)
-            and re.search(r'\b(?:puedo|como puedo|cómo puedo|posso|can i|how do i) (?:mandar|enviar|transferir|send|transfer)\b', text, re.I)
+    if ('receive' not in recent and ABROAD.search(text)
+            and re.search(r'\b(?:necesito|quisiera|quiero|puedo|como puedo|cómo puedo|posso|can i|how do i) (?:hacer (?:una )?transferencia|mandar|enviar(?:lo)?|transferir|send|transfer)\b', text, re.I)
             and not RECEIVE.search(text) and '/invite/' not in reply
-            and re.search(r'\bconf[ií]o\b', reply, re.I) and re.search(r'@(?:usuario|usuário|username)', reply, re.I)):
+            and re.search(r'\bconf[ií]o\b', reply, re.I) and re.search(r'@(?:usuario|usuário|username)|también tiene cuenta en Confío', reply, re.I)):
         note = recipient_note(viewer.user.username, lang)
         if note:
             return reply + '\n\n' + note, 'receive'

@@ -1553,6 +1553,14 @@ def topup_status_data(viewer: Viewer, days=30):
         tip = cancel_tip(row)
         if tip:
             item['que_hacer'] = tip
+        if row.provider == 'vexpay' and row.direction == 'on_ramp' and row.status == 'FAILED':
+            expected = (row.metadata or {}).get('vexpay',{}).get('expected_ves')
+            if expected:
+                item['monto_esperado_ves_no_prueba_de_pago'] = str(expected)
+            item['motivo_registrado'] = row.status_detail if row.status_detail in ('cancelled_by_user','expired_unpaid') else 'no confirmado'
+            item['que_hacer'] = ('Si ya pagó, no repetir ni confirmar en otra orden. Comparar el monto del '
+                'comprobante con el esperado. Si difiere o falta referencia, conservar comprobante, fecha, banco '
+                'y referencia para conciliación. No afirmar recepción ni devolución. No pedir claves ni OTP.')
         item.update(_withdraw_bank(row))
         item.update(_withdraw_refund(row, viewer.tz))
         refused = _refused_send_step(row)
@@ -5031,6 +5039,12 @@ def run_turn(viewer: Viewer, history, *, first_name, account_label, country, ana
         _keep_form_promise(belt, done)
         _keep_button_promise(belt, done)
         _keep_card_promise(belt, done)
+        if (belt.can_navigate and re.search(r'(?i)\b(?:tarjeta|botón) (?:de |para )?verifica(?:r|ción)\b', done.reply or '')
+                and done.actions and all(a.get('type') == 'card' and a.get('destination') == 'receive' for a in done.actions)):
+            if belt._verification_card_for_refusal():
+                done.tools.append({'name': 'navigate:auto', 'ok': True, 'args': {'destination': 'verification'}})
+            else:
+                done.reply = re.sub(r'(?i)\b(?:tarjeta|botón) (?:de |para )?verifica(?:r|ción)\b', 'opción de verificación en tu perfil', done.reply)
         _keep_card_count(belt, done)
         _keep_loose_promise(belt, done)
         _keep_show_me_promise(done)
@@ -5245,6 +5259,17 @@ def _run_turn_once(belt, result, viewer, history, *, first_name, account_label, 
         smart_account_ops=belt.smart_ops(),
         mail_domain=_mail_domain(viewer),
     )
+    if viewer.account_type=='personal' and not belt.waiting_for_team:
+        system += ('\nSolo menciona botones que realmente hayas preparado, nunca prometas una tarjeta de otra respuesta. '
+                   'Si pregunta por cambios, distingue novedades del servicio de la versión de la tienda. '
+                   'Novedades recientes del servicio: ayuda para verificar recargas canceladas y guía para recibir dinero del exterior. '
+                   'No atribuyas estas mejoras a una versión concreta sin datos.')
+        if (viewer.request_meta or {}).get('HTTP_X_FIO_PROJECTS') == '1':
+            system += ('\nEn esta versión: Mis tareas → Proyectos permite crear viajes, proyectos o Caja, registrar '
+                       'un movimiento por vez, revisar el texto dictado y exportar Excel, CSV o PDF. La persona debe '
+                       'confirmar cada registro en Proyectos. Si pide un archivo o una nota, ofrece esa ruta, no '
+                       'instrucciones para copiar CSV. Nunca digas que ya guardaste, programaste o enviaste algo. '
+                       'Para gastos e ingresos pide un concepto y un importe por vez. Puede activar un aviso para mañana.')
     from .guide import rejected_order_note
     from .rails import colombia_pause_note
     from .verification_note import verification_note

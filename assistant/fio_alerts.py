@@ -97,6 +97,11 @@ def sweep():
     if not conf.get('CONFIO_ASSISTANT_ENABLED'):
         return
     now = timezone.now()
+    try:
+        from .projects import remind
+        remind(now)
+    except Exception:
+        log.exception('Fío project reminder unavailable')
     for pref in FioPreferences.objects.select_related('account__user').filter(account__deleted_at__isnull=True,
             account__user__is_active=True, account__user__deleted_at__isnull=True,
             account__account_index=0, account__account_type='personal').exclude(rates=False,pnl=False,transfers=False):

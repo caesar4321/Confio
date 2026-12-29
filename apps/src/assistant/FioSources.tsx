@@ -275,7 +275,7 @@ export function ConnectionHint({request, br, connect, paste}: {
 }) {
   const wa = /\b(whatsapp|wsp|whats)\b/i.test(request);
   const mail = !wa && /\b(correos?|e-?mails?|buzón|caixa de entrada)\b/i.test(request);
-  const intent = /\b(lee|leer|busca|revisa|resume|responde|responder|env[ií]a|conecta[r]?|vincula[r]?|leia|ler|procure|resuma|envie|mensajes|mensagens|recib[ií]|recebi)\b/i.test(request)
+  const intent = /\b(acceder|activar|configurar|vincular|conectar|reenv[ií]o|gmail|icloud|link|connect|read|forward|lee|leer|busca|revisa|resume|responde|responder|env[ií]a|conecta[r]?|vincula[r]?|leia|ler|procure|resuma|envie|mensajes|mensagens|recib[ií]|recebi)\b/i.test(request)
     && !/\b(no|não)\s+(quiero|conect|leas|busques|quero|leia)/i.test(request);
   const {data, loading, error} = useQuery(mail ? MAIL_STATE : WA_STATE, {
     skip: !intent || (!wa && !mail), fetchPolicy: 'no-cache',
@@ -288,7 +288,7 @@ export function ConnectionHint({request, br, connect, paste}: {
     <Text style={s.note}>{br ? 'Para essa tarefa, conecte sua conta ou cole só a mensagem.'
       : 'Para esta tarea, conecta tu cuenta o pega solo el mensaje.'}</Text>
     <Pressable accessibilityRole="button" style={s.cta} onPress={connect}>
-      <Text style={{color:'#FFF',fontWeight:'700'}}>{br ? 'Revisar permissões' : 'Revisar permisos'}</Text>
+      <Text style={{color:'#FFF',fontWeight:'700'}}>{mail ? (br?'Configurar e-mail':'Configurar correo') : (br?'Revisar permissões':'Revisar permisos')}</Text>
     </Pressable>
     <Pressable accessibilityRole="button" style={s.tab} onPress={paste}>
       <Text style={s.label}>{br ? 'Colar para responder' : 'Pegar para responder'}</Text>

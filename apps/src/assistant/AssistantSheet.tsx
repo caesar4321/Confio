@@ -1798,8 +1798,8 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
   const choiceTarget = lastAnswer?.role === 'assistant'
     ? lastAnswer.actions?.find(a => a.type === 'fio_choices')?.target : undefined;
   const choiceMode = choiceTarget === 'credit' || choiceTarget === 'discovery' ? choiceTarget : undefined;
-  const contextual = lastAnswer?.role === 'assistant' && !lastAnswer.actions?.length &&
-    reversed[1]?.role === 'user' && !lastAnswer.dailyBrief && resumeChat ? reversed[1].body : '';
+  const recentRequest = reversed.slice(1,4).find(m => m.role !== 'assistant' || !!m.dailyBrief || !!m.actions?.length);
+  const contextual = resumeChat && recentRequest?.role === 'user' ? recentRequest.body : '';
   const canOfferTasks = !awaitingWhatsApp && !protectedPayment && embedded && (showStarters || (!!choiceMode && !guideStep && !homeGuide.pending && mode === 'AI')) && !probe && !draft.trim() && !photo && recordingMs === null;
   // Never overwrite work in progress or send an email on a navigation tap.
   const firstMailDraft = fioActive && !draft.trim() && !photo && !chatTask && !thinking
@@ -1816,7 +1816,11 @@ export default function AssistantSheet({ home }: { home?: AssistantHomeProps } =
         contextRequest={!draft.trim() && !photo && recordingMs === null && !guideStep ? contextual : ''}
         showShopping={personalViewer}
         showStocks={!!activeAccount && !activeAccount.isEmployee}
-        connect={embedded && fioProfile?.id ? () => require('./connections/store').openConnections(String(fioProfile.id),'home') : undefined}
+        connect={embedded && fioProfile?.id ? () => openConnections(String(fioProfile.id),'home') : undefined}
+        connectMail={embedded && fioProfile?.id ? () => {
+          Object.assign(mailboxSession(String(fioProfile.id)),{open:true,mailId:null,fromChat:true});
+          openConnections(String(fioProfile.id),'home');
+        } : undefined}
         lastBody={reversed[0]?.role === 'assistant' ? reversed[0].body : undefined}
         openSeq={workSeq} newSeq={newSeq} onJump={jumpToMessage} onDraft={(text,image,task) => {
           const gen = accountGen.current;

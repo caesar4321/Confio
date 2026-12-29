@@ -1,3 +1,4 @@
+import {FioProjects,projectType} from './FioProjects';
 import {moneyMenu} from './fioMoney';
 import FioControls from './FioControls';
 import {openDestination} from './destinations';
@@ -56,7 +57,7 @@ const READ = gql`
 `;
 const BOARD = gql`
   query FioBoard {
-    fioBoard(comparisons: true) {
+    fioBoard(comparisons: true, projects: true) {
       username
       entryPath
       welcome
@@ -169,6 +170,7 @@ type Props = {
   resume?: boolean;
   recommendations?: Choice[];
   connect?: () => void;
+  connectMail?: () => void;
   showStocks?: boolean;
   showShopping?: boolean;
   example?: 'reply' | 'trip' | 'split';
@@ -280,7 +282,7 @@ export default function FioWorkPanel({
   contextRequest,
   resume,
   recommendations,
-  connect,
+  connect, connectMail,
   showStocks,
   showShopping,
   br,
@@ -570,9 +572,9 @@ export default function FioWorkPanel({
       ? l('Comparar precios y comprar en línea', 'Comparar preços e comprar online')
       : l('Pedir cotizaciones por WhatsApp', 'Pedir orçamentos pelo WhatsApp')
     : copy[key].title;
-  const featured = suggested && copy[suggested] ? suggested : undefined;
+  const featured = suggested && copy[suggested] && !['project','ledger','document'].includes(suggested) ? suggested : undefined;
   const count = board.week.reduce((n, v) => n + v.count, 0);
-  const weekly = board.week.map(v => v.count + ' × ' + copy[v.kind]?.title).join('\n');
+  const weekly = board.week.filter(v=>copy[v.kind]).map(v => v.count + ' × ' + copy[v.kind]?.title).join('\n');
   const trip = page === 'trip';
   const go = (next: string) => {
     if (lock.current) return;
@@ -928,8 +930,15 @@ export default function FioWorkPanel({
   const date = (v: Work) => new Date(v.createdAt).toLocaleDateString(br ? 'pt-BR' : 'es-MX');
   return (
     <>
+      {embedded && inline && !page && !activeJob && !!contextRequest && !!projectType(contextRequest) &&
+        <Button label={l('Guardar en Proyectos · Excel / PDF','Salvar em Projetos · Excel / PDF')} run={()=>go('projects')} />}
+      {embedded && inline && !page && !activeJob && !!contextRequest && /(?:pasar|enviar|transferir|mandar|pagar).*(?:saldo|otra persona|otro|usuario|outra pessoa|quién|quem)/i.test(contextRequest) &&
+        <View style={s.row}>
+          <Button label={l('Elegir contacto','Escolher contato')} run={()=>openDestination('send')} />
+          <Button label={l('Escanear QR','Ler QR')} run={()=>openDestination('pay_qr')} />
+        </View>}
       {!!contextRequest && !!connect && !page && !activeJob && (
-        <ConnectionHint request={contextRequest} br={br} connect={connect} paste={pasteReply} />
+        <ConnectionHint request={contextRequest} br={br} connect={connectMail && !/whatsapp|wsp/i.test(contextRequest) ? connectMail : connect} paste={pasteReply} />
       )}
       {inline && (!embedded || recommendations || (newest && copy[newest.kind])) && (
         <View style={s.entry}>
@@ -1018,7 +1027,7 @@ export default function FioWorkPanel({
                     ? 'Fío'
                     : page === 'preview'
                       ? previewText
-                      : page === 'watches' ? money.tasks.watches.label : copy[page]?.title}
+                      : page === 'projects' ? l('Proyectos','Projetos') : page === 'watches' ? money.tasks.watches.label : copy[page]?.title}
             </Text>
             <Pressable accessibilityRole="button" disabled={busy} onPress={back} hitSlop={12}>
               <Text style={s.kicker}>{page === 'home' ? l('Cerrar', 'Fechar') : l('Volver', 'Voltar')}</Text>
@@ -1235,6 +1244,8 @@ export default function FioWorkPanel({
                   <Button label={shareLabel} run={() => share(answer.item.id, answer.result)} />
                 </>
               )}
+              {page === 'projects' && embedded && <FioProjects br={br} source={contextRequest||''} answer={lastBody||''}
+                draft={text=>leaveFor(()=>onDraft(text))} invite={id=>share(id)} refresh={()=>void refetch().catch(()=>{})} />}
               {page === 'watches' && personalMoney && (
                 <PriceWatches br={br} shop={() => startChat('shopping')} />
               )}
@@ -1325,6 +1336,7 @@ export default function FioWorkPanel({
                   {embedded && <FioControls key={accountKey} br={br} money={!!personalMoney}
                     draft={text => leaveFor(() => onDraft(text))}
                     open={key => leaveFor(() => { if (!openDestination(key)) Alert.alert('Fío', l('No disponible', 'Indisponível')); })} />}
+                  {embedded && <Button label={l('Proyectos · Caja, viajes y archivos','Projetos · Caixa, viagens e arquivos')} run={()=>go('projects')} />}
                   {embedded && history && (
                     <JobList jobs={jobs} br={br} open={openJob} retry={retryJob} refresh={() => refetch()} />
                   )}
@@ -1422,7 +1434,7 @@ export default function FioWorkPanel({
                           key={v.id}
                           accessibilityRole="button"
                           onPress={() => {
-                            if (!embedded) return share(v.id);
+                            if (!embedded || ['project','document','ledger'].includes(v.kind)) return share(v.id);
                             setSelected(v);
                             setPage('result');
                           }}

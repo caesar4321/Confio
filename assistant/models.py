@@ -436,3 +436,14 @@ class FioPreferences(models.Model):
     pt = models.BooleanField(default=False)
     transfers_since = models.DateTimeField(null=True)
     last_digest = models.DateField(null=True)
+
+
+class FioProject(models.Model):
+    account = models.ForeignKey('users.Account', on_delete=models.CASCADE)
+    kind = models.CharField(max_length=16)
+    title = models.CharField(max_length=80)
+    currency = models.CharField(max_length=3, blank=True)
+    entries = models.JSONField(default=list)
+    nonce = models.UUIDField(unique=True)
+    remind_on = models.DateField(null=True)
+    updated_at = models.DateTimeField(auto_now=True)

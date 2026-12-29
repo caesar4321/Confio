@@ -8,7 +8,7 @@ from django.utils import timezone
 from .fio_work import real_people
 from .models import FioEntry, FioWork, AssistantTurn
 
-DELIVERED = ('split', 'trip', 'audio', 'reply', 'screen', 'quote', 'deal', 'mail', 'group', 'comparison')
+DELIVERED = ('project', 'ledger', 'document', 'split', 'trip', 'audio', 'reply', 'screen', 'quote', 'deal', 'mail', 'group', 'comparison')
 DAY = timedelta(days=1)
 
 

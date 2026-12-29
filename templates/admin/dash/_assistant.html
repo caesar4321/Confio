@@ -34,6 +34,10 @@
     <div class="panel"><h3>Confío IA</h3><p class="ia-sub">Unavailable: the numbers could not be built. The error is in the server log ("assistant dashboard failed").</p></div>
 {% else %}
     {% with o=ia.outcomes %}
+    <section class="panel"><h3>Fío projects · 30 days</h3>
+    <table><thead><tr><th>Result</th><th>Saved / generated</th><th>People</th><th>2+ days</th><th>Invite taps</th></tr></thead>
+    <tbody>{% for kind,n,users,repeat,taps in o.projects %}<tr><td>{{ kind }}</td><td>{{ n }}</td><td>{{ users }}</td><td>{{ repeat }}</td><td>{{ taps }}</td></tr>{% endfor %}</tbody></table>
+    <p>Confirmed entries and generated documents. File delivery and external shares are unverified.</p></section>
     <div class="ia-head"><h2>Repeat work → new members · 30 days</h2>
     <p>Personal accounts only. Both sides exclude staff, official, preview, banned and test accounts. Shows sequence, not causal attribution.</p></div>
     <div class="ia-grid">

@@ -23,6 +23,7 @@ export const mobileClientHeaders = (): Record<string, string> => {
   // phone where it is slow shows up in the server log (timings only).
   // Which Inicio this build has, so the assistant describes the app the
   // person is actually looking at (no tab bar, the menu, where Pagar is).
+  if (CONVERSATION_HOME_ENABLED) headers['X-Fio-Projects'] = '1';
   if (CONVERSATION_HOME_ENABLED) headers['X-Confio-Home'] = 'conversation';
   // This build draws the assistant's purchases in the chat (agentTasks/PurchaseCard):
   // without it the assistant never starts a store purchase.

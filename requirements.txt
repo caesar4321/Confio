@@ -56,3 +56,6 @@ eth-hash[pycryptodome]
 
 # Bounded decoding of shared voice notes (isolated process, no file/network protocols)
 imageio-ffmpeg==0.6.0
+
+openpyxl==3.1.5
+reportlab==4.4.10

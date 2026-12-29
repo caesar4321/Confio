@@ -6,7 +6,7 @@ import unicodedata
 def choice(text):
     words = ''.join(c for c in unicodedata.normalize('NFD', text.casefold()) if not unicodedata.combining(c))
     words = ' '.join(words.strip(' ¡!¿?.,').split())
-    es = ('que es confio', 'que puedes hacer', 'que puedo hacer aqui', 'que haces', 'para que sirve confio',
+    es = ('que ofreces', 'como que puedo pedir', 'explicame las cosas q puedes hacer x mi , cual es tu funcion', 'que es confio', 'que puedes hacer', 'que puedo hacer aqui', 'que haces', 'para que sirve confio',
           'que puedo hacer en confio', 'que es esta app', 'que puedes hacer por mi', 'como funciona confio')
     pt = ('o que e confio', 'o que e o confio', 'o que voce faz', 'o que voce pode fazer',
           'o que posso fazer aqui', 'para que serve o confio', 'como funciona o confio', 'o que e esse app')

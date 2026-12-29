@@ -9,6 +9,9 @@ export type Copy = {title: string; lead: string; prompt?: string};
 export function fioCopy(br: boolean): Record<string, Copy> {
   const l = (es: string, pt: string) => (br ? pt : es);
   return {
+    ledger: {title:l('Registro de caja','Registro de caixa'),lead:l('Organizo las cuentas de mi negocio con Fío.','Organizo as contas do meu negócio com o Fío.')},
+    project: {title:l('Nota guardada','Nota salva'),lead:l('Organizo mis proyectos con Fío.','Organizo meus projetos com o Fío.')},
+    document: {title:l('Documento generado','Documento gerado'),lead:l('Preparé un documento con Fío.','Preparei um documento com o Fío.')},
     comparison: {
       title: l('Comparación de precios', 'Comparação de preços'),
       lead: l('Fío me ayudó a comparar precios.', 'O Fío me ajudou a comparar preços.'),

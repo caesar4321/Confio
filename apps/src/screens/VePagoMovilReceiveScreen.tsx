@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   ActivityIndicator,
   FlatList,
   Modal,
@@ -286,6 +287,11 @@ export default function VePagoMovilReceiveScreen() {
     }
   };
 
+  const paidHelp = () => Alert.alert('¿Ya hiciste el Pago Móvil?',
+    'No pagues otra vez ni uses la referencia en otra orden. Si está pendiente y coinciden el monto y el destino, completa el paso 2 con la fecha y la referencia. Si está cancelada, falta el campo o el monto difiere, guarda el comprobante. En el chat de Fío indica fecha, banco, monto y referencia. Nunca compartas claves ni códigos de acceso.',
+    [{text:'Volver'}, {text:'Ver historial',onPress:()=>navigation.navigate('RampHistory',{initialFilter:'on_ramp'})}]);
+  const checkCancel = () => Alert.alert('¿Ya pagaste desde tu banco?', 'Cancelar esta orden no revierte un pago bancario.',
+    [{text:'Volver',style:'cancel'},{text:'Ya pagué',onPress:paidHelp},{text:'No pagué, cancelar',style:'destructive',onPress:()=>void cancel()}]);
   const cancel = async () => {
     if (busy.current || !order?.orderId) return;
     busy.current = true;
@@ -401,6 +407,7 @@ export default function VePagoMovilReceiveScreen() {
           <View style={styles.section}>
             <RampStepHeader number={2} title="Confirma tu pago" meta="Referencia y fecha" />
             <View style={styles.inputCard}>
+              <TouchableOpacity onPress={paidHelp} accessibilityRole="button"><Text style={styles.historyPillText}>¿Ya pagaste otro monto o no tienes la referencia?</Text></TouchableOpacity>
               <Text style={styles.inputLabel}>Referencia del Pago Móvil</Text>
               <TextInput
                 accessibilityLabel="Referencia del Pago Móvil"
@@ -487,6 +494,7 @@ export default function VePagoMovilReceiveScreen() {
             </View>
             <Text style={styles.emptyStateTitle}>{progress.title}</Text>
             <Text style={styles.emptyStateText}>{progress.body}</Text>
+            {current.method==='pago_movil' && <TouchableOpacity onPress={paidHelp} accessibilityRole="button"><Text style={styles.historyPillText}>Ya pagué · revisar {formatBs(current.vesAmount)}</Text></TouchableOpacity>}
           </View>
         </RampReveal>
       );
@@ -535,6 +543,9 @@ export default function VePagoMovilReceiveScreen() {
   // ─── Before the order: amount, method, payer ───
   const renderForm = () => (
     <>
+      <TouchableOpacity onPress={paidHelp} accessibilityRole="button">
+        <Text style={styles.historyPillText}>Ya hice un Pago Móvil y no aparece mi recarga</Text>
+      </TouchableOpacity>
       <RampReveal delay={60}>
         <View style={styles.section}>
           <RampStepHeader number={1} title="Monto" meta="En dólares" />
@@ -673,11 +684,14 @@ export default function VePagoMovilReceiveScreen() {
     }
     const pending = order.status === 'PENDING' && order.canConfirm !== false;
     const cancelProps = order.canCancel
-      ? { secondaryLabel: 'Cancelar recarga (no pagué)', onSecondaryPress: () => { void cancel(); } }
+      ? { secondaryLabel: 'Cancelar recarga (no pagué)', onSecondaryPress: checkCancel }
       : {};
     if (pending && order.method === 'pago_movil') {
       return (
-        <RampActionBar primaryLabel="Ya pagué, confirmar" primaryIconName="check" onPrimaryPress={() => { void confirm(); }}
+        <RampActionBar primaryLabel="Ya pagué, confirmar" primaryIconName="check" onPrimaryPress={() => Alert.alert(
+          '¿Coinciden el monto y el destino?', 'Comprueba que pagaste exactamente ' + formatBs(order.vesAmount) + ' al destino indicado en esta orden.',
+          [{text:'Volver',style:'cancel'}, {text:'No coinciden',onPress:paidHelp},
+           {text:'Sí, confirmar',onPress:()=>{void confirm();}}])}
           primaryDisabled={code.length < 4 || paymentDate === null} primaryLoading={loading} {...cancelProps} />
       );
     }
@@ -688,6 +702,7 @@ export default function VePagoMovilReceiveScreen() {
       );
     }
     const final = (order.status === 'COMPLETED' && !!order.deliveredUsdt) || order.status === 'FAILED';
+    if(order.status==='FAILED' && order.method==='pago_movil')return <RampActionBar primaryLabel="Ya pagué · revisar" onPrimaryPress={paidHelp} secondaryLabel="No pagué · nueva recarga" onSecondaryPress={startOver}/>;
     return final ? (
       <RampActionBar primaryLabel="Hacer otra recarga" onPrimaryPress={startOver} secondaryLabel="Volver" onSecondaryPress={goBack} />
     ) : null;
