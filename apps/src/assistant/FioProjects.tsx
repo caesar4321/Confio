@@ -91,6 +91,7 @@ export function projectType(text: string) {
   return '';
 }
 export function FioProjects({
+  ledgerOnly = false,
   br,
   source,
   answer,
@@ -102,6 +103,7 @@ export function FioProjects({
   mascot,
   toTop,
 }: {
+  ledgerOnly?: boolean;
   br: boolean;
   source: string;
   answer: string;
@@ -123,7 +125,10 @@ export function FioProjects({
   const [retryable, setRetryable] = useState(false);
   const [notice, setNotice] = useState('');
   const [options, setOptions] = useState(false);
-  const [books, setBooks] = useState<Book[]>([]);
+  const [allBooks, setBooks] = useState<Book[]>([]);
+  const books = ledgerOnly
+    ? allBooks.filter(b => b.kind === 'ledger')
+    : allBooks;
   const [id, select] = useState('');
   const invoice = invoiceDraft(answer);
   const [kind, setKind] = useState(
@@ -199,7 +204,9 @@ export function FioProjects({
         setNotice(
           op === 'add'
             ? l('Guardado en este proyecto', 'Salvo neste projeto')
-            : l('Proyecto creado', 'Projeto criado'),
+            : ledgerOnly
+              ? l('Caja creada', 'Caixa criado')
+              : l('Proyecto creado', 'Projeto criado'),
         );
       }
       if (op === 'add') {
@@ -513,7 +520,9 @@ export function FioProjects({
       <Text style={s.buttonText}>
         {page === 'entry' || page === 'export'
           ? book?.title
-          : l('Mis proyectos', 'Meus projetos')}
+          : ledgerOnly
+            ? l('Mis cajas', 'Meus caixas')
+            : l('Mis proyectos', 'Meus projetos')}
       </Text>
     </Pressable>
   );
@@ -560,9 +569,11 @@ export function FioProjects({
           {banner(
             invoice
               ? l('Factura lista para revisar', 'Nota pronta para revisar')
-              : books.length
-                ? l('Sigamos donde quedamos', 'Vamos continuar?')
-                : l('¿Qué quieres organizar?', 'O que vamos organizar?'),
+              : ledgerOnly
+                ? l('Ingresos y gastos', 'Receitas e despesas')
+                : books.length
+                  ? l('Sigamos donde quedamos', 'Vamos continuar?')
+                  : l('¿Qué quieres organizar?', 'O que vamos organizar?'),
             invoice
               ? invoice.note +
                   ' · ' +
@@ -575,21 +586,28 @@ export function FioProjects({
                     'Escolha ou crie um caixa em ',
                   ) +
                   invoice.currency
-              : books.length
+              : ledgerOnly
                 ? l(
-                    'Abre un proyecto para añadir datos o descargar un archivo.',
-                    'Abra um projeto para adicionar dados ou baixar um arquivo.',
+                    'Elige o crea una caja. Registra un movimiento o sube una factura y exporta a Excel.',
+                    'Escolha ou crie um caixa. Registre um lançamento ou envie uma nota fiscal e exporte para Excel.',
                   )
-                : l(
-                    'Elige un ejemplo, ponle un nombre y guarda tus datos. Luego podrás exportarlos.',
-                    'Escolha um exemplo, dê um nome e salve seus dados. Depois você pode exportar.',
-                  ),
+                : books.length
+                  ? l(
+                      'Abre un proyecto para añadir datos o descargar un archivo.',
+                      'Abra um projeto para adicionar dados ou baixar um arquivo.',
+                    )
+                  : l(
+                      'Elige un ejemplo, ponle un nombre y guarda tus datos. Luego podrás exportarlos.',
+                      'Escolha um exemplo, dê um nome e salve seus dados. Depois você pode exportar.',
+                    ),
           )}
           {!invoice && scan}
           {!!books.length && (
             <>
               <Text style={s.heading}>
-                {l('Mis proyectos', 'Meus projetos')}
+                {ledgerOnly
+                  ? l('Mis cajas', 'Meus caixas')
+                  : l('Mis proyectos', 'Meus projetos')}
               </Text>
               {(expanded ? books : books.slice(0, 3)).map(saved)}
               {books.length > 3 &&
@@ -603,30 +621,43 @@ export function FioProjects({
                 )}
             </>
           )}
-          <Text style={s.heading}>{l('Nuevo proyecto', 'Novo projeto')}</Text>
-          {Object.keys(types).map(k => (
-            <Pressable
-              key={k}
-              accessibilityRole="button"
-              disabled={busy}
-              onPress={() => begin(k)}
-              style={({pressed}) => [s.card, pressed && s.faded]}>
-              <View style={s.row}>
-                {tile(k)}
-                <View style={s.flex}>
-                  <Text style={s.name}>{names[k]}</Text>
-                  <Text style={s.sub}>{types[k].intro}</Text>
-                </View>
-                <Icon name="plus" size={21} color={c.primaryDeep} />
-              </View>
-              <View style={[s.sample, {backgroundColor: types[k].bg}]}>
-                <Text style={[s.caption, {color: types[k].ink}]}>
-                  {l('Ej. ', 'Ex. ')}
-                  {types[k].example}
-                </Text>
-              </View>
-            </Pressable>
-          ))}
+          {ledgerOnly ? (
+            btn(
+              'plus-circle',
+              l('Crear caja', 'Criar caixa'),
+              () => begin('ledger'),
+              'main',
+            )
+          ) : (
+            <>
+              <Text style={s.heading}>
+                {l('Nuevo proyecto', 'Novo projeto')}
+              </Text>
+              {Object.keys(types).map(k => (
+                <Pressable
+                  key={k}
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => begin(k)}
+                  style={({pressed}) => [s.card, pressed && s.faded]}>
+                  <View style={s.row}>
+                    {tile(k)}
+                    <View style={s.flex}>
+                      <Text style={s.name}>{names[k]}</Text>
+                      <Text style={s.sub}>{types[k].intro}</Text>
+                    </View>
+                    <Icon name="plus" size={21} color={c.primaryDeep} />
+                  </View>
+                  <View style={[s.sample, {backgroundColor: types[k].bg}]}>
+                    <Text style={[s.caption, {color: types[k].ink}]}>
+                      {l('Ej. ', 'Ex. ')}
+                      {types[k].example}
+                    </Text>
+                  </View>
+                </Pressable>
+              ))}
+            </>
+          )}
           {btn(
             'refresh-cw',
             l('Actualizar lista', 'Atualizar lista'),
@@ -893,7 +924,9 @@ export function FioProjects({
           )}
           {btn(
             'settings',
-            l('Administrar proyecto', 'Gerenciar projeto'),
+            ledgerOnly
+              ? l('Administrar caja', 'Gerenciar caixa')
+              : l('Administrar proyecto', 'Gerenciar projeto'),
             () => setOptions(!options),
             'flat',
           )}
@@ -919,13 +952,20 @@ export function FioProjects({
                 )}
               {btn(
                 'trash-2',
-                l('Eliminar proyecto', 'Excluir projeto'),
+                ledgerOnly
+                  ? l('Eliminar caja', 'Excluir caixa')
+                  : l('Eliminar proyecto', 'Excluir projeto'),
                 () =>
                   Alert.alert(
-                    l(
-                      '¿Eliminar el proyecto y todos sus registros?',
-                      'Excluir o projeto e todos os registros?',
-                    ),
+                    ledgerOnly
+                      ? l(
+                          '¿Eliminar la caja y todos sus registros?',
+                          'Excluir o caixa e todos os registros?',
+                        )
+                      : l(
+                          '¿Eliminar el proyecto y todos sus registros?',
+                          'Excluir o projeto e todos os registros?',
+                        ),
                     book.title,
                     [
                       {text: 'Cancelar'},

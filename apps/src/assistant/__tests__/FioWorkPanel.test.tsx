@@ -19,6 +19,10 @@ jest.mock('react-native-image-picker',()=>({launchImageLibrary:(options:any)=>mo
 const mockFetch = jest.fn().mockResolvedValue({});
 jest.mock('@apollo/client', () => ({
   gql: (t: string[]) => t[0],
+  useApolloClient: () => ({mutate: async () => ({data: {fioProject: {result: JSON.stringify([
+    {id:'10',title:'Taller Azul',kind:'ledger',currency:'MXN',entries:[]},
+    {id:'11',title:'Cusco Express',kind:'trip',currency:'',entries:[]},
+  ])}}})}),
   useQuery: () => ({data: {
     fioBoard: mockBoard,
     whatsAppLink: {state: 'linked', notices: [{id: '8', chat: 'Hotel', preview: 'Hola'}]},
@@ -242,7 +246,7 @@ it.each([false, true])('keeps tasks reachable and lets Fío play without startin
     }
     expect(shoppingDraft('Hola', br)).toBeNull();
     for (const [key, item] of Object.entries(moneyMenu(br).tasks)) {
-      if (key === 'watches') continue;
+      if (key === 'watches' || key === 'bookkeeping') continue;
       press(br ? '+ Mais tarefas' : '+ Más tareas');
       press(item.label);
       act(() => tree.root.findByType(Modal).props.onDismiss());
@@ -389,4 +393,25 @@ it.each(['discovery','credit'] as const)('presents three usable choices for %s',
   act(() => choices[1].props.onPress());
   expect(draft).toHaveBeenCalledWith(expect.any(String), undefined, choiceMode === 'credit' ? 'money' : 'shopping');
   act(() => tree.unmount());
+});
+
+it.each([false,true])('opens shared cash books directly from the task menu, pt=%s',async br=>{
+  const draft=jest.fn();
+  let tree!:renderer.ReactTestRenderer;
+  await act(async()=>{tree=renderer.create(<FioWorkPanel embedded inline br={br} openSeq={0} recommendations={[]} onDraft={draft} showShopping />);});
+  const tap=async(label:string)=>{
+    const button=tree.root.findAllByType(Pressable).find(b=>b.findAllByType(Text).some(t=>String(t.props.children).includes(label)));
+    expect(button).toBeDefined();
+    await act(async()=>{button!.props.onPress();});
+  };
+  await tap(br?'+ Mais tarefas':'+ Más tareas');
+  await tap(br?'Registrar receitas e despesas':'Registrar ingresos y gastos');
+  const labels=tree.root.findAllByType(Text).map(t=>String(t.props.children)).join(' ');
+  expect(labels).toContain('Taller Azul');
+  expect(labels).not.toContain('Cusco Express');
+  expect(labels).toContain(br?'Criar caixa':'Crear caja');
+  await tap('Taller Azul');
+  await tap(br?'Anotar entrada ou saída':'Anotar ingreso o gasto');
+  expect(draft).not.toHaveBeenCalled();
+  act(()=>tree.unmount());
 });

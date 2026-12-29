@@ -207,7 +207,7 @@ const taskIcons: Record<string, string> = {
   brief: 'sun',
 };
 
-function TaskRow({icon, label, run}: Choice & {icon: string}) {
+function TaskRow({icon, label, run, subtitle}: Choice & {icon: string; subtitle?: string}) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -217,7 +217,8 @@ function TaskRow({icon, label, run}: Choice & {icon: string}) {
       <View style={s.icon}>
         <Icon name={icon} size={19} color={c.primaryDeep} />
       </View>
-      <Text style={s.taskName}>{label}</Text>
+      {subtitle ? <View style={s.flex}><Text style={s.title}>{label}</Text><Text style={s.small}>{subtitle}</Text></View>
+        : <Text style={s.taskName}>{label}</Text>}
       <Icon name="chevron-right" size={18} color={c.textSecondary} />
     </Pressable>
   );
@@ -701,7 +702,7 @@ export default function FioWorkPanel({
       }
     });
   const back = () => {
-    if (lock.current || (page === 'projects' && projectBack.current?.())) return;
+    if (lock.current || ((page === 'projects' || page === 'bookkeeping') && projectBack.current?.())) return;
     if (example && dismiss) {
       if (page === 'preview') setPage(example);
       else dismiss();
@@ -748,6 +749,7 @@ export default function FioWorkPanel({
     else fill();
   }
   const action = (key: string) => {
+    if (personalMoney && key === 'bookkeeping') return go('bookkeeping');
     if (personalMoney && key === 'watches') return go(key);
     if (personalMoney && money.tasks[key]) {
       const fill = () => onDraft(money.tasks[key].prompt, undefined, 'money');
@@ -942,7 +944,9 @@ export default function FioWorkPanel({
   return (
     <>
       {embedded && inline && !page && !activeJob && (!!contextRequest && !!projectType(contextRequest) || !!invoiceDraft(lastBody || '')) &&
-        <Button label={l('Guardar en Proyectos · Excel / PDF','Salvar em Projetos · Excel / PDF')} run={()=>go('projects')} />}
+        (personalMoney && (invoiceDraft(lastBody || '') || projectType(contextRequest || '') === 'ledger')
+          ? <Button label={l('Abrir libro de caja · Excel','Abrir livro-caixa · Excel')} run={()=>go('bookkeeping')} />
+          : <Button label={l('Guardar en Proyectos · Excel / PDF','Salvar em Projetos · Excel / PDF')} run={()=>go('projects')} />)}
       {embedded && inline && !page && !activeJob && !!contextRequest && /(?:pasar|enviar|transferir|mandar|pagar).*(?:saldo|otra persona|otro|usuario|outra pessoa|quién|quem)/i.test(contextRequest) &&
         <View style={s.row}>
           <Button label={l('Elegir contacto','Escolher contato')} run={()=>openDestination('send')} />
@@ -1038,7 +1042,7 @@ export default function FioWorkPanel({
                     ? 'Fío'
                     : page === 'preview'
                       ? previewText
-                      : page === 'projects' ? l('Proyectos','Projetos') : page === 'watches' ? money.tasks.watches.label : copy[page]?.title}
+                      : page === 'bookkeeping' ? l('Libro de caja','Livro-caixa') : page === 'projects' ? l('Proyectos','Projetos') : page === 'watches' ? money.tasks.watches.label : copy[page]?.title}
             </Text>
             <Pressable accessibilityRole="button" disabled={busy} onPress={back} hitSlop={12}>
               <Text style={s.kicker}>{page === 'home' ? l('Cerrar', 'Fechar') : l('Volver', 'Voltar')}</Text>
@@ -1256,7 +1260,7 @@ export default function FioWorkPanel({
                   <Button label={shareLabel} run={() => share(answer.item.id, answer.result)} />
                 </>
               )}
-              {page === 'projects' && embedded && <FioProjects br={br} backRef={projectBack} mascot={<TaskFio compact br={br} scene="brief" />}
+              {(page === 'projects' || (page === 'bookkeeping' && personalMoney)) && embedded && <FioProjects ledgerOnly={page === 'bookkeeping'} br={br} backRef={projectBack} mascot={<TaskFio compact br={br} scene="brief" />}
                 toTop={()=>scroller.current?.scrollTo({y:0,animated:false})}
                 photo={camera=>void pick(camera,true)} source={contextRequest||''} answer={lastBody||''}
                 draft={text=>leaveFor(()=>onDraft(text))} invite={id=>share(id)} refresh={()=>void refetch().catch(()=>{})} />}
@@ -1400,6 +1404,7 @@ export default function FioWorkPanel({
                                   key={k}
                                   icon={money.tasks[k]?.icon || (k === 'stocks' ? 'trending-up' : taskIcons[k])}
                                   label={taskLabel(k)}
+                                  subtitle={k === 'bookkeeping' ? l('Libro de caja · Facturas y Excel', 'Livro-caixa · Notas fiscais e Excel') : undefined}
                                   run={() => action(k)}
                                 />
                               ))}

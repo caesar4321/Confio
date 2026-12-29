@@ -1,4 +1,4 @@
-// Editable first messages only. No store, counterparty or payment is selected here.
+// Chat drafts or in-app tools. No store, counterparty or payment is selected here.
 export function moneyMenu(br: boolean) {
   const l = (es: string, pt: string) => br ? pt : es;
   const row = (icon: string, label: string, prompt: string) => ({icon, label, prompt});
@@ -9,6 +9,7 @@ export function moneyMenu(br: boolean) {
     order: row('package', l('Rastrear o devolver un pedido', 'Rastrear ou devolver um pedido'),
       l('Fío, ¿dónde está mi pedido? Pregúntame la tienda y qué pedido revisar. Si quiero devolverlo, explícame las opciones y espera mi aprobación.',
         'Fío, onde está meu pedido? Pergunte a loja e qual pedido verificar. Se eu quiser devolver, explique as opções e espere minha aprovação.')),
+    bookkeeping: row('book-open', l('Registrar ingresos y gastos', 'Registrar receitas e despesas'), ''),
     watches: row('bell', l('Seguir precios', 'Acompanhar preços'), ''),
     pay: row('credit-card', l('Pagar con Fío', 'Pagar com Fío'),
       l('Fío, quiero pagar. Pregúntame a quién y cuánto. Muéstrame las opciones disponibles y el total antes de confirmar.',
@@ -46,6 +47,6 @@ export function moneyMenu(br: boolean) {
   return {tasks, groups: [
     {name: l('Compras y negociaciones', 'Compras e negociações'), keys: ['quote', 'negotiate', 'order', 'watches', 'split']},
     {name: l('Pagos y dinero', 'Pagamentos e dinheiro'), keys: ['pay', 'send', 'collect', 'rate', 'trace']},
-    {name: l('Finanzas personales', 'Finanças pessoais'), keys: ['month', 'organize', 'recurring', 'portfolio', 'analyze', 'stocks', 'automate']},
+    {name: l('Finanzas personales', 'Finanças pessoais'), keys: ['bookkeeping', 'month', 'organize', 'recurring', 'portfolio', 'analyze', 'stocks', 'automate']},
   ]};
 }
