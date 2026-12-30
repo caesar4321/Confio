@@ -335,7 +335,7 @@ export const AccountDetailScreen = () => {
   // its arrival trigger: mounting fires the sweep when the user OPENS this
   // screen, but a deposit landing while they sit here needs the balance to
   // say so. Unconditional and permanently ordered, so hook order is stable.
-  const { mintingSavings } = useSavingsResume(isSavingsAccount, ahorrosUsdt);
+  const { mintSpinner } = useSavingsResume(isSavingsAccount, ahorrosUsdt);
   // Savings variant figures. The headline is ONE account number (vault
   // position + raw wallet USDT): money must never look like it vanished
   // between landing on-chain and minting into the vault.
@@ -458,9 +458,8 @@ export const AccountDetailScreen = () => {
     [usdcBalanceData?.accountBalance]
   );
 
-  const handleRefreshAccountBalance = useCallback(() => {
-    refetchBalances();
-    if (shouldFetchUSDC) refetchUSDC();
+  const handleRefreshAccountBalance = useCallback(async () => {
+    await Promise.all([refetchBalances(), shouldFetchUSDC ? refetchUSDC() : null]);
   }, [refetchBalances, shouldFetchUSDC, refetchUSDC]);
 
   const { swapModalAsset, walletRecoveryRequired, dismissWalletRecovery } = useAutoSwap({
@@ -2652,8 +2651,8 @@ export const AccountDetailScreen = () => {
           carry the wallet-recovery mode. The savings mint reuses the same
           spinner so background conversions never move money silently. */}
       <AutoSwapModal
-        visible={!!swapModalAsset || walletRecoveryRequired || mintingSavings}
-        assetType={swapModalAsset || (mintingSavings ? 'USDT' : 'USDC')}
+        visible={!!swapModalAsset || walletRecoveryRequired || mintSpinner}
+        assetType={swapModalAsset || (mintSpinner ? 'USDT' : 'USDC')}
         mode={walletRecoveryRequired ? 'wallet_recovery_required' : 'processing'}
         onClose={dismissWalletRecovery}
       />

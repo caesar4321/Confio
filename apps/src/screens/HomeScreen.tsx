@@ -19,7 +19,7 @@ import {
 import { Text } from '../components/common/AppText';
 import ConvertModal from '../components/ConvertModal';
 import { AuthService } from '../services/authService';
-import { useNavigation, useFocusEffect, useRoute } from '@react-navigation/native';
+import { useNavigation, useFocusEffect, useIsFocused, useRoute } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAuth, useAuthReady } from '../contexts/AuthContext';
 import { useHeader } from '../contexts/HeaderContext';
@@ -64,6 +64,7 @@ import { GET_PENDING_PAYROLL_ITEMS } from '../apollo/queries';
 import { LoadingOverlay } from '../components/LoadingOverlay';
 import { ReferralInputModal } from '../components/ReferralInputModal';
 import { ReferralSuccessModal } from '../components/ReferralSuccessModal';
+import { useModalTurn, useSpinnerLimit } from '../setup/modalTurns';
 import AutoSwapModal from '../components/AutoSwapModal';
 import { useAutoSwap } from '../hooks/useAutoSwap';
 import { useBnbAutoConvert } from '../hooks/useBnbAutoConvert';
@@ -270,10 +271,16 @@ export const HomeScreen = ({ embedded = false }: { embedded?: boolean } = {}) =>
   // re-foreground only fire when the user arrives, so a deposit landing while
   // they were already sitting here used to wait for them to open the savings
   // account before anything swept it.
-  const { mintingSavings } = useSavingsResume(
+  const { mintSpinner } = useSavingsResume(
     isAuthenticated,
     savingsPortfolio.usdtBalanceUsd,
   );
+
+  // The mutation alone leaves the balances on screen as they were.
+  const refreshConvertedBalance = useCallback(async () => {
+    await refreshAccountBalance();
+    await refetchMyBalances();
+  }, [refreshAccountBalance, refetchMyBalances]);
 
   // Use the auto-swap hook for both ALGO and USDC detection
   const { swapModalAsset, walletRecoveryRequired, dismissWalletRecovery } = useAutoSwap({
@@ -281,7 +288,7 @@ export const HomeScreen = ({ embedded = false }: { embedded?: boolean } = {}) =>
     myBalancesLoading,
     usdcBalanceStr: (myBalancesData as any)?.myBalances?.usdc || '0',
     algoBalanceStr: (myBalancesData as any)?.myBalances?.algo || '0',
-    refreshAccountBalance,
+    refreshAccountBalance: refreshConvertedBalance,
     activeAccount
   });
 
@@ -414,6 +421,10 @@ export const HomeScreen = ({ embedded = false }: { embedded?: boolean } = {}) =>
 
   // State for deferred referral success modal
   const [showDeferredReferralSuccess, setShowDeferredReferralSuccess] = useState(false);
+  // Under another screen iOS shows nothing: the recovery would wait for it.
+  const isFocused = useIsFocused();
+  const referralSuccessShown = useModalTurn(showDeferredReferralSuccess && isFocused);
+  const claimingShown = useModalTurn(useSpinnerLimit(claimingInvite) && isFocused);
   const deferredReferralProcessingRef = useRef(false);
   const deferredReferralCheckPendingRef = useRef(false);
 
@@ -1337,20 +1348,20 @@ export const HomeScreen = ({ embedded = false }: { embedded?: boolean } = {}) =>
         />
 
         <LoadingOverlay
-          visible={claimingInvite}
+          visible={claimingShown}
           message="Reclamando tu invitación..."
         />
 
         <ReferralSuccessModal
-          visible={showDeferredReferralSuccess}
+          visible={referralSuccessShown}
           onClose={() => setShowDeferredReferralSuccess(false)}
         />
 
         {/* The Algorand auto-swaps take priority: they carry the
             wallet-recovery mode. The savings mint reuses the same spinner. */}
         <AutoSwapModal
-          visible={swapModalAsset !== null || walletRecoveryRequired || mintingSavings}
-          assetType={swapModalAsset ?? (mintingSavings ? 'USDT' : null)}
+          visible={swapModalAsset !== null || walletRecoveryRequired || mintSpinner}
+          assetType={swapModalAsset ?? (mintSpinner ? 'USDT' : null)}
           mode={walletRecoveryRequired ? 'wallet_recovery_required' : 'processing'}
           onClose={dismissWalletRecovery}
         />

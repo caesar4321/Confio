@@ -42,11 +42,12 @@ class AlgorandService {
   async ensureInitialized() {
     if (!this.algosdk) {
       try {
-        // Lazy load the libraries (polyfills are already loaded in index.js)        const algosdk = await import('algosdk');
+        // Lazy load the libraries (polyfills are already loaded in index.js)
+        const algosdk = await import('algosdk');
         // Web3Auth is no longer used - we use secure deterministic wallet instead
         // Skip Web3Auth imports to avoid casting errors
 
-        // Debug algosdk import        this.algosdk = algosdk;
+        this.algosdk = algosdk;
 
         // Clear Web3Auth references - no longer used
         this.Web3Auth = null;
@@ -179,6 +180,8 @@ class AlgorandService {
     // derivation is local (master secret + context), so an explicit
     // context is all it takes. Default: the active account, as before.
     ctxOverride?: { type: 'personal' | 'business'; index: number; businessId?: string },
+    // For a caller that stops waiting: see createOrRestoreWallet.
+    stillWanted: () => boolean = () => true,
   ): Promise<Uint8Array> {
     // Sign a transaction using deterministic wallet derived from JWT + account context
     try {
@@ -227,23 +230,32 @@ class AlgorandService {
           provider,
           requireKeyedAccountType(accountContext.type),
           accountContext.index,
-          accountContext.businessId
+          accountContext.businessId,
+          undefined,
+          undefined,
+          stillWanted,
         );
-        this.currentAccount = { addr: wallet.address, sk: null };
-
         if (expectedSender && wallet.address !== expectedSender) {
           throw new Error(`wallet_sender_mismatch: transaction sender ${expectedSender}, restored wallet ${wallet.address}`);
         }
+        // Not a refused one: P2P registers this as the account's address.
+        this.currentAccount = { addr: wallet.address, sk: null };
       };
 
-      const activeSigningAddress = secureDeterministicWallet.getActiveSigningAddress();
-      if (expectedSender && activeSigningAddress !== expectedSender) {
-        // Only pay the restore cost when the current in-memory signing key is
-        // missing or does not match the transaction sender.
-        await restoreWalletForActiveContext();
+      const assertWanted = () => { if (!stillWanted()) throw new Error('No longer wanted'); };
+      if (expectedSender) {
+        // Another account can be opened during a restore, and the key in memory
+        // is then theirs: looked at right before signing, not when it was asked for.
+        for (let restored = 0; secureDeterministicWallet.getActiveSigningAddress() !== expectedSender; restored++) {
+          if (restored === 3) throw new Error('wallet_signer_busy');
+          await restoreWalletForActiveContext();
+        }
+        assertWanted();
+        return await secureDeterministicWallet.signTransaction(txnBytes);
       }
 
-      // Try fast-path signing using in-memory seed/scope. If missing, initialize once.
+      // The sender could not be read: sign with the wallet in memory. If missing, initialize once.
+      assertWanted();
       let signedTxn: Uint8Array | null = null;
       try {
         signedTxn = await secureDeterministicWallet.signTransaction(txnBytes);
@@ -251,6 +263,7 @@ class AlgorandService {
         // Initialize scope + cache again if the wallet service lost its
         // in-memory seed during app lifecycle transitions.
         await restoreWalletForActiveContext();
+        assertWanted();
         signedTxn = await secureDeterministicWallet.signTransaction(txnBytes);
       }
       return signedTxn;

@@ -18,6 +18,9 @@ import { useIsFocused, useNavigation } from '@react-navigation/native';
 
 import { Text, TextInput } from '../components/common/AppText';
 import { colors } from '../config/theme';
+import {useOptionalAssistant} from '../assistant/AssistantContext';
+import AssistantMascot from '../assistant/AssistantMascot';
+import {PagoReceipt} from '../components/ramps/PagoReceipt';
 import { RampActionBar } from '../components/ramps/RampActionBar';
 import { RampHero } from '../components/ramps/RampHero';
 import { RampReveal } from '../components/ramps/RampReveal';
@@ -69,6 +72,7 @@ const formatUsd = (value?: string | null) =>
 export default function VePagoMovilReceiveScreen() {
   const client = useApolloClient();
   const navigation = useNavigation<any>();
+  const assistant = useOptionalAssistant();
   const focused = useIsFocused();
   const alive = useRef(true);
   const busy = useRef(false);
@@ -289,7 +293,10 @@ export default function VePagoMovilReceiveScreen() {
 
   const paidHelp = () => Alert.alert('¿Ya hiciste el Pago Móvil?',
     'No pagues otra vez ni uses la referencia en otra orden. Si está pendiente y coinciden el monto y el destino, completa el paso 2 con la fecha y la referencia. Si está cancelada, falta el campo o el monto difiere, guarda el comprobante. En el chat de Fío indica fecha, banco, monto y referencia. Nunca compartas claves ni códigos de acceso.',
-    [{text:'Volver'}, {text:'Ver historial',onPress:()=>navigation.navigate('RampHistory',{initialFilter:'on_ramp'})}]);
+    [{text:'Volver', style:'cancel'}, {text:'Ver historial',onPress:()=>navigation.navigate('RampHistory',{initialFilter:'on_ramp'})},
+      ...(assistant?.aiEnabled && !assistant.inCall ? [{text:'Preguntar a Fío', onPress:()=>assistant.open({
+        channel:'ia', prompt:'Ya pagué por Pago Móvil y no aparece mi recarga. Revisa el estado y dime qué hacer sin repetir el pago.',
+      })}] : [])]);
   const checkCancel = () => Alert.alert('¿Ya pagaste desde tu banco?', 'Cancelar esta orden no revierte un pago bancario.',
     [{text:'Volver',style:'cancel'},{text:'Ya pagué',onPress:paidHelp},{text:'No pagué, cancelar',style:'destructive',onPress:()=>void cancel()}]);
   const cancel = async () => {
@@ -494,8 +501,22 @@ export default function VePagoMovilReceiveScreen() {
             </View>
             <Text style={styles.emptyStateTitle}>{progress.title}</Text>
             <Text style={styles.emptyStateText}>{progress.body}</Text>
-            {current.method==='pago_movil' && <TouchableOpacity onPress={paidHelp} accessibilityRole="button"><Text style={styles.historyPillText}>Ya pagué · revisar {formatBs(current.vesAmount)}</Text></TouchableOpacity>}
+            {current.method === 'c2p' && assistant?.aiEnabled && !assistant.inCall && (
+              <TouchableOpacity accessibilityRole="button" style={local.guide}
+                onPress={() => assistant.open({channel: 'ia', prompt: 'Mi última recarga C2P no llegó. Revisa su estado.'})}>
+                <AssistantMascot mood="concerned" size={38} />
+                <Text style={styles.historyPillText}>Revisar con Fío</Text>
+              </TouchableOpacity>
+            )}
           </View>
+        </RampReveal>
+      );
+    }
+    if (credited && current.deliveredUsdt) {
+      return (
+        <RampReveal delay={60}>
+          <PagoReceipt paid={formatBs(current.vesAmount)} estimated={current.estimatedUsdt}
+            delivered={current.deliveredUsdt} usd={formatUsd} />
         </RampReveal>
       );
     }
@@ -508,8 +529,8 @@ export default function VePagoMovilReceiveScreen() {
           {progress.body ? <Text style={styles.helperText}>{progress.body}</Text> : null}
           <View style={local.timeline}>
             {steps.map((label, index) => {
-              const done = credited || index < stage;
-              const active = !credited && index === stage;
+              const done = index < stage;
+              const active = index === stage;
               return (
                 <View key={label} style={styles.timelineRow}>
                   <View style={styles.timelineRail}>
@@ -527,17 +548,14 @@ export default function VePagoMovilReceiveScreen() {
           </View>
           <View style={styles.quoteDivider} />
           <View style={styles.reviewRow}>
-            <Text style={styles.reviewLabel}>Pagaste</Text>
+            <Text style={styles.reviewLabel}>Monto de la orden</Text>
             <Text style={styles.reviewValue}>{formatBs(current.vesAmount)}</Text>
           </View>
           <View style={styles.reviewRow}>
-            <Text style={styles.reviewLabel}>{credited ? 'Recibiste' : 'Recibes aprox.'}</Text>
-            <Text style={styles.reviewValueHighlight}>{formatUsd(credited ? current.deliveredUsdt : current.estimatedUsdt)}</Text>
-            {credited && current.estimatedUsdt && current.deliveredUsdt && Math.abs(Number(current.estimatedUsdt) - Number(current.deliveredUsdt)) >= 0.01 ? (
-              <Text style={styles.quoteNote}>Estimación inicial: {formatUsd(current.estimatedUsdt)}. Pídele a Fío el desglose de esta recarga.</Text>
-            ) : null}
+            <Text style={styles.reviewLabel}>Recibes aprox.</Text>
+            <Text style={styles.reviewValueHighlight}>{formatUsd(current.estimatedUsdt)}</Text>
           </View>
-          {!credited ? <ActivityIndicator color={colors.primary} accessibilityLabel="Recarga en proceso" /> : null}
+          <ActivityIndicator color={colors.primary} accessibilityLabel="Recarga en proceso" />
         </View>
       </RampReveal>
     );
@@ -578,7 +596,7 @@ export default function VePagoMovilReceiveScreen() {
             <View style={[styles.quoteCard, local.quoteGap]}>
               <Text style={styles.quoteEyebrow}>Pagarás</Text>
               <Text style={styles.quoteHeadline} adjustsFontSizeToFit numberOfLines={1}>{formatBs(quote.vesAmount)}</Text>
-              {quote.rate ? <Text style={styles.quoteRate}>Tasa {formatBs(quote.rate)} por dólar</Text> : null}
+              {quote.rate ? <Text style={styles.quoteRate}>Tasa de referencia · {formatBs(quote.rate)} por dólar</Text> : null}
               <View style={styles.quoteDivider} />
               <View style={styles.quoteRow}>
                 <Text style={styles.quoteLabel}>Pagas</Text>
@@ -596,14 +614,16 @@ export default function VePagoMovilReceiveScreen() {
                   <Text style={styles.quoteValue}>− {formatUsd(quote.confioFeeUsd)}</Text>
                 </View>
               ) : null}
-              <View style={styles.quoteFinalDivider} />
-              <View style={styles.quoteFinalRow}>
-                <Text style={styles.quoteFinalLabel}>Recibes aprox.</Text>
-                <Text style={styles.quoteFinalValue}>{formatUsd(quote.estimatedUsdt)}</Text>
+              <View style={local.net}>
+                <Text style={local.netLabel}>Recibirías en tu cuenta</Text>
+                <Text style={local.netAmount} numberOfLines={1} adjustsFontSizeToFit>{formatUsd(quote.estimatedUsdt)}</Text>
               </View>
-              <View style={styles.disclaimerPill}>
-                <Icon name="info" size={14} color={colors.primaryDark} />
-                <Text style={styles.quoteNote}>El cambio se fija al procesar tu pago. En montos pequeños el costo puede pesar más. Revisa cuánto recibirías antes de transferir.</Text>
+              <View style={local.guide}>
+                <AssistantMascot mood="review" size={44} />
+                <View style={{flex: 1}}>
+                  <Text style={local.guideTitle}>Fío · Antes de pagar</Text>
+                  <Text style={local.guideText}>El monto es estimado. El cambio se fija al procesar el pago. En recargas pequeñas los costos pesan más.</Text>
+                </View>
               </View>
             </View>
           ) : null}
@@ -718,7 +738,9 @@ export default function VePagoMovilReceiveScreen() {
   const heroSubtitle = !order
     ? 'Paga por Pago Móvil desde cualquier banco venezolano y recibe dólares en tu cuenta.'
     : pendingOrder ? 'Usa estos datos tal cual. No cierres hasta confirmar.'
-      : 'Te avisamos cuando tus dólares estén en tu cuenta.';
+      : order.status === 'COMPLETED' && order.deliveredUsdt ? 'Pago Móvil · Recarga completada'
+        : order.status === 'FAILED' ? 'Revisa el estado antes de volver a pagar.'
+          : 'Te avisamos cuando tus dólares estén en tu cuenta.';
 
   return (
     <SafeAreaView style={styles.container}>
@@ -821,6 +843,12 @@ const local = StyleSheet.create({
   pickerPlaceholder: { fontSize: 16, color: colors.textTertiary },
   otp: { letterSpacing: 8, textAlign: 'center' },
   quoteGap: { marginTop: 14 },
+  net: { backgroundColor: '#064C40', borderRadius: 18, padding: 16, gap: 4 },
+  netLabel: { color: '#B6FFDF', fontSize: 14, fontWeight: '700' },
+  netAmount: { color: '#FFFFFF', fontSize: 30, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  guide: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 4 },
+  guideTitle: { color: colors.primaryDeep, fontSize: 15, fontWeight: '800', marginBottom: 3 },
+  guideText: { color: '#326557', fontSize: 14, lineHeight: 20 },
   payerHelp: { marginTop: 0, marginBottom: 12 },
   headlineRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   copyBubble: {

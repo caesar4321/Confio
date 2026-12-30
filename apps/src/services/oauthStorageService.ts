@@ -27,6 +27,8 @@ export interface StoredOAuthData {
   subject: string;
   provider: 'google' | 'apple';
   timestamp: number;
+  /** The Confío user it signed in as. Absent on phones that signed in before 2026-12. */
+  userId?: string;
 }
 
 class OAuthStorageService {
@@ -49,17 +51,20 @@ class OAuthStorageService {
    * 
    * @param oauthSubject - The OAuth subject from Google/Apple
    * @param provider - The OAuth provider (google or apple)
+   * @param userId - The Confío user the server signed in for it
    */
   async storeOAuthSubject(
     oauthSubject: string,
-    provider: 'google' | 'apple'
+    provider: 'google' | 'apple',
+    userId?: string,
   ): Promise<void> {
     try {
       // Create the data object
       const data: StoredOAuthData = {
         subject: oauthSubject,
         provider: provider,
-        timestamp: Date.now()
+        timestamp: Date.now(),
+        ...(userId ? { userId } : {}),
       };
 
       // Add app-level encryption

@@ -2,7 +2,7 @@
 // Every message leaves only from "Enviar" on a card that shows the exact text and where it goes.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Animated, AppState, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View,
+  ActivityIndicator, Alert, Animated, AppState, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View,
 } from 'react-native';
 import { useApolloClient, type DocumentNode } from '@apollo/client';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -10,6 +10,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import Icon from 'react-native-vector-icons/Feather';
 
+import AssistantMascot from '../AssistantMascot';
 import WhatsAppLogo from '../../assets/svg/WhatsApp.svg';
 
 import { Text, TextInput } from '../../components/common/AppText';
@@ -29,7 +30,7 @@ import { RampCountryPicker } from '../../components/ramps/RampCountryPicker';
 import { internationalPhone, splitPhone } from '../../components/ramps/RampPhoneField';
 import type { Country } from '../../utils/countries';
 
-const CONFIO_ICON = require('../../assets/png/AppStoreIcon.png');
+
 const FAILED = 'No pude completar eso con tu WhatsApp. Inténtalo de nuevo.';
 const NOT_OPENED = 'No pude abrir WhatsApp desde aquí. Ábrelo tú y sigue los pasos de abajo.';
 
@@ -335,8 +336,8 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
             >
               {codeForCopy(code).split('').map((char, index) => (
                 <React.Fragment key={`${index}-${char}`}>
-                  {index === 4 ? <Text style={styles.dash}>-</Text> : null}
-                  <View style={styles.cell}><Text style={styles.cellText} maxFontSizeMultiplier={1.3}>{char}</Text></View>
+                  {index === 4 ? <Text style={styles.dash} maxFontSizeMultiplier={1.1}>-</Text> : null}
+                  <View style={styles.cell}><Text style={styles.cellText} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.3}>{char}</Text></View>
                 </React.Fragment>
               ))}
             </View>
@@ -375,7 +376,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
               />
             </View>
           </View>
-          <PairingSteps />
+          {!returned && !openFailed && <PairingSteps />}
           <View style={styles.waiting}>
             <Pulse />
             <Text style={styles.waitingText}>Esperando que lo escribas en WhatsApp.</Text>
@@ -431,9 +432,23 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
       content = (
         <>
           {link.reason === 'timeout' ? (
-            <View style={styles.changed}>
-              <Icon name="clock" size={16} color={colors.primaryDeep} />
-              <Text style={styles.changedText}>{copied ? 'El código que copiaste ya venció. No lo reutilices.' : link.reasonMessage || 'La sesión venció.'}{'\n'}Antes de pedir otro código, abre WhatsApp o Business → Dispositivos vinculados → Vincular un dispositivo → Vincular con el número de teléfono. Usa solo el código nuevo.</Text>
+            <View style={styles.recovery}>
+              <Text style={styles.retryTitle}>{copied ? 'El código que copiaste ya venció.' : 'El código venció.'}</Text>
+              <Text style={styles.retryIntro}>Prepara WhatsApp antes de pedir otro código.</Text>
+              {[
+                (Platform.OS === 'ios' ? 'Configuración' : 'Menú ⋮') + ' → Dispositivos vinculados',
+                'Toca «Vincular un dispositivo».',
+                'Debajo del QR, elige «Vincular con el número de teléfono».',
+              ].map((step, index) => (
+                <View style={styles.routeRow} key={step}>
+                  <View style={styles.number}><Text style={styles.numberInk}>{index + 1}</Text></View>
+                  <Text style={styles.changedText}>{step}</Text>
+                </View>
+              ))}
+              <View style={styles.routeRow}>
+                <Icon name="shield" size={18} color={colors.primaryDeep} />
+                <Text style={styles.changedText}>Usa solo el código nuevo. Nunca lo envíes por chat.</Text>
+              </View>
             </View>
           ) : link.reasonMessage ? (
             <View style={styles.alert}>
@@ -461,7 +476,9 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
     <Modal visible animationType="slide" onRequestClose={onClose}>
       <SafeAreaProvider>
         <View style={styles.screen}>
-          <BrandField hero={hero} onClose={onClose} />
+          <BrandField hero={hero} compact={pairing} onClose={onClose}
+            mood={hero.live ? 'happy' : link?.reason === 'timeout' || remaining === 0 ? 'concerned'
+              : pairing ? (link?.code ? 'listening' : 'working') : 'idle'} />
           <KeyboardAvoidingView style={styles.sheet} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
             {pairing && remaining !== null && (
               <PairingClock key={deadline} seconds={remaining} />
@@ -469,6 +486,7 @@ export default function WhatsAppSheet({ userId, onClose }: Props) {
             {/* flex: 1 so it shrinks to what the pinned footer leaves, and scrolls: without it, it grew to its
                 content and pushed the footer and the rest off the bottom (seen on device). */}
             <ScrollView
+              key={pairing ? (remaining === 0 ? 'expired' : 'pair') : link?.state || 'start'}
               style={styles.flex}
               contentContainerStyle={styles.content}
               keyboardShouldPersistTaps="handled"
@@ -527,7 +545,9 @@ function PairingClock({ seconds }: { seconds: number }) {
   );
 }
 
-function BrandField({ hero, onClose }: { hero: Hero; onClose: () => void }) {
+function BrandField({ hero, onClose, mood, compact }: {
+  hero: Hero; compact: boolean; onClose: () => void; mood: 'happy' | 'concerned' | 'listening' | 'working' | 'idle';
+}) {
   return (
     <View style={styles.brandField}>
       <Svg style={StyleSheet.absoluteFill}>
@@ -549,27 +569,34 @@ function BrandField({ hero, onClose }: { hero: Hero; onClose: () => void }) {
               <Icon name="x" size={22} color={colors.onHeroField} />
             </Pressable>
           </View>
-          <View style={styles.fieldContent}>
-            <View style={styles.logos}>
-              <View style={styles.logoTile}>
-                <Image source={CONFIO_ICON} style={styles.confioLogo} accessibilityIgnoresInvertColors />
+          <View style={[styles.fieldContent, compact && styles.tightField]}>
+            {compact ? (
+              <View style={styles.compactBrand}>
+                <AssistantMascot size={42} mood={mood} />
+                <Text style={styles.compactTitle} accessibilityRole="header">{hero.title}</Text>
               </View>
-              <View style={styles.linkDots}>
-                <View style={styles.linkDot} />
-                <View style={styles.linkBadge}><Icon name="link-2" size={14} color={colors.primaryDeep} /></View>
-                <View style={styles.linkDot} />
+            ) : <>
+              <View style={styles.logos}>
+                <View style={styles.logoTile}>
+                  <AssistantMascot size={56} mood={mood} />
+                </View>
+                <View style={styles.linkDots}>
+                  <View style={styles.linkDot} />
+                  <View style={styles.linkBadge}><Icon name="link-2" size={14} color={colors.primaryDeep} /></View>
+                  <View style={styles.linkDot} />
+                </View>
+                <View style={styles.logoTile}>
+                  <WhatsAppLogo width={36} height={36} />
+                </View>
               </View>
-              <View style={styles.logoTile}>
-                <WhatsAppLogo width={36} height={36} />
-              </View>
-            </View>
-            <Text style={styles.fieldTitle} accessibilityRole="header">{hero.title}</Text>
-            {hero.chip ? (
-              <View style={styles.chip}>
-                {hero.live ? <View style={styles.liveDot} /> : null}
-                <Text style={styles.chipText}>{hero.chip}</Text>
-              </View>
-            ) : null}
+              <Text style={styles.fieldTitle} accessibilityRole="header">{hero.title}</Text>
+              {hero.chip ? (
+                <View style={styles.chip}>
+                  {hero.live ? <View style={styles.liveDot} /> : null}
+                  <Text style={styles.chipText}>{hero.chip}</Text>
+                </View>
+              ) : null}
+            </>}
           </View>
         </View>
       </SafeAreaView>
@@ -670,12 +697,15 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.22)', margin: 4,
   },
   fieldContent: { alignItems: 'center', paddingHorizontal: 56, paddingTop: 20, gap: 10 },
+  tightField: { paddingLeft: 16, paddingRight: 58, paddingTop: 6 },
+  compactBrand: { flexDirection: 'row', gap: 10, alignItems: 'center', alignSelf: 'stretch' },
+  compactTitle: { flex: 1, fontSize: 18, fontWeight: '800', color: colors.onHeroField },
   logos: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   logoTile: {
     width: 58, height: 58, borderRadius: 18, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center',
     shadowColor: '#064E3B', shadowOpacity: 0.18, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 4,
   },
-  confioLogo: { width: 42, height: 42, borderRadius: 11 },
+
   linkDots: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   linkDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255, 255, 255, 0.7)' },
   linkBadge: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.primaryLight, alignItems: 'center', justifyContent: 'center' },
@@ -733,21 +763,27 @@ const styles = StyleSheet.create({
   detail: { flex: 1, fontSize: 13, color: colors.textSecondary, lineHeight: 18 },
   fine: { fontSize: 12, color: colors.textSecondary, textAlign: 'center' },
 
-  clock: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 10, gap: 5 },
+  recovery: { backgroundColor: '#EAFAF3', borderColor: '#B9E8D4', borderWidth: 1, borderRadius: 22, padding: 16, gap: 12 },
+  retryTitle: { color: colors.primaryDeep, fontSize: 19, fontWeight: '800' },
+  retryIntro: { color: '#326557', fontSize: 15, lineHeight: 21 },
+  routeRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  number: { backgroundColor: colors.primaryDeep, width: 27, height: 27, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  numberInk: { fontSize: 14, color: '#FFFFFF', fontWeight: '800' },
+  clock: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12, gap: 7, marginHorizontal: 14, marginTop: 8, borderRadius: 20 },
   clockRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   clockLabel: { flex: 1, fontSize: 16, fontWeight: '800' },
   clockDigits: { fontSize: 30, fontWeight: '900', fontVariant: ['tabular-nums'] },
-  clockTrack: { height: 6, backgroundColor: colors.background, borderRadius: 6, overflow: 'hidden' },
-  clockFill: { height: 6, borderRadius: 6 },
+  clockTrack: { height: 9, backgroundColor: colors.background, borderRadius: 6, overflow: 'hidden' },
+  clockFill: { height: 9, borderRadius: 6 },
   clockNote: { fontSize: 13, fontWeight: '500' },
   codeCard: {
     borderRadius: 20, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: 16, gap: 14,
   },
   codeLabel: { fontSize: 13, fontWeight: '700', color: colors.textSecondary, textAlign: 'center', textTransform: 'uppercase', letterSpacing: 1 },
-  cells: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 5 },
-  // Shrinks on small screens (8 cells + a dash must fit 280 dp), never past 28.
+  cells: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 3, marginHorizontal: -6 },
+  // Allow eight digits plus the separator to fit a 320 dp phone.
   cell: {
-    flexShrink: 1, flexBasis: 36, minWidth: 28, maxWidth: 36, height: 50, borderRadius: 10, borderWidth: 1.5,
+    flexShrink: 1, flexBasis: 36, minWidth: 22, maxWidth: 36, height: 50, borderRadius: 10, borderWidth: 1.5,
     borderColor: colors.primaryMuted, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center',
   },
   cellText: { fontSize: 24, fontWeight: '800', color: colors.primaryDeep },

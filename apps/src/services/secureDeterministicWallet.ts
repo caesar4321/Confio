@@ -25,10 +25,11 @@ import { gql } from '@apollo/client';
 import { secureRandomBytes } from '../setup/entropyGuard';
 import { CONFIO_DERIVATION_SPEC } from './derivationSpec';
 import { deriveEvmKeyFromMasterSecret, DerivedEvmWallet, signEip191Message } from './evmWallet';
+import { isDriveAuthorizationFailure } from './googleDriveAuthPolicy';
 import { base64ToBytes, bytesToBase64, stringToUtf8Bytes, strictBase64ToBytes, NonCanonicalBase64Error } from '../utils/encoding';
 import { AnalyticsService } from './analyticsService';
 import { softClearInternetCredentials } from '../utils/keychainInternetCredentials';
-import { RecoveryEvidenceSink, WalletRecoveryError, WalletRecoveryEvidence, WalletRecoveryFailure } from './walletRecoveryErrors';
+import { RecoveryEvidenceSink, RecoveredKeyNotSavedError, WalletRecoveryError, WalletRecoveryEvidence, WalletRecoveryFailure } from './walletRecoveryErrors';
 
 const decodeUtf8 = (bytes: Uint8Array): string => {
   if (typeof TextDecoder !== 'undefined') {
@@ -592,7 +593,8 @@ export function deriveV2AddressPure(
   return deriveV2KeyMaterial(clientSecret, opts).address;
 }
 
-function deriveV2KeyMaterial(
+/** The same, with the key that signs for it. */
+export function deriveV2KeyMaterial(
   clientSecret: Uint8Array,
   opts: { accountType: string; accountIndex: number; businessId?: string }
 ): { address: string; seed32: Uint8Array; keyPair: nacl.SignKeyPair } {
@@ -612,6 +614,22 @@ function derivePersonalEvmAddress(masterSecret: Uint8Array): string {
     accountType: 'personal',
     accountIndex: 0,
   }).address.toLowerCase();
+}
+
+interface PersistOptions {
+  /**
+   * For a restore that found this phone without a key: one that has appeared
+   * since is newer than what the candidate was chosen by.
+   */
+  onlyIfAbsent?: boolean;
+  /** Asked before each write that follows a wait. False once the session is no longer theirs. */
+  stillWanted?: () => Promise<boolean>;
+  /**
+   * Asked once, right before the key is written, after everything else.
+   * Throws when it is no longer the registered wallet's; false once the
+   * session is no longer theirs.
+   */
+  confirmRegistered?: () => Promise<boolean>;
 }
 
 async function storeAddressBoundMasterSecret(
@@ -922,6 +940,8 @@ async function fetchManifest(
   // A caller's search budget, asked before every request. Running out reads
   // as no manifest here; the caller sees its own budget spent and stops.
   beforeRequest?: () => boolean,
+  /** Throws the failures that must not read as "no manifest". */
+  passOn?: (error: unknown) => void,
 ): Promise<WalletManifest> {
   try {
     const files = await googleDriveStorage.listFiles(accessToken, MANIFEST_FILENAME, false, beforeRequest);
@@ -967,6 +987,7 @@ async function fetchManifest(
       console.warn('[Manifest] Parsed content is not a manifest; treating as empty.');
     }
   } catch (e) {
+    passOn?.(e);
     // The class, not the message: a JSON parser quotes the document it
     // choked on, and that document is the user's backup manifest.
     console.warn('[Manifest] Fetch failed or empty:', errorKind(e));
@@ -1161,7 +1182,21 @@ async function findOldestRestorableDriveBackup(
   };
   const abandon = (code: 'drive_access' | 'unexpected' | 'missing') =>
     publishEvidence(new WalletRecoveryError(code));
-  const manifest = await fetchManifest(googleDriveStorage, accessToken, budget ? withinBudget : undefined);
+  // A token Google rejected fails every request after it. The caller renews it,
+  // which it can only do for the refusal itself, not for a partial search.
+  // A 403 may be about one file only: the search goes on, and names it as the
+  // reason if it ends without an answer.
+  let refusal: any = null;
+  const throwIfRejected = (error: any) => {
+    if (error?.name !== 'GoogleDriveStorageError') return;
+    if (error.status === 401) throw publishEvidence(error);
+    // One that a new permission can fix says more than a quota or a policy.
+    if ((error.status === 403 || error.status === 429)
+      && (!refusal || (isDriveAuthorizationFailure(error) && !isDriveAuthorizationFailure(refusal)))) refusal = error;
+  };
+  const abandonIncomplete = () => (refusal ? publishEvidence(refusal) : abandon('drive_access'));
+  const manifest = await fetchManifest(
+    googleDriveStorage, accessToken, budget ? withinBudget : undefined, throwIfRejected);
   if (budgetSpent) throw abandon('drive_access');
   const manifestById = new Map(
     manifest.wallets
@@ -1257,6 +1292,7 @@ async function findOldestRestorableDriveBackup(
           hasEvmAnchor: !!expectedEvmAddress,
         });
       } catch (e) {
+        throwIfRejected(e);
         console.warn('[MasterSecret] Fast-path failed for manifest entry; falling back to full scan.', e);
       }
     }
@@ -1266,13 +1302,15 @@ async function findOldestRestorableDriveBackup(
   try {
     activeFiles = await googleDriveStorage.listFiles(accessToken, undefined, false, withinBudget);
   } catch (error) {
-    // Whatever the fast path already learned travels with this failure.
-    throw publishEvidence(error);
+    // Whatever the fast path already learned travels with this failure. Our own
+    // limit is not Drive being down.
+    throw publishEvidence((error as any)?.reason === 'search_budget' ? new WalletRecoveryError('drive_access') : error);
   }
   let trashedFiles: any[] = [];
   try {
     trashedFiles = await googleDriveStorage.listFiles(accessToken, undefined, true, withinBudget);
   } catch (e) {
+    throwIfRejected(e);
     console.warn('[MasterSecret] Failed to list trashed Drive backups:', e);
     incompleteSearch = true;
   }
@@ -1295,7 +1333,7 @@ async function findOldestRestorableDriveBackup(
   const distinctV2FileCount = v2WalletIds.size;
 
   if (files.length === 0) {
-    if (incompleteSearch) throw abandon('drive_access');
+    if (incompleteSearch) throw abandonIncomplete();
     publishEvidence(null);
     return {
       foundAny: inventory.length > 0,
@@ -1338,6 +1376,7 @@ async function findOldestRestorableDriveBackup(
         });
       }
     } catch (e) {
+      throwIfRejected(e);
       console.warn('[MasterSecret] Failed to list Drive backup revisions:', e);
       incompleteSearch = true;
     }
@@ -1431,6 +1470,7 @@ async function findOldestRestorableDriveBackup(
     } catch (e) {
       console.warn('[MasterSecret] Failed to restore Drive backup candidate:', label(), e);
       record(downloaded ? 'unknown' : 'download_failed');
+      throwIfRejected(e);
       if (!downloaded) incompleteSearch = true;
       else candidateValidationFailed = true;
     }
@@ -1439,7 +1479,7 @@ async function findOldestRestorableDriveBackup(
   // Hand the caller what the scan DID see. It listed files, downloaded some
   // and classified them; losing that on the way out would report a partial
   // failure as an empty Drive.
-  if (incompleteSearch) throw abandon('drive_access');
+  if (incompleteSearch) throw abandonIncomplete();
   if (candidateValidationFailed) throw abandon('unexpected');
   publishEvidence(null);
   return {
@@ -2153,6 +2193,10 @@ export async function getSignInWalletCandidate(userSub: string, driveToken?: str
   anchors?: AnchorRegistration[];
   /** A backup body found in CloudKit; the caller checks it against the anchors. */
   cloudKitPayload?: string;
+  /** True once nobody waits for this any more: no further file is read. */
+  stopped?: () => boolean;
+  /** Search history also when no listed backup is there; see below. */
+  searchUnlisted?: boolean;
 }) {
   const probe: DriveCandidateReport[] = [];
   const sink = options?.evidenceSink;
@@ -2185,16 +2229,28 @@ export async function getSignInWalletCandidate(userSub: string, driveToken?: str
     // Finding the secret is not the end of the recovery: persisting it can
     // fail its own read-back, and that throws local_corrupt and blocks
     // sign-in just as hard. Outside this wrapper it reported nothing.
-    persist: async () => {
+    persist: async (persistOptions?: PersistOptions) => {
+      // The server's answer, not this device's storage: reported as what it is.
+      let unanswered: { error: unknown } | undefined;
+      const confirm = persistOptions?.confirmRegistered;
+      const watched = confirm && { ...persistOptions, confirmRegistered: async () => {
+        try {
+          return await confirm();
+        } catch (error) {
+          unanswered = { error };
+          throw error;
+        }
+      } };
       try {
-        return await candidate.persist();
+        return await candidate.persist(watched || persistOptions);
       } catch (error) {
         // Persistence runs after the recovery sequence has already
         // succeeded, so nothing answers this: it is terminal where it
         // stands. Anything thrown here failed to write or read back this
         // device's own storage, which the classifier cannot name, so the
         // report says so explicitly.
-        const named = error instanceof WalletRecoveryError
+        const named = error instanceof WalletRecoveryError || (unanswered && unanswered.error === error)
+          || (error as any)?.name === 'GoogleDriveStorageError' // uploading a key from Drive's history
           ? error
           : new WalletRecoveryError('local_corrupt');
         // With what discovery found: it succeeded, so "nothing found" is
@@ -2314,13 +2370,14 @@ async function recoverRegisteredWalletFromHistory(
   googleDriveStorage: any,
   anchors: AnchorRegistration[] | undefined,
   probe: DriveCandidateReport[],
+  /** Left with what the search saw, for a caller that has to explain a null. */
+  historySink: RecoveryEvidenceSink = {},
 ): Promise<Uint8Array | null> {
   const primary = (anchors || []).find(row =>
     row.accountType === 'personal' && row.accountIndex === 0 && !row.businessId);
   const expectedAddress = primary?.algorandAddress || null;
   const expectedEvmAddress = primary?.bscAddress || null;
   if (!expectedAddress && !expectedEvmAddress) return null;
-  const historySink: RecoveryEvidenceSink = {};
   try {
     const restore = await findOldestRestorableDriveBackup(
       driveToken, userSub, googleDriveStorage,
@@ -2363,20 +2420,47 @@ async function restoreHistoricalBackup(
   driveToken: string,
   secret: Uint8Array,
   walletId: string,
-): Promise<void> {
+  wanted: () => Promise<boolean>,
+  /** Asked before each file: a search through history looks at unlisted ones too. */
+  confirmRegistered?: () => Promise<boolean>,
+): Promise<boolean> {
   const { googleDriveStorage } = await import('./googleDriveStorage');
+  if (confirmRegistered && !await confirmRegistered()) return false;
   const payloadId = await googleDriveStorage.createFile(
     driveToken, `confio_wallet_v2_${walletId}.enc`,
     `${DRIVE_SECURITY_HEADER}\n${encryptBackupV2(secret, APP_BACKUP_KEY)}`);
+  if (!await wanted()) return false;
   const body = await googleDriveStorage.downloadFile(driveToken, payloadId);
   const reread = decryptBackupDetailed(
     body, require('crypto-js/aes'), APP_BACKUP_KEY, require('crypto-js/enc-utf8')).secret;
   if (!reread || !secretsEqual(reread, secret)) throw new WalletRecoveryError('unexpected');
   const now = new Date().toISOString();
+  const deviceHint = `${await DeviceInfo.getDeviceName()} (${Platform.OS})`;
+  if (!await wanted()) return false; // all of that can take minutes
+  if (confirmRegistered && !await confirmRegistered()) return false;
   await googleDriveStorage.createFile(driveToken, MANIFEST_FILENAME, JSON.stringify({ wallets: [{
-    id: walletId, createdAt: now, lastBackupAt: now,
-    deviceHint: `${await DeviceInfo.getDeviceName()} (${Platform.OS})`, providerHint: 'Google',
+    id: walletId, createdAt: now, lastBackupAt: now, deviceHint, providerHint: 'Google',
   }] }));
+  return true;
+}
+
+/** Asks before every request, so that a search stops where it was given up. */
+function untilStopped<T extends object>(storage: T, stopped: (() => boolean) | undefined): T {
+  if (!stopped) return storage;
+  const all = storage as any;
+  const gated: any = Object.create(storage);
+  const goOn = () => {
+    if (stopped()) throw new Error('The wallet recovery was stopped');
+    return true;
+  };
+  // A long listing asks page by page.
+  const eachPage = (page?: () => boolean) => () => goOn() && (!page || page());
+  gated.downloadFile = async (...args: any[]) => goOn() && all.downloadFile(...args);
+  gated.listFiles = async (token: string, name?: string, trashed?: boolean, page?: () => boolean) =>
+    goOn() && all.listFiles(token, name, trashed, eachPage(page));
+  gated.listRevisions = async (token: string, id: string, page?: () => boolean) =>
+    goOn() && all.listRevisions(token, id, eachPage(page));
+  return gated;
 }
 
 async function getSignInWalletCandidateInner(userSub: string, driveToken?: string, options?: {
@@ -2393,6 +2477,13 @@ async function getSignInWalletCandidateInner(userSub: string, driveToken?: strin
    */
   anchors?: AnchorRegistration[];
   cloudKitPayload?: string;
+  stopped?: () => boolean;
+  /**
+   * Search history also when no listed backup is there: an upload that ended
+   * before its manifest left the wallet's file unlisted. Never at sign-in,
+   * whose 'missing' has its own path.
+   */
+  searchUnlisted?: boolean;
 }, probe: DriveCandidateReport[] = []) {
   const note = (
     shape: DriveCandidateReport['shape'],
@@ -2418,7 +2509,8 @@ async function getSignInWalletCandidateInner(userSub: string, driveToken?: strin
   // Set when the key came from Drive history rather than a current file.
   let restoreCurrentBackup = false;
   if (driveToken) {
-    const { googleDriveStorage } = await import('./googleDriveStorage');
+    const googleDriveStorage = untilStopped(
+      (await import('./googleDriveStorage')).googleDriveStorage, options?.stopped);
     const manifests = await googleDriveStorage.listFiles(driveToken, MANIFEST_FILENAME);
     manifests.forEach(() => note('manifest'));
     if (options?.legacyRegistrations) {
@@ -2590,15 +2682,24 @@ async function getSignInWalletCandidateInner(userSub: string, driveToken?: strin
         // write from another device can still be there. Only 'unreadable'
         // gets this second look - 'missing' has its own path, and a Drive
         // failure is never a decision.
-        if (!(error instanceof WalletRecoveryError) || error.code !== 'unreadable' || overBound) throw error;
+        if (!(error instanceof WalletRecoveryError) || overBound
+          || !(error.code === 'unreadable' || (options?.searchUnlisted && error.code === 'missing'))) throw error;
         // A key found in history is adopted only together with a new current
         // backup. Without room for it - and for one concurrent restore from
         // another device - the next sign-in would refuse as over-bound and
         // never search history again.
         if (manifests.length > HISTORY_RESTORE_ROOM || payloadFilesSeen > HISTORY_RESTORE_ROOM) throw error;
+        const seen: RecoveryEvidenceSink = {};
         const history = await recoverRegisteredWalletFromHistory(
-          driveToken, userSub, googleDriveStorage, options?.anchors, probe);
-        if (!history) throw error;
+          driveToken, userSub, googleDriveStorage, options?.anchors, probe, seen);
+        if (!history) {
+          // Something was there after all: "no backup" would send the person
+          // to look for another Google account.
+          if (error.code === 'missing' && seen.current?.foundAny) {
+            throw new WalletRecoveryError(seen.current.foundDecryptable ? 'mismatch' : 'unreadable');
+          }
+          throw error;
+        }
         secret = history;
         // A FRESH wallet id, never the id of the file whose history held the
         // key: that file's current content is a different secret, and the
@@ -2640,7 +2741,7 @@ async function getSignInWalletCandidateInner(userSub: string, driveToken?: strin
       algorandAddress: deriveV2AddressPure(recovered, opts),
       bscAddress: wallet.address,
       sign: (message: string) => signEip191Message(message, wallet.privKeyHex),
-      publish: async () => {
+      publish: async (stillTheirs?: () => boolean) => {
         // Each owned context has its own durable receiving-address slot.
         // Derivation/proof preparation alone must never publish a candidate.
         const accountKey = evmAccountKey(opts);
@@ -2648,6 +2749,7 @@ async function getSignInWalletCandidateInner(userSub: string, driveToken?: strin
           service: `${EVM_ADDR_KEYCHAIN_SERVICE}_${accountKey}`,
         });
         if (stored === false) throw new Error('Could not store the active wallet address');
+        if (stillTheirs && !stillTheirs()) return; // a sign-out has cleared these meanwhile
         evmAddressMemory[accountKey] = wallet.address;
         // Sign-in activates primary personal. Publishing sibling accounts
         // must not change the unkeyed active-wallet slot to a business key.
@@ -2675,37 +2777,98 @@ async function getSignInWalletCandidateInner(userSub: string, driveToken?: strin
         await credentialStorage.deleteSecret(pendingReportAlias);
       }
     },
-    persist: async () => {
+    // False when stillWanted said no before the key was saved.
+    persist: async (persistOptions?: PersistOptions): Promise<boolean> => {
+      const wanted = async () => !persistOptions?.stillWanted || persistOptions.stillWanted();
+      if (!await wanted()) return false;
       if (restoreCurrentBackup) {
         // History is not a backup: revisions expire. Before anything below
         // records this key as backed up, make it a current file again.
-        await restoreHistoricalBackup(driveToken!, recovered, walletId!);
-      }
-      if (driveToken) {
-        // This exact secret was decrypted from the canonical Drive file.
-        // Record only its public address before rebinding Keychain: a killed
-        // app/lost report response can acknowledge it on the next sign-in.
-        const receipt = stringToUtf8Bytes(primary.bscAddress.toLowerCase());
-        await credentialStorage.storeSecret(pendingReportAlias, receipt);
-        const rereadReceipt = await credentialStorage.retrieveSecretStrict(pendingReportAlias);
-        if (!rereadReceipt || !secretsEqual(rereadReceipt, receipt)) throw new WalletRecoveryError('local_corrupt');
+        if (!await restoreHistoricalBackup(
+          driveToken!, recovered, walletId!, wanted, persistOptions?.confirmRegistered)) return false;
+        if (!await wanted()) return false;
       }
       const release = await lockV2Secret();
+      let keyTried = false;
+      let keyKept = false;
+      const replaced: { key: string; before: Uint8Array | null | undefined }[] = [];
+      const note = async (key: string, value: Uint8Array): Promise<boolean> => {
+        const before = await credentialStorage.retrieveSecretStrict(key).catch(error => {
+          // What cannot be read now could not be put back after a refusal; an
+          // ordinary sign-in is not refused any more, and damage is no loss.
+          const mayBeRefused = persistOptions?.onlyIfAbsent || persistOptions?.confirmRegistered;
+          if (mayBeRefused && !(error instanceof NonCanonicalBase64Error)) throw error;
+          return undefined;
+        });
+        if (!await wanted()) return false;
+        replaced.push({ key, before });
+        await credentialStorage.storeSecret(key, value);
+        return true;
+      };
       try {
+        if (!await wanted()) return false; // the lock can have been a long wait
         // Retain the previous valid key under its address alias; never erase it
         // merely because it is no longer the active subject-bound key.
         try {
           const previous = await getExistingLocalV2MasterSecret(userSub);
-          if (previous) await storeAddressBoundMasterSecret(credentialStorage, derivePersonalV2Address(previous), previous);
+          if (persistOptions?.onlyIfAbsent && previous && !secretsEqual(previous, recovered)) {
+            throw new WalletRecoveryError('mismatch');
+          }
+          if (previous) {
+            if (!await wanted()) return false;
+            await storeAddressBoundMasterSecret(credentialStorage, derivePersonalV2Address(previous), previous);
+          }
         } catch (error) {
-          if (!(error instanceof CorruptMasterSecretError)) throw error;
+          // A sign-in repairs a corrupt entry; a restore for a missing key did
+          // not expect one, so something else is writing here.
+          if (persistOptions?.onlyIfAbsent || !(error instanceof CorruptMasterSecretError)) throw error;
         }
+        if (!await wanted()) return false;
+        if (driveToken) {
+          // This exact secret was decrypted from the canonical Drive file.
+          // Record only its public address before rebinding Keychain: a killed
+          // app/lost report response can acknowledge it on the next sign-in.
+          const receipt = stringToUtf8Bytes(primary.bscAddress.toLowerCase());
+          if (!await note(pendingReportAlias, receipt)) return false;
+          const rereadReceipt = await credentialStorage.retrieveSecretStrict(pendingReportAlias);
+          if (!rereadReceipt || !secretsEqual(rereadReceipt, receipt)) throw new WalletRecoveryError('local_corrupt');
+          if (!await wanted()) return false;
+        }
+        // Before the key: until it is there the phone counts as having none, so
+        // a failure here can simply be tried again.
+        if (!await note(idAlias, stringToUtf8Bytes(walletId || generateUUID()))) return false;
+        if (!await wanted()) return false;
+        // Nothing may come between this answer and the key: a refused restore
+        // leaves no copy of it under any name.
+        if (persistOptions?.confirmRegistered && !await persistOptions.confirmRegistered()) return false;
+        keyTried = true;
         await credentialStorage.storeSecret(alias, recovered);
-        await credentialStorage.storeSecret(idAlias, stringToUtf8Bytes(walletId || generateUUID()));
-        await storeAddressBoundMasterSecret(credentialStorage, algo, recovered);
         const reread = await getExistingLocalV2MasterSecret(userSub);
         if (!reread || !secretsEqual(reread, recovered)) throw new WalletRecoveryError('local_corrupt');
+        keyKept = true;
+        // The wallet is back, whoever still waits for it; no further copy is
+        // made for a session that ended meanwhile.
+        if (!await wanted().catch(() => false)) return true;
+        try {
+          await storeAddressBoundMasterSecret(credentialStorage, algo, recovered);
+        } catch (error) {
+          // A second copy. The wallet is back without it, and it is made again
+          // before the key is ever replaced.
+          if (!persistOptions?.onlyIfAbsent) throw error;
+          console.warn('[MasterSecret] Could not keep the address-bound copy.');
+        }
+        return true;
       } finally {
+        // A write that failed may still have been kept. Only when it is known
+        // that it was not: what was noted must not describe another wallet.
+        if (keyTried && !keyKept) {
+          keyKept = await credentialStorage.retrieveSecretStrict(alias)
+            .then(now => !!now && secretsEqual(now, recovered), error => !(error instanceof NonCanonicalBase64Error));
+        }
+        for (const { key, before } of keyKept ? [] : replaced) {
+          if (before === undefined) continue;
+          await (before ? credentialStorage.storeSecret(key, before) : credentialStorage.deleteSecret(key)).catch(() => {});
+        }
         release();
       }
     },
@@ -2716,7 +2879,8 @@ const BLOCK_STORE_READ_DEADLINE_MS = 10_000;
 
 async function readOldBlockStore(key: string): Promise<string | null> {
   const native = NativeModules.ConfioBlockStore;
-  if (!native?.retrieve) return null;
+  // Not looked at is not the same as empty.
+  if (!native?.retrieve) throw new Error('Block Store module unavailable');
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -2739,7 +2903,9 @@ async function readOldBlockStore(key: string): Promise<string | null> {
  * has for personal/0 (and to its BSC address, when it has one), and written
  * only where the Keystore is confirmed empty: never over another, a corrupt
  * or an unreadable secret.
- * Block Store itself is left as it is. Returns null when nothing was adopted.
+ * Block Store itself is left as it is. Returns null when it holds no such
+ * wallet; throws 'unreadable' when that could not be told or the wallet could
+ * not be saved, which must never be answered with a new one.
  */
 export async function recoverMasterSecretFromBlockStore(
   userSub: string,
@@ -2752,19 +2918,51 @@ export async function recoverMasterSecretFromBlockStore(
   let secret: Uint8Array;
   let address: string;
   let walletId: string | null = null;
-  try {
-    const stored = await readOldBlockStore(secretAlias);
-    if (!stored) return null;
-    secret = strictBase64ToBytes(stored);
-    if (secret.length !== MASTER_SECRET_BYTES) return null;
+  const askRegistered = async () => {
     const registered = await registeredPersonal();
-    address = derivePersonalV2Address(secret);
-    if (registered?.algorandAddress !== address
-        || (registered.bscAddress && registered.bscAddress.toLowerCase() !== derivePersonalEvmAddress(secret))) {
-      console.warn('[MasterSecret] Block Store holds a secret that is not the registered wallet; ignoring it.');
+    // A request the server did not recognise is not an account with another wallet.
+    if (!registered) throw new WalletRecoveryError('unexpected');
+    return registered;
+  };
+  const isWalletOf = (candidate: Uint8Array, registered: { algorandAddress?: string | null; bscAddress?: string | null }) =>
+    registered.algorandAddress === derivePersonalV2Address(candidate)
+      && (!registered.bscAddress || registered.bscAddress.toLowerCase() === derivePersonalEvmAddress(candidate));
+  const readOldSecret = async (key: string): Promise<Uint8Array | null> => {
+    const stored = await readOldBlockStore(key);
+    if (!stored) return null;
+    try {
+      const bytes = strictBase64ToBytes(stored);
+      return bytes.length === MASTER_SECRET_BYTES ? bytes : null;
+    } catch (error) {
+      // Text that is not a secret is an answer; a failed read is not.
+      if (error instanceof NonCanonicalBase64Error) return null;
+      throw error;
+    }
+  };
+  try {
+    // Each copy can answer for the other: one that cannot be read only counts
+    // when the other does not have the wallet.
+    let unread: unknown = null;
+    const bySubject = await readOldSecret(secretAlias).catch(error => { unread = error || new Error(); return null; });
+    const registered = await askRegistered();
+    if (!registered.algorandAddress) {
+      if (unread) throw unread;
       return null;
     }
-    const storedId = await readOldBlockStore(walletIdKey).catch(() => null);
+    address = registered.algorandAddress;
+    const subjectHasIt = !!bySubject && isWalletOf(bySubject, registered);
+    // Those versions kept a second copy under its address. Each was saved on
+    // its own, and only this one survives another wallet's sign-in.
+    const found = subjectHasIt ? bySubject : await readOldSecret(`${ADDRESS_BOUND_SECRET_PREFIX}${address}`);
+    if (!found || !isWalletOf(found, registered)) {
+      if (unread) throw unread;
+      if (bySubject || found) console.warn('[MasterSecret] Block Store holds a secret that is not the registered wallet; ignoring it.');
+      return null;
+    }
+    secret = found;
+    // Beside another copy the id may name another wallet's file in Drive,
+    // which the next backup would then overwrite.
+    const storedId = subjectHasIt ? await readOldBlockStore(walletIdKey).catch(() => null) : null;
     if (storedId) {
       // Names this wallet's file in Drive; without it the next backup makes a second one.
       try {
@@ -2773,28 +2971,55 @@ export async function recoverMasterSecretFromBlockStore(
       } catch { /* a new id is generated when missing */ }
     }
   } catch {
-    console.warn('[MasterSecret] Block Store could not be used.');
-    return null;
+    console.warn('[MasterSecret] Block Store could not be read.');
+    throw new WalletRecoveryError('unreadable');
   }
 
   // A sign-in may be writing this alias.
   const release = await lockV2Secret();
+  let idToUndo = false;
+  let atKeystore = true;
   try {
     const { credentialStorage } = await import('./credentialStorage');
-    if (await readMasterSecret(credentialStorage, secretAlias, 'subject-bound keychain alias')) return null;
-    if (walletId && !(await credentialStorage.retrieveSecret(walletIdKey))) {
-      await credentialStorage.storeSecret(walletIdKey, stringToUtf8Bytes(walletId));
+    const present = await readMasterSecret(credentialStorage, secretAlias, 'subject-bound keychain alias');
+    if (present) {
+      // Another recovery finished first. "None" here would let a sign-in that
+      // saw the Keystore empty replace the wallet now in it.
+      if (bytesEqual(present, secret)) return present;
+      throw new WalletRecoveryError('unreadable');
     }
+    try {
+      // Strictly: one that only cannot be read now is not missing.
+      if (walletId && !(await credentialStorage.retrieveSecretStrict(walletIdKey))) {
+        idToUndo = true;
+        await credentialStorage.storeSecret(walletIdKey, stringToUtf8Bytes(walletId));
+      }
+    } catch {
+      // Only names the backup file: the wallet comes back without it.
+      console.warn('[MasterSecret] Could not keep the wallet id from Block Store.');
+    }
+    // All of the above can take a while, and another phone may have registered
+    // another wallet. That is no "none" either: this one was just replaced.
+    atKeystore = false;
+    if (!isWalletOf(secret, await askRegistered())) throw new WalletRecoveryError('mismatch');
+    atKeystore = true;
     await credentialStorage.storeSecret(secretAlias, secret);
+    idToUndo = false;
     const kept = await readMasterSecret(credentialStorage, secretAlias, 'subject-bound keychain alias');
-    if (!kept || !bytesEqual(kept, secret)) return null;
+    if (!kept || !bytesEqual(kept, secret)) throw new WalletRecoveryError('local_corrupt');
     await tryStoreRecoveredAddressBoundSecret(credentialStorage, address, secret);
     console.log('[MasterSecret] Recovered the V2 secret an older version kept in Block Store.');
     return secret;
   } catch {
     console.warn('[MasterSecret] The Keystore could not take the recovered secret.');
-    return null;
+    throw atKeystore ? new RecoveredKeyNotSavedError() : new WalletRecoveryError('unreadable');
   } finally {
+    if (idToUndo) {
+      const { credentialStorage } = await import('./credentialStorage');
+      // Kept with a secret that is there although its save failed.
+      const absent = await credentialStorage.retrieveSecretStrict(secretAlias).then(now => !now, () => false);
+      if (absent) await credentialStorage.deleteSecret(walletIdKey).catch(() => {});
+    }
     release();
   }
 }
@@ -2813,6 +3038,15 @@ export async function recoverMasterSecretFromBlockStore(
  * @param userSub - Unique user identifier (OAuth Subject) to namespace local storage
  * @returns The master secret (32 bytes)
  */
+const reportBackupFor = async (
+  options: { backupReportAuthToken?: string; backupReportSession?: () => Promise<string | null> } | undefined,
+  provider: 'google_drive' | 'icloud',
+): Promise<boolean> => {
+  if (!options?.backupReportSession) return reportBackupStatus(provider, options?.backupReportAuthToken);
+  const token = await options.backupReportSession();
+  return token ? reportBackupStatus(provider, token) : false;
+};
+
 export async function getOrCreateMasterSecret(
   userSub: string,
   accessToken?: string,
@@ -2836,6 +3070,12 @@ export async function getOrCreateMasterSecret(
      * cleanup from deleting the valid JWT persisted after reenrollment.
      */
     backupReportAuthToken?: string;
+    /**
+     * For work that can outlast its session: asked when there is something to
+     * report, whose token to report it with. Null reports nothing, since the
+     * open session is by then someone else's, or nobody's.
+     */
+    backupReportSession?: () => Promise<string | null>;
     // Identity for RECOVERY DIAGNOSTICS only. Deliberately separate from
     // backupReportAuthToken, which also decides whether the backup STATUS
     // mutations are awaited: a caller that only wants its failures
@@ -3025,13 +3265,8 @@ export async function getOrCreateMasterSecret(
         }
       } else {
         // Every supplied anchor holds. Safe to bind and fast-path.
-        if (options.expectedAddress) {
-          await storeAddressBoundMasterSecret(
-            credentialStorage,
-            options.expectedAddress,
-            localSecret
-          );
-        }
+        // The second copy may fail: the right key is already on this phone.
+        await tryStoreRecoveredAddressBoundSecret(credentialStorage, options.expectedAddress, localSecret);
         // FAST PATH: local secret already derives to the server's recorded
         // address. The Drive scan + cloud sync below would just re-upload the
         // same bytes with a new IV. On a slow network that costs 8–16 Drive
@@ -3087,10 +3322,7 @@ export async function getOrCreateMasterSecret(
       // invalid Keychain session in place until the wallet transition commits,
       // so its request-scoped JWT must be used here too. Await the pinned call
       // to ensure no auth-link cleanup can outlive the later session write.
-      const iCloudReport = reportBackupStatus(
-        'icloud',
-        options?.backupReportAuthToken,
-      );
+      const iCloudReport = reportBackupFor(options, 'icloud');
       if (options?.backupReportAuthToken) {
         await awaitBoundedReport(iCloudReport, 'iCloud report');
       } else {
@@ -3237,10 +3469,7 @@ export async function getOrCreateMasterSecret(
             localSecret
           );
 
-          const restoreReport = reportBackupStatus(
-            'google_drive',
-            options?.backupReportAuthToken,
-          );
+          const restoreReport = reportBackupFor(options, 'google_drive');
           if (options?.backupReportAuthToken) {
             // Reenrollment persists its JWT only after this function returns.
             // Finish the pinned report first so no auth cleanup can race that
@@ -3492,10 +3721,7 @@ export async function getOrCreateMasterSecret(
         options?.onCloudSyncResult?.(true);
 
         // Drive Backup Report
-        const backupReport = reportBackupStatus(
-          'google_drive',
-          options?.backupReportAuthToken,
-        );
+        const backupReport = reportBackupFor(options, 'google_drive');
         if (options?.backupReportAuthToken) {
           await awaitBoundedReport(backupReport, 'Drive backup report');
         } else {
@@ -4054,7 +4280,11 @@ export class SecureDeterministicWalletService {
     businessId?: string,
     firebaseIdToken?: string,
     pinnedAuthToken?: string,
+    // Asked right before this wallet becomes the one that signs: a restore
+    // given up meanwhile must not take the place of a later one.
+    stillWanted: () => boolean = () => true,
   ): Promise<DerivedWallet> {
+    const assertWanted = () => { if (!stillWanted()) throw new Error('No longer wanted'); };
     const startTime = Date.now();
     const perfLog = (step: string) => {
       console.log(`[WALLET-PERF] ${step}: ${Date.now() - startTime}ms`);
@@ -4112,6 +4342,7 @@ export class SecureDeterministicWalletService {
 
       if (masterSecret) {
         console.log('[WalletService] ⚡️ V2 Master Secret found. Deriving V2 Wallet...');
+        assertWanted(); // deriving also keeps the BSC address this phone shows
         const wallet = deriveWalletV2(masterSecret, {
           iss, sub, aud, accountType, accountIndex, businessId
         });
@@ -4129,6 +4360,7 @@ export class SecureDeterministicWalletService {
       console.log('[WalletService] No V2 Master Secret found. Proceeding with Legacy V1 restoration...');
       // ----------------------------------------------------------------------
 
+      assertWanted();
       // Store current scope for this session
       this.currentScope.set('current', scope);
 
@@ -4242,6 +4474,7 @@ export class SecureDeterministicWalletService {
           if (needsReWrap) {
             console.log(`Re-wrapping seed with new pepper v${pepperVersion}...`);
             const newEncryptedBlob = wrapSeed(seed, kek, pepperVersion, { derivationPepperHash: derivPepperHash, scope: currentScope, saltFingerprint });
+            assertWanted(); // the next person's is kept in the same place
             await Keychain.setInternetCredentials(
               cacheKey.server,
               cacheKey.username,
@@ -4316,6 +4549,7 @@ export class SecureDeterministicWalletService {
         const seed = hexToBytes(wallet.privSeedHex);
         const encryptedBlob = wrapSeed(seed, kek, pepperVersion, { derivationPepperHash: derivPepperHash, scope: currentScope, saltFingerprint });
 
+        assertWanted(); // the next person's is kept in the same place
         await Keychain.setInternetCredentials(
           cacheKey.server,
           cacheKey.username,
@@ -4328,6 +4562,7 @@ export class SecureDeterministicWalletService {
         console.log('Encrypted seed cached for fast future access');
       }
 
+      assertWanted();
       // Store the seed in memory-only cache for this session (no plaintext keychain!)
       const memKey = scope; // Just use scope as the key, no user ID needed
       this.inMemSeeds.set(memKey, wallet.privSeedHex);

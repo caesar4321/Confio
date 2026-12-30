@@ -10,6 +10,7 @@ import { BackupConsentModal } from '../components/BackupConsentModal';
 import { DriveStorageFullModal } from '../components/DriveStorageFullModal';
 import { AnalyticsService } from '../services/analyticsService';
 import { migrationService } from '../services/migrationService';
+import { GoogleDriveUnansweredError } from '../services/googleDriveAuthPolicy';
 import { oauthStorage } from '../services/oauthStorageService';
 import authService from '../services/authService';
 import { GOOGLE_CLIENT_IDS } from '../config/env';
@@ -95,6 +96,12 @@ export const useBackupEnforcement = () => {
                     0
                 );
 
+                if (migrationState.walletMismatch) {
+                    setMigrationVisible(false);
+                    Alert.alert(WALLET_MISMATCH_TITLE, WALLET_MISMATCH_MESSAGE);
+                    return false;
+                }
+
                 if (migrationState.statusUnknown) {
                     // Unknown is not "clear to proceed". Reporting readiness
                     // here let a funded V1 user through whenever the pepper
@@ -144,7 +151,7 @@ export const useBackupEnforcement = () => {
                 console.error('Migration enforcement error:', error);
                 Alert.alert(
                     'Actualización requerida',
-                    'No pudimos verificar o completar la migración de tu billetera. Intenta nuevamente antes de continuar.'
+                    error instanceof GoogleDriveUnansweredError ? error.message : 'No pudimos verificar o completar la migración de tu billetera. Intenta nuevamente antes de continuar.'
                 );
                 return false;
             } finally {
@@ -376,6 +383,7 @@ export const useBackupEnforcement = () => {
                 // pending until they retry or dismiss the how-to prompt.
                 setStorageFullVisible(true);
             } else {
+                if (result.error) Alert.alert('Error', result.error);
                 // If strict (Presale), we must fail.
                 resolveRef.current?.(false);
             }

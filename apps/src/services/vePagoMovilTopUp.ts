@@ -108,8 +108,8 @@ export function topUpProgressCopy(order: VeTopUpOrder): { title: string; body: s
   }
   if (order.status === 'FAILED') {
     return detail.startsWith('expired')
-      ? { title: 'La recarga expiró', body: 'No recibimos el pago a tiempo. Si ya pagaste, contacta a soporte con la referencia.' }
-      : { title: 'La recarga no se completó', body: 'El banco no confirmó el pago. Si se debitó dinero, contacta a soporte.' };
+      ? { title: 'La recarga expiró', body: 'No recibimos el pago a tiempo. Si ya pagaste, conserva el comprobante y revisa la recarga con Fío. No vuelvas a pagar.' }
+      : { title: 'La recarga no se completó', body: 'El banco no confirmó el pago. Si se debitó dinero, no repitas el pago. Guarda el comprobante para revisarlo con Fío.' };
   }
   if (detail.startsWith('needs_review')) {
     return { title: 'Estamos revisando tu recarga', body: 'Recibimos tu pago. Nuestro equipo está terminando la recarga; no hagas otro pago.' };

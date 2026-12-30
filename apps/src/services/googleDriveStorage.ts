@@ -38,7 +38,7 @@ const driveErrorMessage = (status: number, reason: string | null, operation: str
         if (reason === 'domainPolicy') {
             return 'La configuración de esta cuenta de Google no permite que Confío use Drive.';
         }
-        if (reason === 'accessNotConfigured' || reason === 'dailyLimitExceeded' || reason === 'userRateLimitExceeded') {
+        if (reason === 'accessNotConfigured' || reason === 'dailyLimitExceeded' || reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded') {
             return 'Google Drive no está disponible temporalmente para Confío. Intenta nuevamente más tarde.';
         }
         return DRIVE_AUTH_ERROR_MESSAGE;

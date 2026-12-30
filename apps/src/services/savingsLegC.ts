@@ -86,19 +86,21 @@ let rerunRequested = false;
 // means only the first caller does the work — so a per-caller callback would
 // light the spinner on whichever screen happened to win the race, which may
 // not be the one the user is looking at. Every subscriber sees the same flag.
-type MintingListener = (minting: boolean) => void;
+type MintingListener = (minting: boolean, since: number) => void;
 const mintingListeners = new Set<MintingListener>();
 let mintingNow = false;
+let mintingSince = 0;
 
 const setMinting = (value: boolean): void => {
+  if (value && !mintingNow) mintingSince = Date.now();
   mintingNow = value;
-  mintingListeners.forEach(fn => fn(value));
+  mintingListeners.forEach(fn => fn(value, mintingSince));
 };
 
 /** Subscribe to mint-in-flight changes; fires immediately with current state. */
 export const subscribeSavingsMinting = (fn: MintingListener): (() => void) => {
   mintingListeners.add(fn);
-  fn(mintingNow);
+  fn(mintingNow, mintingSince);
   return () => { mintingListeners.delete(fn); };
 };
 

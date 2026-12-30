@@ -773,6 +773,21 @@ export const UPDATE_ACCOUNT_ALGORAND_ADDRESS = gql`
   }
 `;
 
+/**
+ * The same registration, refused unless expectedCurrentAddress is still the
+ * registered one. Apart, so that a server without the argument fails only this.
+ */
+export const REPLACE_ACCOUNT_ALGORAND_ADDRESS = gql`
+  mutation ReplaceAccountAlgorandAddress($algorandAddress: String!, $expectedCurrentAddress: String, $expectedCurrentBscAddress: String) {
+    updateAccountAlgorandAddress(algorandAddress: $algorandAddress, expectedCurrentAddress: $expectedCurrentAddress, expectedCurrentBscAddress: $expectedCurrentBscAddress) {
+      success
+      error
+      needsOptIn
+      optInTransactions
+    }
+  }
+`;
+
 export const UPDATE_BUSINESS = gql`
   mutation UpdateBusiness($id: ID!, $input: BusinessInput!) {
     updateBusiness(id: $id, input: $input) {

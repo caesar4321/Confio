@@ -8,8 +8,10 @@ import {
   ScrollView,
   TouchableOpacity,
 } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { Text } from './common/AppText';
 import { useModalCardLayout } from '../hooks/useModalCardLayout';
+import { useDriveRecoveryOpen, useModalTurn } from '../setup/modalTurns';
 
 interface AutoSwapModalProps {
     visible: boolean;
@@ -29,6 +31,14 @@ const AutoSwapModal: React.FC<AutoSwapModalProps> = ({
 }) => {
     const needsRecovery = mode === 'wallet_recovery_required';
     const layout = useModalCardLayout();
+    // Not over the wallet's recovery, which waits for a conversion in turn. The
+    // warning gives way to it instead: recovering is what it asks for.
+    const recovering = useDriveRecoveryOpen();
+    // Home keeps its own under the account's screen, where iOS shows nothing:
+    // the recovery would wait for it.
+    const wanted = useIsFocused() && visible;
+    const converting = useModalTurn(wanted && !needsRecovery);
+    const shown = needsRecovery ? wanted && !recovering : converting;
 
     const footer = needsRecovery && onClose ? (
         <View style={styles.footer} onLayout={layout.onFooterLayout}>
@@ -40,7 +50,7 @@ const AutoSwapModal: React.FC<AutoSwapModalProps> = ({
 
     return (
         <Modal
-            visible={visible}
+            visible={shown}
             transparent
             animationType="fade"
             statusBarTranslucent

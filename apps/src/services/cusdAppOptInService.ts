@@ -2,17 +2,27 @@
  * Service for handling cUSD application opt-in with sponsored transactions
  */
 import { Buffer } from 'buffer';
+import algosdk from 'algosdk';
 import { secureDeterministicWallet } from './secureDeterministicWallet';
 import { apolloClient } from '../apollo/client';
 import { GENERATE_APP_OPT_IN, SUBMIT_SPONSORED_GROUP } from '../apollo/mutations/cusdAppOptIn';
 
 class CUSDAppOptInService {
   /**
-   * Check if user needs to opt into cUSD app and handle the opt-in flow with sponsored transactions
+   * Check if user needs to opt into cUSD app and handle the opt-in flow with sponsored transactions.
+   * stillWanted: asked before each request and signature, which all act for
+   * whoever is signed in by then.
    */
-  async handleAppOptIn(account?: any, appId?: number | string): Promise<{ success: boolean; error?: string }> {
+  async handleAppOptIn(account?: any, appId?: number | string, stillWanted: () => boolean = () => true): Promise<{ success: boolean; error?: string; walletMismatch?: boolean }> {
+    const givenUp = { success: false, error: 'No longer wanted' };
+    const walletMismatch = {
+      success: false,
+      walletMismatch: true,
+      error: 'No se pudo verificar la billetera. Por favor, asegúrate de haber restaurado tu copia de seguridad.',
+    };
     try {
-      // Preflight: ensure the derived wallet matches the backend address; otherwise skip silently
+      // Preflight: load this account's wallet. Whether it is the right one, the
+      // transaction says: the address the app remembers can be from before a recovery.
       try {
         const { oauthStorage } = await import('../services/oauthStorageService');
         const oauth = await oauthStorage.getOAuthSubject();
@@ -22,26 +32,23 @@ class CUSDAppOptInService {
           const GOOGLE_WEB_CLIENT_ID = GOOGLE_CLIENT_IDS.production.web;
           const iss = provider === 'google' ? 'https://accounts.google.com' : 'https://appleid.apple.com';
           const aud = provider === 'google' ? GOOGLE_WEB_CLIENT_ID : 'com.confio.app';
-          const wallet = await secureDeterministicWallet.createOrRestoreWallet(
+          await secureDeterministicWallet.createOrRestoreWallet(
             iss,
             oauth.subject,
             aud,
             provider,
             account?.type || 'personal',
             account?.index || 0,
-            account?.id?.startsWith('business_') ? (account.id.split('_')[1] || undefined) : undefined
+            account?.id?.startsWith('business_') ? (account.id.split('_')[1] || undefined) : undefined,
+            undefined,
+            undefined,
+            stillWanted,
           );
-          const serverAddr = account?.algorandAddress;
-          if (serverAddr && wallet?.address && wallet.address !== serverAddr) {
-            return { 
-              success: false, 
-              error: 'No se pudo verificar la billetera. Por favor, asegúrate de haber restaurado tu copia de seguridad.' 
-            };
-          }
         }
       } catch (prefError) {
       }
 
+      if (!stillWanted()) return givenUp;
       // Step 1: Generate the sponsored opt-in transaction from server
       const optInResult = await apolloClient.mutate({
         mutation: GENERATE_APP_OPT_IN,
@@ -50,6 +57,8 @@ class CUSDAppOptInService {
           : { appId: String(appId) } // Will default to cUSD app if not provided
       });
 
+      // Restoring below would make this account's wallet the one that signs.
+      if (!stillWanted()) return givenUp;
       const optInData = optInResult.data?.generateAppOptInTransaction;
       if (optInData?.alreadyOptedIn) {
         return { success: true };
@@ -96,18 +105,26 @@ class CUSDAppOptInService {
               // Use AccountContext from AccountManager/AuthService when available
               account?.type || 'business',
               account?.index ?? 0,
-              account?.businessId || (account?.id?.startsWith('business_') ? (account.id.split('_')[1] || undefined) : undefined)
+              account?.businessId || (account?.id?.startsWith('business_') ? (account.id.split('_')[1] || undefined) : undefined),
+              undefined,
+              undefined,
+              stillWanted,
             );
           }
         } catch (scopeErr) {
         }      } else {
       }
 
+      if (!stillWanted()) return givenUp;
       // Step 2: Sign the user transaction
       const userTxnBytes = Buffer.from(userTransaction, 'base64');
+      const signer = secureDeterministicWallet.getActiveSigningAddress();
+      const sender = algosdk.encodeAddress((algosdk.decodeObj(userTxnBytes) as any).snd);
+      if (signer && signer !== sender) return walletMismatch;
       const signedUserTxn = await secureDeterministicWallet.signTransaction(userTxnBytes);
       const signedUserTxnB64 = Buffer.from(signedUserTxn).toString('base64');
 
+      if (!stillWanted()) return givenUp;
       let executeResult;
 
       if (isSponsored) {

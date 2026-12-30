@@ -19,7 +19,7 @@ import { getAuth, GoogleAuthProvider, AppleAuthProvider, signInWithCredential, g
 import { Platform } from 'react-native';
 // Using Web3Auth mutations from mutations.ts
 import { apolloClient, AUTH_KEYCHAIN_SERVICE, AUTH_KEYCHAIN_USERNAME } from '../apollo/client';
-import { invalidateSessionCache } from './sessionStore';
+import { invalidateSessionCache, onSessionReset } from './sessionStore';
 import { gql } from '@apollo/client';
 import { Buffer } from 'buffer';
 import { sha256 } from '@noble/hashes/sha256';
@@ -39,6 +39,8 @@ import {
   driveSupportCode,
   GoogleDriveAccountMismatchError,
   GoogleDriveScopeMissingError,
+  GoogleDriveUnansweredError,
+  GooglePlayServicesUnavailableError,
   isDriveAuthorizationFailure,
   runWithDriveAuthorizationRetry,
   isDriveStorageQuotaError,
@@ -102,9 +104,16 @@ export function redactAddress(address?: string | null): string {
 // fatal; none of them may assume it didn't happen.
 export async function registerAlgorandAddressChecked(
   algorandAddress: string,
-  opts?: { isV2Wallet?: boolean; context?: string; pinnedAuthToken?: string },
+  opts?: {
+    isV2Wallet?: boolean; context?: string; pinnedAuthToken?: string;
+    /** Refused by the server unless this is still the registered address; empty for none. */
+    expectedCurrentAddress?: string;
+    /** The same for the BSC address. */
+    expectedCurrentBscAddress?: string;
+  },
 ): Promise<{ success: boolean; error?: string; payload?: any }> {
   const context = opts?.context || 'unknown';
+  const conditional = opts?.expectedCurrentAddress !== undefined || opts?.expectedCurrentBscAddress !== undefined;
   const reportFailure = async (reason: string) => {
     try {
       const { AnalyticsService } = await import('./analyticsService');
@@ -118,12 +127,16 @@ export async function registerAlgorandAddressChecked(
   };
 
   try {
-    const { UPDATE_ACCOUNT_ALGORAND_ADDRESS } = await import('../apollo/queries');
+    const { UPDATE_ACCOUNT_ALGORAND_ADDRESS, REPLACE_ACCOUNT_ALGORAND_ADDRESS } = await import('../apollo/queries');
     const { apolloClient } = await import('../apollo/client');
     const res = await apolloClient.mutate({
-      mutation: UPDATE_ACCOUNT_ALGORAND_ADDRESS,
-      variables:
-        opts?.isV2Wallet === undefined
+      mutation: conditional ? REPLACE_ACCOUNT_ALGORAND_ADDRESS : UPDATE_ACCOUNT_ALGORAND_ADDRESS,
+      variables: conditional
+        ? {
+          algorandAddress, expectedCurrentAddress: opts?.expectedCurrentAddress,
+          expectedCurrentBscAddress: opts?.expectedCurrentBscAddress,
+        }
+        : opts?.isV2Wallet === undefined
           ? { algorandAddress }
           : { algorandAddress, isV2Wallet: opts.isV2Wallet },
       // The server files the address under the JWT's account: a caller that
@@ -587,19 +600,46 @@ export class AccountDeactivatedError extends Error {
 
 
 
+const within = <T>(work: Promise<T>, ms: number, unanswered: () => Error): Promise<T> => {
+  let late: ReturnType<typeof setTimeout>;
+  return Promise.race([work, new Promise<never>((_resolve, reject) => {
+    late = setTimeout(() => reject(unanswered()), ms);
+  })]).finally(() => clearTimeout(late));
+};
+
+const SESSION_READ_MS = 15000;
+const GOOGLE_TOKENS_TURN_MS = 15000;
+// Longer: Android may show its own permission screen before it answers.
+const GOOGLE_TOKENS_ANSWER_MS = 60000;
+
 export class AuthService {
   private static instance: AuthService;
   private auth = getAuth();
   private firebaseIsInitialized = false;
   private apolloClient: ApolloClient<any> | null = null;
   private token: string | null = null;
-  private driveAccessToken: string | null = null;
-
-  private constructor() {
+  private cachedDriveToken: string | null = null;
+  /** The Google account whose Drive it opens. */
+  private driveTokenOwner: string | null = null;
+  /** Google can hand two sessions the same token: only this tells whose it is. */
+  private driveTokenWrites = 0;
+  private get driveAccessToken(): string | null { return this.cachedDriveToken; }
+  private set driveAccessToken(token: string | null) {
+    this.cachedDriveToken = token;
+    this.driveTokenOwner = null;
+    this.driveTokenWrites += 1;
   }
 
-  getCachedDriveAccessToken(): string | null {
-    return this.driveAccessToken;
+  private constructor() {
+    onSessionReset(() => { this.sessionResets += 1; });
+  }
+
+  /** Set when Google never answered this sign-in's token request: only a restart helps. */
+  driveUnanswered = false;
+
+  /** Only this Google account's: another's would put one person's wallet in someone else's Drive. */
+  getCachedDriveAccessToken(googleSubject: string): string | null {
+    return this.driveTokenOwner === googleSubject ? this.driveAccessToken : null;
   }
 
   private getGoogleSignInErrorMessage(error: unknown): string {
@@ -815,7 +855,7 @@ export class AuthService {
    */
   async checkDriveBackupEnabled(): Promise<boolean> {
     try {
-      const tokens = await GoogleSignin.getTokens();
+      await this.googleTokens();
       // On Android, scopes might not be directly inspectable from tokens in all versions,
       // but let's check current user scopes if available or assume based on successful configure.
       // A more reliable way is to check the currentUser object from GoogleSignin
@@ -838,15 +878,31 @@ export class AuthService {
   async getDriveAccessTokenOnly(options?: {
     forceFreshSignIn?: boolean;
     expectedGoogleSubject?: string;
+    /** Asked before the Google session is touched: false once it is someone else's. */
+    stillWanted?: () => Promise<boolean>;
+    /** Told each account this call's own Google sheet returned. */
+    onGoogleUser?: (id: string) => void;
+    /** The caller explains a missing Play Services itself: Google's own dialog would lie under it. */
+    explainsPlayServices?: boolean;
+    /** Hand the token to the caller only, not to the app-wide cache. */
+    privateToken?: boolean;
   }): Promise<string | null> {
+    const wanted = async () => !options?.stillWanted || options.stillWanted();
     try {
       console.log('[AuthService] Getting Drive access token only (preserving current user)...');
 
+      if (!await wanted()) return null;
       // Configure Google Sign-In with Drive scope
       await this.configureGoogleSignIn(true);
 
       // Check Play Services
-      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      try {
+        await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: !options?.explainsPlayServices });
+      } catch (error) {
+        throw options?.explainsPlayServices && (error as any)?.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE
+          ? new GooglePlayServicesUnavailableError() : error;
+      }
+      if (!await wanted()) return null;
 
       if (options?.forceFreshSignIn) {
         try {
@@ -854,14 +910,24 @@ export class AuthService {
         } catch (signOutError) {
           console.warn('[AuthService] Local Google sign-out before fresh Drive authorization failed:', signOutError);
         }
+        if (!await wanted()) return null;
       }
 
-      const currentUser = GoogleSignin.getCurrentUser();
-      const hasDriveScope = currentUser?.scopes?.includes(GOOGLE_DRIVE_APPDATA_SCOPE);
+      let currentUser = GoogleSignin.getCurrentUser();
+      let hasDriveScope = currentUser?.scopes?.includes(GOOGLE_DRIVE_APPDATA_SCOPE);
+      if (currentUser && options?.expectedGoogleSubject
+          && currentUser.user?.id !== options.expectedGoogleSubject) {
+        // Left open from before, not chosen now: asking it for the permission,
+        // or refusing it, would never offer theirs.
+        await GoogleSignin.signOut().catch(() => {});
+        if (!await wanted()) return null;
+        currentUser = null;
+        hasDriveScope = false;
+      }
       if (!hasDriveScope) {
         const driveScopeResponse = currentUser
-          ? await GoogleSignin.addScopes({ scopes: [GOOGLE_DRIVE_APPDATA_SCOPE] })
-          : await GoogleSignin.signIn();
+          ? await this.googleSheet(() => GoogleSignin.addScopes({ scopes: [GOOGLE_DRIVE_APPDATA_SCOPE] }))
+          : await this.googleSheet(() => GoogleSignin.signIn());
 
         if (!driveScopeResponse || !isSuccessResponse(driveScopeResponse)) {
           if (driveScopeResponse && isCancelledResponse(driveScopeResponse)) {
@@ -872,18 +938,21 @@ export class AuthService {
           console.warn('[AuthService] Drive access sign-in returned a non-success response');
           return null;
         }
+        if (driveScopeResponse.data?.user?.id) options?.onGoogleUser?.(driveScopeResponse.data.user.id);
       }
 
       let driveScopedUser = GoogleSignin.getCurrentUser();
       if (!driveScopedUser?.scopes?.includes(GOOGLE_DRIVE_APPDATA_SCOPE)) {
+        if (!await wanted()) return null;
         console.warn('[AuthService] Drive scope missing after scope request; forcing fresh Google sign-in');
         try {
           await GoogleSignin.signOut();
         } catch (signOutError) {
           console.log('[AuthService] Local Google sign-out before Drive retry ignored:', signOutError);
         }
+        if (!await wanted()) return null;
 
-        const freshSignInResponse = await GoogleSignin.signIn();
+        const freshSignInResponse = await this.googleSheet(() => GoogleSignin.signIn());
         if (!isSuccessResponse(freshSignInResponse)) {
           if (isCancelledResponse(freshSignInResponse)) {
             console.log('[AuthService] Fresh Drive access sign-in cancelled by user');
@@ -893,6 +962,7 @@ export class AuthService {
           console.warn('[AuthService] Fresh Drive access sign-in returned a non-success response');
           return null;
         }
+        if (freshSignInResponse.data?.user?.id) options?.onGoogleUser?.(freshSignInResponse.data.user.id);
 
         driveScopedUser = GoogleSignin.getCurrentUser();
       }
@@ -907,8 +977,12 @@ export class AuthService {
       );
 
       // Get the access token for Drive
-      const { accessToken } = await GoogleSignin.getTokens();
-      this.driveAccessToken = accessToken || null;
+      const { accessToken } = await this.googleTokens(driveScopedUser.user?.id, wanted);
+      // Not for whoever opened Google while this one was being answered.
+      if (!options?.privateToken && GoogleSignin.getCurrentUser()?.user?.id === driveScopedUser.user?.id) {
+        this.driveAccessToken = accessToken || null;
+        this.driveTokenOwner = driveScopedUser.user?.id || null;
+      }
 
       console.log('[AuthService] Got Drive access token:', accessToken ? 'obtained' : 'failed');
 
@@ -921,14 +995,17 @@ export class AuthService {
         // Leave no mismatched/under-scoped Google session behind. The next
         // tap must reopen account selection instead of deterministically
         // failing against the same cached account again.
+        if (!await wanted().catch(() => false)) throw error;
         try {
           await GoogleSignin.signOut();
         } catch (signOutError) {
           console.warn('[AuthService] Failed to clear unusable Google Drive session:', signOutError);
         }
-        this.driveAccessToken = null;
+        // A private one was never put there: by now it can be the next person's.
+        if (!options?.privateToken) this.driveAccessToken = null;
         throw error;
       }
+      if (error instanceof GoogleDriveUnansweredError || error instanceof GooglePlayServicesUnavailableError) throw error;
       if (isErrorWithCode(error)) {
         console.error('[AuthService] Failed to get Drive access token:', error.code, error.message);
       }
@@ -1017,22 +1094,386 @@ export class AuthService {
         requireCloudSync: true,
         expectedAddress,
         expectedEvmAddress,
+        // Reported once, below.
+        backupReportSession: async () => null,
       });
       console.log('[AuthService] Master secret synced to Drive');
 
-      // Report backup status for the CURRENT user (uses existing JWT)
-      await reportBackupStatus('google_drive');
+      // Theirs alone, though Google and Drive can outlast their session. Any
+      // answer renews a token that expired meanwhile: a pinned one cannot.
+      await this.registeredPersonalWallet().catch(() => null);
+      const token = await this.sessionTokenFor(oauthData.subject);
+      if (!token) throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
+      // Unconfirmed, a phone that lost its key would never be sent to Drive.
+      if (!await reportBackupStatus('google_drive', token)) {
+        throw new Error('Tu respaldo se guardó, pero no pudimos confirmarlo. Revisa tu conexión e inténtalo de nuevo.');
+      }
       console.log('[AuthService] Backup status reported for current user');
   }
 
-  private async clearRejectedDriveToken(rejectedToken = this.driveAccessToken): Promise<void> {
+  private openGoogleSheet: Promise<void> | null = null;
+
+  /**
+   * One sheet at a time: Android answers the latest caller with whichever sheet
+   * closes first, so one left open by the person before could sign them in as
+   * the next. Refused rather than queued: that sheet is in front of the app.
+   */
+  private async googleSheet<T>(open: () => Promise<T>): Promise<T> {
+    if (Platform.OS === 'android' && this.openGoogleSheet) throw new GoogleDriveUnansweredError();
+    const request = open();
+    const closed: Promise<void> = request.then(() => undefined, () => undefined).then(() => {
+      if (this.openGoogleSheet === closed) this.openGoogleSheet = null;
+    });
+    this.openGoogleSheet = closed;
+    return request;
+  }
+
+  private googleTokensTurn: Promise<unknown> = Promise.resolve();
+
+  /**
+   * One request at a time: Android answers the latest caller with whichever
+   * request ends first, so a slow one could hand its person's token to the next.
+   */
+  private googleTokens(googleUser?: string, wanted?: () => Promise<boolean>) {
+    const before = this.googleTokensTurn;
+    const unanswered = () => new GoogleDriveUnansweredError();
+    let asked: Promise<unknown> = Promise.resolve();
+    const tokens = within(before, GOOGLE_TOKENS_TURN_MS, unanswered).then(async () => {
+      // Android may ask for permission on screen: not on the next person's.
+      if (wanted && !await wanted()) throw new Error('The Google token is no longer wanted');
+      // Changed while waiting: not a wrong choice, and no longer this caller's
+      // to close.
+      if (googleUser && GoogleSignin.getCurrentUser()?.user?.id !== googleUser) {
+        throw new Error('The Google account changed before its token was requested');
+      }
+      const request = GoogleSignin.getTokens();
+      asked = request.then(() => undefined, () => undefined);
+      return within(request, GOOGLE_TOKENS_ANSWER_MS, unanswered);
+    });
+    // Giving up does not free the turn: the phone is still busy with it.
+    this.googleTokensTurn = tokens.then(() => undefined, () => undefined).then(() => Promise.all([before, asked]))
+      .then(() => undefined); // the tokens themselves are not kept
+    return tokens;
+  }
+
+  /** With `writes`, a token the cache got since is left there: it is another session's. */
+  private async clearRejectedDriveToken(rejectedToken = this.driveAccessToken, writes?: number): Promise<void> {
     if (!rejectedToken) return;
     try {
       await GoogleSignin.clearCachedAccessToken(rejectedToken);
     } catch (clearTokenError) {
       console.warn('[AuthService] Failed to clear rejected Drive token:', clearTokenError);
     } finally {
-      if (this.driveAccessToken === rejectedToken) this.driveAccessToken = null;
+      if (this.driveAccessToken === rejectedToken && (writes === undefined || writes === this.driveTokenWrites)) {
+        this.driveAccessToken = null;
+      }
+    }
+  }
+
+  /** Counts sign-outs and sign-ins as they start, so a pending restore can tell without waiting. */
+  private sessionChanges = 0;
+  /** Counts sessions cleared, by the server too: the app hears of those only a second later. */
+  private sessionResets = 0;
+  /** Differs once a sign-out or sign-in has started, or the session was cleared, since it was read. */
+  get sessionMark(): number { return this.sessionChanges + this.sessionResets; }
+  private signingOut = 0;
+  /** Whose Google token was rejected too late to renew: iOS hands the same one out again. */
+  private freshGoogleFor: string | null = null;
+  /** Google sign-in sheets open or completed: whatever Google account is open afterwards is theirs. */
+  private googleSignIns = 0;
+
+  /** The session's token and whose it is, or null when there is none we can trust. */
+  private async storedSession(): Promise<{ token: string; userId: string } | null> {
+    const creds = await Keychain.getGenericPassword({ service: AUTH_KEYCHAIN_SERVICE });
+    const token = creds && creds.password ? JSON.parse(creds.password)?.accessToken : null;
+    const userId = token ? jwtUserId(token) : null;
+    return userId ? { token, userId } : null;
+  }
+
+  /** Identities stored before 2026-12 do not say whose they are: those pass. */
+  private isIdentityOf(identity: { userId?: string } | null | undefined, session: { userId: string } | null): boolean {
+    return !!identity && !!session && (!identity.userId || identity.userId === session.userId);
+  }
+
+  /**
+   * The open session's token, only while it is this identity's. The token is
+   * read first: a sign-in stores the identity before its token, and with the
+   * user it signed in as, so one left from the session before is refused.
+   */
+  async sessionTokenFor(subject: string): Promise<string | null> {
+    const mark = this.sessionMark;
+    const session = await this.storedSession();
+    const { oauthStorage } = await import('./oauthStorageService');
+    const identity = await oauthStorage.getOAuthSubject();
+    // A sign-out in progress has already cleared, or is about to clear, what
+    // its caller would write. Nor is a token still theirs whose session ended
+    // while the identity, which stays stored, was being read.
+    return !this.signingOut && mark === this.sessionMark && session && identity?.subject === subject && this.isIdentityOf(identity, session)
+      ? session.token : null;
+  }
+
+  /**
+   * True when this phone holds no key for a wallet that has a Drive backup.
+   *
+   * Drive is the durable copy and the phone's is only a cache, but the app
+   * reads Drive at sign-in alone: a phone that lost its cache stayed without a
+   * wallet for good. Only a CONFIRMED absence counts: an unreadable or corrupt
+   * keystore throws, and so does an unanswered query, so the caller asks again
+   * later. A V1 account has no such key and is migration's business.
+   */
+  async needsDriveReconnect(): Promise<boolean> {
+    const { oauthStorage } = await import('./oauthStorageService');
+    const identity = await oauthStorage.getOAuthSubject();
+    // A failed read says null too, and the caller just saw a session.
+    if (!identity?.subject) throw new Error('Identity unavailable');
+    // A sign-in cut short leaves its identity beside the session before.
+    if (!this.isIdentityOf(identity, await this.storedSession())) throw new Error('Identity is not the session\'s');
+    if (identity.provider !== 'google') return false;
+    const { getExistingLocalV2MasterSecret } = await import('./secureDeterministicWallet');
+    if (await getExistingLocalV2MasterSecret(identity.subject)) return false;
+    const { GET_ME, GET_MY_MIGRATION_STATUS } = await import('../apollo/queries');
+    // The answer is kept for this app start, so it is never an old one.
+    const now = { fetchPolicy: 'network-only' as const, context: { queryDeduplication: false } };
+    const [me, status] = await Promise.all([
+      apolloClient.query({ query: GET_ME, ...now }),
+      apolloClient.query({ query: GET_MY_MIGRATION_STATUS, ...now }),
+    ]);
+    const personal = (status.data?.userAccounts || []).find((row: any) =>
+      String(row?.accountType).toLowerCase() === 'personal' && (row?.accountIndex ?? 0) === 0);
+    if (!me.data?.me || !personal) throw new Error('Wallet status unavailable');
+    if (!personal.isKeylessMigrated
+      || String(me.data.me.backupProvider || '').toLowerCase() !== 'google_drive') return false;
+    // A backup is only taken against a registered address: with none, every
+    // attempt would fail.
+    const registered = await this.registeredPersonalWallet();
+    return !!(registered.algorandAddress || registered.bscAddress);
+  }
+
+  private async registeredPersonalWallet() {
+    const { GET_MY_WALLET_ANCHORS } = await import('../apollo/queries');
+    const { data } = await apolloClient.query({
+      query: GET_MY_WALLET_ANCHORS, fetchPolicy: 'network-only',
+      context: { queryDeduplication: false }, // never another session's answer
+    });
+    // Null is a request the server did not recognise, not an account without
+    // addresses.
+    if (!data?.myWalletAnchors) throw new WalletRecoveryError('unexpected');
+    return {
+      accountType: 'personal' as const, accountIndex: 0,
+      algorandAddress: data.myWalletAnchors.algorandAddress || null,
+      bscAddress: data.myWalletAnchors.bscAddress || null,
+    };
+  }
+
+  /**
+   * Bring the registered wallet back from Drive without signing out.
+   *
+   * Never generates a wallet, overwrites a backup or changes a registration: the
+   * backup must derive the personal addresses the server has. The Google sheet
+   * can outlive the session that opened it, so nothing is kept unless the same
+   * person is still signed in. Resolves false when Drive access was not given,
+   * the session changed or stillAsked says no; throws when the backup could not
+   * be used.
+   */
+  async reconnectDriveWallet(
+    onReading?: (reading: boolean) => void | Promise<void>, stillAsked: () => boolean = () => true,
+    /** Resolves when Google may show its screens: they open above the app's lock. */
+    inFront?: () => Promise<void>,
+  ): Promise<boolean> {
+    const sessionChangesBefore = this.sessionChanges;
+    const googleSignInsBefore = this.googleSignIns;
+    // The cached token is theirs from before. This restore's own never enter the
+    // shared cache, where a late one could replace the next person's.
+    const tokenWritesBefore = this.driveTokenWrites;
+    if (this.signingOut) return false;
+    const { oauthStorage } = await import('./oauthStorageService');
+    const { WalletRecoveryError } = await import('./walletRecoveryErrors');
+    // A phone that never answers these would keep the recovery's turn, and
+    // Google's, for good.
+    const read = <T>(work: Promise<T>) => within(work, SESSION_READ_MS, () => new WalletRecoveryError('unexpected'));
+    const readIdentity = () => read(oauthStorage.getOAuthSubject());
+    const readSession = () => read(this.storedSession());
+    const identity = await readIdentity();
+    const session = await readSession();
+    if (identity?.provider !== 'google' || !identity.subject || !session || !this.isIdentityOf(identity, session)) return false;
+    const subject: string = identity.subject;
+    const sameSession = async () => {
+      const [identityNow, sessionNow] = [await readIdentity(), await readSession()];
+      return this.sessionChanges === sessionChangesBefore
+        && identityNow?.provider === 'google' && identityNow.subject === subject && this.isIdentityOf(identityNow, sessionNow)
+        && sessionNow?.userId === session.userId ? sessionNow : null;
+    };
+    const {
+      getSignInWalletCandidate, reportBackupStatus,
+    } = await import('./secureDeterministicWallet');
+    const { candidateMatchesRegistration } = await import('./signInWalletReconciliation');
+    let sessionEnded = false;
+    // Without the keystore, which is too slow to ask before every file.
+    const stopped = () => sessionEnded || this.sessionChanges !== sessionChangesBefore || !stillAsked();
+    const stillWanted = async () => !!await sameSession() && !stopped();
+    // The Google accounts this restore opened: theirs, and a wrong one chosen.
+    const ownGoogleUsers = new Set([subject]);
+    const authorization = {
+      expectedGoogleSubject: subject, privateToken: true, explainsPlayServices: true,
+      // In front last: reading the session takes long enough for the lock to
+      // come back. A session that ended under the lock counts as stopped.
+      stillWanted: async () => {
+        if (!await stillWanted()) return false;
+        await inFront?.();
+        return !stopped();
+      },
+      onGoogleUser: (id: string) => { ownGoogleUsers.add(id); },
+    };
+    // The rest of the app hears of a session the server ended only a second
+    // later. A token is renewed without clearing it, so nothing more of their
+    // Drive is read, nor asked of Google; if it was still there, they can retry.
+    const unwatch = onSessionReset(() => { sessionEnded = true; });
+    let usedToken: string | null = null;
+    // Google keeps handing out a token it has rejected until it is cleared,
+    // also when nobody waits for this restore any more.
+    const dropIfRejected = async (error: any) => {
+      if (!usedToken || !isDriveAuthorizationFailure(error)) return;
+      // A refused permission as well: the same authorization is refused again.
+      this.freshGoogleFor = subject;
+      if (error.status !== 401) return;
+      await this.clearRejectedDriveToken(usedToken, tokenWritesBefore);
+    };
+    try {
+      const driveToken = await this.getDriveAccessTokenOnly(
+        this.freshGoogleFor === subject ? { ...authorization, forceFreshSignIn: true } : authorization);
+      if (!driveToken || !await stillWanted()) return false;
+      this.freshGoogleFor = null;
+      await onReading?.(true);
+      // Not pinned: a token may expire behind Google's sheet, and whose
+      // session it is gets checked again before anything is kept.
+      const registered = await this.registeredPersonalWallet();
+      if (!registered.algorandAddress && !registered.bscAddress) throw new WalletRecoveryError('unexpected');
+      // Stopped or signed out meanwhile: their Drive is not opened any more.
+      if (!await stillWanted()) return false;
+      usedToken = driveToken;
+      const candidate = await runWithDriveAuthorizationRetry(driveToken, async token => {
+        usedToken = token;
+        if (!await stillWanted()) return null;
+        try {
+          return await getSignInWalletCandidate(subject, token, { anchors: [registered], stopped });
+        } catch (error) {
+          if (!await stillWanted()) {
+            await dropIfRejected(error);
+            return null;
+          }
+          // Backups from before the manifest, checked against the same addresses.
+          if (!(error instanceof WalletRecoveryError) || error.code !== 'missing') throw error;
+          try {
+            let refused: WalletRecoveryError;
+            try {
+              return await getSignInWalletCandidate(subject, token, { legacyRegistrations: [registered], stopped });
+            } catch (legacyError) {
+              if (!(legacyError instanceof WalletRecoveryError)
+                || !['missing', 'unreadable', 'mismatch'].includes(legacyError.code)) throw legacyError;
+              refused = legacyError;
+            }
+            // Then any file left unlisted, checked the same way: a damaged or
+            // foreign older one must not hide it.
+            if (stopped()) throw refused;
+            return await getSignInWalletCandidate(subject, token, { anchors: [registered], stopped, searchUnlisted: true })
+              .catch(lastError => {
+                throw lastError instanceof WalletRecoveryError && lastError.code === 'missing' ? refused : lastError;
+              });
+          } catch (lastError) {
+            if (await stillWanted()) throw lastError;
+            await dropIfRejected(lastError);
+            return null;
+          }
+        }
+      }, async () => {
+        await this.clearRejectedDriveToken(driveToken, tokenWritesBefore);
+        if (!await stillWanted()) return null;
+        await onReading?.(false); // Google's sheet comes back
+        if (!await stillWanted()) return null;
+        const fresh = await this.getDriveAccessTokenOnly({ ...authorization, forceFreshSignIn: true });
+        if (fresh) await onReading?.(true);
+        return fresh;
+      });
+      if (!await stillWanted()) return false;
+      // The wait goes on, so this was one failed look at who is signed in.
+      if (!candidate) throw new WalletRecoveryError('unexpected');
+      if (!candidateMatchesRegistration(candidate.forAccount(registered), registered)) {
+        throw new WalletRecoveryError('mismatch');
+      }
+      // Reading Drive can take minutes; another phone may have changed it.
+      const askStillRegistered = async () => {
+        const latest = await this.registeredPersonalWallet();
+        // One added since is fine when it is this wallet's own; one gone is not.
+        if (!candidateMatchesRegistration(candidate.forAccount(latest), latest)
+          || (registered.algorandAddress && latest.algorandAddress !== registered.algorandAddress)
+          || (registered.bscAddress && !latest.bscAddress)) throw new WalletRecoveryError('mismatch');
+        return latest;
+      };
+      const confirmRegistered = async () => {
+        if (stopped()) return false; // the key's lock is not held for an answer nobody needs
+        await askStillRegistered();
+        return !stopped();
+      };
+      if (!await confirmRegistered()) return false;
+      const now = await sameSession();
+      if (!now) return false;
+      if (!await candidate.persist({ onlyIfAbsent: true, stillWanted, confirmRegistered })) return false;
+      // Saved. Only another session makes that nobody's news.
+      if (this.sessionChanges !== sessionChangesBefore) return false;
+      // The receive screens read it from this phone, and the check that would
+      // bring it does not get there while Algorand cannot be reached. Without
+      // it the wallet is back all the same.
+      const stillTheirs = () => !sessionEnded && this.sessionChanges === sessionChangesBefore;
+      // Saving took its time: money sent to an address another phone replaced
+      // meanwhile would be lost to them. Unanswered counts as replaced; the
+      // checks that follow bring the address and settle which wallet is right.
+      const latest = await askStillRegistered().catch(() => {
+        console.warn('[AuthService] Recovered wallet not confirmed as registered.');
+        return null;
+      });
+      if (latest?.bscAddress && stillTheirs()) {
+        await candidate.publish(stillTheirs).catch(() =>
+          console.warn('[AuthService] Could not keep the recovered receiving address.'));
+      }
+      if (this.sessionChanges !== sessionChangesBefore) return false;
+      // Not awaited: the wallet is back, and a stalled connection must not hold
+      // the person. An unanswered report stays pending for the next sign-in.
+      if (latest) void reportBackupStatus('google_drive', now.token)
+        .then(reported => (reported ? candidate.clearPendingBackupReport() : undefined))
+        .catch(() => {});
+      return true;
+    } catch (error: any) {
+      // The renewed one too, or while a key found in Drive's history was
+      // uploaded again.
+      await dropIfRejected(error);
+      throw error;
+    } finally {
+      unwatch();
+      // Never leave this person's Google access for whoever is next, nor take
+      // away the access the next person already got.
+      const openedHere = () => {
+        const id = GoogleSignin.getCurrentUser()?.user?.id;
+        return id && ownGoogleUsers.has(id) && this.googleSignIns === googleSignInsBefore ? id : null;
+      };
+      if (await sameSession().catch(() => null)) {
+        // Still theirs, but a wrong account chosen here must not stay open. The
+        // authorization leaves that to us once nobody waits for it.
+        const chosen = openedHere();
+        if (chosen && chosen !== subject) await GoogleSignin.signOut().catch(() => {});
+      } else {
+        if (this.driveTokenWrites === tokenWritesBefore) this.driveAccessToken = null;
+        // The next person's sheet closes before their session is stored, so an
+        // account this restore did not open, or one that has been authorized
+        // again since, is left alone. A session the server ended keeps its
+        // identity: only one still open entitles anyone to this account.
+        const sessionNow = this.signingOut ? null : await readSession().catch(() => null);
+        const identityNow = sessionNow && await readIdentity().catch(() => null);
+        const googleUser = openedHere();
+        if (googleUser && !this.driveAccessToken
+            && !(googleUser === identityNow?.subject && this.isIdentityOf(identityNow, sessionNow))) {
+          await GoogleSignin.signOut().catch(() => {});
+        }
+      }
     }
   }
 
@@ -1203,6 +1644,9 @@ export class AuthService {
     };
     requiresBackupCompletion: boolean;
   }> {
+    this.sessionChanges += 1;
+    const attempt = this.sessionChanges;
+    this.driveUnanswered = false;
     const startTime = Date.now();
     const perfLog = (step: string) => {
       console.log(`[PERF] ${step}: ${Date.now() - startTime}ms`);
@@ -1243,7 +1687,16 @@ export class AuthService {
       }
 
       perfLog('Before GoogleSignin.signIn()');
-      const userInfo = await GoogleSignin.signIn();
+      this.googleSignIns += 1;
+      const mine = this.googleSignIns;
+      const userInfo = await this.googleSheet(() => GoogleSignin.signIn()).catch(error => error);
+      if (!isSuccessResponse(userInfo)) {
+        // It opened no account. One open now was chosen on a sheet from before,
+        // which left it alone while this one was up.
+        if (this.googleSignIns === mine) await GoogleSignin.signOut().catch(() => {});
+        this.googleSignIns -= 1;
+        if (userInfo instanceof Error) throw userInfo;
+      }
       perfLog('After GoogleSignin.signIn()');
       console.log('Google Sign-In response received');
 
@@ -1267,7 +1720,7 @@ export class AuthService {
       if (enableDrive) {
         try {
           console.log('Getting Google access token for Drive...');
-          const tokenResponse = await GoogleSignin.getTokens();
+          const tokenResponse = await this.googleTokens(userInfo.data.user?.id);
           accessToken = tokenResponse.accessToken;
           console.log('Got Drive access token:', {
             hasAccessToken: !!accessToken,
@@ -1278,6 +1731,8 @@ export class AuthService {
           } else {
             console.warn('[AuthService] Could not get Google Drive token:', tokenError);
           }
+          // Nobody needs Drive to sign in; a wallet still to be moved does.
+          this.driveUnanswered = tokenError instanceof GoogleDriveUnansweredError;
           accessToken = undefined;
         }
       }
@@ -1286,6 +1741,7 @@ export class AuthService {
       // Use the accessToken for Drive sync if user chose "Accept"
       let driveAccessToken = enableDrive ? accessToken : undefined;
       this.driveAccessToken = driveAccessToken || null;
+      this.driveTokenOwner = userInfo.data.user?.id || null;
       console.log(`[AuthService] enableDrive=${enableDrive}, driveAccessToken=${driveAccessToken ? 'obtained' : 'skipped'}`);
 
       // Debug: Check what's in the userInfo from Google Sign-In
@@ -1339,16 +1795,8 @@ export class AuthService {
       }
       let driveSyncSucceeded = false;
 
-      console.log('Store OAuth subject for later wallet derivation');
-      perfLog('Store OAuth subject for later wallet derivation');
-
       // Use OAuth subject directly from Google Sign-In response
       // (googleSubject is already retrieved and verified above)
-
-      // Store OAuth subject securely for future account switching
-      const { oauthStorage } = await import('./oauthStorageService');
-      await oauthStorage.storeOAuthSubject(googleSubject, 'google');
-      console.log('Stored OAuth subject securely for future use');
 
       // 6) Authenticate with backend using Web3Auth (derive wallet after JWT is stored)
       console.log('Authenticating with backend...');
@@ -1385,6 +1833,11 @@ export class AuthService {
       if (authData.isNewUser) {
         void emitNewUserSignupOnce(authData.user?.id, 'google');
       }
+
+      // For later wallet derivation. Only now, with the user it belongs to: a
+      // session left from before is never taken for this identity's.
+      const { oauthStorage } = await import('./oauthStorageService');
+      await oauthStorage.storeOAuthSubject(googleSubject, 'google', jwtUserId(authData.accessToken) ?? undefined);
 
       const invalidateBackendSession = (reason: string) => this.invalidateSignInSession(reason);
 
@@ -1742,12 +2195,13 @@ export class AuthService {
           // itself, while authenticated registration still has its JWT.
           await persistBackendTokens();
 
-          // Update server with derived address (pass isV2Wallet if V2 sync succeeded)
+          // Update server with derived address
+          const registration = await this.registerSignInAddress(restoredAlgorandAddress, {
+            algorandAddress: serverAlgorandAddress, bscAddress: authData.user?.bscAddress,
+          }, {
+            context: 'google_sign_in', subject: googleSubject, session: authData.accessToken, attempt, evidenceSink: walletEvidence,
+          });
           try {
-            const registration = await registerAlgorandAddressChecked(restoredAlgorandAddress, {
-              isV2Wallet: driveSyncSucceeded,
-              context: 'google_sign_in',
-            });
             if (registration.success) {
               console.log('Updated server with Algorand address');
             }
@@ -1898,8 +2352,54 @@ export class AuthService {
   }
 
 
+  /**
+   * Confirms the wallet this sign-in verified, only while both its addresses
+   * are still the registered ones. Minutes can pass since then, and another
+   * phone may have registered another wallet: that one stays, and this sign-in
+   * ends. Any other failure is left for the next start, as ever.
+   */
+  private async registerSignInAddress(address: string, registered: {
+    algorandAddress: string; bscAddress?: string | null;
+  }, options: {
+    context: string; subject: string; session: string; attempt: number; evidenceSink: RecoveryEvidenceSink;
+  }) {
+    const registration = await registerAlgorandAddressChecked(address, {
+      context: options.context, pinnedAuthToken: options.session,
+      expectedCurrentAddress: registered.algorandAddress, expectedCurrentBscAddress: registered.bscAddress || '',
+    });
+    if (registration.success || !registration.error?.startsWith('La billetera cambió')) return registration;
+    // Another phone with this same wallet may only have added its BSC address.
+    if (await this.isStillThisWallet(address, registered.bscAddress || '', options).catch(() => false)) {
+      return { success: true, payload: undefined };
+    }
+    // Someone who signed in or out since has a session of their own there.
+    if (this.sessionChanges === options.attempt) {
+      await this.invalidateSignInSession('after the registered wallet changed', options.attempt);
+    }
+    const { WalletRecoveryError } = await import('./walletRecoveryErrors');
+    await reportSignInWalletLockout(new WalletRecoveryError('mismatch'), options.session, options.evidenceSink);
+    throw new Error('Tu billetera registrada cambió mientras iniciabas sesión. Vuelve a iniciar sesión. Código: RECOVERY-REGISTRATION-CHANGED.');
+  }
+
+  private async isStillThisWallet(address: string, bscBefore: string, { subject, session }: { subject: string; session: string }) {
+    const { GET_MY_WALLET_ANCHORS } = await import('../apollo/queries');
+    const { data } = await apolloClient.query({
+      query: GET_MY_WALLET_ANCHORS, fetchPolicy: 'network-only',
+      context: { pinnedAuthToken: session, skipProactiveRefresh: true, queryDeduplication: false },
+    });
+    if (data?.myWalletAnchors?.algorandAddress !== address) return false;
+    const bscNow = (data.myWalletAnchors.bscAddress || '').toLowerCase();
+    if (bscNow === bscBefore.toLowerCase()) return true;
+    if (bscBefore || !bscNow) return false;
+    const { getExistingLocalV2MasterSecret } = await import('./secureDeterministicWallet');
+    const { deriveEvmKeyFromMasterSecret } = await import('./evmWallet');
+    const secret = await getExistingLocalV2MasterSecret(subject);
+    return !!secret
+      && deriveEvmKeyFromMasterSecret(secret, { accountType: 'personal', accountIndex: 0 }).address.toLowerCase() === bscNow;
+  }
+
   // Apple Sign-In
-  private async invalidateSignInSession(reason: string) {
+  private async invalidateSignInSession(reason: string, attempt = this.sessionChanges) {
     let cleared = false;
     try {
       cleared = await Keychain.resetGenericPassword({
@@ -1908,7 +2408,8 @@ export class AuthService {
     } catch (clearError) {
       console.error(`[AuthService] Failed to clear session ${reason}:`, clearError);
     }
-    if (!cleared) {
+    // The deletion can stall: whoever signed in meanwhile keeps their session.
+    if (!cleared && this.sessionChanges === attempt) {
       // Some Keychain implementations transiently fail deletion. An
       // invalid payload prevents cold start from accepting a partial JWT.
       const invalidated = await Keychain.setGenericPassword(
@@ -2005,6 +2506,14 @@ export class AuthService {
     if (Platform.OS !== 'ios') {
       throw new Error('Apple Sign In is only supported on iOS');
     }
+    this.sessionChanges += 1;
+    const attempt = this.sessionChanges;
+    // A session the server ended leaves its Google account open, and this
+    // person's Drive backup would go there without asking.
+    this.driveAccessToken = null;
+    try {
+      await GoogleSignin.signOut();
+    } catch { /* never a reason to refuse an Apple sign-in */ }
 
     // Same contract as the Google path: the token this sign-in was issued,
     // and a sink recovery fills as it goes.
@@ -2063,11 +2572,6 @@ export class AuthService {
         appleSub = decodedAppleToken.sub;
       }
 
-      // Store OAuth subject securely for future account switching
-      const { oauthStorage } = await import('./oauthStorageService');
-      await oauthStorage.storeOAuthSubject(appleSub, 'apple');
-      console.log('Stored Apple OAuth subject securely for future use');
-
       // Authenticate with backend using Web3Auth (no address yet)
       console.log('Authenticating with backend (Apple)...');
       onProgress?.('Verificando seguridad del dispositivo...');
@@ -2098,6 +2602,10 @@ export class AuthService {
       if (authData.isNewUser) {
         void emitNewUserSignupOnce(authData.user?.id, 'apple');
       }
+
+      // As in the Google path: with the user it belongs to.
+      const { oauthStorage } = await import('./oauthStorageService');
+      await oauthStorage.storeOAuthSubject(appleSub, 'apple', jwtUserId(authData.accessToken) ?? undefined);
 
       try {
         await reconcileSignInWallet({
@@ -2267,10 +2775,12 @@ export class AuthService {
       }
 
       // Update server with derived address
+      const registration = await this.registerSignInAddress(algorandAddress, {
+        algorandAddress: serverAlgorandAddressEarly, bscAddress: authData.user?.bscAddress,
+      }, {
+        context: 'apple_sign_in', subject: appleSub, session: authData.accessToken, attempt, evidenceSink: walletEvidence,
+      });
       try {
-        const registration = await registerAlgorandAddressChecked(algorandAddress, {
-          context: 'apple_sign_in',
-        });
         if (registration.success) {
           console.log('Updated server with Algorand address (Apple)');
         }
@@ -2716,12 +3226,25 @@ export class AuthService {
 
   /**
    * Force update the local stored Algorand address for synchronization with backend.
+   * Storing takes a moment: with stillWanted, nothing is shown, and the result
+   * is false, when it says no afterwards.
    */
-  public async forceUpdateLocalAlgorandAddress(address: string, accountContext: AccountContext): Promise<void> {
-    await this.storeAlgorandAddress(address, accountContext);
+  public async forceUpdateLocalAlgorandAddress(
+    address: string, accountContext: AccountContext, stillWanted?: () => Promise<boolean>, onlyIfNew = false,
+  ): Promise<boolean> {
+    // Every listener loads the balances again: a routine check that finds the
+    // address already here tells nobody.
+    const known = onlyIfNew && await this.getStoredAlgorandAddress(accountContext) === address;
+    // Asked after that read: a sign-out during it cleared the address, which
+    // must not come back, and another phone may have registered its own.
+    if (stillWanted && !await stillWanted()) return false;
+    if (!known) await this.storeAlgorandAddress(address, accountContext);
+    if (stillWanted && !await stillWanted()) return false;
+    if (known) return true;
     const { DeviceEventEmitter } = require('react-native');
     DeviceEventEmitter.emit('ALGORAND_ADDRESS_UPDATED', address);
     console.log('📢 Emitted ALGORAND_ADDRESS_UPDATED event');
+    return true;
   }
 
   private async getStoredAlgorandAddress(accountContext: AccountContext): Promise<string | null> {
@@ -2768,6 +3291,18 @@ export class AuthService {
 
   // Sign out
   async signOut() {
+    // Closes the session for a Drive restore at once: what identifies it is
+    // cleared last, long after Google was closed.
+    this.sessionChanges += 1;
+    this.signingOut += 1;
+    try {
+      await this.clearSession();
+    } finally {
+      this.signingOut -= 1;
+    }
+  }
+
+  private async clearSession() {
     try {
       console.log('Starting sign out process...');
       this.driveAccessToken = null;

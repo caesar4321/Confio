@@ -8,6 +8,7 @@ import { failedRead, flush, hasTappable, ok, prepared, refused, tap, text } from
 let mockAuthenticated = true;
 jest.mock('../../../contexts/AuthContext', () => ({ useAuth: () => ({ isAuthenticated: mockAuthenticated }) }));
 import { SmartAccountClaimAlertHost } from '../SmartAccountClaimAlertHost';
+import { isAutomaticModalOpen, setDriveRecoveryOpen } from '../../../setup/modalTurns';
 
 const api = service as jest.Mocked<typeof service>;
 const alert = { beneficiaryName: 'Ana P.', initiatedAt: '2026-11-18T12:00:00Z', executableAt: '2099-05-17T12:00:00Z' };
@@ -94,6 +95,32 @@ it('steps aside for a while and comes back by itself and on returning to the app
   await act(async () => { appStateListener?.('active'); });
   await flush();
   expect(hasTappable(tree, 'claim-alert-cancel')).toBe(true);
+});
+
+it('takes turns with the wallet recovery, its signature included', async () => {
+  await mount();
+  expect(isAutomaticModalOpen()).toBe(true);
+  await tap(tree, 'claim-alert-cancel');
+  await flush();
+  expect(text(tree)).toContain('Pedido cancelado');
+  expect(isAutomaticModalOpen()).toBe(true);
+  await tap(tree, 'sign-done');
+  await flush();
+  expect(isAutomaticModalOpen()).toBe(false);
+
+  api.fetchSmartAccountClaimAlert.mockResolvedValue(ok({ ...alert, initiatedAt: '2026-11-20T12:00:00Z' }));
+  await act(async () => { setDriveRecoveryOpen(true); });
+  try {
+    await act(async () => { appStateListener?.('active'); });
+    await flush();
+    expect(hasTappable(tree, 'claim-alert-cancel')).toBe(false);
+    expect(isAutomaticModalOpen()).toBe(false);
+  } finally {
+    await act(async () => { setDriveRecoveryOpen(false); });
+  }
+  expect(hasTappable(tree, 'claim-alert-cancel')).toBe(true);
+  await tap(tree, 'Ahora no. El aviso vuelve en unos minutos');
+  expect(isAutomaticModalOpen()).toBe(false);
 });
 
 it('shows the server reason and stays when the cancel is refused', async () => {

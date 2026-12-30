@@ -9,6 +9,7 @@ const mockMutate = jest.fn();
 const mockSetString = jest.fn();
 const mockQuery = jest.fn();
 const mockClient = { mutate: (...args: unknown[]) => mockMutate(...args), query: (...args: unknown[]) => mockQuery(...args) };
+jest.mock('../../AssistantMascot', () => 'AssistantMascot');
 jest.mock('@apollo/client', () => ({ gql: () => ({}), useApolloClient: () => mockClient }));
 jest.mock('@react-native-clipboard/clipboard', () => ({ setString: (value: string) => mockSetString(value) }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: 'SafeAreaProvider', SafeAreaView: 'SafeAreaView' }));
@@ -243,6 +244,8 @@ it('a timeout shows the path before requesting another code', () => {
   mockLink = link({state: 'failed', reason: 'timeout'});
   const {words} = open();
   expect(words()).toContain('Retoma la conexión');
+  expect(words()).toContain('concerned');
+  expect(words()).toContain('Dispositivos vinculados');
   expect(words()).toContain('Pedir un código nuevo');
   expect(words()).toContain('Usa solo el código nuevo');
   expect(mockMutate).not.toHaveBeenCalled();

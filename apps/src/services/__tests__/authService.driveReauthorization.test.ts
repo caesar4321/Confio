@@ -11,6 +11,7 @@ jest.mock('../../apollo/client', () => ({ apolloClient: {} }));
 jest.mock('../../utils/accountManager', () => ({ AccountManager: {} }));
 jest.mock('../../utils/deviceFingerprint', () => ({ DeviceFingerprint: {} }));
 jest.mock('../algorandService', () => ({}));
+jest.mock('../secureDeterministicWallet', () => ({ getOrCreateMasterSecret: jest.fn(), reportBackupStatus: jest.fn() }));
 jest.mock('../oauthStorageService', () => ({ oauthStorage: {} }));
 jest.mock('../../config/env', () => ({
   GOOGLE_CLIENT_IDS: { production: { web: 'web', ios: 'ios' }, development: { web: 'dev', ios: 'ios-dev' } },
@@ -46,7 +47,9 @@ it('clears the exact rejected token before fresh same-account authorization', as
 
 it('rejects a different account before obtaining its Drive token', async () => {
   google.getCurrentUser.mockReturnValue(scopedUser('other-subject') as any);
+  google.signIn.mockResolvedValue({ type: 'success', data: scopedUser('other-subject') } as any); // chosen again
   await expect(service.renewSignInDriveAccess('rejected', 'subject')).rejects.toMatchObject({ name: 'GoogleDriveAccountMismatchError' });
+  expect(google.signIn).toHaveBeenCalledTimes(1);
   expect(google.getTokens).not.toHaveBeenCalled();
   expect(service.driveAccessToken).toBeNull();
 });
@@ -81,4 +84,36 @@ it('keeps a Drive failure\'s support code in the sign-in error the user sees', (
 it('leaves ordinary sign-in errors as they were', () => {
   expect(service.getGoogleSignInErrorMessage(new Error('Cancelaste el inicio de sesión con Google.')))
     .toBe('Cancelaste el inicio de sesión con Google.');
+});
+
+it('gives the kept Drive access only to the Google account it opens', async () => {
+  google.getCurrentUser.mockReturnValue(scopedUser('subject') as any);
+  await service.getDriveAccessTokenOnly();
+  expect(service.getCachedDriveAccessToken('subject')).toBe('fresh');
+  expect(service.getCachedDriveAccessToken('someone-else')).toBeNull();
+  await service.clearRejectedDriveToken('fresh');
+  expect(service.getCachedDriveAccessToken('subject')).toBeNull();
+});
+
+it('does not call a backup done that the server never confirmed', async () => {
+  const wallet = require('../secureDeterministicWallet');
+  jest.spyOn(service, 'registeredPersonalWallet').mockResolvedValue({});
+  jest.spyOn(service, 'sessionTokenFor').mockResolvedValue('theirs');
+  wallet.reportBackupStatus.mockResolvedValueOnce(false);
+  try {
+    await expect(service.syncCurrentWalletToDrive({ subject: 'subject', provider: 'google' }, 'drive'))
+      .rejects.toThrow('no pudimos confirmarlo');
+  } finally { jest.restoreAllMocks(); }
+});
+
+it.each(['theirs', null])('reports a backup set up in Profile only as its owner (%s)', async token => {
+  const wallet = require('../secureDeterministicWallet');
+  wallet.reportBackupStatus.mockReset().mockResolvedValue(true);
+  jest.spyOn(service, 'registeredPersonalWallet').mockResolvedValue({});
+  jest.spyOn(service, 'sessionTokenFor').mockResolvedValue(token);
+  try {
+    const done = service.syncCurrentWalletToDrive({ subject: 'subject', provider: 'google' }, 'drive');
+    if (token) await done; else await expect(done).rejects.toThrow('Tu sesión expiró');
+    expect(wallet.reportBackupStatus.mock.calls).toEqual(token ? [['google_drive', 'theirs']] : []);
+  } finally { jest.restoreAllMocks(); }
 });

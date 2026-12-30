@@ -76,20 +76,16 @@ export const ConfioIcpModal: React.FC<ConfioIcpModalProps> = ({ visible, onClose
         });
     }, []);
 
-    const submit = useCallback(async (tags: IcpTag[]) => {
-        try {
-            await submitIcp({
-                variables: {
-                    tags,
-                    otherText: tags.includes('otra') ? otherText.trim().slice(0, 500) : null,
-                },
-            });
-        } catch {
-            // Swallow — GET_ME refetch will retry resolution on next interaction;
-            // mutation is idempotent (re-submission returns success no-op).
-        } finally {
-            onClose();
-        }
+    // Closes without waiting for the answer to arrive: one that never does would
+    // keep it over the app. Lost, it is asked again after a restart.
+    const submit = useCallback((tags: IcpTag[]) => {
+        submitIcp({
+            variables: {
+                tags,
+                otherText: tags.includes('otra') ? otherText.trim().slice(0, 500) : null,
+            },
+        }).catch(() => { });
+        onClose();
     }, [submitIcp, otherText, onClose]);
 
     const handleContinue = () => submit(Array.from(selected));

@@ -55,7 +55,7 @@ function fixture(provider: 'google' | 'apple' = 'google') {
     provider, subject: 'subject', firebaseToken: 'identity',
     authData: { user: { algorandAddress: null, bscAddress: '0xprimary' },
       accessToken: 'session', isNewUser: false, isKeylessMigrated: true, requiresBackupCompletion: false },
-    client: { mutate: jest.fn() },
+    client: { mutate: jest.fn(), query: jest.fn() },
     beforeWalletChange: jest.fn().mockResolvedValue(undefined),
     getGoogleDriveToken: jest.fn().mockResolvedValue('drive'),
   };
@@ -400,17 +400,94 @@ describe('a secret an older Android version left in Block Store', () => {
     const f = fixture();
     f.state.accounts = [{ ...f.state.accounts[0], algorandAddress: 'algo-primary', bscAddress: null }];
     (getSignInWalletCandidate as jest.Mock).mockResolvedValueOnce(null);
+    f.args.client.query.mockImplementation(async () => ({ data: { myWalletAnchors: {
+      algorandAddress: f.state.accounts[0].algorandAddress, bscAddress: f.state.accounts[0].bscAddress } } }));
     return f;
   };
 
   it('signs in with it before Drive is asked, checked against the server\'s personal account', async () => {
     const { args } = setup();
+    args.client.query.mockResolvedValue({ data: { myWalletAnchors: { algorandAddress: 'algo-primary', bscAddress: null } } });
     (recoverMasterSecretFromBlockStore as jest.Mock).mockImplementation(async (_sub, anchors) =>
-      ((await anchors()).algorandAddress === 'algo-primary' ? new Uint8Array(32) : null));
+      ((await anchors()).algorandAddress === 'algo-primary' && (await anchors()) ? new Uint8Array(32) : null));
     expect(await reconcileSignInWallet(args)).toBe(false);
+    // From the server each time, as the person signing in.
+    expect(args.client.query).toHaveBeenCalledTimes(2);
+    expect(args.client.query).toHaveBeenLastCalledWith(expect.objectContaining({
+      fetchPolicy: 'network-only',
+      context: expect.objectContaining({ pinnedAuthToken: args.authData.accessToken, queryDeduplication: false }),
+    }));
     expect(args.getGoogleDriveToken).not.toHaveBeenCalled();
     expect(createMissingSignInWalletCandidate).not.toHaveBeenCalled();
     expect(args.beforeWalletChange).not.toHaveBeenCalled();
+    expect(args.authData.user.algorandAddress).toBe('algo-primary');
+  });
+
+  it('keeps it when it is the wallet another phone registered during the sign-in', async () => {
+    const { args, wallet, state } = setup();
+    state.accounts[0].algorandAddress = 'algo-older';
+    (recoverMasterSecretFromBlockStore as jest.Mock).mockImplementation(async (_sub, anchors) => {
+      // After the list was read, before the phone was.
+      state.accounts = [{ ...state.accounts[0], algorandAddress: 'algo-primary' }];
+      return (await anchors()).algorandAddress === 'algo-primary' ? new Uint8Array(32) : null;
+    });
+    expect(await reconcileSignInWallet(args)).toBe(false);
+    expect(args.getGoogleDriveToken).not.toHaveBeenCalled();
+    expect(wallet.persist).not.toHaveBeenCalled();
+    expect(args.authData.user.algorandAddress).toBe('algo-primary');
+  });
+
+  it.each(['missing', 'another wallet'])(
+    'replaces nothing when the phone\'s was refused by a registration that has changed since (Drive: %s)', async drive => {
+      const { args, wallet, state } = setup();
+      (recoverMasterSecretFromBlockStore as jest.Mock).mockImplementation(async (_sub, anchors) => {
+        const refusedBy = (await anchors()).algorandAddress;
+        state.accounts = [{ ...state.accounts[0], isKeylessMigrated: true, algorandAddress: 'algo-on-phone' }];
+        return refusedBy === 'algo-on-phone' ? new Uint8Array(32) : null;
+      });
+      if (drive === 'missing') (getSignInWalletCandidate as jest.Mock).mockRejectedValue(new WalletRecoveryError('missing'));
+      await expect(reconcileSignInWallet(args)).rejects.toThrow(/RECOVERY-REGISTRATION-CHANGED/);
+      expect(createMissingSignInWalletCandidate).not.toHaveBeenCalled();
+      expect(args.beforeWalletChange).not.toHaveBeenCalled();
+      expect(wallet.persist).not.toHaveBeenCalled();
+    });
+
+  it('does not let the phone\'s wallet replace the one registered right after it was recovered', async () => {
+    const { args, wallet, state } = setup();
+    (recoverMasterSecretFromBlockStore as jest.Mock).mockImplementation(async (_sub, anchors) => {
+      await anchors();
+      state.accounts = [{ ...state.accounts[0], algorandAddress: 'algo-newer' }];
+      return new Uint8Array(32);
+    });
+    (getSignInWalletCandidate as jest.Mock).mockResolvedValueOnce(wallet) // now on the phone
+      .mockRejectedValue(new WalletRecoveryError('missing')); // and Drive is empty
+    await expect(reconcileSignInWallet(args)).rejects.toThrow(/RECOVERY-REGISTRATION-CHANGED/);
+    expect(createMissingSignInWalletCandidate).not.toHaveBeenCalled();
+    expect(args.beforeWalletChange).not.toHaveBeenCalled();
+  });
+
+  it('says the registration changed when that is why the phone\'s wallet was not kept', async () => {
+    const { args, state } = setup();
+    (recoverMasterSecretFromBlockStore as jest.Mock).mockImplementation(async (_sub, anchors) => {
+      await anchors();
+      state.accounts = [{ ...state.accounts[0], algorandAddress: 'algo-newer', isKeylessMigrated: true }];
+      await anchors(); // right before the key
+      throw new WalletRecoveryError('unreadable');
+    });
+    (getSignInWalletCandidate as jest.Mock).mockRejectedValue(new WalletRecoveryError('missing'));
+    await expect(reconcileSignInWallet(args)).rejects.toThrow(/RECOVERY-REGISTRATION-CHANGED/);
+    expect(createMissingSignInWalletCandidate).not.toHaveBeenCalled();
+    expect(args.beforeWalletChange).not.toHaveBeenCalled();
+  });
+
+  it('still signs in beside an account type this build does not know', async () => {
+    const { args, state } = setup();
+    (recoverMasterSecretFromBlockStore as jest.Mock).mockImplementation(async (_sub, anchors) => {
+      await anchors();
+      return new Uint8Array(32);
+    });
+    state.accounts.push({ ...state.accounts[0], accountId: 'later', accountType: 'later' as any });
+    expect(await reconcileSignInWallet(args)).toBe(false);
     expect(args.authData.user.algorandAddress).toBe('algo-primary');
   });
 
@@ -419,6 +496,147 @@ describe('a secret an older Android version left in Block Store', () => {
     (recoverMasterSecretFromBlockStore as jest.Mock).mockResolvedValue(null);
     await reconcileSignInWallet(args);
     expect(args.getGoogleDriveToken).toHaveBeenCalledTimes(1);
+  });
+
+  describe('when Block Store could not be read', () => {
+    const unknown = (migrated = true) => {
+      const f = setup();
+      f.state.accounts[0].isKeylessMigrated = migrated;
+      (recoverMasterSecretFromBlockStore as jest.Mock).mockRejectedValue(new WalletRecoveryError('unreadable'));
+      return f;
+    };
+
+    it('still signs in with the registered wallet from Drive', async () => {
+      const { args, wallet } = unknown();
+      expect(await reconcileSignInWallet(args)).toBe(false);
+      expect(wallet.persist).toHaveBeenCalledTimes(1);
+    });
+
+    it('says the phone could not keep the wallet when that is what failed', async () => {
+      const { args } = unknown();
+      const { RecoveredKeyNotSavedError } = require('../walletRecoveryErrors');
+      (recoverMasterSecretFromBlockStore as jest.Mock).mockRejectedValue(new RecoveredKeyNotSavedError());
+      (getSignInWalletCandidate as jest.Mock).mockRejectedValue(new WalletRecoveryError('missing'));
+      await expect(reconcileSignInWallet(args)).rejects.toThrow(/RECOVERY-KEYSTORE-SAVE/);
+      expect(createMissingSignInWalletCandidate).not.toHaveBeenCalled();
+    });
+
+    it.each(['fails', 'finds none'])('blames the phone when reading the wallet just saved %s', async how => {
+      const { args } = unknown();
+      (recoverMasterSecretFromBlockStore as jest.Mock).mockImplementation(async (_sub, anchors) => {
+        await anchors();
+        return new Uint8Array(32);
+      });
+      const read = (getSignInWalletCandidate as jest.Mock).mockReset().mockResolvedValueOnce(null);
+      if (how === 'fails') read.mockRejectedValueOnce(new Error('keystore')); else read.mockResolvedValueOnce(null);
+      read.mockRejectedValue(new WalletRecoveryError('missing'));
+      await expect(reconcileSignInWallet(args)).rejects.toThrow(/RECOVERY-KEYSTORE-SAVE/);
+      expect(createMissingSignInWalletCandidate).not.toHaveBeenCalled();
+      expect(args.beforeWalletChange).not.toHaveBeenCalled();
+    });
+
+    it.each(['first', 'last'])('blames the connection when it is the %s question about the registration that failed', async which => {
+      const { args } = unknown();
+      (recoverMasterSecretFromBlockStore as jest.Mock).mockImplementation(async (_sub, anchors) => {
+        if (which === 'last') await anchors();
+        (args.client.query as jest.Mock).mockRejectedValueOnce(new Error('Network request failed'));
+        await anchors().catch(() => { throw new WalletRecoveryError('unreadable'); });
+      });
+      (getSignInWalletCandidate as jest.Mock).mockRejectedValue(new WalletRecoveryError('missing'));
+      await expect(reconcileSignInWallet(args)).rejects.toThrow(/conexión.*RECOVERY-REGISTRATION-READ/);
+      expect(createMissingSignInWalletCandidate).not.toHaveBeenCalled();
+      expect(args.beforeWalletChange).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('gives no new wallet when Drive has none (migrated: %s)', async migrated => {
+      const { args } = unknown(migrated);
+      (getSignInWalletCandidate as jest.Mock).mockRejectedValue(new WalletRecoveryError('missing'));
+      await expect(reconcileSignInWallet(args)).rejects.toThrow(/RECOVERY-BLOCKSTORE-READ/);
+      expect(createMissingSignInWalletCandidate).not.toHaveBeenCalled();
+      expect(args.beforeWalletChange).not.toHaveBeenCalled();
+    });
+
+    it.each(['missing', 'unreadable', 'mismatch'] as const)(
+      'takes the registered wallet from a backup Drive never listed (older one: %s)', async older => {
+        const { args, wallet } = unknown();
+        (getSignInWalletCandidate as jest.Mock).mockReset().mockResolvedValueOnce(null)
+          .mockRejectedValueOnce(new WalletRecoveryError('missing'))
+          .mockRejectedValueOnce(new WalletRecoveryError(older))
+          .mockResolvedValueOnce(wallet);
+        expect(await reconcileSignInWallet(args)).toBe(false);
+        expect(getSignInWalletCandidate).toHaveBeenLastCalledWith(expect.anything(), 'drive',
+          expect.objectContaining({ searchUnlisted: true, anchors: expect.any(Array) }));
+        // Asked once more before the key, as for any copy taken here.
+        expect(wallet.persist).toHaveBeenCalledWith({ confirmRegistered: expect.any(Function) });
+        expect(createMissingSignInWalletCandidate).not.toHaveBeenCalled();
+      });
+
+    it.each([
+      ['missing', { message: expect.stringMatching(/RECOVERY-BLOCKSTORE-READ/) }], ['drive_access', { code: 'drive_access' }],
+      ['mismatch', { code: 'mismatch' }], ['unreadable', { code: 'unreadable' }],
+    ] as const)(
+      'gives no new wallet when that search ends in %s', async (code, said) => {
+        const { args } = unknown();
+        (getSignInWalletCandidate as jest.Mock).mockReset().mockResolvedValueOnce(null)
+          .mockRejectedValueOnce(new WalletRecoveryError('missing')).mockRejectedValueOnce(new WalletRecoveryError('missing'))
+          .mockRejectedValueOnce(new WalletRecoveryError(code));
+        await expect(reconcileSignInWallet(args)).rejects.toMatchObject(said);
+        expect(createMissingSignInWalletCandidate).not.toHaveBeenCalled();
+        expect(args.beforeWalletChange).not.toHaveBeenCalled();
+      });
+
+    it('refuses the Drive copy of a wallet another phone replaced meanwhile', async () => {
+      const { args, wallet, state } = unknown();
+      (recoverMasterSecretFromBlockStore as jest.Mock).mockImplementation(async (_sub, anchors) => {
+        await anchors();
+        state.accounts = [{ ...state.accounts[0], algorandAddress: 'algo-newer' }];
+        throw new WalletRecoveryError('unreadable');
+      });
+      await expect(reconcileSignInWallet(args)).rejects.toThrow(/RECOVERY-REGISTRATION-CHANGED/);
+      expect(wallet.persist).not.toHaveBeenCalled();
+    });
+
+    it('refuses a Drive copy replaced while Drive was being read', async () => {
+      const { args, wallet, state } = unknown(); // the phone never got to ask
+      (getSignInWalletCandidate as jest.Mock).mockReset().mockResolvedValueOnce(null)
+        .mockImplementationOnce(async () => {
+          await new Promise<void>(resolve => setImmediate(() => resolve())); // reading
+          state.accounts = [{ ...state.accounts[0], algorandAddress: 'algo-newer' }];
+          return wallet;
+        });
+      await expect(reconcileSignInWallet(args)).rejects.toThrow(/RECOVERY-REGISTRATION-CHANGED/);
+      expect(wallet.persist).not.toHaveBeenCalled();
+    });
+
+    it.each(['personal', 'business'])('refuses a Drive copy replaced while it was being saved (%s)', async which => {
+      const { args, wallet, state } = unknown();
+      state.accounts.push({ ...inventory()[2], algorandAddress: null, bscAddress: '0xbusiness', isKeylessMigrated: true });
+      (wallet.persist as jest.Mock).mockImplementation(async (options: any) => {
+        expect(await options.confirmRegistered()).toBe(true);
+        state.accounts = state.accounts.map(row => (row.accountType !== which ? row
+          : which === 'personal' ? { ...row, algorandAddress: 'algo-newer' } : { ...row, bscAddress: '0xnewer' }));
+        return options.confirmRegistered();
+      });
+      await expect(reconcileSignInWallet(args)).rejects.toThrow(/RECOVERY-REGISTRATION-CHANGED/);
+      expect(reportBackupStatus).not.toHaveBeenCalled();
+      expect(wallet.publish).not.toHaveBeenCalled();
+    });
+
+    it('does not register another wallet found in Drive', async () => {
+      const { args, wallet, state } = unknown();
+      state.accounts[0].algorandAddress = 'algo-registered';
+      await expect(reconcileSignInWallet(args)).rejects.toThrow(/RECOVERY-BLOCKSTORE-READ/);
+      expect(wallet.persist).not.toHaveBeenCalled();
+      expect(args.beforeWalletChange).not.toHaveBeenCalled();
+    });
+
+    it('is never the reason an Apple sign-in gives, where there is none', async () => {
+      const f = fixture('apple');
+      f.state.accounts = [{ ...f.state.accounts[0], algorandAddress: 'algo-primary', bscAddress: null }];
+      (getSignInWalletCandidate as jest.Mock).mockResolvedValue(null);
+      (recoverMasterSecretFromBlockStore as jest.Mock).mockResolvedValue(null); // all it answers on iOS
+      await expect(reconcileSignInWallet(f.args)).rejects.toThrow(/RECOVERY-APPLE-KEYCHAIN/);
+    });
   });
 
   it('is not looked for when the Keystore has a wallet or a corrupt one', async () => {

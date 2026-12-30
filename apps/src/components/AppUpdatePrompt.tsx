@@ -6,6 +6,7 @@ import Icon from 'react-native-vector-icons/Feather';
 import { Text } from './common/AppText';
 import { colors } from '../config/theme';
 import { useEmergencyExitOpen } from '../hooks/useEmergencyExitOpen';
+import { useModalTurn } from '../setup/modalTurns';
 import { AppUpdatePolicy, appUpdateView, fetchAppUpdatePolicy, openAppStore } from '../services/appUpdate';
 
 // Re-ask on foreground at most this often, so a release or a minimum
@@ -43,8 +44,11 @@ export const AppUpdatePrompt: React.FC = () => {
 
   const exitOpen = useEmergencyExitOpen(policy?.status === 'update_required');
   const view = appUpdateView(policy, dismissedVersion, exitOpen);
+  const shown = useModalTurn(!!view);
   if (!policy || !view) return null;
+  // Never given up for the wallet's recovery.
   if (view === 'blocked') return <RequiredUpdateScreen latestVersion={policy.latestVersion} />;
+  if (!shown) return null;
   const dismiss = () => setDismissedVersion(policy.latestVersion);
 
   return (

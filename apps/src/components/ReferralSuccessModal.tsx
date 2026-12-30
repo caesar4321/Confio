@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Modal, StyleSheet, TouchableOpacity, TouchableWithoutFeedback } from 'react-native';
 import { Text } from './common/AppText';
 
@@ -20,19 +20,23 @@ export const ReferralSuccessModal: React.FC<ReferralSuccessModalProps> = ({
     message = DEFAULT_MESSAGE,
     autoClose = true,
 }) => {
+    // Counted from when it can be read: iOS shows it once another window has closed.
+    const [presented, setPresented] = useState(false);
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
     useEffect(() => {
-        if (visible && autoClose) {
-            const timer = setTimeout(() => {
-                onClose();
-            }, 3000); // 3 seconds to read
+        if (!visible) return setPresented(false);
+        if (presented && autoClose) {
+            const timer = setTimeout(() => onCloseRef.current(), 3000); // 3 seconds to read
             return () => clearTimeout(timer);
         }
-    }, [visible, autoClose, onClose]);
+    }, [visible, autoClose, presented]);
 
     if (!visible) return null;
 
     return (
-        <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
+        <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}
+            onShow={() => setPresented(true)}>
             <TouchableOpacity
                 style={styles.modalOverlay}
                 activeOpacity={1}

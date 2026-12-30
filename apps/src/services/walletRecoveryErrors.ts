@@ -74,3 +74,8 @@ export function walletRecoveryMessage(error: unknown): string {
   }
   return messages.unexpected;
 }
+
+/** The registered key was found on this phone, and its Keystore did not take it. */
+export class RecoveredKeyNotSavedError extends WalletRecoveryError {
+  constructor() { super('unreadable'); }
+}

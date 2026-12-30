@@ -1,5 +1,5 @@
 import { gql } from '@apollo/client';
-import { RecoveryEvidenceSink, WalletRecoveryError } from './walletRecoveryErrors';
+import { RecoveryEvidenceSink, RecoveredKeyNotSavedError, WalletRecoveryError } from './walletRecoveryErrors';
 import { runWithDriveAuthorizationRetry } from './googleDriveAuthPolicy';
 
 const PREPARE = gql`
@@ -134,6 +134,8 @@ export async function reconcileSignInWallet(options: ReconcileOptions): Promise<
   }
 }
 
+const LAST_CHECK_DEADLINE_MS = 20_000;
+
 async function reconcileSignInWalletInner(
   options: ReconcileOptions,
   evidenceSink: RecoveryEvidenceSink,
@@ -212,18 +214,95 @@ async function reconcileSignInWalletInner(
   // A personal/0 with no address is what sign-in reads as "no wallet yet" and
   // answers by generating one, whatever its siblings hold. matchesAll() never
   // accepts it either; only the V1 shortcut below would have let it through.
-  if (!accounts.some(row => row.accountType === 'personal' && row.accountIndex === 0
+  const refuseBlankPrimary = () => {
+    if (!accounts.some(row => row.accountType === 'personal' && row.accountIndex === 0
       && (row.algorandAddress || row.bscAddress))) refuseWithUnknownTypes();
+  };
+  refuseBlankPrimary();
   if (!accounts.some(row => row.algorandAddress || row.bscAddress)) return false;
   // Before any cloud lookup, and before a missing backup can be answered with
   // a NEW wallet: the registered one may still be where Android versions
   // before May 2026 kept it. Only a confirmed absence, never a corrupt key.
-  if (candidate === null && await recoverMasterSecretFromBlockStore(subject, async () =>
-      accounts.find(row => row.accountType === 'personal' && row.accountIndex === 0))) {
-    candidate = await getSignInWalletCandidate(subject, undefined, {
-      reportAuthToken: authData.accessToken, evidenceSink,
-    });
+  // Unknown there still allows the cloud copy, but never a replacement.
+  let blockStoreUnknown = false;
+  // Why it is unknown: the phone was read, but the registration changed under it.
+  let registrationChanged = false;
+  let keyNotSaved = false;
+  // The phone was read, but the server did not say which wallet to look for.
+  let registrationUnread = false;
+  const refreshAccounts = async () => {
+    proof = await prepare(candidate?.bscAddress);
+    accounts = proof.accounts;
+    if (accounts.length > 1 || proof.unknownTypes) authData.walletReenrollmentAllowed = false;
+    refuseBlankPrimary();
+  };
+  type Anchors = { algorandAddress?: string | null; bscAddress?: string | null } | null | undefined;
+  // Asked anew each time: the list above ages while phone and cloud are read.
+  const askAnchors = async (): Promise<Anchors> => {
+    const { GET_MY_WALLET_ANCHORS } = await import('../apollo/queries');
+    return (await client.query({
+      // Never another session's answer to the same question.
+      query: GET_MY_WALLET_ANCHORS, fetchPolicy: 'network-only', context: { ...context, queryDeduplication: false },
+    })).data?.myWalletAnchors;
+  };
+  const isSameRegistration = (one: Anchors, other: Anchors) => !!one && !!other
+    && (one.algorandAddress || null) === (other.algorandAddress || null)
+    && (one.bscAddress || '').toLowerCase() === (other.bscAddress || '').toLowerCase();
+  const isListed = (anchors: Anchors) => isSameRegistration(anchors,
+    accounts.find(row => row.accountType === 'personal' && row.accountIndex === 0) || {});
+  if (candidate === null) {
+    let consulted = false;
+    let judgedBy: Anchors;
+    let recovered = false;
+    try {
+      if (await recoverMasterSecretFromBlockStore(subject, async () => {
+        consulted = true;
+        const before = judgedBy;
+        registrationUnread = true;
+        judgedBy = await askAnchors();
+        registrationUnread = !judgedBy;
+        if (before && judgedBy && !isSameRegistration(before, judgedBy)) registrationChanged = true;
+        return judgedBy;
+      })) {
+        recovered = true;
+        candidate = await getSignInWalletCandidate(subject, undefined, {
+          reportAuthToken: authData.accessToken, evidenceSink,
+        });
+      }
+    } catch (error) {
+      blockStoreUnknown = true;
+      keyNotSaved = recovered || error instanceof RecoveredKeyNotSavedError;
+    }
+    // Saved, and gone when read back: no reason to give another one.
+    if (recovered && !candidate) blockStoreUnknown = keyNotSaved = true;
+    // What the phone held, if anything, was taken or refused by the
+    // registration of that moment, which may be newer than the list above:
+    // everything below goes by what the server has now.
+    if (consulted) {
+      await refreshAccounts();
+      // Judged by a registration that is gone. One refused may be the one there
+      // now, and one taken may not be: it must not replace what replaced it.
+      if (!isListed(judgedBy)) {
+        blockStoreUnknown = true;
+        if (judgedBy) registrationChanged = true;
+      }
+    }
   }
+  const refuseUnknownBlockStore = async () => {
+    if (registrationChanged) {
+      await reportTerminalRecoveryFailure(new WalletRecoveryError('mismatch'), authData.accessToken, evidenceSink);
+      throw new Error('Tu billetera registrada cambió mientras iniciabas sesión. Vuelve a iniciar sesión. Código: RECOVERY-REGISTRATION-CHANGED.');
+    }
+    if (registrationUnread) {
+      await reportTerminalRecoveryFailure(new WalletRecoveryError('unexpected'), authData.accessToken, evidenceSink);
+      throw new Error('No pudimos confirmar tu billetera registrada. Revisa tu conexión y vuelve a iniciar sesión. Código: RECOVERY-REGISTRATION-READ.');
+    }
+    await reportTerminalRecoveryFailure(new WalletRecoveryError('unreadable'), authData.accessToken, evidenceSink);
+    if (keyNotSaved) {
+      throw new Error('Encontramos tu billetera en este teléfono, pero no pudimos guardarla o leerla. Reinicia el teléfono y vuelve a iniciar sesión. Código: RECOVERY-KEYSTORE-SAVE.');
+    }
+    throw new Error('No pudimos revisar la billetera guardada en este teléfono. Actualiza Google Play Services si hay una versión nueva y vuelve a intentarlo. Código: RECOVERY-BLOCKSTORE-READ.');
+  };
   if (provider === 'google' && candidate === null && options.getLegacyV1Address
       && accounts.every(row => !row.isKeylessMigrated && !row.bscAddress)) {
     // A genuine deterministic V1 account needs no Drive authorization to
@@ -330,6 +409,25 @@ async function reconcileSignInWalletInner(
             });
             restoredLegacyBackup = true;
           } catch (legacyError) {
+            // Drive has nothing, and the wallet may be on this phone still:
+            // neither a new one nor the V1 path may answer for it.
+            // An upload that ended early can have left it in Drive unlisted,
+            // though; like any copy here, only the registered one is taken.
+            if (blockStoreUnknown && legacyError instanceof WalletRecoveryError
+                && ['missing', 'unreadable', 'mismatch'].includes(legacyError.code)) {
+              candidate = await getSignInWalletCandidate(subject, token, {
+                reportAuthToken: authData.accessToken, evidenceSink, anchors: accounts, searchUnlisted: true,
+              }).catch(async unlistedError => {
+                if (!(unlistedError instanceof WalletRecoveryError)
+                    || !['missing', 'unreadable', 'mismatch'].includes(unlistedError.code)) throw unlistedError;
+                if (legacyError.code !== 'missing') throw legacyError;
+                // A damaged or foreign copy is what trying again would find.
+                if (unlistedError.code !== 'missing' && !registrationChanged) throw unlistedError;
+                return null;
+              });
+              if (!candidate) await refuseUnknownBlockStore();
+              return true;
+            }
             if (candidate === null && accounts.every(row => !row.isKeylessMigrated && !row.bscAddress)
                 && legacyError instanceof WalletRecoveryError && legacyError.code === 'missing') return false;
             if (!(legacyError instanceof WalletRecoveryError) || legacyError.code !== 'missing') throw legacyError;
@@ -374,6 +472,7 @@ async function reconcileSignInWalletInner(
   // An unmigrated Apple account may still use the reproducible V1 path.
   // No automatic Google authorization and no random replacement on missing keys.
   if (!candidate) {
+    if (blockStoreUnknown && accounts.some(row => row.isKeylessMigrated || row.bscAddress)) await refuseUnknownBlockStore();
     if (cloudKitUnknown && (authData.walletReenrollmentAllowed
         || accounts.some(row => row.isKeylessMigrated || row.bscAddress))) {
       await refuseUnknownCloudKit();
@@ -390,13 +489,41 @@ async function reconcileSignInWalletInner(
     }
     return false;
   }
+  // The phone may hold the registered wallet, unread. Finding this copy took a
+  // while: it is only taken for what the server has now.
+  if (blockStoreUnknown) {
+    const before = accounts.find(row => row.accountType === 'personal' && row.accountIndex === 0);
+    await refreshAccounts();
+    if (before && !isListed(before)) registrationChanged = true;
+  }
   if (matchesAll()) {
-    await candidate.persist();
+    // Saving can take a while too (a backup from Drive's history is uploaded
+    // again first), so there the server is asked once more before the key: for
+    // every account, since all their addresses are published below.
+    const everyAccountStillMatches = async () => {
+      let late: ReturnType<typeof setTimeout>;
+      try {
+        // The key's lock is held meanwhile, and a mutation has no deadline.
+        await Promise.race([refreshAccounts(), new Promise<never>((_resolve, reject) => {
+          late = setTimeout(() => reject(new Error(
+            'No pudimos autorizar tu billetera. Vuelve a iniciar sesión. Código: RECONCILE-AUTH.')), LAST_CHECK_DEADLINE_MS);
+        })]);
+      } finally {
+        clearTimeout(late!);
+      }
+      return matchesAll();
+    };
+    if (await candidate.persist(blockStoreUnknown
+      ? { confirmRegistered: everyAccountStillMatches } : undefined) === false) {
+      await reportTerminalRecoveryFailure(new WalletRecoveryError('mismatch'), authData.accessToken, evidenceSink);
+      throw new Error('Tu billetera registrada cambió mientras iniciabas sesión. Vuelve a iniciar sesión. Código: RECOVERY-REGISTRATION-CHANGED.');
+    }
     await acknowledgeBackup();
     await publishAll();
     applyPrimaryRegistration();
     return false;
   }
+  if (blockStoreUnknown) await refuseUnknownBlockStore();
   if (cloudKitUnknown) await refuseUnknownCloudKit();
   if (restoredLegacyBackup) throw new WalletRecoveryError('mismatch');
   // A Drive restore can change the primary candidate after inventory discovery.

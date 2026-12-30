@@ -5,6 +5,7 @@ import { useApolloClient } from '@apollo/client';
 
 import { Text } from '../common/AppText';
 import { colors } from '../../config/theme';
+import { useModalTurn } from '../../setup/modalTurns';
 import {
   RECORD_SMART_ACCOUNT_EXIT_REASON,
   SMART_ACCOUNT_EXIT_SKIPPED,
@@ -23,6 +24,8 @@ export function SmartAccountExitQuestionHost() {
 
   useEffect(() => subscribeSmartAccountExitQuestion(setAsk), []);
 
+  const shown = useModalTurn(!!ask);
+
   const answer = (reason: string) => {
     const plan = ask?.plan ?? null;
     setAsk(null);
@@ -31,7 +34,7 @@ export function SmartAccountExitQuestionHost() {
   };
 
   return (
-    <Modal visible={!!ask} transparent animationType="slide" onRequestClose={() => answer(SMART_ACCOUNT_EXIT_SKIPPED)}>
+    <Modal visible={shown} transparent animationType="slide" onRequestClose={() => answer(SMART_ACCOUNT_EXIT_SKIPPED)}>
       <View style={local.backdrop}>
         <View style={local.sheet}>
           <View style={local.header}>

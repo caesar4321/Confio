@@ -62,6 +62,8 @@ export function usePushNotificationPrompt(): UsePushNotificationPromptReturn {
   }, []);
 
   const handleAllow = useCallback(async () => {
+    // Answered: what follows asks Google, or the phone, and may never end.
+    setShowModal(false);
     try {
       // If iOS needs settings, open settings instead
       if (needsSettings && Platform.OS === 'ios') {
@@ -83,13 +85,11 @@ export function usePushNotificationPrompt(): UsePushNotificationPromptReturn {
       }
     } catch (error) {
       console.error('[PushNotification] Failed to enable push notifications:', error);
-    } finally {
-      setShowModal(false);
-      setNeedsSettings(false);
     }
   }, [needsSettings]);
 
   const handleDeny = useCallback(async () => {
+    setShowModal(false);
     try {
       const storedStatus = await pushNotificationService.getStoredPermissionStatus();
       if (!storedStatus || storedStatus === 'not_asked') {
@@ -97,9 +97,6 @@ export function usePushNotificationPrompt(): UsePushNotificationPromptReturn {
       }
     } catch (error) {
       console.error('[PushNotification] Failed to handle denial:', error);
-    } finally {
-      setShowModal(false);
-      setNeedsSettings(false);
     }
   }, []);
 

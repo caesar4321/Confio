@@ -27,6 +27,7 @@ import { SignFlowSheet } from './SignFlowSheet';
 import { useSignFlow } from './useSignFlow';
 import { SA } from './tokens';
 import { daysLabel, daysUntil, shortDate } from './format';
+import { useModalTurn } from '../../setup/modalTurns';
 
 const POLL_MS = 5 * 60 * 1000;
 const SNOOZE_MS = 10 * 60 * 1000;
@@ -108,10 +109,12 @@ export function SmartAccountClaimAlertHost() {
   const alert = shownAlert && shownAlert.initiatedAt === cancelledClaim ? null : shownAlert;
   // The result of the signature outlives the alert: once the claim is gone
   // the server answers "no alert", and "Pedido cancelado" must still be read.
+  // Not over the wallet's recovery, which waits for this alert and its
+  // signature in turn: that signature may need the key being recovered.
+  const visible = useModalTurn(!idle || (!!alert && Date.now() >= snoozedUntil));
   if (!alert && idle) {
     return null;
   }
-  const visible = Date.now() >= snoozedUntil;
   const days = alert ? daysUntil(alert.executableAt) : null;
 
   return (

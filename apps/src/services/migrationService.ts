@@ -8,8 +8,8 @@ import { oauthStorage } from './oauthStorageService';
 import { GET_MY_MIGRATION_STATUS, GET_MY_WALLET_ANCHORS } from '../apollo/queries';
 
 const MARK_WALLET_MIGRATED = gql`
-    mutation MarkWalletMigrated($migratedFromAddress: String) {
-        markWalletMigrated(migratedFromAddress: $migratedFromAddress) {
+    mutation MarkWalletMigrated($migratedFromAddress: String, $registeredAddress: String) {
+        markWalletMigrated(migratedFromAddress: $migratedFromAddress, registeredAddress: $registeredAddress) {
             success
             error
         }
@@ -25,7 +25,10 @@ const PREPARE_ATOMIC_MIGRATION = gql`
         }
     }
 `;
-import { secureDeterministicWallet, retrieveClientSecret, getOrCreateMasterSecret, recoverMasterSecretFromBlockStore, storeClientSecret, deriveWalletV2 } from './secureDeterministicWallet';
+import { deriveEvmKeyFromMasterSecret } from './evmWallet';
+import { noteWalletRestored } from '../setup/modalTurns';
+import { secureDeterministicWallet, retrieveClientSecret, getOrCreateMasterSecret, recoverMasterSecretFromBlockStore, storeClientSecret, deriveWalletV2, deriveV2AddressPure, deriveV2KeyMaterial } from './secureDeterministicWallet';
+import { GoogleDriveUnansweredError } from './googleDriveAuthPolicy';
 import authService, { registerAlgorandAddressChecked, redactAddress } from './authService';
 import { API_URL, CONFIO_ASSET_ID, CUSD_ASSET_ID, GOOGLE_CLIENT_IDS, USDC_ASSET_ID } from '../config/env';
 
@@ -48,6 +51,8 @@ interface MigrationStatus {
      * readiness gates must treat this as "unknown", never as "ready".
      */
     statusUnknown?: boolean;
+    /** Unknown because this phone's key is not the registered wallet's: only a new sign-in settles it. */
+    walletMismatch?: boolean;
     v1Balance?: number;
     v1Assets?: number[];
     v1Address?: string;
@@ -67,6 +72,24 @@ export class DriveAuthorizationRequiredError extends Error {
     }
 }
 
+// Neither the chain client nor a mutation has a deadline of its own, and the
+// Drive offer waits for this check.
+const READ_DEADLINE_MS = 15_000;
+
+async function withDeadline<T>(work: Promise<T>, what: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        return await Promise.race([
+            work,
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error(`${what} timed out`)), READ_DEADLINE_MS);
+            }),
+        ]);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
 class WalletMigrationService {
     private algodClient: any;
 
@@ -82,62 +105,53 @@ class WalletMigrationService {
         this.algodClient = new algosdk.Algodv2('', server, '');
     }
 
-    private async finalizeSelfHealedV2Address(v2Address: string, accountIndex: number, businessId?: string, migratedFromAddress?: string, alreadyRegistered = false): Promise<void> {
-        // Keep backend, local storage, and migration status aligned once V1 is proven empty.
-        // "Aligned" is the whole point, so a refused registration must abort here:
-        // forcing the local address afterwards is what pins a device to a wallet
-        // the server never accepted. The caller catches and falls through.
+    private async registerSelfHealedV2Address(pinnedAuthToken: string, v2Address: string, migratedFromAddress: string, alreadyRegistered: boolean, registeredBscAddress: string): Promise<void> {
+        // Backend, local storage and migration status must agree once V1 is proven
+        // empty, so a refusal must abort here: forcing the local address afterwards
+        // is what pins a device to a wallet the server never accepted.
         // An address the server already has for this account is not sent again:
         // the server files it under the ACTIVE account, so with a business open
         // the personal address would land on the business.
         if (!alreadyRegistered) {
             const registration = await registerAlgorandAddressChecked(v2Address, {
                 context: 'self_heal_v2',
+                pinnedAuthToken,
+                // Self-heal only ever replaces the V1 it has just inspected.
+                expectedCurrentAddress: migratedFromAddress,
+                // Nor does it join its address to another key's BSC address.
+                expectedCurrentBscAddress: registeredBscAddress,
             });
             if (!registration.success) {
                 throw new Error(`address_registration_refused: ${registration.error || 'unknown'}`);
             }
         }
 
-        try {
-            const markRes = await apolloClient.mutate({
-                mutation: MARK_WALLET_MIGRATED,
-                variables: {
-                    migratedFromAddress,
-                }
-            });
-            const markPayload = markRes?.data?.markWalletMigrated;
-            if (!markPayload?.success) {
-                console.warn('[MigrationService] Failed to mark self-healed V2 wallet as migrated:', markPayload?.error);
-            }
-        } catch (markErr) {
-            console.warn('[MigrationService] Error marking self-healed V2 wallet as migrated:', markErr);
-        }
-
-        if (authService) {
-            await authService.forceUpdateLocalAlgorandAddress(v2Address, {
-                type: 'personal',
-                index: accountIndex,
-                businessId
-            });
+        // The server refuses when the registration changed meanwhile, so a
+        // refusal must stop here too, before anything local says otherwise.
+        const markRes = await apolloClient.mutate({
+            mutation: MARK_WALLET_MIGRATED,
+            variables: {
+                migratedFromAddress,
+                registeredAddress: v2Address,
+            },
+            context: { pinnedAuthToken, skipProactiveRefresh: true },
+        });
+        const markPayload = markRes?.data?.markWalletMigrated;
+        if (!markPayload?.success) {
+            throw new Error(`mark_migrated_refused: ${markPayload?.error || 'unknown'}`);
         }
     }
 
     /**
-     * A 404 from algod is a real answer: the address has never been funded.
-     * Anything else — timeout, DNS, 5xx, rate limit — is not an answer at all,
-     * and the two must never collapse into the same value.
-     *
-     * Deliberately lenient about the 404: a bare status match counts even
-     * without a recognizable body. Requiring both would misread a
-     * genuinely-absent account as "unknown" on any SDK that drops the response
-     * body, and that failure lands on new users during onboarding.
+     * Whether the node said in words that it has no such account. algod itself
+     * answers 200 with zeros for an address never funded (checked 2026-12-23),
+     * so a bare 404 is a proxy or a wrong route and no answer at all, like a
+     * timeout, DNS, 5xx or rate limit: an old wallet still to be swept must
+     * never pass for an empty one.
      */
     private isAccountAbsentError(error: any): boolean {
-        const status = error?.status ?? error?.response?.status ?? error?.statusCode;
         const message = String(error?.message || '').toLowerCase();
         return (
-            status === 404 ||
             message.includes('no accounts found') ||
             message.includes('account does not exist')
         );
@@ -182,6 +196,7 @@ class WalletMigrationService {
             const { data } = await apolloClient.query({
                 query: GET_MY_MIGRATION_STATUS,
                 fetchPolicy: 'network-only',
+                context: { queryDeduplication: false }, // never an answer asked for earlier
             });
             const accounts = data?.userAccounts;
             if (!Array.isArray(accounts)) return undefined;
@@ -213,14 +228,15 @@ class WalletMigrationService {
      * is never the same as "none": an anonymous request returns an empty list,
      * and treating that as "no legacy wallet" would skip a real migration.
      */
-    private async serverAlgorandAddress(
+    private async serverWallet(
         accountIndex: number,
         businessId?: string,
-    ): Promise<string | null | undefined> {
+    ): Promise<{ address: string | null; migrated: boolean } | undefined> {
         try {
             const { data } = await apolloClient.query({
                 query: GET_MY_MIGRATION_STATUS,
                 fetchPolicy: 'network-only',
+                context: { queryDeduplication: false }, // never an answer asked for earlier
             });
             const accounts = data?.userAccounts;
             if (!Array.isArray(accounts)) return undefined;
@@ -228,11 +244,46 @@ class WalletMigrationService {
                 ? a?.accountType?.toLowerCase() === 'business' && String(a?.business?.id) === String(businessId)
                 : a?.accountType?.toLowerCase() === 'personal' && (a?.accountIndex ?? 0) === accountIndex));
             if (!contextRow) return undefined;
-            return contextRow.algorandAddress || null;
+            return { address: contextRow.algorandAddress || null, migrated: !!contextRow.isKeylessMigrated };
         } catch (e) {
             console.warn('[MigrationService] Could not read the registered Algorand address; status unknown.', e);
             return undefined;
         }
+    }
+
+    private async askAnchors() {
+        return (await apolloClient.query({
+            query: GET_MY_WALLET_ANCHORS,
+            fetchPolicy: 'network-only',
+            context: { queryDeduplication: false }, // never another session's answer
+        })).data?.myWalletAnchors;
+    }
+
+    /**
+     * Shows this key's BSC address, and says whether its Algorand one may be
+     * shown. People copy both, and what comes before can stall past a
+     * sign-out, so only while they are still theirs. And still registered:
+     * another phone may have replaced them since, and money sent to these
+     * would be lost to them. To be asked last, right before each is kept or shown.
+     */
+    private showWhileRegistered(
+        secret: Uint8Array,
+        own: { iss: string; sub: string; aud: string; accountType: 'personal'; accountIndex: number },
+    ): () => Promise<boolean> {
+        const v2Address = deriveV2AddressPure(secret, own);
+        const bscAddress = deriveEvmKeyFromMasterSecret(secret, own).address.toLowerCase();
+        let bscShown = false;
+        return async () => {
+            const mark = authService.sessionMark;
+            if (!await authService.sessionTokenFor(own.sub)) return false;
+            const latest = await this.askAnchors();
+            if (mark !== authService.sessionMark || latest?.algorandAddress !== v2Address
+                || (latest.bscAddress && latest.bscAddress.toLowerCase() !== bscAddress)) return false;
+            // The BSC address first: storing the other one takes time.
+            if (!bscShown) deriveWalletV2(secret, own);
+            bscShown = true;
+            return true;
+        };
     }
 
     /**
@@ -269,28 +320,37 @@ class WalletMigrationService {
                 v2Secret = await getOrCreateMasterSecret(sub, undefined, {
                     allowGenerate: false,
                     provider,
+                    backupReportSession: () => authService.sessionTokenFor(sub),
                 });
             } catch (e) {
                 console.log('[MigrationService] No existing V2 secret found during migration check.');
                 // It may be where versions before May 2026 kept it. These
                 // anchors are personal/0's, whatever account is active.
-                v2Secret = await recoverMasterSecretFromBlockStore(sub, async () => (await apolloClient.query({
-                    query: GET_MY_WALLET_ANCHORS,
-                    fetchPolicy: 'network-only',
-                })).data?.myWalletAnchors);
+                const mark = authService.sessionMark;
+                v2Secret = await recoverMasterSecretFromBlockStore(sub, async () => {
+                    // The reads can outlast a sign-out, and this phone may hold
+                    // the next person's wallet too: their answer would file
+                    // their key as this person's. Asked first, so that nothing
+                    // but the mark stands between the answer and its use.
+                    const theirs = await authService.sessionTokenFor(sub);
+                    const anchors = theirs ? await this.askAnchors() : null;
+                    if (!theirs || mark !== authService.sessionMark) throw new Error('The session changed');
+                    return anchors;
+                }).catch(() => null);
+                if (v2Secret && mark === authService.sessionMark) noteWalletRestored();
             }
 
             // Restore Legacy V1 Wallet to check its state
             // We purposefully don't use 'createOrRestoreWallet' because it might default to V2
-            const v1Wallet = await secureDeterministicWallet.restoreLegacyV1Wallet(
+            const v1Wallet = await withDeadline(secureDeterministicWallet.restoreLegacyV1Wallet(
                 iss, sub, aud, provider, 'personal', accountIndex, businessId
-            );
+            ), 'V1 derivation');
 
             const v1Address = v1Wallet.address;
             let v1Info;
 
             try {
-                v1Info = await this.algodClient.accountInformation(v1Address).do();
+                v1Info = await withDeadline<any>(this.algodClient.accountInformation(v1Address).do(), 'algod');
             } catch (e: any) {
                 // Absent means nothing to migrate. Unreachable means we do not
                 // know — and telling a funded V1 user "nothing to migrate"
@@ -299,7 +359,9 @@ class WalletMigrationService {
                     console.warn('[MigrationService] Could not read V1 account state; status unknown.', e);
                     return { needsMigration: false, statusUnknown: true };
                 }
-                return { needsMigration: false, v1Address: undefined };
+                // Nothing to sweep, but the registration is still compared below:
+                // this phone's key may not be the registered wallet's.
+                v1Info = { amount: 0, minBalance: 0, assets: [] };
             }
 
             const balance = Number(v1Info.amount);
@@ -321,6 +383,22 @@ class WalletMigrationService {
                 }
                 if (!sweepable) {
                     console.log('[MigrationService] V1 is not a registered unmigrated wallet; the server will not sweep it.');
+                    // Not swept is not the same as fine: the registered wallet
+                    // may be another phone's, and then this key's BSC address
+                    // must be neither filed beside it nor shown.
+                    if (v2Secret && !businessId && accountIndex === 0) {
+                        const server = await this.serverWallet(accountIndex);
+                        const anchors = await this.askAnchors();
+                        if (!server || !anchors || (anchors.algorandAddress || null) !== server.address) {
+                            return { needsMigration: false, statusUnknown: true };
+                        }
+                        const own = { accountType: 'personal' as const, accountIndex };
+                        if ((server.address && server.address !== v1Address && server.address !== deriveV2AddressPure(v2Secret, own))
+                            || (anchors.bscAddress && anchors.bscAddress.toLowerCase()
+                                !== deriveEvmKeyFromMasterSecret(v2Secret, own).address.toLowerCase())) {
+                            return { needsMigration: false, statusUnknown: true, walletMismatch: server.migrated };
+                        }
+                    }
                     return { needsMigration: false, v1Address, v1Balance: balance };
                 }
             }
@@ -344,25 +422,70 @@ class WalletMigrationService {
                 // address, on a BSC-only account created minutes earlier
                 // (2026-10-29). Algorand is unsupported; the app must stop
                 // asking rather than enrol anyone new.
-                const serverAlgorandAddress = await this.serverAlgorandAddress(accountIndex, businessId);
-                if (serverAlgorandAddress === undefined) {
+                // Healing is the main personal wallet's: these derivations carry
+                // the personal salt, and marking always lands on personal/0.
+                if (businessId || accountIndex !== 0) return { needsMigration: false, v1Address, v1Balance: 0 };
+                const server = await this.serverWallet(accountIndex, businessId);
+                if (!server) {
                     return { needsMigration: false, statusUnknown: true };
                 }
+                const serverAlgorandAddress = server.address;
                 if (!serverAlgorandAddress) {
+                    if (v2Secret) {
+                        const anchors = await this.askAnchors();
+                        if (!anchors || anchors.algorandAddress) return { needsMigration: false, statusUnknown: true };
+                        // Another phone's wallet: this key's address must not be shown.
+                        if (anchors.bscAddress && anchors.bscAddress.toLowerCase() !== deriveEvmKeyFromMasterSecret(
+                            v2Secret, { accountType: 'personal', accountIndex }).address.toLowerCase()) {
+                            return { needsMigration: false, statusUnknown: true, walletMismatch: server.migrated };
+                        }
+                    }
                     console.log('[MigrationService] No registered Algorand address; nothing to heal (BSC-only account).');
                     return { needsMigration: false };
                 }
                 if (v2Secret) {
+                    // The chain reads are slow and someone else may have signed in
+                    // meanwhile: the address just read and the writes below must
+                    // be this person's, so the writes carry their token.
+                    const anchors = await this.askAnchors();
+                    const sessionToken = await authService.sessionTokenFor(sub);
+                    if (!anchors || !sessionToken) return { needsMigration: false, statusUnknown: true };
+                    // Another phone registered another wallet between the two answers.
+                    if (anchors.algorandAddress !== serverAlgorandAddress) return { needsMigration: false, statusUnknown: true };
                     try {
-                        const v2Wallet = deriveWalletV2(v2Secret, {
-                            iss, sub, aud, accountType: 'personal', accountIndex, businessId
-                        });
-                        const v2Address = v2Wallet.address;
-                        await this.finalizeSelfHealedV2Address(v2Address, accountIndex, businessId, v1Address, serverAlgorandAddress === v2Address);
+                        const v2Address = deriveV2AddressPure(v2Secret, { accountType: 'personal', accountIndex });
+                        // Healing moves a registration from V1 to V2. One that is
+                        // neither was made by another phone with another key:
+                        // never undo it; the next sign-in settles which is right.
+                        // Nor is a BSC address of another key ever paired with ours:
+                        // no single key could then restore the account.
+                        const bscAddress = deriveEvmKeyFromMasterSecret(v2Secret, { accountType: 'personal', accountIndex }).address;
+                        if ((serverAlgorandAddress !== v2Address && serverAlgorandAddress !== v1Address)
+                            || (anchors.bscAddress && anchors.bscAddress.toLowerCase() !== bscAddress.toLowerCase())) {
+                            // Unless migrated, the registered one may be this
+                            // person's real V1, derived wrongly here: signing in
+                            // again could strand what it holds, so never advise it.
+                            return { needsMigration: false, statusUnknown: true, walletMismatch: server.migrated };
+                        }
+                        // Nothing to send when the server says both already.
+                        if (serverAlgorandAddress !== v2Address || !server.migrated) {
+                            await this.registerSelfHealedV2Address(
+                                sessionToken, v2Address, v1Address, serverAlgorandAddress === v2Address, anchors.bscAddress || '',
+                            );
+                        }
+                        // Every time: an app killed after the server was told, and
+                        // before this, would keep showing the old address.
+                        if (!await authService.forceUpdateLocalAlgorandAddress(
+                            v2Address, { type: 'personal', index: accountIndex },
+                            this.showWhileRegistered(v2Secret, { iss, sub, aud, accountType: 'personal', accountIndex }),
+                            serverAlgorandAddress === v2Address && server.migrated,
+                        )) return { needsMigration: false, statusUnknown: true };
                         console.log('[MigrationService] Self-healing complete. Switched to V2 and marked migrated.');
                         return { needsMigration: false, v2Address };
                     } catch (e) {
+                        // Refused or unanswered: which wallet is registered is open.
                         console.warn('[MigrationService] Failed to check/heal V2 state:', e);
+                        return { needsMigration: false, statusUnknown: true };
                     }
                 }
 
@@ -374,15 +497,13 @@ class WalletMigrationService {
 
             if (v2Secret) {
                 // V2 exists but V1 still has funds -> Resume Migration
-                const v2Wallet = deriveWalletV2(v2Secret, {
-                    iss, sub, aud, accountType: 'personal', accountIndex, businessId
-                });
                 return {
                     needsMigration: true,
                     v1Balance: balance,
                     v1Assets: assets.map(a => Number(a.assetId)),
                     v1Address,
-                    v2Address: v2Wallet.address
+                    // Not shown yet: it is not the registered one.
+                    v2Address: deriveV2AddressPure(v2Secret, { accountType: 'personal', accountIndex }),
                 };
             } else {
                 // No V2 secret, but V1 has funds -> Start Migration
@@ -472,6 +593,27 @@ class WalletMigrationService {
     ): Promise<boolean> {
         try {
             console.log('[MigrationService] Starting atomic migration...');
+            // It derives with the personal salt and marks personal/0.
+            if (businessId || accountIndex !== 0) {
+                console.warn('[MigrationService] Only the main personal wallet is swept here.');
+                return false;
+            }
+
+            const gone = () => {
+                console.warn('[MigrationService] The session of this migration ended. The next check finishes it.');
+                return false;
+            };
+            // The check before this one can end after a sign-out: no key is
+            // made, nor backed up, for someone who left.
+            if (!await authService.sessionTokenFor(sub)) return gone();
+            // Drive and the network can take longer than the session. What is
+            // registered or reported from here on is this person's alone, so each write
+            // carries their token, asked right before it.
+            const currentToken = async () => {
+                // Any answer renews a token that expired meanwhile: a pinned one cannot.
+                await this.serverWallet(accountIndex, businessId);
+                return authService.sessionTokenFor(sub);
+            };
 
             // 1. Get or Create Master Secret and secure it before moving any
             // V1 funds.
@@ -483,14 +625,16 @@ class WalletMigrationService {
                 // user to a "sign in again and accept Google Drive" prompt
                 // that no Apple sign-in can ever satisfy (App Review,
                 // 2026-10-19).
-                v2Secret = await getOrCreateMasterSecret(sub, undefined, { provider });
+                v2Secret = await getOrCreateMasterSecret(sub, undefined, { provider, backupReportSession: currentToken });
                 console.log('[MigrationService] V2 Secret ready in the iCloud Keychain');
             } else {
                 // The migration flow must not prompt for Drive; it can only
                 // use a token already obtained during login/backup.
-                const driveAccessToken = authService.getCachedDriveAccessToken();
+                const driveAccessToken = authService.getCachedDriveAccessToken(sub);
                 if (!driveAccessToken) {
-                    throw new DriveAuthorizationRequiredError();
+                    // Signing in again would wait for the same unanswered request.
+                    throw authService.driveUnanswered
+                        ? new GoogleDriveUnansweredError() : new DriveAuthorizationRequiredError();
                 }
 
                 // Whose failure this would be. Statically imported and started
@@ -511,6 +655,7 @@ class WalletMigrationService {
                 v2Secret = await getOrCreateMasterSecret(sub, driveAccessToken, {
                     provider,
                     requireCloudSync: true,
+                    backupReportSession: currentToken,
                     onCloudSyncResult: (synced) => { cloudSynced = synced; },
                 });
                 if (!cloudSynced) {
@@ -521,10 +666,25 @@ class WalletMigrationService {
                 console.log('[MigrationService] V2 Secret ready and backup to Drive confirmed');
             }
 
-            const v2Wallet = deriveWalletV2(v2Secret, {
-                iss, sub, aud, accountType: 'personal', accountIndex, businessId
-            });
-            const v2Address = v2Wallet.address;
+            if (!await authService.sessionTokenFor(sub)) return gone();
+            const own = { iss, sub, aud, accountType: 'personal' as const, accountIndex };
+            const { address: v2Address, seed32: v2Seed } = deriveV2KeyMaterial(v2Secret, own);
+            // The place each address is kept in, and whoever hears of it, are
+            // the same for everyone who signs in on this phone.
+            const show = async () => {
+                try {
+                    if (!await authService.forceUpdateLocalAlgorandAddress(
+                        v2Address, { type: 'personal', index: accountIndex }, this.showWhileRegistered(v2Secret, own),
+                    )) return false;
+                    console.log('[MigrationService] Local keychain synchronized with V2 address.');
+                } catch {
+                    // Unanswered, or not kept: the old address may still be on
+                    // screen. The next check finds it registered and shows it.
+                    console.error('[MigrationService] CRITICAL: Could not show the V2 address.');
+                    return false;
+                }
+                return true;
+            };
 
             // 2. Restore V1 Wallet for signing
             // The OAuth subject is the user's stable identifier at Google
@@ -544,12 +704,15 @@ class WalletMigrationService {
 
             // 3. Call Backend to Prepare Atomic Migration Group
             // The backend Sponsors MBR and Fees, and constructs the optimized group
+            const prepareToken = await currentToken();
+            if (!prepareToken) return gone();
             const prepResult = await apolloClient.mutate({
                 mutation: PREPARE_ATOMIC_MIGRATION,
                 variables: {
                     v1Address,
                     v2Address
-                }
+                },
+                context: { pinnedAuthToken: prepareToken, skipProactiveRefresh: true },
             });
 
             if (!prepResult.data?.prepareAtomicMigration?.success) {
@@ -570,9 +733,12 @@ class WalletMigrationService {
                 }
 
                 console.log('[MigrationService] No transactions returned and V1 confirmed empty. Marking complete.');
+                const sessionToken = await currentToken();
+                if (!sessionToken) return gone();
                 const registration = await registerAlgorandAddressChecked(v2Address, {
                     isV2Wallet: true,
                     context: 'migration_nothing_to_move',
+                    pinnedAuthToken: sessionToken,
                 });
                 if (!registration.success) {
                     // Reporting migration complete while the server still points
@@ -580,10 +746,14 @@ class WalletMigrationService {
                     console.error('[MigrationService] Server refused the V2 address; migration is NOT complete:', registration.error);
                     return false;
                 }
-                return true;
+                return show();
             }
 
             console.log(`[MigrationService] Received ${rawTransactions.length} atomic ops from backend`);
+
+            // Nothing is signed, nor sent, for someone who left meanwhile.
+            const submitToken = await authService.sessionTokenFor(sub);
+            if (!submitToken) return gone();
 
             // 4. Sign Transactions
             // We need to sign V1 and V2 transactions. Sponsor txns are already signed.
@@ -597,7 +767,6 @@ class WalletMigrationService {
             v1Sk.set(v1KeyPair.publicKey, 32);
 
             // Restore V2 Key
-            const v2Seed = new Uint8Array(Buffer.from(v2Wallet.privSeedHex, 'hex'));
             const v2KeyPair = nacl.sign.keyPair.fromSeed(v2Seed);
             const v2Sk = new Uint8Array(64);
             v2Sk.set(v2Seed);
@@ -667,7 +836,8 @@ class WalletMigrationService {
                 mutation: SUBMIT_ATOMIC_GROUP,
                 variables: {
                     signedTransactions: JSON.stringify(signedBlobList)
-                }
+                },
+                context: { pinnedAuthToken: submitToken, skipProactiveRefresh: true },
             });
 
             if (submitResult.data?.submitBusinessOptInGroup?.success) {
@@ -682,8 +852,11 @@ class WalletMigrationService {
                 // 5. Success! Update address AND mark as migrated via dedicated mutation
                 // Step A: Update the Algorand address on the backend
                 console.log('[MigrationService] Updating backend with V2 address...');
+                const sessionToken = await currentToken();
+                if (!sessionToken) return gone();
                 const addrRegistration = await registerAlgorandAddressChecked(v2Address, {
                     context: 'migration_post_sweep',
+                    pinnedAuthToken: sessionToken,
                 });
                 if (addrRegistration.success) {
                     console.log('[MigrationService] Backend address updated to V2.');
@@ -699,12 +872,16 @@ class WalletMigrationService {
                 console.log('[MigrationService] Marking wallet as V2 migrated...');
                 let markedSuccess = false;
                 for (let attempt = 1; attempt <= 3; attempt++) {
+                    const pinnedAuthToken = await authService.sessionTokenFor(sub);
+                    if (!pinnedAuthToken) return gone();
                     try {
                         const markRes = await apolloClient.mutate({
                             mutation: MARK_WALLET_MIGRATED,
                             variables: {
                                 migratedFromAddress: v1Address,
-                            }
+                                registeredAddress: v2Address,
+                            },
+                            context: { pinnedAuthToken, skipProactiveRefresh: true },
                         });
                         const markPayload = markRes?.data?.markWalletMigrated;
                         if (markPayload?.success) {
@@ -724,23 +901,17 @@ class WalletMigrationService {
                 }
 
                 if (!markedSuccess) {
-                    console.error('[MigrationService] CRITICAL: Failed to mark migration on backend after 3 attempts. Local state will be updated, but backend might de-sync.');
+                    // Refused may mean that another phone registered another wallet:
+                    // never show an address the server no longer has.
+                    const server = await this.serverWallet(accountIndex, businessId);
+                    if (server?.address !== v2Address) {
+                        console.error('[MigrationService] Not marked, and the V2 address is not confirmed as registered. Refusing to finalize.');
+                        return false;
+                    }
+                    console.error('[MigrationService] CRITICAL: Failed to mark migration on backend after 3 attempts. The next check marks it.');
                 }
 
-                try {
-                    // CRITICAL FIX: Force update local keychain to V2 address so UI reflects it immediately
-                    await authService.forceUpdateLocalAlgorandAddress(v2Address, {
-                        type: 'personal',
-                        index: accountIndex,
-                        businessId
-                    });
-                    console.log('[MigrationService] Local keychain synchronized with V2 address.');
-
-                } catch (e) {
-                    console.error('[MigrationService] CRITICAL: Failed to sync local keychain:', e);
-                }
-
-                return true;
+                return show();
             } else {
                 console.error('[MigrationService] Migration submission failed:', submitResult.data?.submitBusinessOptInGroup?.error);
                 return false;

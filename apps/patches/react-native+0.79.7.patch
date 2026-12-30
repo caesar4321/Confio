@@ -265,3 +265,49 @@ index 5762334..9264669 100644
      } else {
  #pragma clang diagnostic push
  #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+diff --git a/node_modules/react-native/React/Views/RCTModalHostViewManager.m b/node_modules/react-native/React/Views/RCTModalHostViewManager.m
+index eccf05f..7e073ce 100644
+--- a/node_modules/react-native/React/Views/RCTModalHostViewManager.m
++++ b/node_modules/react-native/React/Views/RCTModalHostViewManager.m
+@@ -64,9 +64,38 @@ - (void)presentModalHostView:(RCTModalHostView *)modalHostView
+     if (self->_presentationBlock) {
+       self->_presentationBlock([modalHostView reactViewController], viewController, animated, completionBlock);
+     } else {
+-      [[modalHostView reactViewController] presentViewController:viewController
+-                                                        animated:animated
+-                                                      completion:completionBlock];
++      [self presentWhenFree:modalHostView
++          withViewController:viewController
++                    animated:animated
++                  completion:completionBlock];
++    }
++  });
++}
++
++// Confío: UIKit refuses to present over a screen that already presents something,
++// one that is still closing included, and nothing here asked again: the modal
++// counted as shown and never came up. Wait for the screen to be free instead.
++- (void)presentWhenFree:(RCTModalHostView *)modalHostView
++     withViewController:(RCTModalHostViewController *)viewController
++               animated:(BOOL)animated
++             completion:(dispatch_block_t)completion
++{
++  // Its owner closed it, or it is up already.
++  if (!modalHostView.visible || (viewController.presentingViewController && !viewController.isBeingDismissed)) {
++    return;
++  }
++  UIViewController *presenter = [modalHostView reactViewController];
++  if (modalHostView.window && presenter && !presenter.presentedViewController) {
++    [presenter presentViewController:viewController animated:animated completion:completion];
++    return;
++  }
++  __weak RCTModalHostView *weakHostView = modalHostView;
++  __weak RCTModalHostViewController *weakViewController = viewController;
++  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
++    RCTModalHostView *hostView = weakHostView;
++    RCTModalHostViewController *controller = weakViewController;
++    if (hostView && controller) {
++      [self presentWhenFree:hostView withViewController:controller animated:animated completion:completion];
+     }
+   });
+ }

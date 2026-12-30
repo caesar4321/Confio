@@ -35,6 +35,9 @@ export function setAppLocked(next: boolean, options?: { dropHeldAlerts?: boolean
   if (!options?.dropHeldAlerts) held.forEach(args => originalAlert(...args));
 }
 
+/** For what the guard cannot hold back: another SDK's own screens. */
+export const isAppLocked = () => locked;
+
 /** For the lock's own dialogs, and for news that must outlive the session. */
 export function alertAboveLock(...args: Parameters<typeof originalAlert>) {
   allowAlert = true;

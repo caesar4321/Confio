@@ -18,8 +18,27 @@ export class GoogleDriveScopeMissingError extends Error {
   supportCode = 'DRIVE-SCOPE-MISSING';
 
   constructor() {
-    super('Google no concedió el permiso necesario para guardar el respaldo en Drive.');
+    super('Google no concedió el permiso necesario para usar tu respaldo en Drive.');
     this.name = 'GoogleDriveScopeMissingError';
+  }
+}
+
+/** The phone's Google services left a token request open: only a restart frees it. */
+export class GoogleDriveUnansweredError extends Error {
+  supportCode = 'DRIVE-NO-ANSWER';
+
+  constructor() {
+    super('Google no respondió. Cierra Confío, vuelve a abrirla e inténtalo de nuevo.');
+    this.name = 'GoogleDriveUnansweredError';
+  }
+}
+
+export class GooglePlayServicesUnavailableError extends Error {
+  supportCode = 'DRIVE-PLAY-SERVICES';
+
+  constructor() {
+    super('Google Play Services no está disponible o necesita actualización. Actualízalo en Google Play e inténtalo de nuevo.');
+    this.name = 'GooglePlayServicesUnavailableError';
   }
 }
 
@@ -37,6 +56,7 @@ const NON_REAUTHORIZABLE_DRIVE_REASONS = new Set([
   'accessNotConfigured',
   'dailyLimitExceeded',
   'domainPolicy',
+  'rateLimitExceeded',
   'storageQuotaExceeded',
   'userRateLimitExceeded',
 ]);

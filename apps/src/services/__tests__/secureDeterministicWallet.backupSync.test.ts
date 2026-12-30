@@ -96,6 +96,7 @@ import {
 import type { RecoveryEvidenceSink } from '../walletRecoveryErrors';
 import {
   deriveV2AddressPure,
+  deriveWalletV2,
   reportBackupStatus,
   SecureDeterministicWalletService,
 } from '../secureDeterministicWallet';
@@ -464,6 +465,41 @@ describe('sign-in canonical wallet recovery', () => {
       expect(wallet?.algorandAddress).toBe(expectedAddress);
     });
 
+    it.each([
+      ['it was never listed', () => []],
+      ['the list names another file', () => [manifest('m1', 'gone', '2026-10-14T02:00:00Z')]],
+    ])('finds the registered wallet in Drive although %s, only when asked to', async (_name, manifests) => {
+      files = [...manifests(), {
+        id: 'p1', name: 'confio_wallet_v2_w1.enc', content: encrypt(MASTER_SECRET), modifiedTime: '2026-10-14T03:00:00Z',
+      }];
+      install();
+      await expect(getSignInWalletCandidate(USER_SUB, 'drive-token', { anchors: registered }))
+        .rejects.toMatchObject({ code: 'missing' });
+      const wallet = await getSignInWalletCandidate(USER_SUB, 'drive-token', { anchors: registered, searchUnlisted: true });
+      expect(wallet?.algorandAddress).toBe(expectedAddress);
+      // Someone else's file is still nobody's answer.
+      // And neither it nor a damaged one is "no backup".
+      for (const [content, code] of [[encrypt(OTHER_SECRET), 'mismatch'], ['damaged', 'unreadable']]) {
+        files[files.length - 1].content = content;
+        await expect(getSignInWalletCandidate(USER_SUB, 'drive-token', { anchors: registered, searchUnlisted: true }))
+          .rejects.toMatchObject({ code });
+      }
+      files.pop();
+      await expect(getSignInWalletCandidate(USER_SUB, 'drive-token', { anchors: registered, searchUnlisted: true }))
+        .rejects.toMatchObject({ code: 'missing' });
+    });
+
+    it('calls an older backup of another wallet a mismatch, so that a reconnect looks further', async () => {
+      files = [{ id: 'l1', name: `confio_master_secret_v2_${bytesToHex(sha256(utf8ToBytes(USER_SUB)))}.json`, content: encrypt(OTHER_SECRET), modifiedTime: '2026-10-14T03:00:00Z' }, {
+        id: 'p1', name: 'confio_wallet_v2_w1.enc', content: encrypt(MASTER_SECRET), modifiedTime: '2026-10-14T03:00:00Z',
+      }];
+      install();
+      await expect(getSignInWalletCandidate(USER_SUB, 'drive-token', { legacyRegistrations: registered }))
+        .rejects.toMatchObject({ code: 'mismatch' });
+      const wallet = await getSignInWalletCandidate(USER_SUB, 'drive-token', { anchors: registered, searchUnlisted: true });
+      expect(wallet?.algorandAddress).toBe(expectedAddress);
+    });
+
     it('gives a recovered key a fresh wallet id, so the next backup cannot overwrite the other secret', async () => {
       files = [
         manifest('m1', 'w1', '2026-10-14T02:00:00Z'),
@@ -535,6 +571,80 @@ describe('sign-in canonical wallet recovery', () => {
       await expect(getSignInWalletCandidate(USER_SUB, 'drive-token'))
         .rejects.toMatchObject({ code: 'unreadable' });
       expect(googleDriveStorage.listRevisions).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing, in Drive or here, for a session that ended before or during the save', async () => {
+      files = overwritten();
+      install();
+      const { credentialStorage } = require('../credentialStorage');
+      const wallet = await getSignInWalletCandidate(USER_SUB, 'drive-token', { anchors: registered });
+      (credentialStorage.storeSecret as jest.Mock).mockClear();
+      expect(await wallet!.persist({ onlyIfAbsent: true, stillWanted: async () => false })).toBe(false);
+      expect(googleDriveStorage.createFile).not.toHaveBeenCalled();
+
+      // Signed out while the backup was being uploaded.
+      expect(await wallet!.persist({
+        onlyIfAbsent: true,
+        stillWanted: async () => !(googleDriveStorage.createFile as jest.Mock).mock.calls.length,
+      })).toBe(false);
+      expect(googleDriveStorage.createFile).toHaveBeenCalledTimes(1); // no manifest after it
+      expect(credentialStorage.storeSecret).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['another wallet was registered', async () => { throw new Error('changed'); }, false],
+      ['the person stopped', async () => false, false],
+      ['another wallet was registered', async () => { throw new Error('changed'); }, true],
+      ['the person stopped', async () => false, true],
+    ])('does not list the backup in Drive when %s before or during its upload', async (_name, refuse, during) => {
+      let asked = 0;
+      const confirmRegistered = async () => { asked += 1; return during && asked === 1 ? true : refuse(); };
+      files = overwritten();
+      install();
+      const wallet = await getSignInWalletCandidate(USER_SUB, 'drive-token', { anchors: registered });
+      const { credentialStorage } = require('../credentialStorage');
+      (credentialStorage.storeSecret as jest.Mock).mockClear();
+      expect(await wallet!.persist({ onlyIfAbsent: true, confirmRegistered }).catch((e: Error) => e.message)).not.toBe(true);
+      expect((googleDriveStorage.createFile as jest.Mock).mock.calls.map(([, name]) => name))
+        .toEqual(during ? [expect.stringMatching(/^confio_wallet_v2_.*\.enc$/)] : []);
+      expect(credentialStorage.storeSecret).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('looks on past a file Google refuses, and names the refusal only when nothing is found (%s)', async found => {
+      files = overwritten();
+      install();
+      const refused = Object.assign(new Error('403'), { name: 'GoogleDriveStorageError', status: 403, reason: 'authError' });
+      const list = (googleDriveStorage.listFiles as jest.Mock).getMockImplementation()!;
+      (googleDriveStorage.listFiles as jest.Mock).mockImplementation(async (...args: any[]) => {
+        if (args[2]) throw refused; // the bin
+        return list(...args);
+      });
+      if (!found) (googleDriveStorage.listRevisions as jest.Mock).mockResolvedValue([]);
+      const search = getSignInWalletCandidate(USER_SUB, 'drive-token', { anchors: registered });
+      if (found) expect((await search)?.algorandAddress).toBe(expectedAddress);
+      else await expect(search).rejects.toBe(refused); // the caller renews the access on it
+    });
+
+    it.each([
+      ['a quota', [[403, 'userRateLimitExceeded']], 0],
+      ['a policy', [[403, 'domainPolicy']], 0],
+      ['too many requests', [[429, 'rateLimitExceeded']], 0],
+      ['a permission rather than the quota met before it', [[403, 'userRateLimitExceeded'], [403, 'authError']], 1],
+      ['a permission rather than the quota met after it', [[403, 'authError'], [403, 'userRateLimitExceeded']], 0],
+    ])('names %s when that is why nothing was found', async (_name, answers, expected) => {
+      files = overwritten();
+      install();
+      const refusals = (answers as [number, string][]).map(([status, reason]) =>
+        Object.assign(new Error(reason), { name: 'GoogleDriveStorageError', status, reason }));
+      const list = (googleDriveStorage.listFiles as jest.Mock).getMockImplementation()!;
+      (googleDriveStorage.listFiles as jest.Mock).mockImplementation(async (...args: any[]) => {
+        if (args[2]) throw refusals[0]; // the bin, read before the revisions
+        return list(...args);
+      });
+      if (refusals[1]) (googleDriveStorage.listRevisions as jest.Mock).mockRejectedValue(refusals[1]);
+      else (googleDriveStorage.listRevisions as jest.Mock).mockResolvedValue([]);
+      await expect(getSignInWalletCandidate(USER_SUB, 'drive-token', { anchors: registered }))
+        .rejects.toBe(refusals[expected as number]);
     });
 
     it('makes the recovered key a current backup before recording it as backed up', async () => {
@@ -693,6 +803,24 @@ describe('sign-in canonical wallet recovery', () => {
       }
       expect(manifestPages).toBeLessThanOrEqual(12);
       expect(searching).toBe(false);
+    });
+
+    it('does not call Drive down when its own limit ends the listing of backups', async () => {
+      files = overwritten();
+      install();
+      const listFiles = (googleDriveStorage.listFiles as jest.Mock).getMockImplementation()!;
+      let refused = false;
+      (googleDriveStorage.listFiles as jest.Mock).mockImplementation(
+        async (t: string, name?: string, trashed?: boolean, beforePage?: () => boolean) => {
+          if (beforePage && !name && !trashed) {
+            refused = true;
+            throw new GoogleDriveStorageError('list', 0, 'search_budget');
+          }
+          return listFiles(t, name, trashed);
+        });
+      await expect(getSignInWalletCandidate(USER_SUB, 'drive-token', { anchors: registered }))
+        .rejects.toMatchObject({ name: 'WalletRecoveryError', code: 'drive_access' });
+      expect(refused).toBe(true);
     });
 
     it('reports a history search that could not finish as a Drive failure', async () => {
@@ -940,6 +1068,16 @@ describe('sign-in canonical wallet recovery', () => {
       service: 'confio_evm_address_v1_personal_0',
     });
     expect(await getEvmAddressForDisplay('personal_0')).toBe(replacement!.bscAddress);
+  });
+
+  it('shows no address whose session ended while it was being stored', async () => {
+    mockMemoryStore.set(subjectAlias(), MASTER_SECRET);
+    const shown = await getSignInWalletCandidate(USER_SUB);
+    await shown!.publish();
+    mockMemoryStore.set(subjectAlias(), new Uint8Array(32).fill(29));
+    const late = await getSignInWalletCandidate(USER_SUB);
+    await late!.publish(() => false);
+    expect(await getEvmAddressForDisplay('personal_0')).toBe(shown!.bscAddress);
   });
 
   it('does not publish a replacement when Keychain rejects the display write', async () => {
@@ -1430,6 +1568,96 @@ describe('getOrCreateMasterSecret Drive backup sync contract', () => {
     expect(diagnostics).toHaveLength(1);
     expect(diagnostics[0][0].variables.code).toBe('local_corrupt');
     expect(diagnostics[0][0].context.pinnedAuthToken).toBe('persist-session-jwt');
+
+    // The server's own failure is not this device's storage.
+    (apolloClient.mutate as jest.Mock).mockClear();
+    const again = await getSignInWalletCandidate(USER_SUB, 'drive-token', { reportAuthToken: 'persist-session-jwt' });
+    const offline = new Error('Network request failed');
+    await expect(again!.persist({ confirmRegistered: async () => { throw offline; } })).rejects.toBe(offline);
+    expect((apolloClient.mutate as jest.Mock).mock.calls
+      .filter(([options]) => options?.variables?.code).map(([options]) => options.variables.code)).toEqual(['unexpected']);
+
+    // Nor does a session that ended while it waited for its turn leave anything.
+    credentialStorage.storeSecret.mockClear();
+    const answers = [true, false];
+    expect(await again!.persist({ stillWanted: async () => answers.shift() ?? false })).toBe(false);
+    expect(credentialStorage.storeSecret).not.toHaveBeenCalled();
+
+    // Ended while the backup receipt was written: no wallet id follows it.
+    let open = true;
+    const stored: string[] = [];
+    const store = credentialStorage.storeSecret.getMockImplementation();
+    credentialStorage.storeSecret.mockImplementation(async (key: string, value: Uint8Array) => {
+      stored.push(key);
+      if (/pending/.test(key)) open = false;
+      return store?.(key, value);
+    });
+    credentialStorage.deleteSecret.mockClear();
+    expect(await again!.persist({ stillWanted: async () => open })).toBe(false);
+    expect(stored).toEqual([expect.stringMatching(/pending/)]); // neither the id nor the key
+    expect(credentialStorage.deleteSecret).toHaveBeenCalledWith(stored[0]); // and it is taken back
+    credentialStorage.storeSecret.mockImplementation(store);
+
+    // And a search given up on its first answer asks Drive for nothing more.
+    (googleDriveStorage.listFiles as jest.Mock).mockClear();
+    (googleDriveStorage.downloadFile as jest.Mock).mockClear();
+    await expect(getSignInWalletCandidate(USER_SUB, 'drive-token', {
+      stopped: () => (googleDriveStorage.listFiles as jest.Mock).mock.calls.length > 0,
+    })).rejects.toThrow('stopped');
+    expect(googleDriveStorage.listFiles).toHaveBeenCalledTimes(1);
+    expect(googleDriveStorage.downloadFile).not.toHaveBeenCalled();
+
+    // Not even for the next page of the same listing.
+    let pages = 0;
+    (googleDriveStorage.listFiles as jest.Mock).mockImplementation(async (_t, _n, _trashed, beforePage) => {
+      for (let page = 0; page < 3; page += 1) { beforePage(); pages += 1; }
+      return [];
+    });
+    await expect(getSignInWalletCandidate(USER_SUB, 'drive-token', { stopped: () => pages > 0 })).rejects.toThrow('stopped');
+    expect(pages).toBe(1);
+  });
+
+  it.each(['the manifest again', 'the current file again', 'the bin', 'the revisions', 'an older copy'])('hands on Google\'s own refusal when it comes while reading %s', async where => {
+    const refused = Object.assign(new Error('401'), { name: 'GoogleDriveStorageError', status: 401 });
+    const drive = googleDriveStorage as jest.Mocked<typeof googleDriveStorage>;
+    const asked: Record<string, number> = {};
+    (drive.listFiles as jest.Mock).mockImplementation(async (_t: string, name?: string, trashed?: boolean) => {
+      // Sign-in reads both once; the search through history starts over.
+      if (name) asked[name] = (asked[name] || 0) + 1;
+      const again = !!name && asked[name] > 1;
+      if (again && where === (name === 'confio_wallet_manifest_v2.json' ? 'the manifest again' : 'the current file again')) throw refused;
+      if (name === 'confio_wallet_manifest_v2.json') return [{ id: 'manifest' }];
+      if (name) return [{ id: 'current' }];
+      if (trashed && where === 'the bin') throw refused;
+      return trashed ? [] : [{ id: 'current', name: 'confio_wallet_v2_current.enc', modifiedTime: '2026-01-02T00:00:00Z' }];
+    });
+    (drive.listRevisions as jest.Mock).mockImplementation(async () => {
+      if (where === 'the revisions') throw refused;
+      return [{ id: 'older', modifiedTime: '2026-01-01T00:00:00Z' }];
+    });
+    (drive.downloadFile as jest.Mock).mockImplementation(async (_t: string, id: string, revision?: string) => {
+      if (revision) throw refused;
+      return id === 'manifest' ? JSON.stringify({ wallets: [{ id: 'current' }] }) : 'not an encrypted backup';
+    });
+    // The same object: the caller renews the token on its name and status.
+    // At once, too: one more request may find the restore given up.
+    let refusals = 0;
+    const counted = (mock: jest.Mock) => {
+      const answer = mock.getMockImplementation()!;
+      mock.mockImplementation(async (...args: any[]) => {
+        expect(refusals).toBe(0);
+        try { return await answer(...args); } catch (error) { if (error === refused) refusals += 1; throw error; }
+      });
+    };
+    [drive.listFiles, drive.listRevisions, drive.downloadFile].forEach(mock => counted(mock as jest.Mock));
+    await expect(getSignInWalletCandidate(USER_SUB, 'drive-token', {
+      anchors: [{ accountType: 'personal', accountIndex: 0, algorandAddress: expectedAddress }] as any,
+    })).rejects.toBe(refused);
+    expect(refusals).toBe(1);
+    // As the suite declares them: the next test sets only what it uses.
+    drive.listRevisions.mockReset().mockResolvedValue([]);
+    drive.listFiles.mockReset();
+    drive.downloadFile.mockReset();
   });
 
   it('describes a reserved payload it could not read, not an empty Drive', async () => {
@@ -2088,6 +2316,19 @@ describe('backup writer never adds a second manifest', () => {
     provider: 'google', requireCloudSync: true, expectedAddress,
   });
 
+  it.each(['theirs', null])('reports the finished backup only as its owner (%s)', async token => {
+    const { apolloClient } = jest.requireMock('../../apollo/client');
+    const REPORT = jest.requireMock('../../apollo/queries').REPORT_BACKUP_STATUS;
+    apolloClient.mutate.mockClear();
+    await getOrCreateMasterSecret(USER_SUB, 'drive-token', {
+      provider: 'google', requireCloudSync: true, expectedAddress, backupReportSession: async () => token,
+    });
+    await new Promise(resolve => setImmediate(() => resolve(undefined)));
+    const reports = apolloClient.mutate.mock.calls.filter(([call]: any) => call.mutation === REPORT);
+    expect(reports.map(([call]: any) => `${call.variables.provider} as ${call.context.pinnedAuthToken}`))
+      .toEqual(token ? ['icloud as theirs', 'google_drive as theirs'] : []);
+  });
+
   it('creates a manifest only when the account has none', async () => {
     await backUp();
     await backUp();
@@ -2294,4 +2535,50 @@ describe('backup writer never adds a second manifest', () => {
 
     expect(files.get('payload-local')!.content).toBe(otherBody);
   });
+});
+
+it('does not make a restore given up meanwhile the wallet that signs', async () => {
+  const { credentialStorage } = jest.requireMock('../credentialStorage');
+  const Keychain = jest.requireMock('react-native-keychain');
+  Keychain.setGenericPassword.mockReset().mockResolvedValue(true);
+  const service = SecureDeterministicWalletService.getInstance();
+  mockMemoryStore.set(`confio_master_secret_v2_${bytesToHex(sha256(utf8ToBytes(USER_SUB)))}`, MASTER_SECRET);
+  const restore = (index: number, stillWanted?: () => boolean) => service.createOrRestoreWallet(
+    'https://accounts.google.com', USER_SUB, 'web', 'google', 'personal', index, undefined, undefined, undefined, stillWanted);
+  let answer!: () => void;
+  credentialStorage.retrieveSecretStrict.mockImplementationOnce(
+    () => new Promise(resolve => { answer = () => resolve(MASTER_SECRET); }));
+  let wanted = true;
+  const late = restore(0, () => wanted);
+  await new Promise(resolve => setImmediate(() => resolve(undefined)));
+  wanted = false;
+  const current = await restore(1, () => true);
+  // The next person's receiving address, under the name the late one also uses.
+  deriveWalletV2(new Uint8Array(32).fill(9), { accountType: 'personal', accountIndex: 0 });
+  const receiving = await getEvmAddressForDisplay('personal_0');
+  const kept = Keychain.setGenericPassword.mock.calls.length;
+  expect(service.getActiveSigningAddress()).toBe(current.address);
+  answer();
+  await expect(late).rejects.toThrow('No longer wanted');
+  expect(await getEvmAddressForDisplay('personal_0')).toBe(receiving);
+  expect(Keychain.setGenericPassword).toHaveBeenCalledTimes(kept);
+  expect(service.getActiveSigningAddress()).toBe(current.address);
+});
+
+it.each([true, false])('keeps an old wallet for later only while it is wanted (%s)', async wanted => {
+  const Keychain = jest.requireMock('react-native-keychain');
+  Keychain.setInternetCredentials.mockReset().mockResolvedValue(true);
+  Keychain.getInternetCredentials.mockReset().mockResolvedValue(false);
+  mockMemoryStore.clear();
+  const service = SecureDeterministicWalletService.getInstance();
+  jest.spyOn(service as any, 'getDerivationPepper').mockResolvedValue({ pepper: 'pepper' });
+  let still = true;
+  // The answer that arrives after the sign-out.
+  jest.spyOn(service as any, 'getKekPepper').mockImplementation(async () => { still = wanted; return { pepper: 'kek', version: 1 }; });
+  try {
+    const restored = service.createOrRestoreWallet('https://accounts.google.com', 'v1-sub', 'web', 'google',
+      'personal', 0, undefined, undefined, undefined, () => still);
+    if (wanted) await restored; else await expect(restored).rejects.toThrow('No longer wanted');
+    expect(Keychain.setInternetCredentials).toHaveBeenCalledTimes(wanted ? 1 : 0);
+  } finally { jest.restoreAllMocks(); }
 });

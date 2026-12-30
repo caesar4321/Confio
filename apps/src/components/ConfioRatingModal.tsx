@@ -85,15 +85,11 @@ export const ConfioRatingModal: React.FC<ConfioRatingModalProps> = ({ visible, o
     }, [reset, onClose]);
 
     const submit = useCallback(
-        async (action: RatingAction, text: string | null) => {
+        // Nobody waits for the answer to arrive: one that never does would keep
+        // this over the app. Lost, it is asked again after a restart.
+        (action: RatingAction, text: string | null) => {
             if (stars < 1) return;
-            try {
-                await submitRating({
-                    variables: { stars, action, feedbackText: text },
-                });
-            } catch {
-                // Idempotent on the server (re-submission returns no-op).
-            }
+            submitRating({ variables: { stars, action, feedbackText: text } }).catch(() => { });
         },
         [submitRating, stars],
     );
@@ -118,24 +114,24 @@ export const ConfioRatingModal: React.FC<ConfioRatingModalProps> = ({ visible, o
     }, []);
 
     const handleStoreAction = useCallback(async () => {
-        await submit('STORE', null);
-        await openStore();
+        submit('STORE', null);
         closeAndReset();
+        await openStore();
     }, [submit, openStore, closeAndReset]);
 
-    const handleFeedbackSubmit = useCallback(async () => {
+    const handleFeedbackSubmit = useCallback(() => {
         const text = feedbackText.trim().slice(0, 500);
         if (!text) {
             // Empty feedback collapses to SKIP semantically.
-            await submit('SKIP', null);
+            submit('SKIP', null);
         } else {
-            await submit('FEEDBACK', text);
+            submit('FEEDBACK', text);
         }
         closeAndReset();
     }, [submit, feedbackText, closeAndReset]);
 
-    const handleSkip = useCallback(async () => {
-        await submit('SKIP', null);
+    const handleSkip = useCallback(() => {
+        submit('SKIP', null);
         closeAndReset();
     }, [submit, closeAndReset]);
 

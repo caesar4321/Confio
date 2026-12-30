@@ -25,7 +25,7 @@ from achievements.referral_security import (
 InfluencerReferral = UserReferral
 from django.db import transaction as db_transaction
 from django.db import IntegrityError
-from .wallet_address_writes import persist_legacy_wallet_fields
+from .wallet_address_writes import WalletRegistrationChanged, persist_legacy_wallet_fields
 from django.db.models import Sum, Q, F
 from decimal import Decimal, ROUND_DOWN
 from .country_codes import COUNTRY_CODES
@@ -3879,6 +3879,8 @@ class UpdateAccountAlgorandAddress(graphene.Mutation):
     class Arguments:
         algorand_address = graphene.String(required=True)
         is_v2_wallet = graphene.Boolean(required=False, description="Set to true if client is using V2 architecture (master secret)")
+        expected_current_address = graphene.String(required=False, description="Refuse unless this is the address registered now")
+        expected_current_bsc_address = graphene.String(required=False, description="Refuse unless this BSC address is the registered one; empty for none")
 
     success = graphene.Boolean()
     error = graphene.String()
@@ -3888,7 +3890,8 @@ class UpdateAccountAlgorandAddress(graphene.Mutation):
     opt_in_transactions = graphene.JSONString()
 
     @classmethod
-    def mutate(cls, root, info, algorand_address, is_v2_wallet=None):
+    def mutate(cls, root, info, algorand_address, is_v2_wallet=None, expected_current_address=None,
+               expected_current_bsc_address=None):
         user = getattr(info.context, 'user', None)
         if not (user and getattr(user, 'is_authenticated', False)):
             return UpdateAccountAlgorandAddress(success=False, error="Authentication required")
@@ -3903,6 +3906,12 @@ class UpdateAccountAlgorandAddress(graphene.Mutation):
             account_type = jwt_context['account_type']
             account_index = jwt_context['account_index']
             business_id = jwt_context.get('business_id')
+
+            # The app's repair is the main personal wallet's. With a business
+            # open this would land on the business, which may share the address.
+            expects = expected_current_address is not None or expected_current_bsc_address is not None
+            if expects and (account_type != 'personal' or account_index != 0):
+                return UpdateAccountAlgorandAddress(success=False, error="Invalid account context")
 
             # Get the account using JWT context
             if account_type == 'business' and business_id:
@@ -3938,7 +3947,8 @@ class UpdateAccountAlgorandAddress(graphene.Mutation):
                         account_index=account_index
                     )
                 except Account.DoesNotExist:
-                    if account_type == 'personal':
+                    # Replacing an address presupposes the account that has it.
+                    if account_type == 'personal' and not expects:
                         account = Account.objects.create(
                             user=user,
                             account_type='personal',
@@ -3947,6 +3957,16 @@ class UpdateAccountAlgorandAddress(graphene.Mutation):
                         )
                     else:
                         return UpdateAccountAlgorandAddress(success=False, error="Cuenta no encontrada")
+
+            # The app's repair replaces one address it has inspected. Another
+            # phone may have registered a newer wallet since; from here on the
+            # save compares this snapshot again under the row lock.
+            if (expected_current_address is not None
+                    and (account.algorand_address or '') != expected_current_address) or (
+                    expected_current_bsc_address is not None
+                    and (account.bsc_address or '').lower() != expected_current_bsc_address.lower()):
+                return UpdateAccountAlgorandAddress(
+                    success=False, error="La billetera cambió. Inicia sesión de nuevo.")
 
             if account.algorand_address and account.algorand_address != algorand_address:
                 blocker = get_address_reassignment_blocker(
@@ -3960,8 +3980,11 @@ class UpdateAccountAlgorandAddress(graphene.Mutation):
 
             from .models import RetiredWalletAddress
             if RetiredWalletAddress.is_retired('algorand', algorand_address):
+                # To a caller that had just seen it registered, another phone
+                # replaced it since the comparison above.
                 return UpdateAccountAlgorandAddress(
-                    success=False, error="Esta billetera anterior ya no está activa.")
+                    success=False, error="La billetera cambió. Inicia sesión de nuevo." if expects
+                    else "Esta billetera anterior ya no está activa.")
             
             # NOTE: is_keyless_migrated is NOT set here. The ONLY way to mark an account
             # as V2 migrated is via the dedicated MarkWalletMigrated mutation, which is
@@ -4067,6 +4090,10 @@ class UpdateAccountAlgorandAddress(graphene.Mutation):
 
         except Account.DoesNotExist:
             return UpdateAccountAlgorandAddress(success=False, error="Cuenta no encontrada")
+        except WalletRegistrationChanged as changed:
+            # Another phone got in between the read and the lock. The app ends
+            # its sign-in on this answer, which "internal error" would hide.
+            return UpdateAccountAlgorandAddress(success=False, error=str(changed))
         except Exception as e:
             logger.error(f"Error updating account Algorand address: {str(e)}")
             return UpdateAccountAlgorandAddress(success=False, error="Error interno del servidor")
@@ -6476,27 +6503,41 @@ class MarkWalletMigrated(graphene.Mutation):
 
     class Arguments:
         migrated_from_address = graphene.String(required=False)
+        registered_address = graphene.String(required=False, description="Refuse unless this is the address registered now")
 
     @login_required
-    def mutate(self, info, migrated_from_address=None):
+    def mutate(self, info, migrated_from_address=None, registered_address=None):
         user = info.context.user
         try:
-            # Get the active account from JWT context
             from users.models import Account
-            account_type = getattr(info.context, 'account_type', 'personal')
-            account_index = getattr(info.context, 'account_index', 0)
-            business_id = getattr(info.context, 'business_id', None)
-            
-            # Find the active account
+            # Always the personal wallet, whichever account is active: the app's
+            # check derives and heals that one, also with a business open.
             account = Account.objects.filter(
                 user=user,
-                account_type=account_type,
-                account_index=account_index
+                account_type='personal',
+                account_index=0,
             ).first()
             
             if not account:
-                logger.error("No account found for user %s with type=%s, index=%s", user.id, account_type, account_index)
+                logger.error("No personal account found for user %s", user.id)
                 return MarkWalletMigrated(success=False, error="Account not found")
+
+            # Another phone may have registered another wallet since the app looked.
+            if registered_address is not None and (account.algorand_address or '') != registered_address:
+                logger.warning("Refusing to mark account %s as migrated: another address is registered", account.id)
+                return MarkWalletMigrated(
+                    success=False,
+                    error="La direccion de tu billetera cambio. Intentalo de nuevo.",
+                )
+
+            # The app registers the new address first. Marked before that, money
+            # reaching the old one could no longer be swept.
+            if migrated_from_address and account.algorand_address == migrated_from_address:
+                logger.warning("Refusing to mark account %s as migrated: its old address is still registered", account.id)
+                return MarkWalletMigrated(
+                    success=False,
+                    error="La migracion aun no termino. La direccion nueva todavia no esta registrada.",
+                )
 
             address_to_verify = migrated_from_address or account.algorand_address
             if address_to_verify:
@@ -6517,8 +6558,18 @@ class MarkWalletMigrated(graphene.Mutation):
                         ),
                     )
             
-            account.is_keyless_migrated = True
-            account.save(update_fields=['is_keyless_migrated'])
+            # The chain check is slow: mark only the address it was judged with.
+            with db_transaction.atomic():
+                current = Account.objects.select_for_update().filter(
+                    pk=account.pk, algorand_address=account.algorand_address).first()
+                if not current:
+                    logger.warning("Refusing to mark account %s as migrated: its address changed meanwhile", account.id)
+                    return MarkWalletMigrated(
+                        success=False,
+                        error="La direccion de tu billetera cambio. Intentalo de nuevo.",
+                    )
+                current.is_keyless_migrated = True
+                current.save(update_fields=['is_keyless_migrated'])
             
             logger.info("Account %s (user %s) marked as migrated to V2 architecture", account.id, user.id)
             return MarkWalletMigrated(success=True)

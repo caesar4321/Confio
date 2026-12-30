@@ -5,6 +5,7 @@ import { useApolloClient } from '@apollo/client';
 
 import { Text } from '../common/AppText';
 import { colors } from '../../config/theme';
+import { useModalTurn } from '../../setup/modalTurns';
 import {
   RECORD_TOP_UP_EXIT_REASON,
   TOP_UP_EXIT_SKIPPED,
@@ -24,6 +25,8 @@ export function TopUpExitQuestionHost() {
 
   useEffect(() => subscribeTopUpExitQuestion(() => setReasons(shuffledExitReasons())), []);
 
+  const shown = useModalTurn(!!reasons);
+
   const answer = (reason: string) => {
     setReasons(null);
     client.mutate({ mutation: RECORD_TOP_UP_EXIT_REASON, variables: { reason }, fetchPolicy: 'no-cache' })
@@ -31,7 +34,7 @@ export function TopUpExitQuestionHost() {
   };
 
   return (
-    <Modal visible={!!reasons} transparent animationType="slide" onRequestClose={() => answer(TOP_UP_EXIT_SKIPPED)}>
+    <Modal visible={shown} transparent animationType="slide" onRequestClose={() => answer(TOP_UP_EXIT_SKIPPED)}>
       <View style={local.backdrop}>
         <View style={local.sheet}>
           <View style={local.header}>

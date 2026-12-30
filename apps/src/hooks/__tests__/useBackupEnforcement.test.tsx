@@ -10,6 +10,7 @@ const mockContext = jest.fn();
 const mockEvmWallet = jest.fn();
 const mockAlgoWallet = jest.fn();
 const mockMigration = jest.fn();
+const mockPerform = jest.fn();
 const mockEnableBackup = jest.fn();
 const mockOAuth = jest.fn();
 let mockProfile: any;
@@ -30,7 +31,7 @@ jest.mock('../../services/secureDeterministicWallet', () => ({
   getActiveEvmWallet: (...args: any[]) => mockEvmWallet(...args),
   secureDeterministicWallet: { createOrRestoreWallet: (...args: any[]) => mockAlgoWallet(...args) },
 }));
-jest.mock('../../services/migrationService', () => ({ migrationService: { checkNeedsMigration: (...args: any[]) => mockMigration(...args) } }));
+jest.mock('../../services/migrationService', () => ({ migrationService: { checkNeedsMigration: (...args: any[]) => mockMigration(...args), performMigration: (...args: any[]) => mockPerform(...args) } }));
 jest.mock('../../services/oauthStorageService', () => ({ oauthStorage: { getOAuthSubject: (...args: any[]) => mockOAuth(...args) } }));
 jest.mock('../../services/analyticsService', () => ({ AnalyticsService: { logBackupAttempt: jest.fn() } }));
 jest.mock('../../config/env', () => ({ GOOGLE_CLIENT_IDS: { development: { web: 'web' }, production: { web: 'web' } } }));
@@ -100,6 +101,29 @@ it.each([null, undefined, '', 'invalid', '0x' + '0'.repeat(40)])('blocks an unav
   const api = mount();
   await expect(api().checkBackupEnforcement('bsc_deposit')).resolves.toBe(false);
   expect(Alert.alert).toHaveBeenCalledWith('No pudimos verificar tu billetera', expect.any(String));
+});
+
+it('tells a phone with another wallet key to sign in again, not to check its connection', async () => {
+  mockMigration.mockResolvedValue({ needsMigration: false, statusUnknown: true, walletMismatch: true });
+  const api = mount();
+  await expect(api().checkBackupEnforcement('deposit')).resolves.toBe(false);
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  const [title, message] = (Alert.alert as jest.Mock).mock.calls[0];
+  expect(title).toBe('Billetera no sincronizada');
+  expect(message).toMatch(/Cierra sesión e inicia sesión nuevamente/);
+  expect(message).not.toMatch(/conexión|internet/i);
+});
+
+it.each([true, false])('says to restart the app only when Google never answered (%s)', async unanswered => {
+  const { GoogleDriveUnansweredError } = require('../../services/googleDriveAuthPolicy');
+  mockMigration.mockResolvedValue({ needsMigration: true });
+  mockPerform.mockRejectedValue(unanswered ? new GoogleDriveUnansweredError() : new Error('other'));
+  const api = mount();
+  await act(async () => { await expect(api().checkBackupEnforcement('deposit')).resolves.toBe(false); });
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  const message = (Alert.alert as jest.Mock).mock.calls[0][1];
+  if (unanswered) expect(message).toMatch(/^Google no respondió\. Cierra Confío/);
+  else expect(message).toMatch(/^No pudimos verificar o completar/);
 });
 
 it('blocks a failed server query', async () => {
