@@ -22,6 +22,13 @@ const CATALOG = {
   },
 };
 
+// Translation layer schedules push registration when the test language changes.
+beforeAll(() => { jest.useFakeTimers(); });
+afterAll(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
+});
+
 beforeEach(() => {
   setCatalog(CATALOG);
   __setLanguageForTests('es');
@@ -92,6 +99,7 @@ describe('AppText in Portuguese', () => {
     act(() => { __setLanguageForTests('pt'); });
     expect(rendered(tree!).children).toBe('Saldo disponível');
     expect(rendered(tree!).accessibilityLabel).toBe('Enviar dinheiro');
+    act(() => tree!.unmount());
   });
 
   it('keeps noTranslate text as written and does not pass the prop on', () => {
@@ -100,6 +108,7 @@ describe('AppText in Portuguese', () => {
     act(() => { tree = create(<Text noTranslate>Saldo disponible</Text>); });
     expect(rendered(tree!).children).toBe('Saldo disponible');
     expect(rendered(tree!).noTranslate).toBeUndefined();
+    act(() => tree!.unmount());
   });
 
   it('translates TextInput placeholders', () => {
@@ -107,6 +116,7 @@ describe('AppText in Portuguese', () => {
     let tree: ReturnType<typeof create>;
     act(() => { tree = create(<TextInput placeholder="Saldo disponible" />); });
     expect(tree!.root.findByType(RNTextInput).props.placeholder).toBe('Saldo disponível');
+    act(() => tree!.unmount());
   });
 });
 
@@ -139,4 +149,13 @@ describe('the shipped pt-BR catalog', () => {
       ['Este precio vale ', '4:52', ' más. Confío te pide tu rostro y nada se paga antes de eso.'], 'pt',
     )).toBe('Este preço vale por mais 4:52. O Confío pede seu rosto e nada é pago antes disso.');
   });
+});
+
+test('Fío translates pairing recovery and receipt amounts without changing values', () => {
+  setCatalog(require('../pt-BR.json'));
+  expect(translate('Usa solo el código nuevo. Nunca lo envíes por chat.', 'pt')).toBe('Use apenas o novo código. Nunca o envie pelo chat.');
+  expect(translate('ABONO CONFIRMADO', 'pt')).toBe('CRÉDITO CONFIRMADO');
+  expect(translate('US$ 1,25 menos de lo estimado', 'pt')).toBe('US$ 1,25 a menos que a estimativa');
+  expect(translate('US$ 1,25 más de lo estimado', 'pt')).toBe('US$ 1,25 a mais que a estimativa');
+  expect(translate('ABONO CONFIRMADO', 'es')).toBe('ABONO CONFIRMADO');
 });
