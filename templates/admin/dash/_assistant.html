@@ -33,33 +33,13 @@
 {% if ia.unavailable %}
     <div class="panel"><h3>Confío IA</h3><p class="ia-sub">Unavailable: the numbers could not be built. The error is in the server log ("assistant dashboard failed").</p></div>
 {% else %}
-    {% with o=ia.outcomes %}
-    <section class="panel"><h3>Fío projects · 30 days</h3>
-    <table><thead><tr><th>Result</th><th>Saved / generated</th><th>People</th><th>2+ days</th><th>Invite taps</th></tr></thead>
-    <tbody>{% for kind,n,users,repeat,taps in o.projects %}<tr><td>{{ kind }}</td><td>{{ n }}</td><td>{{ users }}</td><td>{{ repeat }}</td><td>{{ taps }}</td></tr>{% endfor %}</tbody></table>
-    <h3>Bookkeeping requests · 30 days</h3>
-    <table><thead><tr><th>Asked in chat</th><th>Created ledger</th><th>Saved entry</th><th>Excel generated</th><th>Received in app</th></tr></thead>
-    <tbody><tr>{% for n in o.ledger_steps %}<td>{{ n }}</td>{% endfor %}</tr></tbody></table>
-    <p class="ia-note">Distinct people mentioning bookkeeping, followed in order on the same new ledger. Tracking from rollout. Older apps cannot confirm receipt. Saving or sharing outside the app is unverified.</p></section>
-    <div class="ia-head"><h2>Repeat work → new members · 30 days</h2>
-    <p>Personal accounts only. Both sides exclude staff, official, preview, banned and test accounts. Shows sequence, not causal attribution.</p></div>
-    <div class="ia-grid">
-      <section class="panel"><h3>{{ o.advocates }} repeat users brought {{ o.signups }} new members</h3>
-      <p>{{ o.done }} completed a task → {{ o.repeat }} succeeded on two or more days → {{ o.advocates }} referred someone who registered afterward, finished signup and has an attached referral.</p>
-      <p>{{ o.support }} used information or guidance tools without a confirmed task.</p>
-      <p class="ia-sub">Counts delivered results, comparisons, direct WhatsApp sends and settled assistant jobs. Excludes lookups, automatic briefs and support. Historical results require recorded evidence.</p></section>
-      <section class="panel"><h3>People active on multiple days</h3>
-      <p>Opened app · {{ o.visits }}</p><p>Completed deposits or payouts · {{ o.money }}</p>
-      <p>Completed Fío tasks · {{ o.repeat }}</p><p class="ia-sub">Separate overlapping groups. La Paz dates. App visits cover 30 calendar days including today. Other events use a rolling 30 days.</p></section>
-      <section class="panel"><h3>WhatsApp · after linking</h3>
-      <table><tr><th>Linked</th><th>First group summary</th><th>First sent reply</th><th>Used on 2+ days</th></tr>
-      <tr><td>{{ o.wa_outcomes.linked }}</td><td>{{ o.wa_outcomes.summary }}</td><td>{{ o.wa_outcomes.reply }}</td><td>{{ o.wa_outcomes.reuse }}</td></tr></table>
-      <p>Real people linked in the last 30 days. Independent outcomes during those links. Reuse counts group summaries, searches and sent replies on distinct La Paz days. Automatic alerts excluded.</p></section>
-      <section class="panel"><h3>WhatsApp pairing</h3>
-      <table><tr><th>Step</th><th>People</th><th>Events</th></tr>
-      {% for name,n,total in o.pairing %}<tr><td>{{ name }}</td><td>{{ n }}</td><td>{{ total }}</td></tr>{% endfor %}</table>
-      <p class="ia-sub">Independent steps. Retries count again under events. Failed excludes timeouts. Mobile steps require updated builds.</p></section>
-    </div>{% endwith %}
+    <nav class="ia-links" aria-label="Assistant sections">
+        <a href="#mailboxes">Mailboxes</a><a href="#messaging">WhatsApp</a>
+        <a href="#usage">Usage &amp; payments</a><a href="#projects">Projects &amp; referrals</a>
+        <a href="#retention">Retention</a><a href="#chats">Conversations</a><a href="#quality">Quality</a>
+    </nav>
+    {% include "admin/dash/_connections.html" %}
+    <div class="ia-head" id="usage"><h2>Assistant activity</h2><p>Real users · Last {{ ia.window_days }} days unless noted</p></div>
     <div class="ia-kpis">
         <div class="kpi kpi-hero">
             <div class="kpi-label">Paid again within {{ ia.repeat_days }} days</div>
@@ -227,7 +207,26 @@
         </div>
     </section>
 
-    <section class="ia-section">
+    {% with o=ia.outcomes %}
+    <section class="panel" id="projects"><h3>Fío projects · 30 days</h3>
+    <table><thead><tr><th>Result</th><th>Saved / generated</th><th>People</th><th>2+ days</th><th>Invite taps</th></tr></thead>
+    <tbody>{% for kind,n,users,repeat,taps in o.projects %}<tr><td>{{ kind }}</td><td>{{ n }}</td><td>{{ users }}</td><td>{{ repeat }}</td><td>{{ taps }}</td></tr>{% endfor %}</tbody></table>
+    <h3>Bookkeeping requests · 30 days</h3>
+    <table><thead><tr><th>Asked in chat</th><th>Created ledger</th><th>Saved entry</th><th>Excel generated</th><th>Received in app</th></tr></thead>
+    <tbody><tr>{% for n in o.ledger_steps %}<td>{{ n }}</td>{% endfor %}</tr></tbody></table>
+    <p class="ia-note">Distinct people mentioning bookkeeping, followed in order on the same new ledger. Tracking from rollout. Older apps cannot confirm receipt. Saving or sharing outside the app is unverified.</p></section>
+    <div class="ia-head"><h2>Repeat work → new members · 30 days</h2>
+    <p>Personal accounts only. Both sides exclude staff, official, preview, banned and test accounts. Shows sequence, not causal attribution.</p></div>
+    <div class="ia-grid">
+      <section class="panel"><h3>{{ o.advocates }} repeat users brought {{ o.signups }} new members</h3>
+      <p>{{ o.done }} completed a task → {{ o.repeat }} succeeded on two or more days → {{ o.advocates }} referred someone who registered afterward, finished signup and has an attached referral.</p>
+      <p>{{ o.support }} used information or guidance tools without a confirmed task.</p>
+      <p class="ia-sub">Counts delivered results, comparisons, direct WhatsApp sends and settled assistant jobs. Excludes lookups, automatic briefs and support. Historical results require recorded evidence.</p></section>
+      <section class="panel"><h3>People active on multiple days</h3>
+      <p>Opened app · {{ o.visits }}</p><p>Completed deposits or payouts · {{ o.money }}</p>
+      <p>Completed Fío tasks · {{ o.repeat }}</p><p class="ia-sub">Separate overlapping groups. La Paz dates. App visits cover 30 calendar days including today. Other events use a rolling 30 days.</p></section>
+    </div>{% endwith %}
+    <section class="ia-section" id="retention">
         <div class="ia-head"><h2>Do they come back?</h2><p>People grouped by the week of their first message to Confío IA, and how many wrote again in each week after.</p></div>
         <div class="ia-grid">
             <div class="panel">
@@ -252,49 +251,10 @@
                     </tbody>
                 </table>
             </div>
-            <div class="panel">
-                <h3>Connected errands</h3>
-                <p class="ia-sub">Real people and, apart, the team (staff, founders): the rest of this tab counts real people only.</p>
-                {% with wa=ia.connections.whatsapp mb=ia.connections.mailbox gm=ia.connections.gmail %}
-                <table class="mini-table">
-                    <thead><tr><th></th><th class="num">Real</th><th class="num">Team</th></tr></thead>
-                    <tbody>
-                        {% if wa %}
-                        <tr><td>WhatsApp linked now</td><td class="num{% if not wa.linked.real %} is-zero{% endif %}">{{ wa.linked.real|intcomma }}</td><td class="num">{{ wa.linked.team|intcomma }}</td></tr>
-                        <tr><td>…linked in {{ ia.window_days }} days</td><td class="num{% if not wa.linked_30.real %} is-zero{% endif %}">{{ wa.linked_30.real|intcomma }}</td><td class="num">{{ wa.linked_30.team|intcomma }}</td></tr>
-                        <tr><td>WhatsApp messages told in the chat, {{ ia.window_days }} days</td><td class="num{% if not wa.notices_30.real %} is-zero{% endif %}">{{ wa.notices_30.real|intcomma }}</td><td class="num">{{ wa.notices_30.team|intcomma }}</td></tr>
-                        {% for st, real, team in wa.drafts %}<tr><td>WhatsApp replies: {{ st }}</td><td class="num{% if not real %} is-zero{% endif %}">{{ real }}</td><td class="num">{{ team }}</td></tr>{% empty %}<tr><td>WhatsApp replies</td><td class="num is-zero">0</td><td class="num is-zero">0</td></tr>{% endfor %}
-                        {% else %}<tr><td colspan="3" class="is-zero">WhatsApp: unavailable.</td></tr>{% endif %}
-                        {% if mb %}
-                        {% for cohort in mb.activation %}
-                        <tr><td>{{ cohort.label }} · first received</td><td class="num">{{ cohort.received }}/{{ cohort.total }}{% if cohort.total %} ({{ cohort.received_pct|floatformat:1 }}%){% else %} —{% endif %}</td><td class="num">—</td></tr>
-                        <tr><td>{{ cohort.label }} · first sent (SES accepted)</td><td class="num">{{ cohort.sent }}/{{ cohort.total }}{% if cohort.total %} ({{ cohort.sent_pct|floatformat:1 }}%){% else %} —{% endif %}</td><td class="num">—</td></tr>
-                        {% endfor %}
-                        <tr><td colspan="3"><small>Lifetime per non-retired address, real users only. Welcome means posted in chat, not necessarily read. SES acceptance does not confirm delivery.</small></td></tr>
-                        <tr><td>Confío IA mailboxes, active</td><td class="num{% if not mb.active.real %} is-zero{% endif %}">{{ mb.active.real|intcomma }}</td><td class="num">{{ mb.active.team|intcomma }}</td></tr>
-                        <tr><td>…address seen in the app</td><td class="num{% if not mb.shown.real %} is-zero{% endif %}">{{ mb.shown.real|intcomma }}</td><td class="num">{{ mb.shown.team|intcomma }}</td></tr>
-                        <tr><td>…received mail in {{ ia.window_days }} days</td><td class="num{% if not mb.receiving_30.real %} is-zero{% endif %}">{{ mb.receiving_30.real|intcomma }}</td><td class="num">{{ mb.receiving_30.team|intcomma }}</td></tr>
-                        <tr><td>…forwarding their Gmail/iCloud, {{ ia.window_days }} days</td><td class="num{% if not mb.forwarding_30.real %} is-zero{% endif %}">{{ mb.forwarding_30.real|intcomma }}</td><td class="num">{{ mb.forwarding_30.team|intcomma }}</td></tr>
-                        <tr><td>…10+ mails in {{ ia.window_days }} days</td><td class="num{% if not mb.busy_30.real %} is-zero{% endif %}">{{ mb.busy_30.real|intcomma }}</td><td class="num">{{ mb.busy_30.team|intcomma }}</td></tr>
-                        <tr><td>Mails received, {{ ia.window_days }} days</td><td class="num{% if not mb.mails_30.real %} is-zero{% endif %}">{{ mb.mails_30.real|intcomma }}</td><td class="num">{{ mb.mails_30.team|intcomma }}</td></tr>
-                        <tr><td>…forwarded</td><td class="num{% if not mb.forwarded_30.real %} is-zero{% endif %}">{{ mb.forwarded_30.real|intcomma }}</td><td class="num">{{ mb.forwarded_30.team|intcomma }}</td></tr>
-                        <tr><td>…about an agent errand</td><td class="num{% if not mb.task_mails_30.real %} is-zero{% endif %}">{{ mb.task_mails_30.real|intcomma }}</td><td class="num">{{ mb.task_mails_30.team|intcomma }}</td></tr>
-                        <tr><td>…code typed by the agent</td><td class="num{% if not mb.codes_30.real %} is-zero{% endif %}">{{ mb.codes_30.real|intcomma }}</td><td class="num">{{ mb.codes_30.team|intcomma }}</td></tr>
-                        <tr><td>…told in the chat</td><td class="num{% if not mb.told_30.real %} is-zero{% endif %}">{{ mb.told_30.real|intcomma }}</td><td class="num">{{ mb.told_30.team|intcomma }}</td></tr>
-                        <tr><td>…opened by her</td><td class="num{% if not mb.opened_30.real %} is-zero{% endif %}">{{ mb.opened_30.real|intcomma }}</td><td class="num">{{ mb.opened_30.team|intcomma }}</td></tr>
-                        <tr><td>Mailboxes paused</td><td class="num{% if not mb.paused.real %} is-zero{% endif %}">{{ mb.paused.real|intcomma }}</td><td class="num">{{ mb.paused.team|intcomma }}</td></tr>
-                        {% else %}<tr><td colspan="3" class="is-zero">Confío IA mailbox: unavailable.</td></tr>{% endif %}
-                        {% if gm and gm.connected.real|add:gm.connected.team %}
-                        <tr><td>Gmail still linked <small>(linking closed; paused, can disconnect)</small></td><td class="num">{{ gm.connected.real|intcomma }}</td><td class="num">{{ gm.connected.team|intcomma }}</td></tr>
-                        {% endif %}
-                    </tbody>
-                </table>
-                {% endwith %}
-            </div>
         </div>
     </section>
 
-    <section class="ia-section">
+    <section class="ia-section" id="chats">
         <div class="ia-head"><h2>Read the conversations</h2><p>The latest money-job asks and the latest answers with an error, real users only. Open one to read what was said.</p></div>
         <div class="ia-grid">
             <div class="panel">
@@ -318,7 +278,7 @@
         </div>
     </section>
 
-    <section class="ia-section">
+    <section class="ia-section" id="quality">
         <div class="ia-head"><h2>Countries and quality</h2><p>Where Confío IA is used, and how well it answers.</p></div>
         <div class="ia-grid">
             <div class="panel">
