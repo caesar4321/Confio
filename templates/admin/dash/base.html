@@ -41,6 +41,7 @@
             </details>{% endif %}
             <a href="#report-top">Top ↑</a>
         </nav>
+        {% if analyst %}{% include "admin/dash/_analyst.html" %}{% endif %}
         <div class="report">{% block dash %}{% endblock %}</div>
         {% if dash_active != "ia" or ia and not ia.unavailable %}
         <small class="dash-asof">Page render time · {{ dash_build_ms|floatformat:0 }} ms</small>

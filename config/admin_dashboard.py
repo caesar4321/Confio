@@ -126,6 +126,8 @@ class ConfioAdminSite(AdminSiteOTPRequired):
         context['is_nav_sidebar_enabled'] = False
         for build in builders:
             context.update(build(w, request, refresh))
+        from config.analyst import briefing
+        context["analyst"] = briefing(request.user, key, w.now)
         query = request.GET.copy()
         query['refresh'] = '1'
         context.update({

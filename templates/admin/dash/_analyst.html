@@ -1,0 +1,51 @@
+{% load humanize tz %}
+<style>
+#workspace .analyst { --focus:var(--dash-brand); margin:0 0 24px; background:var(--dash-card); border:1px solid var(--dash-line); border-radius:16px; overflow-wrap:anywhere; font-size:16px; line-height:1.5; }
+.analyst header,.analyst .signal { display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px; }
+.analyst header { justify-content:space-between; background:var(--dash-brand-soft); border-radius:15px 15px 0 0; padding:14px 20px; }
+.analyst header strong { font-size:18px; color:var(--dash-ink); }
+.analyst .readout { padding:18px 20px; }
+.analyst .signal { font-weight:600; }
+.analyst .signal span { padding:3px 10px; border-radius:6px; background:var(--dash-sunken); font-size:14px; }
+.analyst .signal span.urgent { color:var(--dash-warning); background:var(--dash-warning-soft); }
+#workspace .analyst p { font-size:16px; line-height:1.45; margin:8px 0; }
+#workspace .analyst .lead { color:var(--dash-ink); font-size:clamp(20px,1.65vw,26px); font-weight:600; letter-spacing:-.02em; }
+#workspace .analyst .meta { color:var(--dash-muted); font-size:14px; }
+.analyst .figures { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr)); gap:10px; margin:12px 0; }
+.analyst .figures > div { background:var(--dash-sunken); padding:10px 14px; border-radius:10px; font-size:15px; }
+.analyst .figures b { font-size:20px; font-variant-numeric:tabular-nums; display:block; color:var(--dash-ink); }
+.analyst details { border-top:1px solid var(--dash-line); }
+.analyst summary { padding:14px 20px; color:var(--focus); }
+.analyst details .readout { border-top:1px solid var(--dash-line); }
+.analyst .stamp { font-size:14px; }
+@media(max-width:600px) {
+    .analyst .readout,.analyst header,.analyst summary { padding:12px; }
+    .analyst .figures > div { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+}
+</style>
+<section class="analyst" aria-label="AI analyst">
+    <header><strong>AI analyst</strong>
+        {% if analyst.end %}<span class="stamp">Saved analysis · {{ analyst.panel|join:" · " }} &nbsp; / &nbsp; {{ analyst.end|utc|date:"M j, H:i" }} UTC</span>{% endif %}
+    </header>
+    {% if analyst.waiting %}<div class="readout">Waiting for a recent analysis.</div>
+    {% elif analyst.unavailable %}<div class="readout">Analysis unavailable. The reports below are still available.</div>
+    {% else %}
+    {% if analyst.stale %}<div class="readout"><strong>Older than two hours.</strong> Check live figures before acting.</div>{% endif %}
+    {% for row in analyst.rows %}
+        {% if forloop.counter == 2 %}<details><summary>See the other nine reports</summary>{% endif %}
+        <article class="readout">
+            <div class="signal"><span{% if row.status == "Investigate" %} class="urgent"{% endif %}>{{ row.status }}</span>
+                {% if row.area != dash_active %}<a href="{{ row.url }}">{{ row.name }} →</a>{% else %}{{ row.name }}{% endif %}
+            </div>
+            <p class="lead">{{ row.finding }}</p>
+            <div class="figures">{% for e in row.evidence %}
+                <div>{{ e.label }}<b>{{ e.previous|default_if_none:"—"|intcomma }} → {{ e.current|default_if_none:"—"|intcomma }}</b></div>
+            {% endfor %}</div>
+            <p class="meta">Readings one week apart · earlier → latest. Event totals cover seven days. Activity uses completed La Paz days. {% if row.snapshot %}“Now” compares snapshots a week apart.{% endif %}{% if row.missing %} A dash means unavailable.{% endif %}</p>
+            <p><strong>What could change this reading</strong> · {{ row.alternative }}</p>
+            <p><strong>Next check</strong> · {{ row.next }}</p>
+        </article>
+        {% if forloop.last and not forloop.first %}</details>{% endif %}
+    {% endfor %}
+    {% endif %}
+</section>
