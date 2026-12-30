@@ -124,6 +124,9 @@ def _in_chat(rail, belt):
     from payment_accounts import payment_intents
     if not (belt is not None and belt.payments_ready()):
         return False
+    from payment_accounts import chat_recipient, local_money
+    if chat_recipient.enabled(rail.word_rail):
+        return local_money.fixed_qr_build_supported(belt.viewer.request_meta)
     return rail.way != 'words' or rail.word_rail in payment_intents.word_rails()
 
 
@@ -436,6 +439,11 @@ def _line(rail, current, viewer=None, belt=None):
     if current in ACCOUNT_STEPS:
         return _account_line([rail], current, viewer, belt)
     if current == 'on':
+        from payment_accounts import chat_recipient
+        if chat_recipient.enabled(rail.word_rail):
+            from .local_chat import _EXAMPLE
+            return (f'- {rail.name}: escribe «{_EXAMPLE[rail.word_rail]}» con la clave completa. '
+                    'Sin verificar titular. Solo texto directo del usuario, no uses herramientas para prepararlo.')
         how = HOW[rail.way].format(what=WHAT.get(rail.key, ''), rail=rail.word_rail)
         return f'- {rail.name} ({rail.country}): disponible; {how}.'
     text = STATES[current]

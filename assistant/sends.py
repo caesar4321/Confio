@@ -705,13 +705,17 @@ def confirmed(belt, data, lang):
     if code and paid_after(belt, code):
         # Paid from the app between the question and the yes: it may be this one, and a static code pays twice.
         return False, _LINES['paid_meanwhile'][lang], {}
-    if amount in (None, '') and not (code and _has_amount(code)):
+    if not data.get('local_key') and amount in (None, '') and not (code and _has_amount(code)):
         return False, _failed(lang), {}     # never a card without the number they typed (or the code's own)
     request = {**{key: value for key, value in data['request'].items() if key != 'code_tag'},
                'amount_usd': Decimal(amount) if amount not in (None, '') else None, 'meta': belt.viewer.request_meta}
     try:
-        intent = intents.prepare(belt.viewer.account, belt.viewer.user, created_by='assistant', source=data['source'],
-                                 request=request, retire_earlier=False)
+        if data.get('local_key'):
+            from payment_accounts import chat_recipient
+            intent = chat_recipient.prepare(belt.viewer, data['request'])
+        else:
+            intent = intents.prepare(belt.viewer.account, belt.viewer.user, created_by='assistant', source=data['source'],
+                                     request=request, retire_earlier=False)
     except PaymentAccountError as exc:
         # Too few dollars: the top-up form under the refusal where they top up from the chat.
         from payment_accounts.shortfall import is_short_of_dollars, missing_of, usd

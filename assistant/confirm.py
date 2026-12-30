@@ -424,7 +424,7 @@ def _key(conversation):
 
 def _sealed(pending):
     """A mail's question and what it approves (people, text, files): sealed with the mailbox's own key while it waits."""
-    if pending.get('kind') != 'mail_errand':
+    if pending.get('kind') != 'mail_errand' and not (pending.get('data') or {}).get('local_key'):
         return pending
     from agent_mail import crypto
     hidden = {name: pending[name] for name in ('question', 'data') if name in pending}
@@ -574,6 +574,8 @@ def answer(conversation, viewer, text, pending, user_message, *, can_navigate=Tr
         yes = amount is not None or everything
     else:
         yes = is_yes(text, pending)
+        if data.get('local_key'):
+            yes = text.strip().lower() in ('sí', 'si', 'sim', 'yes')
     from payment_accounts.payment_intents import find_pix_codes
     if find_pix_codes(str(text or '')):
         return None

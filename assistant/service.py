@@ -713,6 +713,9 @@ def ask(user, account, business, jwt_context, body=None, *, audio=None, screen='
         elif can_navigate and not (waiting or business or photo_url or guide_step or mail_unsent or remembered or pending_message):
             ledger = ledger_answer(clean, viewer.request_meta) if not (viewer.is_employee or seen_photos) else None
             quick = TurnResult(reply=ledger) if ledger else pairing_reply(viewer, clean, jwt_context)
+            if not (quick or audio or viewer.is_employee or (user_message.metadata or {}).get('client_reported')):
+                from . import local_chat
+                quick = local_chat.reply(viewer, clean, recent_photo=bool(seen_photos))
         result = quick or run_turn(
             viewer, history,
             first_name=user.first_name,

@@ -1079,6 +1079,13 @@ class PaymentIntent(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    def save(self, *args, **kwargs):
+        from django.conf import settings
+        if self._state.adding and getattr(settings, 'FIO_LOCAL_KEYS', False):
+            from .chat_recipient import guard
+            guard(self)
+        return super().save(*args, **kwargs)
+
     class Meta:
         constraints = [models.UniqueConstraint(fields=['confio_account', 'request_id'],
                                                name='payment_intent_request_uniq')]
