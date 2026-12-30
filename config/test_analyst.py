@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.cache import cache
-from django.test import SimpleTestCase, TransactionTestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 
 from config import analyst
 
@@ -43,7 +43,7 @@ def fixture(end):
 
 
 @override_settings(CACHES=TEST_CACHE)
-class AnalysisTests(SimpleTestCase):
+class AnalysisTests(TestCase):
     def setUp(self):
         cache.clear()
         self.end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)

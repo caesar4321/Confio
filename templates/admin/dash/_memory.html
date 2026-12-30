@@ -1,0 +1,133 @@
+{% load humanize tz %}
+{% if memory %}
+<style>
+#analyst-memory { padding:14px 20px; border-bottom:1px solid var(--dash-line); font-variant-numeric:tabular-nums; }
+#analyst-memory a { color:var(--dash-brand); font-weight:600; text-decoration:underline; text-underline-offset:3px; }
+#analyst-memory .memory-links { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+#analyst-memory .memory-links a { display:flex; align-items:center; justify-content:center; text-align:center; min-height:44px; padding:7px; border-radius:9px; border:1px solid var(--dash-line); background:var(--dash-sunken); font-size:15px; text-decoration:none; }
+#analyst-memory .memory-links a:hover { border-color:var(--dash-brand); }
+#analyst-memory .memory-links a[aria-current] { color:var(--dash-on-field); background:var(--dash-field); font-weight:700; }
+#analyst-memory .memory-line { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 16px; margin:12px 0 0; }
+#analyst-memory .memory-line a { padding:8px 0; }
+#analyst-memory article { padding:16px 0; border-top:1px solid var(--dash-line); }
+#analyst-memory h3,#analyst-memory h4 { color:var(--dash-ink); font-size:19px; line-height:1.35; font-weight:600; margin:4px 0; padding:0; background:none; }
+#analyst-memory h3 { font-size:22px; }
+#analyst-memory p { max-width:78ch; }
+#analyst-memory .memory-note { margin:4px 0 16px; }
+#analyst-memory summary { padding:12px 0; }
+#analyst-memory .memory-detail { padding:0 0 10px 14px; border-left:3px solid var(--dash-field); }
+#analyst-memory .memory-grid { display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr)); margin:12px 0; }
+#analyst-memory .memory-grid > div { border-radius:9px; padding:10px 12px; background:var(--dash-sunken); font-size:15px; }
+#analyst-memory .memory-grid b { display:block; font-size:17px; color:var(--dash-ink); }
+#analyst-memory .memory-grid .supported { color:var(--dash-ok); }
+#analyst-memory .memory-grid .contradicted { color:var(--dash-critical); }
+#analyst-memory .memory-alert { color:var(--dash-warning); background:var(--dash-warning-soft); border-radius:6px; padding:3px 7px; display:inline-block; margin-top:5px; }
+#analyst-memory .memory-models { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); column-gap:20px; }
+#analyst-memory .memory-score { font-size:24px; color:var(--dash-ink); }
+@media(max-width:760px) {
+    #analyst-memory { padding:12px; }
+    #analyst-memory .memory-links { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+</style>
+<section id="analyst-memory" aria-label="Analyst records" tabindex="-1">
+    <nav class="memory-links" aria-label="Explore analyst records">
+        {% for tab in memory.tabs %}
+            <a href="{{ tab.url }}"{% if memory.tab == tab.key %} aria-current="page"{% endif %}>{{ tab.label }}</a>
+        {% endfor %}
+    </nav>
+    {% if memory.tab or memory.error %}
+        <div class="memory-line">
+            <h3>{% for tab in memory.tabs %}{% if memory.tab == tab.key %}{{ tab.label }}{% endif %}{% endfor %}</h3>
+            <a href="{{ memory.close_url }}">Back to latest briefing</a>
+        </div>
+        {% if memory.error %}
+            <p role="alert">We couldn’t load these records. Select a view above to try again or read the latest briefing below.</p>
+        {% elif memory.tab == "history" %}
+            <p class="memory-note">{% if memory.rows.0.selected %}Saved briefing · Figures and discussion at the time of review{% else %}Open a saved briefing to review the figures and discussion behind it.{% endif %}</p>
+            {% for row in memory.rows %}
+                <article>
+                    <div class="meta">{{ row.end|utc|date:"M j, Y · H:i" }} UTC · {{ row.digest }}</div>
+                    <h4>{{ row.lead|default:"Saved briefing" }}</h4>
+                    {% if row.selected %}
+                        <div class="memory-detail">
+                            {% for item in row.findings %}
+                                <p><strong>{{ item.area }}</strong> · {{ item.finding }}</p>
+                                {% if item.alternative %}<p><strong>Alternative explanation</strong> · {{ item.alternative }}</p>{% endif %}
+                                {% if item.next %}<p><strong>Next check</strong> · {{ item.next }}</p>{% endif %}
+                            {% empty %}<p>No findings were saved for this briefing.</p>{% endfor %}
+                            <details>
+                                <summary>Metric readings ({{ row.metrics|length }})</summary>
+                                {% if row.metrics %}
+                                    <p class="meta">Earlier → at briefing time. A dash means the reading was unavailable.</p>
+                                    <div class="memory-grid">
+                                        {% for metric in row.metrics %}
+                                            <div>{{ metric.ref }}<b>{{ metric.old|default_if_none:"—"|intcomma }} → {{ metric.new|default_if_none:"—"|intcomma }}</b></div>
+                                        {% endfor %}
+                                    </div>
+                                {% else %}<p>No metric readings were saved.</p>{% endif %}
+                            </details>
+                            <details>
+                                <summary>Discussion ({{ row.discussion|length }})</summary>
+                                {% for entry in row.discussion %}
+                                    <p><strong>{{ entry.author }}</strong> · {{ entry.text|linebreaksbr }}</p>
+                                {% empty %}<p>No discussion was saved.</p>{% endfor %}
+                            </details>
+                        </div>
+                    {% else %}
+                        <div class="memory-line"><a href="{{ row.url }}" aria-label="Open briefing for {{ row.end|utc|date:'M j, Y H:i' }} UTC">Open briefing →</a></div>
+                    {% endif %}
+                </article>
+            {% empty %}<p>No saved briefings yet. History begins with the first saved report.</p>{% endfor %}
+        {% elif memory.tab == "models" %}
+            <p class="memory-note">Compare directions at the same horizon. Day seven is the primary check. Overlapping periods are not independent. Counts exclude inconclusive checks. Small samples can be misleading.</p>
+            <div class="memory-models">
+                {% for row in memory.rows %}
+                    <article>
+                        <div class="meta">Day {{ row.day }} · {{ row.author }}</div>
+                        <h4>{{ row.version|default:"Unknown version" }}</h4>
+                        {% if row.total %}
+                            <p><strong class="memory-score">{{ row.hits|intcomma }} / {{ row.total|intcomma }}</strong> supported</p>
+                            <p>{{ row.flat|intcomma }} hits if always predicting no change</p>
+                        {% else %}<p>No conclusive checks yet.</p>{% endif %}
+                        <div class="meta">{{ row.missing|intcomma }} inconclusive</div>
+                    </article>
+                {% empty %}<p>No model results yet. Results appear after the first prediction check.</p>{% endfor %}
+            </div>
+        {% else %}
+            {% if memory.tab == "changes" %}
+                <p class="memory-note">Compare readings after each change with its baseline. Other changes may also affect the result. These comparisons cannot establish cause.</p>
+            {% else %}
+                <p class="memory-note">Each check tests direction only. A match does not prove the proposed explanation. A pending check is still waiting for its measurement window.</p>
+            {% endif %}
+            {% for row in memory.rows %}
+                <article>
+                    <div class="meta">{{ row.started|utc|date:"M j, Y · H:i" }} UTC · {{ row.author }}{% if row.version %} · {{ row.version }}{% endif %}</div>
+                    <h4>{{ row.text }}</h4>
+                    <p><strong>{{ row.ref }}</strong> · Baseline {{ row.base|default_if_none:"unavailable"|intcomma }} · Expected {{ row.direction }}</p>
+                    <div class="memory-grid">
+                        {% for check in row.checks %}
+                            <div>
+                                Day {{ check.day }}{% if check.status == "Pending" %}<div class="meta">Due {{ check.due|utc|date:"M j H:i" }} UTC</div>{% endif %}
+                                <b{% if check.status == "Supported" %} class="supported"{% elif check.status == "Contradicted" %} class="contradicted"{% endif %}>{{ check.status }}</b>
+                                {% if check.status != "Pending" %}Reading {{ check.value|default_if_none:"unavailable"|intcomma }}{% endif %}
+                                {% if check.at %}<div class="meta">{{ check.at|utc|date:"M j, Y · H:i" }} UTC</div>{% endif %}
+                                {% if check.overlap %}<span class="memory-alert">Overlapping changes</span>{% endif %}
+                            </div>
+                        {% empty %}<div>No checks recorded yet.</div>{% endfor %}
+                    </div>
+                    {% if row.url %}<a href="{{ row.url }}">View report for {{ row.ref }} →</a>{% endif %}
+                </article>
+            {% empty %}
+                {% if memory.tab == "changes" %}<p>No changes recorded yet. Each tracked change will show its baseline and follow-up readings here.</p>
+                {% else %}<p>No hypotheses recorded yet. Predictions will appear here with their baseline and follow-up checks.</p>{% endif %}
+            {% endfor %}
+        {% endif %}
+        {% if memory.previous_url or memory.next_url %}
+            <nav class="memory-line" aria-label="Record pages">
+                {% if memory.previous_url %}<a href="{{ memory.previous_url }}" rel="prev">← Previous page</a>{% endif %}
+                {% if memory.next_url %}<a href="{{ memory.next_url }}" rel="next">Next page →</a>{% endif %}
+            </nav>
+        {% endif %}
+    {% endif %}
+</section>
+{% endif %}

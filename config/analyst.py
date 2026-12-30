@@ -57,7 +57,13 @@ def key(end):
 
 def collect(end):
     reports = {}
-    prior = cache.get(PREFIX + 'stock:' + key(end - 168 * HOUR), {})
+    from config.models import AnalystReport
+    previous = end - 168 * HOUR
+    prior = cache.get(PREFIX + 'stock:' + key(previous), {})
+    if not prior:
+        saved = AnalystReport.objects.filter(end=previous).values_list('metrics', flat=True).first()
+        prior = {(k, label): pair[1] for k, group in (saved or {}).items() for label,pair in group.items()
+                 if label.endswith(' now')}
     with transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
@@ -132,9 +138,21 @@ def validate(data, response):
 
 
 def latest(now):
-    keys = [PREFIX + 'output:' + key(now - n * HOUR) for n in range(49)]
-    available = cache.get_many(keys)
-    return next((available[k] for k in keys if k in available), None)
+    from config.models import AnalystReport
+    saved = AnalystReport.objects.filter(end__lte=now).order_by('-end').values_list('report', flat=True).first()
+    # During cutover a more recent briefing can still exist only in the old cache.
+    floor = datetime.fromisoformat(saved['end']) if saved else now - 49 * HOUR
+    keys = [PREFIX + 'output:' + key(now - n * HOUR) for n in range(49)
+            if key(now - n * HOUR) > key(floor)]
+    if not keys:
+        return saved
+    try:
+        available = cache.get_many(keys)
+    except Exception:
+        if saved:
+            return saved
+        raise
+    return next((available[k] for k in keys if k in available), saved)
 
 
 def publish(response, now):
@@ -146,7 +164,8 @@ def publish(response, now):
     end = datetime.fromisoformat(data['end'])
     if not 0 <= (now - end).total_seconds() <= 5400:
         raise ValueError('Stale evidence')
-    return cache.add(PREFIX + 'output:' + key(end), report, 3 * 86400)
+    from config.analyst_memory import save
+    return save(data, report, response, now)
 
 
 def briefing(user, area, now):

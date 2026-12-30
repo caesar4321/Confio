@@ -27,6 +27,7 @@
     <header><strong>AI analyst</strong>
         {% if analyst.end %}<span class="stamp">Saved analysis · {{ analyst.panel|join:" · " }} &nbsp; / &nbsp; {{ analyst.end|utc|date:"M j, H:i" }} UTC</span>{% endif %}
     </header>
+    {% include "admin/dash/_memory.html" %}
     {% if analyst.waiting %}<div class="readout">Waiting for a recent analysis.</div>
     {% elif analyst.unavailable %}<div class="readout">Analysis unavailable. The reports below are still available.</div>
     {% else %}

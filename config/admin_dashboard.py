@@ -127,6 +127,8 @@ class ConfioAdminSite(AdminSiteOTPRequired):
         for build in builders:
             context.update(build(w, request, refresh))
         from config.analyst import briefing
+        from config.analyst_memory import view
+        context["memory"] = view(request)
         context["analyst"] = briefing(request.user, key, w.now)
         query = request.GET.copy()
         query['refresh'] = '1'
