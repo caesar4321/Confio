@@ -25,13 +25,13 @@
 {% else %}
     <section class="sap-section">
         <div class="sap-head">
-            <h2>Hands-off: Confío IA's hands</h2>
-            <p>From the offer in the chat to a first hands-off job. "Real" leaves out staff, founder, preview and banned accounts; "team" is them.</p>
+            <h2>Hands-off trading and purchases</h2>
+            <p>The Team column groups staff, founder, preview and banned accounts. Real excludes those accounts.</p>
             <span class="sap-badge {% if sap.trade_paused %}crit{% elif sap.trade_paused is None %}{% else %}on{% endif %}">Hands-off trading {% if sap.trade_paused %}paused{% elif sap.trade_paused is None %}never set{% else %}on{% endif %}</span>
         </div>
         <div class="sap-grid">
             <div class="panel">
-                <h3>Getting there</h3>
+                <h3>From chat offer to first hands-off task</h3>
                 <table class="mini-table">
                     <thead><tr><th>Step</th><th class="num">Real</th><th class="num">Team</th></tr></thead>
                     <tbody>
@@ -60,7 +60,7 @@
     </section>
 
     <section class="sap-section">
-        <div class="sap-head"><h2>What the accounts did, {{ sap.window_days }} days</h2><p>Hands-off trades, Comprar purchases and store purchases pulled by the purchase spender.</p>{% if sap.links.trades %}<a href="{{ sap.links.trades }}">All hands-off trades →</a>{% endif %}</div>
+        <div class="sap-head"><h2>Account activity, {{ sap.window_days }} days</h2><p>Hands-off trades, Comprar purchases and store purchases pulled by the purchase spender.</p>{% if sap.links.trades %}<a href="{{ sap.links.trades }}">All hands-off trades →</a>{% endif %}</div>
         <div class="sap-grid">
             <div class="panel">
                 <h3>Hands-off trades</h3>

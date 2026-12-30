@@ -14,7 +14,8 @@ from users.models_analytics import FunnelEvent
 
 
 def make(name):
-    return User.objects.create_user(username=name, email=f'{name}@x.test', password='x', firebase_uid=f'fb-{name}')
+    return User.objects.create_user(username=name, email=f'{name}@x.test', password='x', firebase_uid=f'fb-{name}',
+                                    onboarded_at=timezone.now())
 
 
 class ShareCardFunnelTests(TestCase):

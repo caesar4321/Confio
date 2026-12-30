@@ -14,9 +14,9 @@
     </table>
 </div>
 <div class="data-table">
-    <div style="padding: 12px 16px; background: #f9fafb; border-bottom: 1px solid #e5e7eb; font-weight: 600; color: #4b5563;">
+    <div style="padding: 12px 16px; background:var(--dash-sunken); border-bottom: 1px solid #e5e7eb; font-weight: 600; color:var(--dash-text);">
         Rail Interest — demand probes (90d)
-        <span style="font-weight: 400; color: #6b7280;">
+        <span style="font-weight: 400; color:var(--dash-muted);">
             · {{ rail_interest_totals.rails|default:"0" }} rails
             · {{ rail_interest_totals.taps|default:"0"|intcomma }} users tapped
             · {{ rail_interest_totals.confirmed|default:"0"|intcomma }} users confirmed
@@ -26,6 +26,7 @@
             {% endif %}
         </span>
     </div>
+    {% if rail_interest %}
     <table>
         <thead>
             <tr>
@@ -51,15 +52,12 @@
                 <td>{{ row.countries }}</td>
                 <td>{{ row.last_seen|date:"Y-m-d H:i" }}</td>
             </tr>
-            {% empty %}
-            <tr>
-                <td colspan="8" style="padding: 16px; color: #6b7280;">
-                    No rail interest in the last 90 days and nobody on a waitlist.
-                </td>
-            </tr>
             {% endfor %}
         </tbody>
     </table>
+    {% else %}
+    <p class="dash-asof" style="padding:12px">No rail interest in the last 90 days and nobody on a waitlist.</p>
+    {% endif %}
 </div>
 {% if demand_probes %}
 <div class="data-table">

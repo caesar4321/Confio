@@ -1,10 +1,9 @@
 {% load humanize %}
 <!-- Blockchain Integration -->
-<h2 class="section-title">Blockchain Integration</h2>
-<p style="color:#6b7280; font-size:13px; margin:0 0 12px;">
-    Balance caching is an Algorand-rail concept — BSC balances are read from
-    the chain per request, so cUSD+ has no cache to go stale. Its health lives
-    in the sponsorship counters above and on
+<h2 class="section-title">Algorand balance cache</h2>
+<p style="color:var(--dash-muted); font-size:13px; margin:0 0 12px;">
+    These cached balances cover Algorand only. For BSC, check
+    <a href="{% url 'confio_admin:dash_ops' %}#sponsorship">sponsorship in Ops</a> or
     <a href="{% url 'confio_admin:blockchain_analytics' %}">Blockchain Analytics</a>.
 </p>
 <div class="metrics-grid">

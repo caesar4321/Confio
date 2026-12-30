@@ -1,7 +1,7 @@
 {% load humanize %}
 {% with mb=ia.connections.mailbox wa=ia.connections.whatsapp gm=ia.connections.gmail o=ia.outcomes %}
 <section class="panel mail" id="mailboxes">
-    <div class="ia-head"><h2>Mailbox activation</h2><p>Lifetime · Real users only · Includes paused addresses</p></div>
+    <div class="ia-head"><h2>Mailbox activation</h2><p>Lifetime · Real users only · Both rates include active and paused addresses</p></div>
     {% if mb.activation %}
     {% with all=mb.activation.0 %}
     <div class="mail-stats{% if all.total >= 1000 %} wide-counts{% endif %}">
@@ -13,7 +13,7 @@
     </div>
     {% endwith %}
     <table class="mini-table cohorts">
-        <thead><tr><th>Fío welcome in chat</th><th class="num">Received</th><th class="num">Sent</th></tr></thead>
+        <thead><tr><th>Fío welcome in chat</th><th class="num">Received</th><th class="num">Sent (accepted)</th></tr></thead>
         <tbody>
         {% for c in mb.activation|slice:"1:" %}
         <tr><th scope="row">{{ c.label }}</th>
@@ -22,7 +22,7 @@
         {% endfor %}
         </tbody>
     </table>
-    <p class="ia-note">Both rates use all addresses in each group. Posted welcomes may be unread. SES acceptance does not confirm delivery.</p>
+    <p class="ia-note">Received and sent are independent. Both use all addresses in each group. SES acceptance does not confirm delivery. Posted welcomes may be unread.</p>
     {% else %}<p>Mailbox activation unavailable.</p>{% endif %}
 </section>
 <div class="ia-grid connections">
@@ -61,14 +61,16 @@
         {% else %}<tr><td colspan="3" class="is-zero">WhatsApp: unavailable.</td></tr>{% endif %}
         </tbody></table>
     </section>
+      {% if o %}
       <section class="panel"><h3>WhatsApp · people linked in 30 days</h3>
-      <table><tr><th>Linked</th><th>First group summary</th><th>First sent reply</th><th>Used on 2+ days</th></tr>
+      <table class="mini-table"><tr><th>Linked</th><th>First group summary</th><th>First sent reply</th><th>Used on 2+ days</th></tr>
       <tr><td>{{ o.wa_outcomes.linked }}</td><td>{{ o.wa_outcomes.summary }}</td><td>{{ o.wa_outcomes.reply }}</td><td>{{ o.wa_outcomes.reuse }}</td></tr></table>
-      <p>Distinct users in link history, including ended sessions. Independent outcomes during those links. Reuse counts group summaries, searches and sent replies on distinct La Paz days. Automatic alerts excluded.</p></section>
+      <p class="ia-note">Distinct users in link history, including ended sessions. Independent outcomes during those links. Reuse counts group summaries, searches and sent replies on distinct La Paz days. Automatic alerts excluded.</p></section>
       <section class="panel"><h3>WhatsApp pairing</h3>
-      <table><tr><th>Step</th><th>People</th><th>Events</th></tr>
+      <table class="mini-table"><tr><th>Step</th><th>People</th><th>Events</th></tr>
       {% for name,n,total in o.pairing %}<tr><td>{{ name }}</td><td>{{ n }}</td><td>{{ total }}</td></tr>{% endfor %}</table>
-      <p class="ia-sub">Independent steps. Retries count again under events. Failed excludes timeouts. Mobile steps require updated builds.</p></section>
+      <p class="ia-note">Independent steps. Retries count again under events. Failed excludes timeouts. Mobile steps require updated builds.</p></section>
+      {% else %}<p class="ia-note">WhatsApp outcomes and pairing unavailable.</p>{% endif %}
     </div>
 </div>
 {% endwith %}

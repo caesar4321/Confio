@@ -2,7 +2,7 @@
 <!-- $CONFIO Reward Security -->
 {% if fraud_stats %}
 <h2 class="section-title">$CONFIO Reward Security</h2>
-<p style="margin-bottom: 18px; color: #1f2937;">
+<p style="margin-bottom: 18px; color:var(--dash-text);">
     Monitoring referral-earned $CONFIO balances, KYC holds, and duplicate identities tied to referee rewards.
     Presale and externally deposited tokens stay unrestricted.
 </p>
@@ -15,20 +15,20 @@
 
     <div class="metric-card">
         <div class="metric-label">Available for Withdrawal</div>
-        <div class="metric-value" style="color: #16a34a;">{{ fraud_stats.verified_available_total|default:"0"|floatformat:2 }} CONFIO</div>
+        <div class="metric-value" style="color:var(--dash-brand);">{{ fraud_stats.verified_available_total|default:"0"|floatformat:2 }} CONFIO</div>
         <div class="metric-change">KYC hold: {{ fraud_stats.kyc_hold_total|default:"0"|floatformat:2 }} CONFIO</div>
     </div>
 
     <div class="metric-card">
         <div class="metric-label">Withdrawal Velocity</div>
-        <div class="metric-value" style="color: #2563eb;">{{ fraud_stats.daily_withdrawn|default:"0"|floatformat:2 }} CONFIO</div>
+        <div class="metric-value" style="color:var(--dash-flow-out);">{{ fraud_stats.daily_withdrawn|default:"0"|floatformat:2 }} CONFIO</div>
         <div class="metric-change">Last 7 days: {{ fraud_stats.weekly_withdrawn|default:"0"|floatformat:2 }} CONFIO
         </div>
     </div>
 
     <div class="metric-card">
         <div class="metric-label">Duplicate Identities</div>
-        <div class="metric-value" style="color: #dc2626;">{{ fraud_stats.duplicate_identity_review_users|default:"0" }}</div>
+        <div class="metric-value" {% if fraud_stats.duplicate_identity_review_users %}style="color:var(--dash-critical);"{% endif %}>{{ fraud_stats.duplicate_identity_review_users|default:"0" }}</div>
         <div class="metric-change">Verified identities with duplicate documents detected</div>
     </div>
 
@@ -40,7 +40,7 @@
 
     <div class="metric-card">
         <div class="metric-label">Device Watchlist</div>
-        <div class="metric-value" style="color: #f59e0b;">{{ fraud_stats.multi_user_devices|default:"0"|intcomma }}
+        <div class="metric-value" {% if fraud_stats.multi_user_devices %}style="color:var(--dash-warning);"{% endif %}>{{ fraud_stats.multi_user_devices|default:"0"|intcomma }}
         </div>
         <div class="metric-change">Devices with multiple referral accounts</div>
     </div>

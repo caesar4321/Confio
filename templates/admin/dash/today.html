@@ -1,33 +1,115 @@
 {% extends "admin/dash/base.html" %}
 {% load humanize %}
-
+{% block extrastyle %}
+{{ block.super }}
+<style>
+.daily .band-title { font-size:18px; text-transform:none; letter-spacing:-.02em; color:var(--dash-ink); flex-wrap:wrap; gap:6px 14px; }
+.daily .band-title a, .daily .daily-links a { font-size:14px; color:var(--dash-brand); font-weight:600; }
+.daily .daily-links { display:flex; gap:10px 22px; flex-wrap:wrap; margin:0 0 16px; }
+.daily .attention-row { grid-template-columns:80px minmax(0,1fr) auto auto; overflow-wrap:anywhere; }
+.daily .severity { text-align:center; padding:4px; font-weight:600; border-radius:6px; font-size:12px; text-transform:capitalize; background:var(--dash-warning-soft); color:var(--dash-warning); }
+.daily .critical .severity { color:var(--dash-critical); background:var(--dash-card); }
+.daily .daily-flow { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border:1px solid var(--dash-line); background:var(--dash-card); border-radius:14px; overflow:hidden; }
+.daily .daily-flow > div { padding:16px; }
+.daily .daily-flow > div:first-child { background:#075349; color:white; }
+.daily .daily-flow > div:first-child small { color:#c4f9e7; }
+.daily .daily-flow strong { display:block; font-size:28px; letter-spacing:-.035em; margin:4px 0; font-variant-numeric:tabular-nums; }
+.daily .daily-flow small { display:block; color:var(--dash-muted); font-size:13px; }
+.daily .daily-flow, .daily .kpi { overflow-wrap:anywhere; }
+.daily .daily-note { margin:10px 0; font-size:13px; color:var(--dash-muted); }
+@media(max-width:900px) {
+    .daily .daily-flow { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:600px) {
+    .daily .attention-row { grid-template-columns:minmax(0,1fr) auto auto; gap:6px 10px; padding:12px; }
+    .daily .severity { justify-self:start; padding:3px 8px; }
+    .daily .attention-copy { grid-column:1/-1; grid-row:2; }
+    .daily .daily-flow > div { padding:12px; }
+    .daily .daily-flow strong { font-size:23px; }
+}
+.daily-read { font-size:16px; line-height:1.5; margin:12px 0 24px; }
+.daily-read a { display:block; font-size:clamp(21px,2vw,30px); font-weight:700; letter-spacing:-.025em; }
+</style>
+{% endblock %}
 {% block dash %}
+<div class="daily">
+{% if activation.totals.signups %}
+<div class="daily-read">
+    <a href="{% url 'confio_admin:dash_activation' %}">{{ activation.totals.funded|intcomma }} of {{ activation.totals.signups|intcomma }} signups made a deposit.</a>
+    <div>Members who joined in the last {{ activation.headline_weeks }} weeks · {{ activation.totals.kyc|intcomma }} verified</div>{% if today_fio %}<div>Fío completed {{ today_fio.jobs|intcomma }} paid task{{ today_fio.jobs|pluralize }} for {{ today_fio.people|intcomma }} user{{ today_fio.people|pluralize }} across all cohorts in the last {{ today_fio.window_days }} days.</div>{% endif %}
+</div>
+{% endif %}
 <section class="band" aria-labelledby="band-attention">
-    <h2 class="band-title" id="band-attention">Needs attention{% if attention %} · {{ attention|length }}{% endif %}</h2>
+    <h2 class="band-title" id="band-attention">Needs attention{% if attention %} · {{ attention|length }}{% endif %}<a href="{% url 'confio_admin:dash_ops' %}">Operations →</a></h2>
     <div class="attention">
         {% for item in attention %}
         {% if item.url %}<a class="attention-row {{ item.level }}" href="{{ item.url }}">{% else %}<div class="attention-row {{ item.level }}">{% endif %}
-            <span class="attention-dot" aria-label="{{ item.level }}"></span>
-            <span>
+            <span class="severity">{{ item.level }}</span>
+            <span class="attention-copy">
                 <span class="attention-title">{{ item.title }}</span>
                 {% if item.detail %}<br><span class="attention-detail">{{ item.detail }}</span>{% endif %}
             </span>
             <span class="attention-count">{% if item.count is not None %}{{ item.count|intcomma }}{% endif %}</span>
-            <span class="attention-go">{% if item.url %}Open →{% endif %}</span>
+            {% if item.url %}<span class="attention-go">Open →</span>{% endif %}
         {% if item.url %}</a>{% else %}</div>{% endif %}
         {% empty %}
-        <div class="attention-clear">✓ Nothing needs attention: collateral, sagas, sponsorship, ramps, KYC queue and nightly jobs all check out.</div>
+        {% if attention is None %}<div class="panel">Checks unavailable</div>{% else %}<div class="attention-clear">No alerts from the checks available to you.</div>{% endif %}
         {% endfor %}
     </div>
 </section>
 
-<section class="band" aria-labelledby="band-activation">
-    <h2 class="band-title" id="band-activation">Activation <a href="{% url 'confio_admin:dash_activation' %}">Activation →</a></h2>
-    {% include "admin/dash/_activation.html" %}
+<section class="band" aria-labelledby="band-fio">
+    <h2 class="band-title" id="band-fio">Fío payments <a href="{% url 'confio_admin:dash_ia' %}#fio-overview">Fío &amp; referrals →</a></h2>
+    {% if today_fio %}
+    {% with f=today_fio n=today_fio.north %}
+    <div class="daily-flow">
+        <div>Paid again within {{ f.repeat_days }} days
+            <strong>{% if n.mature %}{{ n.pct|floatformat:1 }}%{% else %}—{% endif %}</strong>
+            <small>{% if n.mature %}{{ n.repeated|intcomma }} of {{ n.mature|intcomma }} payers with a full {{ f.repeat_days }} days since first payment{% else %}No full {{ f.repeat_days }}-day periods yet{% endif %}</small>
+        </div>
+        <div>Still in first {{ f.repeat_days }} days
+            <strong>{{ n.young|intcomma }}</strong>
+            <small>{{ n.young_repeated|intcomma }} already paid again · excluded from rate</small>
+        </div>
+        <div>Distinct payers
+            <strong>{{ f.people|intcomma }}</strong>
+            <small>Last {{ f.window_days }} days</small>
+        </div>
+        <div>Paid tasks
+            <strong>{{ f.jobs|intcomma }}</strong>
+            <small>Last {{ f.window_days }} days</small>
+        </div>
+    </div>
+    {% endwith %}
+    {% else %}<p class="unknown">Fío payment summary unavailable</p>{% endif %}
 </section>
 
+<section class="band" aria-labelledby="band-activation">
+    <h2 class="band-title" id="band-activation">First deposits and retention <a href="{% url 'confio_admin:dash_activation' %}">All cohorts →</a></h2>
+    {% if activation %}
+    <div class="daily-flow">
+        <div>First deposit · 7 days
+            <strong>{{ activation.new_funded_7d|intcomma }}</strong>
+            <small>{{ activation.new_funded_30d|intcomma }} members in 30 days</small>
+        </div>
+        <div>Signup to KYC
+            <strong>{% if activation.kyc_pct is not None %}{{ activation.kyc_pct|floatformat:1 }}%{% else %}—{% endif %}</strong>
+            <small>{{ activation.totals.kyc|intcomma }} of {{ activation.totals.signups|intcomma }} signups · {{ activation.headline_weeks }} weeks</small>
+        </div>
+        <div>Signup to deposit
+            <strong>{% if activation.funded_pct is not None %}{{ activation.funded_pct|floatformat:1 }}%{% else %}—{% endif %}</strong>
+            <small>{{ activation.totals.funded|intcomma }} of {{ activation.totals.signups|intcomma }} signups · {{ activation.headline_weeks }} weeks</small>
+        </div>
+        <div>Back on day 7
+            <strong>{% if retention.d7.pct is not None %}{{ retention.d7.pct|floatformat:1 }}%{% else %}—{% endif %}</strong>
+            <small>{% if retention.d7.eligible %}{{ retention.d7.back|intcomma }} of {{ retention.d7.eligible|intcomma }} eligible signups · La Paz days{% elif retention.d7 %}No eligible signups yet{% else %}Unavailable{% endif %}</small>
+        </div>
+    </div>
+    <p class="daily-note">Last 30 days · {{ activation.funded_30d|intcomma }} members deposited · {{ activation.investors_30d|intcomma }} invested</p>
+    {% else %}<p class="unknown">Activation unavailable</p>{% endif %}
+</section>
 <section class="band" aria-labelledby="band-money">
-    <h2 class="band-title" id="band-money">Money <a href="{% url 'confio_admin:dash_money' %}">Money →</a></h2>
+    <h2 class="band-title" id="band-money">Money <a href="{% url 'confio_admin:dash_money' %}">Payment details →</a></h2>
     <div class="kpis">
         <div class="kpi">
             <div class="kpi-label">Customer assets</div>
@@ -40,9 +122,9 @@
             <div class="kpi-sub">{% if fee_ledger.total.count %}${{ fee_ledger.total.fee_usd|floatformat:2|intcomma }} all time{% endif %}</div>
         </div>
         <div class="kpi">
-            <div class="kpi-label">Deposits completing, 30 days</div>
+            <div class="kpi-label"><a href="{% url 'confio_admin:dash_money' %}#deposit-health">Deposit completion · 30 days →</a></div>
             <div class="kpi-value">{% if deposit_health.success_pct is not None %}{{ deposit_health.success_pct|floatformat:0 }}%{% else %}<span class="unknown">—</span>{% endif %}</div>
-            <div class="kpi-sub">{{ deposit_health.completed|intcomma }} completed · {{ deposit_health.failed|intcomma }} failed</div>
+            <div class="kpi-sub">{% if deposit_health %}{{ deposit_health.completed|intcomma }} completed · {{ deposit_health.failed|intcomma }} failed{% else %}Unavailable{% endif %}</div>
         </div>
         <div class="kpi">
             <div class="kpi-label">Investment trades, last 24h</div>
@@ -78,4 +160,5 @@
     </div>
     {% include "admin/dash/_growth_chart.html" %}
 </section>
+</div>
 {% endblock %}

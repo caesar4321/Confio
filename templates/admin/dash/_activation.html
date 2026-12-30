@@ -1,36 +1,43 @@
 {% load humanize %}
-<div class="kpis">
-    <div class="kpi kpi-hero">
-        <div class="kpi-label">Funded members, last 30 days</div>
-        <div class="kpi-value">{{ activation.funded_30d|intcomma }}</div>
-        <div class="kpi-sub">{{ activation.funded_7d|intcomma }} in 7 days · {{ activation.funded_ever|intcomma }} ever</div>
+<style>
+.growth-view{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:24px;background:var(--dash-card);border:1px solid var(--dash-line);border-radius:14px;padding:clamp(16px,2vw,28px);font-variant-numeric:tabular-nums}
+.growth-view strong{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px;font-size:16px;color:var(--dash-ink);margin:14px 0 6px}
+.growth-view b{font-size:clamp(20px,2vw,26px)}
+.growth-view .track{background:var(--dash-line);border-radius:6px;overflow:hidden;margin-bottom:14px}
+.growth-view i{display:block;height:12px;background:var(--dash-brand)}
+.growth-view .base{background:var(--dash-muted)}
+.growth-view small{color:var(--dash-muted);font-size:14px}
+.growth-weeks summary{padding:16px 0}
+</style>
+{% if dash_active == "activation" %}<h2 class="section-title">Funding and verification</h2>{% endif %}
+{% with a=activation r=retention %}
+<div class="growth-view">
+    <div>
+        <small>{% if a.totals.signups %}Share of signups{% else %}No signups{% endif %} in the last {{ a.headline_weeks }} weeks</small>
+        <strong>Signups <b>{{ a.totals.signups|default_if_none:"—"|intcomma }}</b></strong>
+        <div class="track" aria-hidden="true"><i class="base" style="width:{% if a.totals.signups %}100{% else %}0{% endif %}%"></i></div>
+        <strong>KYC verified <b>{{ a.totals.kyc|default_if_none:"—"|intcomma }}{% if a.kyc_pct is not None %} · {{ a.kyc_pct|floatformat:1 }}%{% endif %}</b></strong>
+        <div class="track" aria-hidden="true"><i style="width:{{ a.kyc_pct|default_if_none:0|floatformat:'2u' }}%"></i></div>
+        <strong>Funded <b>{{ a.totals.funded|default_if_none:"—"|intcomma }}{% if a.funded_pct is not None %} · {{ a.funded_pct|floatformat:1 }}%{% endif %}</b></strong>
+        <div class="track" aria-hidden="true"><i style="width:{{ a.funded_pct|default_if_none:0|floatformat:'2u' }}%"></i></div>
+        <small>A deposit counts as funding even if conversion is incomplete.</small>
     </div>
-    <div class="kpi">
-        <div class="kpi-label">New funded members</div>
-        <div class="kpi-value">{{ activation.new_funded_7d|intcomma }}</div>
-        <div class="kpi-sub">first deposit in 7 days · {{ activation.new_funded_30d|intcomma }} in 30</div>
-    </div>
-    <div class="kpi">
-        <div class="kpi-label">Signup → funded, {{ activation.headline_weeks }} weeks</div>
-        <div class="kpi-value">{% if activation.funded_pct is not None %}{{ activation.funded_pct|floatformat:1 }}%{% else %}<span class="unknown">—</span>{% endif %}</div>
-        <div class="kpi-sub">{{ activation.totals.funded|intcomma }} of {{ activation.totals.signups|intcomma }} signups</div>
-    </div>
-    <div class="kpi">
-        <div class="kpi-label">Signup → KYC, {{ activation.headline_weeks }} weeks</div>
-        <div class="kpi-value">{% if activation.kyc_pct is not None %}{{ activation.kyc_pct|floatformat:1 }}%{% else %}<span class="unknown">—</span>{% endif %}</div>
-        <div class="kpi-sub">{{ activation.totals.kyc|intcomma }} verified</div>
-    </div>
-    <div class="kpi">
-        <div class="kpi-label">Investors, last 30 days</div>
-        <div class="kpi-value">{{ activation.investors_30d|intcomma }}</div>
-        <div class="kpi-sub">{{ activation.investors_7d|intcomma }} in 7 days</div>
-    </div>
-    <div class="kpi">
-        <div class="kpi-label">Returning members, 7 days</div>
-        <div class="kpi-value">{{ retention.returning_7d|intcomma }}</div>
-        <div class="kpi-sub">joined over 30 days ago · {{ retention.active_7d|intcomma }} active in all</div>
+    <div>
+        <small>All members · Last 7 days</small>
+        <strong>Funded members <b>{{ a.funded_7d|intcomma }}</b></strong>
+        <small>{{ a.funded_30d|intcomma }} in 30 days · {{ a.funded_ever|intcomma }} all time</small>
+        <strong>First-time depositors <b>{{ a.new_funded_7d|intcomma }}</b></strong>
+        <small>{{ a.new_funded_30d|intcomma }} in 30 days</small>
+        <strong>Investors <b>{{ a.investors_7d|intcomma }}</b></strong>
+        <small>{{ a.investors_30d|intcomma }} in 30 days</small>
+        <strong>Returning members <b>{{ r.returning_7d|intcomma }}</b></strong>
+        <small>Joined over 30 days ago · {{ r.active_7d|intcomma }} total active members</small>
     </div>
 </div>
+{% endwith %}
+<details class="growth-weeks">
+<summary>Signup cohorts by week and country</summary>
+<p class="dash-asof">Each row follows people who signed up during that week.</p>
 <div class="data-table" style="margin-top:12px;">
     <table>
         <thead>
@@ -49,7 +56,7 @@
                 <td class="num">{{ c.all.kyc|intcomma }}</td>
                 <td class="num">{{ c.all.funded|intcomma }}</td>
                 <td class="num">{{ c.all.invested|intcomma }}</td>
-                <td class="num">{% if c.all.funded_pct is not None %}{{ c.all.funded_pct|floatformat:1 }}%{% else %}—{% endif %}</td>
+                <td class="num">{% if c.all.funded_pct is not None %}{{ c.all.funded_pct|floatformat:1 }}%{% endif %}</td>
                 {% for row in c.focus %}
                 <td class="num">{{ row.signups|intcomma }}</td>
                 <td class="num">{{ row.kyc|intcomma }}</td>
@@ -60,3 +67,4 @@
         </tbody>
     </table>
 </div>
+</details>

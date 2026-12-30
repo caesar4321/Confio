@@ -208,6 +208,22 @@ def usage(talked, guide_rows, guide_turns, since):
             'only_tapped': tapped - talked, 'only_refused': refused - used, 'only_saw': saw - used - refused}
 
 
+def today_fio(w):
+    """Share the paid-job cohort without building chat, account or referral details."""
+    try:
+        actions = paid_actions(_real_ids() - excluded_user_ids())
+        since = w.now - timedelta(days=WINDOW_DAYS)
+        recent_users = Counter(user for user, at, _, _ in actions if at >= since)
+        return {'today_fio': {
+            'north': repeat_payers(actions, w.now), 'repeat_days': REPEAT_DAYS,
+            'window_days': WINDOW_DAYS, 'people': len(recent_users),
+            'jobs': sum(recent_users.values()),
+        }}
+    except Exception:  # noqa: BLE001 - keep the other Today sections available
+        logger.exception('Fío payment summary failed')
+        return {'today_fio': None}
+
+
 def assistant_pivot(w):
     """The Confío IA tab's context. Never raises into the page."""
     try:

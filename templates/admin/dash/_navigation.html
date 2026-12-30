@@ -1,0 +1,102 @@
+<script>
+(() => {
+    const root = document.querySelector('#workspace');
+    const button = root.querySelector('.workspace-toggle');
+    const mobile = window.matchMedia('(max-width: 760px)');
+    function resetMenu() {
+        button.hidden = !mobile.matches;
+        button.setAttribute('aria-expanded', String(!mobile.matches));
+    }
+    button.addEventListener('click', () => {
+        button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+    });
+    mobile.addEventListener('change', resetMenu);
+    resetMenu();
+
+    const records = root.querySelector('.records');
+    if (records) {
+        document.addEventListener('click', event => {
+            if (!records.contains(event.target)) records.open = false;
+        });
+        records.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
+                records.open = false;
+                records.querySelector('summary').focus();
+            }
+        });
+        records.addEventListener('focusout', event => {
+            if (event.relatedTarget && !records.contains(event.relatedTarget)) records.open = false;
+        });
+    }
+    const index = root.querySelector('#report-index');
+    const headings = [...root.querySelectorAll('.report h2, .report h3')].filter(h =>
+        !h.closest('details,table,[hidden]') && h.textContent.trim());
+    headings.forEach((heading, i) => {
+        if (!heading.id) heading.id = 'report-section-' + i;
+        const copy = heading.cloneNode(true);
+        copy.querySelectorAll('a,button').forEach(el => el.remove());
+        const name = (copy.textContent.trim() || heading.textContent).replace(/\s+/g,' ').trim();
+        index.add(new Option(name, heading.id));
+    });
+    index.parentElement.hidden = !headings.length;
+    index.addEventListener('change', () => {
+        const target = document.getElementById(index.value);
+        if (!target) return;
+        target.tabIndex = -1;
+        target.focus({preventScroll:true});
+        location.hash = target.id;
+        target.scrollIntoView();
+    });
+    const jump = root.querySelector('.jump');
+    let pending = false;
+    function update() {
+        pending = false;
+        const edge = Math.max(90, jump.getBoundingClientRect().bottom + 16);
+        const current = headings.filter(h => h.getClientRects().length && h.getBoundingClientRect().top <= edge).pop();
+        if (document.activeElement !== index) index.value = current ? current.id : 'report-top';
+    }
+    window.addEventListener('scroll', () => {
+        if (!pending) requestAnimationFrame(update);
+        pending = true;
+    }, {passive:true});
+    if (location.hash.startsWith('#report-section-')) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    root.querySelectorAll('.report table').forEach(table => {
+        if (table.parentElement.closest('table')) return;
+        const box = document.createElement('div');
+        box.className = 'grid-scroll';
+        box.tabIndex = 0;
+        table.before(box);
+        box.append(table);
+        const tip = document.createElement("div");
+        tip.className = "scroll-tip";
+        tip.textContent = "Scroll horizontally for more columns →";
+        box.before(tip);
+        // Leave incidents, controls and deep links directly accessible.
+        if (!table.closest('details, .attention, #chats') &&
+            !table.querySelector('a, button, input, select, [id], [role="button"]') &&
+            !table.id && !['ops','comprar','today'].includes(root.dataset.report) &&
+            (table.rows.length > 6 || table.closest('.period-grid'))) {
+            const details = document.createElement('details');
+            details.className = 'data-fold';
+            const summary = document.createElement('summary');
+            const caption = table.caption?.textContent.trim();
+            const rows = [...table.tBodies].reduce((n, body) => n + body.rows.length, 0);
+            summary.textContent = (caption || 'View data') + ' · ' + rows + (rows === 1 ? ' row' : ' rows');
+            tip.before(details);
+            details.append(summary, tip, box);
+            details.addEventListener('toggle', measure);
+        }
+        function measure() {
+            tip.hidden = box.scrollWidth <= box.clientWidth + 1;
+            box.tabIndex = !tip.hidden || box.scrollHeight > box.clientHeight ? 0 : -1;
+        }
+        measure();
+        if (window.ResizeObserver) {
+            const observer = new ResizeObserver(measure);
+            observer.observe(box);
+            observer.observe(table);
+        }
+    });
+    update();
+})();
+</script>

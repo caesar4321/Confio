@@ -96,6 +96,24 @@ class ConfioAdminSite(AdminSiteOTPRequired):
         tabs.append({'key': 'models', 'label': 'Models', 'url': reverse('confio_admin:app_list_index')})
         return tabs
 
+    def _report_navigation(self, key):
+        tabs = self._dash_tabs()
+        by_key = {t['key']: t for t in tabs}
+        groups = (
+            ('Today', {'today': 'Today'}),
+            ('Growth', {'activation': 'Activation & retention', 'community': 'Community & demand'}),
+            ('Fío', {'ia': 'Usage & outcomes', 'cuenta': 'Smart accounts'}),
+            ('Money', {'money': 'Transfers & fees', 'invest': 'Investing', 'comprar': 'Marketplace'}),
+            ('Operations', {'ops': 'Operations', 'archive': 'Archive'}),
+        )
+        primary, related = [], []
+        for name, pages in groups:
+            first = next(iter(pages))
+            primary.append(dict(by_key[first], label=name, selected=key in pages))
+            if key in pages and len(pages) > 1:
+                related = [dict(by_key[k], label=v) for k, v in pages.items()]
+        return dict(primary=primary, related=related, directory=tabs[:-1], models=by_key['models'])
+
     def _dash_render(self, request, key):
         page = next(p for p in self.DASH_PAGES if p[0] == key)
         _key, label, builders, partials, opts = page
@@ -113,7 +131,7 @@ class ConfioAdminSite(AdminSiteOTPRequired):
         context.update({
             'dash_active': key,
             'dash_heading': opts.get('heading', label),
-            'dash_tabs': self._dash_tabs(),
+            'reports': self._report_navigation(key),
             'dash_partials': partials,
             'dash_intro': opts.get('intro', ''),
             'dash_tools': [
@@ -716,6 +734,7 @@ def _chain(fn):
 ConfioAdminSite.DASH_PAGES = [
     ('today', 'Today', [
         lambda w, request, refresh: {'attention': sections.needs_attention(w, request, refresh=refresh)},
+        _w(assistant_section.today_fio),
         _w(growth.activation),
         _w(growth.retention),
         lambda w, request, refresh: growth.deposit_health(w, request),

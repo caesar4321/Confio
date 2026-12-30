@@ -1,47 +1,52 @@
 {% extends "admin/base_site.html" %}
-{% load humanize %}
-
 {% block extrastyle %}
 {{ block.super }}
 {% include "admin/dash/_styles.html" %}
 {% include "admin/dash/_layout.html" %}
+{% include "admin/dash/_workspace.html" %}
 {% endblock %}
-
 {% block breadcrumbs %}{% endblock %}
-
 {% block content %}
-<div class="dash">
+<div class="dash" id="workspace" data-report="{{ dash_active }}">
     <button type="button" class="workspace-toggle" aria-controls="workspace-nav" aria-expanded="true" hidden>Dashboard menu</button>
     <nav id="workspace-nav" class="dash-tabs" aria-label="Dashboard pages">
-        {% for tab in dash_tabs %}
-        {% if tab.gap %}<span class="dash-tabs-gap"></span>{% endif %}
-        <a href="{{ tab.url }}" {% if tab.key == dash_active %}class="active" aria-current="page"{% endif %}>{{ tab.label }}</a>
+        {% for tab in reports.primary %}
+        <a href="{{ tab.url }}" data-primary="{{ tab.key }}" {% if tab.selected %}class="active" aria-current="{% if tab.key == dash_active %}page{% else %}true{% endif %}"{% endif %}>
+            <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="{% if tab.key == 'today' %}M3 3h7v10H3zM14 3h7v6h-7zM3 17h7v4H3zM14 13h7v8h-7z{% elif tab.key == 'activation' %}M3 20V4m0 16h18M6 15l5-6 4 3 6-8m-6 0h6v6{% elif tab.key == 'ia' %}M3 4h18v13H9l-6 4zM8 10h.1M12 10h.1M16 10h.1{% elif tab.key == 'money' %}M3 6h18v14H3zM3 6l14-3v3M21 11h-6v4h6{% elif tab.key == 'invest' %}M4 20v-6h3v6zM11 20V9h3v11zM18 20V3h3v17z{% elif tab.key == 'community' %}M3 20v-1a6 6 0 0 1 12 0v1M5 7a4 4 0 1 0 8 0 4 4 0 0 0-8 0M16 4a4 4 0 0 1 0 7m1 3q4 1 4 6{% elif tab.key == 'comprar' %}M4 8h16l1 13H3zM8 10V6a4 4 0 0 1 8 0v4{% elif tab.key == 'cuenta' %}M12 2L3 6v6q0 6 9 10 9-4 9-10V6zM8 12l3 3 5-6{% elif tab.key == 'ops' %}M2 12h5l3-9 4 18 3-9h5{% elif tab.key == 'archive' %}M2 4h20v5H2zM4 9v11h16V9M10 13h4{% else %}M3 4h18v16H3zM3 10h18M9 10v10{% endif %}"/>
+            </svg>{{ tab.label }}
+        </a>
         {% endfor %}
+        <details class="directory">
+            <summary>All reports</summary>
+            {% for tab in reports.directory %}<a href="{{ tab.url }}">{{ tab.label }}</a>{% endfor %}
+        </details>
+        <a class="models" href="{{ reports.models.url }}">Models ↗</a>
     </nav>
-    <script>
-        (() => {
-            const button = document.querySelector('.workspace-toggle');
-            const mobile = window.matchMedia('(max-width: 760px)');
-            function resetMenu() {
-                button.hidden = !mobile.matches;
-                button.setAttribute('aria-expanded', String(!mobile.matches));
-            }
-            button.addEventListener('click', () => {
-                button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
-            });
-            mobile.addEventListener('change', resetMenu);
-            resetMenu();
-        })();
-    </script>
     <div class="dash-body">
-    <div class="dash-head">
-        <h1>{{ dash_heading }}</h1>
-        <div class="dash-asof">
-            {{ dash_as_of_label }} ART · built in {{ dash_build_ms|floatformat:0 }} ms{% if dash_has_chain %} · chain reads cached ≤5 min · <a href="?{{ dash_refresh_query }}">refresh</a>{% endif %}
+        <div class="dash-head" id="report-top">
+            <h1>{{ dash_heading }}</h1>
+            <div class="dash-asof">{{ dash_as_of_label }} ART{% if dash_has_chain %} · Chain cache ≤5 min · <a href="?{{ dash_refresh_query }}">Refresh</a>{% endif %}</div>
         </div>
-    </div>
-    {% block dash %}{% endblock %}
+        {% if reports.related %}
+        <nav class="subreports" aria-label="Related reports">
+            {% for tab in reports.related %}<a href="{{ tab.url }}"{% if tab.key == dash_active %} aria-current="page"{% endif %}>{{ tab.label }}</a>{% endfor %}
+        </nav>
+        {% endif %}
+        <nav class="jump" aria-label="Report navigation">
+            <label hidden>Jump to <select id="report-index"><option value="report-top">Overview</option></select></label>
+            {% if dash_tools %}<details class="records">
+                <summary>Related records</summary>
+                <div>{% for tool in dash_tools %}<a href="{{ tool.url }}">{{ tool.label }}</a>{% endfor %}</div>
+            </details>{% endif %}
+            <a href="#report-top">Top ↑</a>
+        </nav>
+        <div class="report">{% block dash %}{% endblock %}</div>
+        {% if dash_active != "ia" or ia and not ia.unavailable %}
+        <small class="dash-asof">Page render time · {{ dash_build_ms|floatformat:0 }} ms</small>
+        {% endif %}
     </div>
 </div>
+{% include "admin/dash/_navigation.html" %}
 {% block dash_scripts %}{% endblock %}
 {% endblock %}

@@ -1,6 +1,6 @@
 {% load humanize %}
 <!-- BSC sponsorship: the rail every user-facing BSC action rides -->
-<h2 class="section-title">BSC Sponsorship (EIP-7702)</h2>
+<h2 class="section-title" id="sponsorship">BSC Sponsorship (EIP-7702)</h2>
 <div class="metrics-grid">
     <div class="metric-card">
         <div class="metric-label">Sponsored Batches (24h)</div>
@@ -22,12 +22,12 @@
     </div>
 
     <div class="metric-card">
-        <div class="metric-label">Unresolved</div>
+        <div class="metric-label">Unresolved across all time</div>
         <div class="metric-value {% if sponsorship_stats.unresolved_all_time %}negative{% endif %}">
             {{ sponsorship_stats.unresolved_all_time|intcomma }}
         </div>
         <div class="metric-change">
-            All-time signed/sent with no receipt — escalate, never terminalize by hand
+            Escalate signed or sent batches without a receipt. Never mark them complete or failed by hand.
         </div>
     </div>
 

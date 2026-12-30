@@ -1,5 +1,8 @@
 {% load humanize %}
-<h2 class="section-title">Deposit attempts, last 30 days</h2>
+<h2 class="section-title" id="deposit-health">Deposit attempts, last 30 days</h2>
+{% if deposit_health.rows %}
+<p class="dash-asof">Overall success {% if deposit_health.success_pct is not None %}{{ deposit_health.success_pct|floatformat:1 }}%{% else %}—{% endif %} · {{ deposit_health.completed|intcomma }} completed · {{ deposit_health.failed|intcomma }} failed. Success rates exclude pending attempts.</p>
+{% endif %}
 <div class="data-table">
     <table>
         <thead><tr><th>Provider</th><th class="num">Completed</th><th class="num">Failed</th><th class="num">Pending</th><th class="num">Success</th><th>Top failure reasons</th></tr></thead>

@@ -1,8 +1,11 @@
 {% load humanize %}
 <h2 class="section-title">Community &amp; assistant</h2>
+<p class="dash-asof">Period columns count events. The last column counts distinct people for each activity.
+    <a href="{% url 'confio_admin:dash_ia' %}#usage">Review assistant activity →</a>
+</p>
 <div class="data-table">
     <table>
-        <thead><tr><th></th>{% for label in community_table.labels %}<th class="num">{{ label }}</th>{% endfor %}<th class="num">People, 30 days</th></tr></thead>
+        <thead><tr><th>Activity</th>{% for label in community_table.labels %}<th class="num">{{ label }}</th>{% endfor %}<th class="num">People, 30 days</th></tr></thead>
         <tbody>
             {% for row in community_table.rows %}
             <tr><td>{{ row.label }}</td>{% for n in row.cells %}<td class="num">{{ n|intcomma }}</td>{% endfor %}<td class="num">{% if row.people is not None %}{{ row.people|intcomma }}{% else %}—{% endif %}</td></tr>
@@ -10,6 +13,8 @@
         </tbody>
     </table>
 </div>
+<h3>Assistant costs, tips and teams</h3>
+<p class="dash-asof">Cost per person includes real users across assistant turns, voice sessions and custom pets.</p>
 <div class="metrics-grid">
     <div class="metric-card">
         <div class="metric-label">Assistant cost, last 30 days</div>

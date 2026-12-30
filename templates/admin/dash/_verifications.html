@@ -1,7 +1,10 @@
 {% load humanize %}
 <!-- New ID Verification Submissions -->
-<h2 class="section-title">New ID Verifications{% if in_review_verifications_count %} ({{ in_review_verifications_count }}
-    in Didit review){% endif %}</h2>
+<h2 class="section-title" id="id-verifications">New ID Verifications</h2>
+<p class="dash-asof">Across all submissions, {{ in_review_verifications_count }} in Didit review.
+    {% if perms.security.view_identityverification or perms.security.change_identityverification %}<a href="{% url 'confio_admin:security_identityverification_changelist' %}?status__exact=pending">View unfinished and in-review submissions →</a>{% endif %}
+</p>
+<h3>Latest submissions across all statuses (up to 10)</h3>
 <div class="data-table">
     <table>
         <thead>
@@ -48,7 +51,7 @@
             {% endfor %}
             {% else %}
             <tr>
-                <td colspan="5">No recent ID verifications.</td>
+                <td colspan="7">No recent ID verifications.</td>
             </tr>
             {% endif %}
         </tbody>

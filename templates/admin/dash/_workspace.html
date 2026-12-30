@@ -1,0 +1,99 @@
+<style>
+#workspace { --dash-line:color-mix(in srgb,var(--dash-text) 14%,var(--dash-card)); font-size:14px; }
+#workspace *, #workspace *::before, #workspace *::after { box-sizing:border-box; }
+#workspace :focus-visible { outline:3px solid var(--dash-brand); outline-offset:2px; }
+#workspace .dash-tabs::before,#workspace .dash-tabs a::before { display:none; }
+#workspace .dash-tabs span { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.1em; padding:18px 12px 5px; color:var(--dash-muted); }
+#workspace .dash-tabs a { min-height:42px; font-size:14px; white-space:normal; }
+#workspace .dash-tabs svg { flex:none; }
+#workspace .dash-tabs .active svg { color:#8dffcf; }
+#workspace .dash-head { margin:6px 0 12px; }
+#workspace .dash-head h1 { font-size:clamp(26px,3vw,40px); }
+#workspace .jump { display:flex; gap:14px; align-items:center; position:sticky; top:0; z-index:12; background:var(--darkened-bg); padding:9px 0; margin:0 0 16px; border-bottom:1px solid var(--dash-line); font-size:13px; }
+.jump label { min-width:0; color:var(--dash-muted); font-size:13px; }
+#report-index { color:var(--dash-ink); background:var(--dash-card); max-width: min(32vw,370px); font:inherit; font-weight:600; height:38px; border:1px solid var(--dash-line); border-radius:9px; padding:0 8px; }
+.jump > a { margin-left:auto; flex:none; }
+.records { flex:none; }
+#workspace summary { cursor:pointer; color:var(--dash-brand); font-weight:600; }
+.records > div { position:absolute; inset:100% 0 auto; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr)); padding:10px; background:var(--dash-card); border:1px solid var(--dash-line); border-radius:12px; box-shadow:0 12px 38px #001b1930; max-height:55vh; overflow:auto; }
+.records a { padding:12px; border-radius:8px; }
+.records a:hover { background:var(--dash-brand-soft); }
+.report-note { margin-bottom:16px; font-size:13px; }
+.report-note p { max-width:75ch; line-height:1.6; }
+#workspace :is([id],a,summary,button,input) { scroll-margin-top:88px; }
+.report { padding-bottom:24px; overflow-wrap:anywhere; }
+#workspace .report :is(.section-title,.band-title) { letter-spacing:-.025em; font-size:20px; line-height:1.3; }
+#workspace .report .section-title:not(:first-child) { border-top:1px solid var(--dash-line); padding-top:24px; }
+#workspace .report :is(.kpi,.metric-card,.panel,.data-table) { min-width:0; border-radius:12px; }
+#workspace .report :is(.metric-card,.kpi) { padding:16px; box-shadow:none; }
+#workspace .report :is(.metric-value,.kpi-value) { font-size:clamp(21px,2vw,29px); font-weight:700; font-variant-numeric:tabular-nums; }
+#workspace .report .kpi-hero { background:#075349; }
+#workspace .kpi-hero :is(.kpi-value,.kpi-label,.kpi-sub) { color:white; }
+.grid-scroll { max-width:100%; overflow:auto; max-height: min(72vh,760px); scrollbar-width:thin; }
+#workspace .grid-scroll table { margin:0; min-width:100%; overflow-wrap:normal; }
+#workspace .grid-scroll thead { position:sticky; top:0; z-index:2; background:var(--dash-sunken); }
+#workspace .grid-scroll thead th { color:var(--dash-text); font-size:12px; font-weight:600; text-transform:none; letter-spacing:0; }
+#workspace .grid-scroll td { font-variant-numeric:tabular-nums; line-height:1.45; }
+#workspace .grid-scroll tbody tr:hover { background:var(--dash-brand-soft); }
+@media(min-width:1101px) {
+    #workspace { grid-template-columns:206px minmax(0,1fr); gap:32px; }
+    #workspace .dash-tabs { padding:0 12px 14px 0; border-right:1px solid var(--dash-line); }
+}
+@media(max-width:1100px) {
+    #workspace .dash-tabs span { display:none; }
+}
+@media(max-width:760px) {
+    #workspace .jump { gap:8px; font-size:12px; }
+    .jump label { font-size:0; flex:1; }
+    #report-index { max-width:100%; width:100%; font-size:13px; }
+    #workspace .report :is(.kpi,.metric-card) { padding:12px; }
+    #workspace .dash-tabs a { width:calc(50% - 4px); gap:6px; }
+    #workspace .report .section-title { margin-top:18px; }
+    #workspace .report .kpis { gap:8px; }
+    .grid-scroll { max-height:65vh; }
+}
+@media(max-height:440px) { #workspace .jump { position:relative; } }
+</style>
+<style>
+#workspace .report .alert { display:block; }
+#workspace .rail-summary { margin-bottom:16px; }
+#workspace .grid-scroll:focus-visible { outline-offset:-3px; }
+#workspace .grid-scroll th[colspan],#workspace .grid-scroll td[colspan] { white-space:normal; }
+#workspace .scroll-tip { color:var(--dash-muted); font-size:12px; padding:7px 10px; }
+#workspace .scroll-tip[hidden] { display:none; }
+#workspace .report .period-grid :is(td,th):first-child:not([colspan]) { white-space:normal; min-width:100px; width:24%; max-width:240px; overflow-wrap:anywhere; }
+#workspace .report .period-grid td:first-child { position:sticky; left:0; background:var(--dash-card); }
+#workspace .report .period-grid th:first-child { position:sticky; left:0; background:var(--dash-sunken); }
+#workspace .report .period-grid td.num { white-space:nowrap; }
+#workspace .report .attention-go { display:inline; }
+#workspace .report .attention-count { font-variant-numeric:tabular-nums; }
+#workspace .grid-scroll tr:has(>td:only-child[colspan]) > td { max-width:calc(100vw - 72px); }
+#workspace .report .metric-card .metric-value { overflow-wrap:anywhere; }
+#workspace .report .dash-asof { line-height:1.5; }
+@media(max-width:760px) {
+    #workspace .report .period-grid :is(td,th):first-child:not([colspan]) { max-width:110px; width:110px; }
+    #workspace .report .grid-scroll :is(td,th) { padding:8px; }
+    #workspace .report .period-grid td.num { min-width:100px; }
+}
+</style>
+<style>
+#workspace .dash-tabs a, #workspace .directory summary { font-size:16px; min-height:44px; }
+#workspace summary { cursor:pointer; font-weight:600; }
+#workspace .directory { border-top:1px solid var(--dash-line); padding-top:10px; margin-top:12px; }
+#workspace .directory summary { padding:10px; }
+#workspace .directory a { font-size:15px; min-height:38px; padding:8px 12px; }
+#workspace .subreports { display:flex; flex-wrap:wrap; gap:6px 16px; }
+#workspace .subreports a { padding:8px 0; font-size:16px; font-weight:600; }
+#workspace .subreports a[aria-current] { color:var(--dash-text); border-bottom:3px solid var(--dash-brand); }
+#workspace .report :is(.kpi-label,.metric-label,.daily-flow,.attention-title,.ia-head p,.mini-table td,.grid-scroll td,.grid-scroll th,.kpi-sub,.daily-flow small,.daily-note,.ia-sub,.metric-sub,.ia-note,.attention-detail,.ia-links a,summary) { font-size:15px; line-height:1.45; }
+#workspace .report :is(.kpi-label,.metric-label,.attention-title,.daily-flow) { font-size:16px; letter-spacing:normal; text-transform:none; }
+#workspace .report :is(.kpi-value,.metric-value,.daily-flow strong) { font-size:clamp(26px,2.35vw,36px); line-height:1.22; }
+#workspace .report .data-fold { padding:6px 12px; background:var(--dash-card); border:1px solid var(--dash-line); border-radius:10px; margin:8px 0; min-width:0; }
+#workspace .report .data-fold summary { color:var(--dash-brand); padding:8px 0; }
+#workspace .report :is(h3,.ia-head h2) { line-height:1.35; font-size:19px; }
+@media(max-width:760px) {
+    #workspace .dash-tabs .directory { order:1; width:100%; }
+    #workspace .dash-tabs .directory a { width:100%; }
+    #workspace .report .kpis { grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr)); }
+}
+</style>

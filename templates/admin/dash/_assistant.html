@@ -10,8 +10,48 @@
     .ia .panel { padding: 16px 18px; }
     .ia .panel h3 { margin: 0 0 10px; }
     .ia-sub { color: var(--dash-muted); font-size: 12.5px; margin: -4px 0 10px; }
-    .ia-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
-    @media (max-width: 1100px) { .ia-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    .ia-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .ia .fio-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:12px; }
+    .ia .fio-summary .kpi-value { font-size:clamp(24px,2.5vw,36px); }
+    .ia .fio-summary .kpi-label { font-weight:600; }
+    .ia .kpi { overflow-wrap:anywhere; }
+    .ia .ia-links { display:flex; flex-wrap:wrap; gap:6px; margin:14px 0 20px; }
+    .ia .ia-section + .ia-section { margin-top:24px; }
+    .ia .ia-grid > * { min-width:0; }
+    .ia .panel + .ia-head, .ia .panel table + h3 { margin-top:20px; }
+    .ia .ia-head p, .ia .ia-note, .ia .ia-sub { line-height:1.5; }
+    .ia .ia-head p { flex-basis:280px; }
+    .ia #referrals { margin-top:24px; }
+    .ia .mail-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+    .ia .mail-stats > div { background:var(--dash-sunken); border-radius:12px; padding:14px; }
+    .ia .mail-stats > div:first-child { background:var(--dash-brand-soft); color:var(--dash-ink); }
+    .ia .mail-stats > div:first-child span { color:var(--dash-text); }
+    .ia .mail-stats strong { display:block; font-size:clamp(22px,2.4vw,34px); line-height:1.4; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+    .ia .mail-stats.wide-counts strong { font-size:clamp(18px,2vw,26px); }
+    .ia .mail-stats span { color:var(--dash-muted); font-size:13px; }
+    .ia .cohorts { margin-top:12px; }
+    .ia .connections { margin-top:16px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .ia #messaging > section + section { margin-top:16px; }
+    @media(max-width:760px) {
+        .ia .mail-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }
+        .ia .mail-stats > div:first-child { grid-column:1/-1; }
+        .ia .mail-stats.wide-counts, .ia .connections { grid-template-columns:minmax(0,1fr); }
+        .ia .mail-stats > div { padding:10px; }
+        .ia .cohorts small { display:block; }
+    }
+    @media(max-width:950px) {
+        .ia .fio-summary, .ia .ia-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    }
+    @media(max-width:620px) {
+        .ia .ia-step { grid-template-columns:minmax(0,1fr) auto auto; gap:6px 12px; }
+        .ia .ia-track { grid-column:1/-1; grid-row:2; height:8px; }
+        .ia .kpi { padding:12px; }
+        .ia .ia-head { gap:4px; }
+        .ia .ia-section { margin-top:24px; }
+    }
+    @media(max-width:360px) {
+        .ia .ia-kpis { grid-template-columns:1fr; }
+    }
     .ia-funnel { display: grid; gap: 10px; }
     .ia-step { display: grid; grid-template-columns: minmax(180px, 1.2fr) minmax(0, 3fr) 70px 90px; gap: 12px; align-items: center; }
     .ia-step .name { color: var(--dash-ink); font-weight: 500; }
@@ -29,17 +69,69 @@
     .ia .is-zero { color: var(--dash-muted); }
     .ia-note { color: var(--dash-muted); font-size: 12px; margin-top: 8px; }
 </style>
-<div class="ia">
-{% if ia.unavailable %}
-    <div class="panel"><h3>Confío IA</h3><p class="ia-sub">Unavailable: the numbers could not be built. The error is in the server log ("assistant dashboard failed").</p></div>
+<div class="ia" id="fio-overview">
+{% if not ia or ia.unavailable %}
+    <div class="panel"><h3>Confío IA</h3><p class="ia-sub">Unavailable. Fío metrics could not be loaded. <a href="?refresh=1">Retry</a></p></div>
 {% else %}
+    <div class="ia-head"><h2>Adoption &amp; repeat use</h2><p>Last 30 days · Signup adoption and personal account activity use separate groups.</p></div>
+    <div class="fio-summary">
+        <div class="kpi">
+            <div class="kpi-label">New members using Fío</div>
+            <div class="kpi-value">{% if ia.cohort.used_pct is not None %}{{ ia.cohort.used_pct|floatformat:1 }}%{% else %}—{% endif %}</div>
+            <div class="kpi-sub">{% if ia.cohort %}{{ ia.cohort.used|intcomma }} of {{ ia.cohort.signups|intcomma }} completed signups{% else %}Signup data unavailable{% endif %}</div>
+        </div>
+        {% with o=ia.outcomes %}
+        {% if o %}
+        <div class="kpi">
+            <div class="kpi-label">Completed a task</div>
+            <div class="kpi-value">{{ o.done|intcomma }}</div>
+            <div class="kpi-sub">People with a confirmed result</div>
+        </div>
+        <div class="kpi kpi-hero">
+            <div class="kpi-label">Repeat task users</div>
+            <div class="kpi-value">{{ o.repeat|intcomma }}</div>
+            <div class="kpi-sub">Completed tasks on 2+ La Paz days</div>
+        </div>
+        <div class="kpi">
+            <div class="kpi-label">Referred signups</div>
+            <div class="kpi-value">{{ o.signups|intcomma }}</div>
+            <div class="kpi-sub">Linked to {{ o.advocates|intcomma }} repeat users</div>
+        </div>
+        {% else %}<p>Task and referral data unavailable.</p>{% endif %}
+        {% endwith %}
+    </div>
     <nav class="ia-links" aria-label="Assistant sections">
-        <a href="#mailboxes">Mailboxes</a><a href="#messaging">WhatsApp</a>
-        <a href="#usage">Usage &amp; payments</a><a href="#projects">Projects &amp; referrals</a>
+        {% if ia.outcomes %}<a href="#referrals">Repeat use &amp; referrals</a>{% endif %}<a href="#mailboxes">Mailboxes</a><a href="#messaging">WhatsApp</a>
+        <a href="#usage">Usage &amp; payments</a><a href="#projects">Projects</a>
         <a href="#retention">Retention</a><a href="#chats">Conversations</a><a href="#quality">Quality</a>
     </nav>
     {% include "admin/dash/_connections.html" %}
-    <div class="ia-head" id="usage"><h2>Assistant activity</h2><p>Real users · Last {{ ia.window_days }} days unless noted</p></div>
+    {% with o=ia.outcomes %}
+    <section class="ia-section" id="projects">
+    <div class="ia-head"><h2>Fío projects · 30 days</h2></div>
+    {% if o %}<div class="panel">
+    <table class="mini-table"><thead><tr><th>Result</th><th>Saved / generated</th><th>People</th><th>2+ days</th><th>Invite taps</th></tr></thead>
+    <tbody>{% for kind,n,users,repeat,taps in o.projects %}<tr><td>{{ kind }}</td><td>{{ n }}</td><td>{{ users }}</td><td>{{ repeat }}</td><td>{{ taps }}</td></tr>{% endfor %}</tbody></table>
+    <h3>Bookkeeping requests · 30 days</h3>
+    <table class="mini-table"><thead><tr><th>Asked in chat</th><th>Created ledger</th><th>Saved entry</th><th>Excel generated</th><th>Received in app</th></tr></thead>
+    <tbody><tr>{% for n in o.ledger_steps %}<td>{{ n }}</td>{% endfor %}</tr></tbody></table>
+    <p class="ia-note">Distinct people mentioning bookkeeping, followed in order on the same new ledger. Tracking from rollout. Older apps cannot confirm receipt. Saving or sharing outside the app is unverified.</p></div>
+    {% else %}<p>Project data unavailable.</p>{% endif %}
+    </section>
+    {% if o %}
+    <div class="ia-head" id="referrals"><h2>Repeat work → new members · 30 days</h2>
+    <p>Personal accounts only. Both sides exclude staff, official, preview, banned and test accounts. Shows sequence, not causal attribution.</p></div>
+    <div class="ia-grid">
+      <section class="panel"><h3>Referral sequence</h3>
+      <p>{{ o.done }} completed a task → {{ o.repeat }} succeeded on two or more days → {{ o.advocates }} referred someone who registered afterward, finished signup and has an attached referral. These referrals account for {{ o.signups }} new members.</p>
+      <p>{{ o.support }} used information or guidance tools without a confirmed task.</p>
+      <p class="ia-sub">Counts delivered results, comparisons, direct WhatsApp sends and settled assistant jobs. Excludes lookups, automatic briefs and support. Historical results require recorded evidence.</p></section>
+      <section class="panel"><h3>People active on multiple days</h3>
+      <p>Opened app · {{ o.visits }}</p><p>Completed deposits or payouts · {{ o.money }}</p>
+      <p>Completed Fío tasks · {{ o.repeat }}</p><p class="ia-sub">Separate overlapping groups. La Paz dates. App visits cover 30 calendar days including today. Other events use a rolling 30 days.</p></section>
+    </div>
+    {% endif %}{% endwith %}
+    <div class="ia-section" id="usage"><div class="ia-head"><h2>Assistant activity</h2><p>Real users · Last {{ ia.window_days }} days unless noted</p></div></div>
     <div class="ia-kpis">
         <div class="kpi kpi-hero">
             <div class="kpi-label">Paid again within {{ ia.repeat_days }} days</div>
@@ -102,7 +194,7 @@
     </section>
 
     <section class="ia-section">
-        <div class="ia-head"><h2>Every day</h2><p>People who used Confío IA each Argentina day; darker bars are days it paid for someone.</p></div>
+        <div class="ia-head"><h2>Daily activity</h2><p>People who used Confío IA each Argentina day; darker bars are days it paid for someone.</p></div>
         <div class="panel">
             <div class="ia-days">
                 {% for d in ia.days %}<div class="ia-day{% if d.paid %} paid{% endif %}" style="height: {{ d.bar }}%" title="{{ d.day|date:'M j' }}: {{ d.used }} used it, {{ d.people }} wrote, {{ d.tapped }} tapped a guide chip, {{ d.turns }} messages, {{ d.voice }} voice notes, {{ d.money }} asked for a money job, {{ d.paid }} paid"></div>{% endfor %}
@@ -161,7 +253,7 @@
     </section>
 
     <section class="ia-section">
-        <div class="ia-head"><h2>Each job</h2><p>From asking to paid, for each kind of money job, {{ ia.window_days }} days.</p></div>
+        <div class="ia-head"><h2>Payment and trade outcomes</h2><p>From asking to paid, for each kind of money job, {{ ia.window_days }} days.</p></div>
         <div class="ia-grid">
             <div class="panel">
                 <h3>Payment cards</h3>
@@ -207,25 +299,6 @@
         </div>
     </section>
 
-    {% with o=ia.outcomes %}
-    <section class="panel" id="projects"><h3>Fío projects · 30 days</h3>
-    <table><thead><tr><th>Result</th><th>Saved / generated</th><th>People</th><th>2+ days</th><th>Invite taps</th></tr></thead>
-    <tbody>{% for kind,n,users,repeat,taps in o.projects %}<tr><td>{{ kind }}</td><td>{{ n }}</td><td>{{ users }}</td><td>{{ repeat }}</td><td>{{ taps }}</td></tr>{% endfor %}</tbody></table>
-    <h3>Bookkeeping requests · 30 days</h3>
-    <table><thead><tr><th>Asked in chat</th><th>Created ledger</th><th>Saved entry</th><th>Excel generated</th><th>Received in app</th></tr></thead>
-    <tbody><tr>{% for n in o.ledger_steps %}<td>{{ n }}</td>{% endfor %}</tr></tbody></table>
-    <p class="ia-note">Distinct people mentioning bookkeeping, followed in order on the same new ledger. Tracking from rollout. Older apps cannot confirm receipt. Saving or sharing outside the app is unverified.</p></section>
-    <div class="ia-head"><h2>Repeat work → new members · 30 days</h2>
-    <p>Personal accounts only. Both sides exclude staff, official, preview, banned and test accounts. Shows sequence, not causal attribution.</p></div>
-    <div class="ia-grid">
-      <section class="panel"><h3>{{ o.advocates }} repeat users brought {{ o.signups }} new members</h3>
-      <p>{{ o.done }} completed a task → {{ o.repeat }} succeeded on two or more days → {{ o.advocates }} referred someone who registered afterward, finished signup and has an attached referral.</p>
-      <p>{{ o.support }} used information or guidance tools without a confirmed task.</p>
-      <p class="ia-sub">Counts delivered results, comparisons, direct WhatsApp sends and settled assistant jobs. Excludes lookups, automatic briefs and support. Historical results require recorded evidence.</p></section>
-      <section class="panel"><h3>People active on multiple days</h3>
-      <p>Opened app · {{ o.visits }}</p><p>Completed deposits or payouts · {{ o.money }}</p>
-      <p>Completed Fío tasks · {{ o.repeat }}</p><p class="ia-sub">Separate overlapping groups. La Paz dates. App visits cover 30 calendar days including today. Other events use a rolling 30 days.</p></section>
-    </div>{% endwith %}
     <section class="ia-section" id="retention">
         <div class="ia-head"><h2>Do they come back?</h2><p>People grouped by the week of their first message to Confío IA, and how many wrote again in each week after.</p></div>
         <div class="ia-grid">
@@ -306,7 +379,7 @@
                 {% endif %}
             </div>
         </div>
-        <p class="ia-note">Real users only: {{ ia.excluded|intcomma }} staff, founder, preview and banned accounts are left out of every number on this page.</p>
+        <p class="ia-note">Real users only: {{ ia.excluded|intcomma }} staff, founder, preview and banned accounts are excluded from user activity. Connection tables show team activity separately.</p>
     </section>
 {% endif %}
 </div>

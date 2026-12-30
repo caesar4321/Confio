@@ -109,11 +109,10 @@
     </div>
 </div>
 
-<h3 style="font-size: 18px; color: #1f2937; margin: 24px 0 12px;">Savings Sagas — ops attention</h3>
-<p style="color:#6b7280; font-size:13px; margin:0 0 12px;">
-    Every halted state leaves value at a user-owned address, never a treasury.
-    These are queues to resolve, not losses. Counters are all-time on purpose —
-    a saga stuck since last month outranks one stuck today.
+<h3 id="savings-sagas">Savings transfers across all time</h3>
+<p class="dash-asof">
+    This count excludes deleted savings transfers.
+    {% if perms.conversion.view_conversion or perms.conversion.change_conversion %}<a href="{% url 'confio_admin:conversion_conversion_changelist' %}?status__exact=STUCK&amp;is_deleted__exact=0">All active stuck conversions · newest first →</a>{% endif %}
 </p>
 <div class="metrics-grid">
     <div class="metric-card">

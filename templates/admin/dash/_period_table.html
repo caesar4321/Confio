@@ -1,12 +1,25 @@
 {% load humanize %}
 {% if period_table %}
 <h2 class="section-title">{{ period_table.title }}</h2>
-<p class="dash-asof" style="margin:-6px 0 12px;">{{ period_table.note }}</p>
-<div class="data-table">
+{% if period_table.note %}<details class="report-note"><summary>How this is calculated</summary><p>{{ period_table.note }}</p></details>{% endif %}
+{% if dash_active == 'money' %}
+<div class="kpis rail-summary">
+    {% for group in period_table.groups %}{% for row in group.rows %}{% if row.total %}
+    {% for cell in row.cells %}
+    <div class="kpi{% if forloop.first %} kpi-hero{% endif %}">
+        <div class="kpi-label">Movido · {{ period_table.labels|slice:forloop.counter|last }}</div>
+        <div class="kpi-value">${{ cell.usd|floatformat:2|intcomma }}</div>
+        <div class="kpi-sub">{{ cell.count|intcomma }} transactions</div>
+    </div>
+    {% endfor %}
+    {% endif %}{% endfor %}{% endfor %}
+</div>
+{% endif %}
+<div class="data-table period-grid">
     <table>
         <thead>
             <tr>
-                <th></th>
+                <th>Activity</th>
                 {% for label in period_table.labels %}<th class="num">{{ label }}</th>{% endfor %}
             </tr>
         </thead>
