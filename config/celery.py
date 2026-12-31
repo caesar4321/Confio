@@ -281,3 +281,15 @@ app.conf.beat_schedule.setdefault('fio-alerts', {
     'task': 'assistant.fio_alerts', 'schedule': 300.0,
     'options': {'queue': 'analytics', 'expires': 240},
 })
+
+
+def retry_vexpay_links():
+    from ramps.vexpay_link import retry_missed_links
+    retry_missed_links()
+
+
+app.task(retry_vexpay_links, name='ramps.retry_vexpay_links', ignore_result=True)
+app.conf.beat_schedule.setdefault('vexpay-link-reconciliation', {
+    'task': 'ramps.retry_vexpay_links', 'schedule': 300.0,
+    'options': {'expires': 240},
+})
