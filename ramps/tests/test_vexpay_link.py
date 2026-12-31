@@ -105,3 +105,45 @@ class SweepLinkTests(TestCase):
             self.assertFalse(link.proven(key))
         receipts[SWEEP]['logs'].pop()
         self.assertFalse(link.proven(key))
+
+    def koywe(self, **overrides):
+        values = dict(provider='koywe', final_currency=link.RAW_USDT_BSC,
+                      final_amount=Decimal('10'), crypto_amount_actual=Decimal('10'))
+        link.RampTransaction.objects.filter(pk=self.ramp.pk).update(**{**values, **overrides})
+        self.ramp.refresh_from_db()
+
+    def test_live_koywe_provisional_history(self):
+        from ramps.signals import sync_unified_transaction_from_ramp
+        self.koywe()
+        mirror = sync_unified_transaction_from_ramp(self.ramp)
+        with patch('django.core.cache.cache.add', return_value=True), patch.object(
+                link, 'proven', return_value=True), patch.object(link.RampTransaction, 'save') as save:
+            link.retry_missed_links()
+            link.retry_missed_links()
+            save.assert_not_called()
+        self.ramp.refresh_from_db()
+        mirror.refresh_from_db()
+        self.assertEqual(self.ramp.conversion_id, self.c.pk)
+        self.assertEqual(self.ramp.crypto_amount_actual, Decimal('10'))
+        self.assertEqual(Decimal(mirror.amount), self.c.to_amount)
+        display = self.ramp.metadata['conversion_allocation']['prior_display']
+        self.assertEqual(Decimal(display['amount']), Decimal('10'))
+        self.assertEqual(display['currency'], link.RAW_USDT_BSC)
+
+    def test_koywe_preserves_conflicting_net_or_bridge(self):
+        for change in (dict(final_currency='CUSD_PLUS'), dict(final_amount=Decimal('9')),
+                       dict(crypto_amount_actual=Decimal('11')),
+                       dict(metadata={**self.ramp.metadata, 'koywe_polygon': {'route': True}})):
+            self.koywe(**change)
+            self.assertEqual(link.reconcile(self.ramp.pk, historical=True, apply=True), 'unmatched')
+
+    def test_explicit_old_order_requires_same_proof(self):
+        from datetime import timedelta
+        old = timezone.now() - timedelta(days=10)
+        self.koywe(created_at=old, completed_at=old)
+        link.Conversion.objects.filter(pk=self.c.pk).update(created_at=old + timedelta(hours=1))
+        with patch.object(link, 'proven', side_effect=[False, True]):
+            self.assertEqual(link.reconcile(self.ramp.pk, apply=True), 'unmatched')
+            self.assertEqual(link.reconcile(self.ramp.pk, historical=True, apply=True), 'unproven')
+            self.assertEqual(link.reconcile(self.ramp.pk, historical=True, apply=True), 'linked')
+            self.assertEqual(link.reconcile(self.ramp.pk, historical=True, apply=True), 'unmatched')

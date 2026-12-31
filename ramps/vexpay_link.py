@@ -1,4 +1,4 @@
-"""Reconcile missed VEXPay links without invoking any money-moving code."""
+"""Reconcile missed direct BSC links for VEXPay and Koywe without invoking any money-moving code."""
 import logging
 import re
 from datetime import timedelta
@@ -6,11 +6,12 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from conversion.models import Conversion
 from ramps.bsc_provider_hash import TRANSFER_TOPIC, USDT_BSC, _lock_hash
-from ramps.currencies import bsc_final_currency
+from ramps.currencies import RAW_USDT_BSC, bsc_final_currency
 from ramps.models import RampTransaction
 from users.models_unified import UnifiedTransactionTable
 
@@ -19,14 +20,18 @@ DUST = Decimal('0.000002')
 WINDOW = timedelta(days=3)
 
 
-def pending():
-    return RampTransaction.objects.filter(
-        provider='vexpay', direction='on_ramp', destination='cusd_plus',
+def pending(*, historical=False):
+    rows = RampTransaction.objects.filter(
+        Q(provider='vexpay', final_amount__isnull=True)
+        | Q(provider='koywe', final_currency=RAW_USDT_BSC),
+        direction='on_ramp', destination='cusd_plus',
         status='COMPLETED', actor_type='user', actor_user__isnull=False,
-        actor_business__isnull=True, conversion__isnull=True, final_amount__isnull=True,
+        actor_business__isnull=True, conversion__isnull=True,
         metadata__has_key='bsc_arrival_tx_hash', metadata__bsc_arrival_source='provider_hash',
-        completed_at__gte=timezone.now() - WINDOW,
+        completed_at__isnull=False,
     )
+    # Only explicit single-record repairs may look beyond the live retry window.
+    return rows if historical else rows.filter(completed_at__gte=timezone.now() - WINDOW)
 
 
 def candidate(ramp):
@@ -36,6 +41,15 @@ def candidate(ramp):
     if (not re.fullmatch('0x[a-f0-9]{40}', wallet) or arrival <= DUST
             or m.get('conversion_allocation') or m.get('bsc_arrival_log_index') is None):
         return None
+    if ramp.provider == 'koywe':
+        from ramps.koywe_polygon import polygon
+
+        # Koywe records the delivered gross before the separate savings mint.
+        # Never replace an existing net, conflicting amount or bridged deposit.
+        if (polygon(ramp) or ramp.final_currency != RAW_USDT_BSC
+                or ramp.final_amount not in (None, arrival)
+                or ramp.crypto_amount_actual not in (None, arrival)):
+            return None
     matches = list(Conversion.objects.filter(
         status='COMPLETED', is_deleted=False, conversion_type='to_savings',
         actor_user_id=ramp.actor_user_id, actor_type='user', actor_business__isnull=True,
@@ -62,7 +76,8 @@ def fingerprint(r, c):
     m = r.metadata
     return (r.pk, r.actor_user_id, r.actor_address.lower(), m['bsc_arrival_tx_hash'].lower(),
             m['bsc_arrival_log_index'], Decimal(str(m['bsc_arrival_amount'])),
-            c.pk, c.to_transaction_hash.lower(), c.gross_amount_exact, c.to_amount, c.net_amount_exact)
+            c.pk, c.to_transaction_hash.lower(), c.gross_amount_exact, c.to_amount, c.net_amount_exact,
+            r.provider, r.final_currency, r.final_amount, r.crypto_amount_actual)
 
 
 def proven(key):
@@ -117,10 +132,10 @@ def proven(key):
     return True
 
 
-def reconcile(pk, *, apply=False):
+def reconcile(pk, *, apply=False, historical=False):
     from ramps.signals import sync_unified_transaction_from_ramp
 
-    ramp = pending().filter(pk=pk).first()
+    ramp = pending(historical=historical).filter(pk=pk).first()
     c = candidate(ramp) if ramp else None
     if not c:
         return 'unmatched'
@@ -133,15 +148,18 @@ def reconcile(pk, *, apply=False):
     with transaction.atomic():
         _lock_hash(key[3])
         Conversion.objects.select_for_update().get(pk=c.pk)
-        ramp = pending().select_for_update().filter(pk=pk).first()
+        ramp = pending(historical=historical).select_for_update().filter(pk=pk).first()
         c = candidate(ramp) if ramp else None
         if not c or fingerprint(ramp, c) != key:
             return 'changed'
+        previous = dict(currency=ramp.final_currency, amount=(
+            format(ramp.final_amount, 'f') if ramp.final_amount is not None else None))
         ramp.conversion = c
         ramp.final_amount = c.to_amount
         ramp.final_currency = bsc_final_currency(c.conversion_type)
         ramp.metadata['conversion_allocation'] = dict(
-            gross_amount=ramp.metadata['bsc_arrival_amount'], net_amount=format(c.to_amount, 'f'),
+            prior_display=previous, gross_amount=ramp.metadata['bsc_arrival_amount'],
+            net_amount=format(c.to_amount, 'f'),
             conversion_id=str(c.internal_id), proof='isolated_wallet_sweep_v1',
             residual_usdt=format(c.gross_amount_exact - key[5], 'f'),
         )
@@ -165,6 +183,6 @@ def retry_missed_links():
             if cache.add(f'vex-link:{pk}', True, timeout=240):
                 result = reconcile(pk, apply=True)
                 if result != 'linked':
-                    logger.info('VEXPay linkage deferred: %s', result)
+                    logger.info('BSC deposit linkage deferred: %s', result)
         except Exception as exc:
-            logger.warning('VEXPay linkage deferred (%s)', type(exc).__name__)
+            logger.warning('BSC deposit linkage deferred (%s)', type(exc).__name__)
