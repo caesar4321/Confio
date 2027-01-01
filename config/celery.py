@@ -293,3 +293,15 @@ app.conf.beat_schedule.setdefault('vexpay-link-reconciliation', {
     'task': 'ramps.retry_vexpay_links', 'schedule': 300.0,
     'options': {'expires': 240},
 })
+
+
+def reconcile_held_topups():
+    from ramps.vexpay_held import reconcile
+    reconcile()
+
+
+app.task(reconcile_held_topups, name='ramps.reconcile_held_topups', ignore_result=True)
+app.conf.beat_schedule.setdefault('vexpay-held-topups', {
+    'task': 'ramps.reconcile_held_topups', 'schedule': 300.0,
+    'options': {'expires': 240},
+})
