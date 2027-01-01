@@ -102,9 +102,9 @@ def change(item, now):
     require(kind in ('deployment', 'content', 'experiment'))
     start = datetime.fromisoformat(item['started'])
     require(start.tzinfo and start <= now)
-    origin = Report.objects.select_for_update().get(digest=item['digest'])
+    origin = analyst.live().select_for_update().get(digest=item['digest'])
     require(origin.recorded <= start)
-    baseline = Report.objects.filter(end__lte=start, recorded__lte=start).order_by('-end').first()
+    baseline = analyst.live().filter(end__lte=start, recorded__lte=start).order_by('-end').first()
     require(baseline and start-baseline.end <= timedelta(days=1))
     return register(origin, baseline, item, kind, start)
 
@@ -118,7 +118,7 @@ def settle(now):
     readings = {}
     for check in pending:
         if check.due not in readings:
-            readings[check.due] = list(Report.objects.filter(
+            readings[check.due] = list(analyst.live().filter(
                 end__gte=check.due, end__lt=check.due+GRACE, end__lte=now).order_by('end'))
         observed = next((r for r in readings[check.due]
                          if current(r.metrics, check.study.ref) is not None), None)
@@ -177,7 +177,7 @@ def memory():
                       .distinct().order_by('-started','-pk')[:24]],
                 previous=[dict(end=r.end.isoformat(), digest=r.digest, discussion=r.discussion,
                                priorities=[v['next'] for v in r.report['findings'][:3]])
-                          for r in Report.objects.order_by('-end')[:5]])
+                          for r in analyst.live().order_by('-end')[:5]])
 
 
 def url(tab, **params):

@@ -1,6 +1,4 @@
 """Private model briefing. Web requests read the latest result without making model calls."""
-import hashlib
-import json
 import logging
 import math
 import re
@@ -55,13 +53,35 @@ def key(end):
     return end.astimezone(timezone.utc).strftime('%Y%m%d%H')
 
 
-def collect(end):
-    reports = {}
+def live():
     from config.models import AnalystReport
+    return AnalystReport.objects.exclude(report__has_key='recovery')
+
+
+# Rebuild only dated events. Current eligibility/deletion filters still apply.
+# Explicitly exclude mutable outcomes, status counts and newly introduced metrics.
+DATED = {
+    'today': {'DAU · completed La Paz days', 'WAU · completed La Paz days', 'MAU · completed La Paz days'},
+    'activation': {'Accounts created', 'Completed signups'},
+    'ia': {'User turns', 'Fío chat users', 'WhatsApp errands started', 'Mail errands started'},
+    'cuenta': {'Accounts with events', 'Subscriptions (events)', 'Cancellations (events)',
+               'Fees collected (events)', 'Rules created (events)', 'Rule executions (events)',
+               'Payouts sent (events)', 'Cancellations undone (events)'},
+    'money': {'Dated fee events', 'Dated gross fees USD', 'Infinia deposits started', 'Cobre deposits started'},
+    'invest': {'Swap batches'},
+    'community': {'Activity shares', 'Comments', 'Direct messages', 'Message senders'},
+    'comprar': {'New interest records', 'Orders created incl drafts', 'Ledger releases'},
+    'ops': {'Sponsored batches created', 'Verification records created', 'Notifications created'},
+    'archive': {'P2P disputes opened', 'Reward withdrawal logs'},
+}
+
+
+def collect(end, *, reconstruct=False):
+    reports = {}
     previous = end - 168 * HOUR
-    prior = cache.get(PREFIX + 'stock:' + key(previous), {})
-    if not prior:
-        saved = AnalystReport.objects.filter(end=previous).values_list('metrics', flat=True).first()
+    prior = {} if reconstruct else cache.get(PREFIX + 'stock:' + key(previous), {})
+    if not reconstruct and not prior:
+        saved = live().filter(end=previous).values_list('metrics', flat=True).first()
         prior = {(k, label): pair[1] for k, group in (saved or {}).items() for label,pair in group.items()
                  if label.endswith(' now')}
     with transaction.atomic():
@@ -79,10 +99,14 @@ def collect(end):
                                                        or not math.isfinite(x)) for x in pair):
                 raise ValueError('Invalid evidence')
             group[label] = [round(float(x), 4) if isinstance(x, (Decimal, float)) else x for x in pair]
-            if label.endswith(' now') and pair[0] is None:
+            if reconstruct:
+                if label not in DATED.get(area, set()):
+                    group[label] = [None, None]
+            elif label.endswith(' now') and pair[0] is None:
                 stocks[area, label] = pair[1]
                 group[label][0] = prior.get((area, label))
-    cache.add(PREFIX + 'stock:' + key(end), stocks, 35 * 86400)
+    if not reconstruct:
+        cache.add(PREFIX + 'stock:' + key(end), stocks, 35 * 86400)
     return reports
 
 
@@ -91,8 +115,8 @@ def packet(end):
     saved = cache.get(token)
     if saved:
         return saved
-    data = {'end': end.isoformat(), 'reports': collect(end)}
-    data['digest'] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    from config.analyst_packets import read, build
+    data = read(end, 'capture') or build(end, collect(end))
     cache.add(token, data, 3 * 3600)
     return cache.get(token)
 
@@ -138,8 +162,7 @@ def validate(data, response):
 
 
 def latest(now):
-    from config.models import AnalystReport
-    saved = AnalystReport.objects.filter(end__lte=now).order_by('-end').values_list('report', flat=True).first()
+    saved = live().filter(end__lte=now).order_by('-end').values_list('report', flat=True).first()
     # During cutover a more recent briefing can still exist only in the old cache.
     floor = datetime.fromisoformat(saved['end']) if saved else now - 49 * HOUR
     keys = [PREFIX + 'output:' + key(now - n * HOUR) for n in range(49)
