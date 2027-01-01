@@ -95,12 +95,15 @@ def enabled(direction: str) -> bool:
 
 
 def optional_limit(name: str) -> Decimal | None:
-    """A product cap from settings; unset (or not a positive number) means none."""
+    """The Pago Móvil send floor follows the rail, even on provider changes."""
+    floor = Decimal('1') if name == 'VE_PAGOMOVIL_SEND_MIN_USD' else None
     try:
         value = Decimal(str(getattr(settings, name, '') or ''))
     except (InvalidOperation, TypeError, ValueError):
-        return None
-    return value if value.is_finite() and value > 0 else None
+        return floor
+    if not value.is_finite() or value <= 0:
+        return floor
+    return max(value, floor) if floor is not None else value
 
 
 def setting_decimal(name: str, default: str) -> Decimal:
